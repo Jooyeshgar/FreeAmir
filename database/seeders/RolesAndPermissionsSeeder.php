@@ -113,7 +113,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'ai.use',
             'moadian.edit-sent-invoices',
             'change-company',
-            'update-global-configs',
             'report',
         ];
     }
