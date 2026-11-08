@@ -47,6 +47,12 @@ class CoreNavigationTest extends TestCase
 
         self::assertSame('core.management.hr-organization', $this->find($nodes, 'core.management.hr-organization.payrolls')->parent);
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
+
+        $activityLog = $this->find($nodes, 'core.management.system.activity-logs');
+        self::assertSame('activity-logs.index', $activityLog->route);
+        self::assertSame('core.management.system', $activityLog->parent);
+        self::assertSame(['activity-logs.index'], $activityLog->permissions);
+        self::assertContains('activity-logs.index', $this->find($nodes, 'core.management.system')->permissions);
     }
 
     public function test_portal_and_report_children_keep_the_original_menu_order(): void
