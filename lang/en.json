@@ -4238,5 +4238,6 @@
     "Set up company": "Set up company",
     "Help me continue setting up my company and opening balances.": "Help me continue setting up my company and opening balances.",
     "Do you want to refresh data for the active fiscal year?": "Do you want to refresh data for the active fiscal year?",
-    "This will delete data in the active fiscal year and rebuild it with demo data. Continue?": "This will delete data in the active fiscal year and rebuild it with demo data. Continue?"
+    "This will delete data in the active fiscal year and rebuild it with demo data. Continue?": "This will delete data in the active fiscal year and rebuild it with demo data. Continue?",
+    "Admin Panel": "Admin Panel"
 }

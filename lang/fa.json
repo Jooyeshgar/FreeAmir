@@ -4237,5 +4237,6 @@
     "Set up company": "راه‌اندازی شرکت",
     "Help me continue setting up my company and opening balances.": "برای ادامهٔ راه‌اندازی شرکت و ثبت مانده‌های اول دوره به من کمک کن.",
     "Do you want to refresh data for the active fiscal year?": "آیا می‌خواهید داده‌های سال مالی فعال را نوسازی کنید؟",
-    "This will delete data in the active fiscal year and rebuild it with demo data. Continue?": "داده‌های سال مالی فعال حذف و با داده‌های نمایشی بازسازی می‌شوند. ادامه می‌دهید؟"
+    "This will delete data in the active fiscal year and rebuild it with demo data. Continue?": "داده‌های سال مالی فعال حذف و با داده‌های نمایشی بازسازی می‌شوند. ادامه می‌دهید؟",
+    "Admin Panel": "پنل مدیریت"
 }
