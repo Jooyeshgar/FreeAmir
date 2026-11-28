@@ -2,14 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Ai\Agents\AccountingAssistantAgent;
 use App\Models\FiscalYear;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use App\Services\HomeService;
+use App\Services\OnboardingService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -32,6 +33,7 @@ class HomeController extends Controller
 
     public function __construct(
         private readonly HomeService $service,
+        private readonly OnboardingService $onboardingService,
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $aiRateLimitService,
         private readonly AiChatLogService $aiChatLogService,
@@ -99,6 +101,7 @@ class HomeController extends Controller
                 : [],
             'employeeRecentRequests' => $this->service->employeeRecentRequests($user),
             'activeFiscalYear' => $activeFiscalYear,
+            'onboarding' => $hasBusinessPerms ? $this->onboardingService->forUser($user) : null,
         ];
 
         if ($canUseAi && ($canFinancial || $canSales)) {
@@ -167,5 +170,21 @@ class HomeController extends Controller
             'formattedValue' => formatNumber($value),
             'unit' => config('amir.currency') ?? __('Rial'),
         ]);
+    }
+
+    /**
+     * Permanently dismiss the dashboard onboarding checklist for the authenticated user.
+     */
+    public function dismissOnboarding(Request $request): JsonResponse|RedirectResponse
+    {
+        $request->user()->forceFill([
+            'onboarding_dismissed_at' => now(),
+        ])->save();
+
+        if ($request->expectsJson()) {
+            return response()->json(['dismissed' => true]);
+        }
+
+        return redirect()->route('home');
     }
 }

@@ -4,6 +4,8 @@
     <main class="home-dashboard w-full space-y-4 px-2 pb-6 text-sm sm:px-4 sm:text-base md:px-5 lg:px-6">
         @include('home._header', compact('homeVariant'))
 
+        @includeWhen(!empty($onboarding), 'home._onboarding-checklist', ['onboarding' => $onboarding])
+
         @include('home._operational-summary')
 
         @can('ai.use')
@@ -11,7 +13,11 @@
                 $sideDesk = trim(view('home._side-desk', get_defined_vars())->render());
             @endphp
             <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div @class(['lg:grid', 'lg:col-span-12' => $sideDesk === '', 'lg:col-span-7 xl:col-span-8' => $sideDesk !== ''])>
+                <div @class([
+                    'lg:grid',
+                    'lg:col-span-12' => $sideDesk === '',
+                    'lg:col-span-7 xl:col-span-8' => $sideDesk !== '',
+                ])>
                     @include('home._ai-assistant')
                 </div>
                 @if ($sideDesk !== '')
@@ -25,7 +31,7 @@
 
     @push('scripts')
         <script>
-            window.homeAiAssistant = function (config) {
+            window.homeAiAssistant = function(config) {
                 return {
                     messages: Array.isArray(config.history) ? config.history : [],
                     conversations: [],
@@ -63,7 +69,12 @@
                         }
                         this.historyLoading = true;
                         try {
-                            const response = await fetch(config.conversationsUrl, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+                            const response = await fetch(config.conversationsUrl, {
+                                headers: {
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                }
+                            });
                             const payload = await response.json();
                             this.conversations = payload.conversations || [];
                             this.currentConversation = payload.current || '';
@@ -83,7 +94,11 @@
                         try {
                             const response = await fetch(config.resumeUrl.replace('__ID__', id), {
                                 method: 'POST',
-                                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+                                headers: {
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': csrfToken,
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                },
                             });
                             if (!response.ok) {
                                 throw new Error(@js(__('AI request failed.')));
@@ -142,8 +157,16 @@
                         this.errorMessage = '';
                         this.streaming = true;
 
-                        this.messages.push({ role: 'user', content: message, tools: [] });
-                        const assistantIndex = this.messages.push({ role: 'assistant', content: '', tools: [] }) - 1;
+                        this.messages.push({
+                            role: 'user',
+                            content: message,
+                            tools: []
+                        });
+                        const assistantIndex = this.messages.push({
+                            role: 'assistant',
+                            content: '',
+                            tools: []
+                        }) - 1;
                         this.scrollToBottom();
 
                         const responseFailureMessage = @js(__('AI assistant failed to respond. Please try again.'));
@@ -159,7 +182,9 @@
                                     'X-CSRF-TOKEN': csrfToken,
                                     'X-Requested-With': 'XMLHttpRequest',
                                 },
-                                body: JSON.stringify({ message }),
+                                body: JSON.stringify({
+                                    message
+                                }),
                             });
 
                             if (!response.ok) {
@@ -176,12 +201,17 @@
                             let buffer = '';
 
                             while (true) {
-                                const { done, value } = await reader.read();
+                                const {
+                                    done,
+                                    value
+                                } = await reader.read();
                                 if (done) {
                                     break;
                                 }
 
-                                buffer += decoder.decode(value, { stream: true });
+                                buffer += decoder.decode(value, {
+                                    stream: true
+                                });
                                 const chunks = buffer.split('\n\n');
                                 buffer = chunks.pop() || '';
 
@@ -200,10 +230,14 @@
                                             this.messages[assistantIndex].content += event.delta || '';
                                             this.scrollToBottom();
                                         } else if (event.type === 'tool_call') {
-                                            this.messages[assistantIndex].tools.push({ name: event.tool_name, status: 'running' });
+                                            this.messages[assistantIndex].tools.push({
+                                                name: event.tool_name,
+                                                status: 'running'
+                                            });
                                             this.scrollToBottom();
                                         } else if (event.type === 'tool_result') {
-                                            const existing = [...this.messages[assistantIndex].tools].reverse().find((t) => t.name === event.tool_name && t.status === 'running');
+                                            const existing = [...this.messages[assistantIndex].tools].reverse().find((
+                                                t) => t.name === event.tool_name && t.status === 'running');
                                             if (existing) {
                                                 existing.status = event.successful ? 'done' : 'error';
                                             }
