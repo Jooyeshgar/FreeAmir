@@ -3789,5 +3789,6 @@
     "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.": "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.",
     "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?",
     "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.",
+    "The status of invoices sent to Moadian cannot be changed here.": "The status of invoices sent to Moadian cannot be changed here.",
     "Inactive invoices": "Inactive invoices"
 }

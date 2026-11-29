@@ -510,10 +510,6 @@ class InvoiceController extends Controller
      */
     public function update(StoreInvoiceRequest $request, Invoice $invoice)
     {
-        if ($invoice->isSentToMoadian()) {
-            return redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'));
-        }
-
         if ($invoice->invoice_type->isVoid()) {
             return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
         }
@@ -805,6 +801,10 @@ class InvoiceController extends Controller
 
     public function changeStatus(Invoice $invoice, string $status)
     {
+        if ($invoice->isSentToMoadian()) {
+            return redirect()->back()->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+        }
+
         $sellAllowedStatuses = ['approved', 'unapproved', 'ready_to_approve', 'rejected'];
         $defaultAllowedStatuses = ['approved', 'unapproved'];
         $allowedStatuses = $invoice->invoice_type === InvoiceType::SELL ? $sellAllowedStatuses : $defaultAllowedStatuses;

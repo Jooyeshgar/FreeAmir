@@ -1264,6 +1264,7 @@
                         $canUnapprove = $invoice->status->isApproved();
                         $canToggleActivation = $invoice->status->isApproved() || $invoice->status->isApprovedInactive();
                         $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
+                        $isSentToMoadian = $invoice->isSentToMoadian();
 
                         $hasMoadianSuccess = $invoice->moadianHistories->contains(function ($history) {
                             $data = $history->data;
@@ -1278,7 +1279,7 @@
                                 return strtoupper($data['status'] ?? '') === 'SUCCESS';
                             }) ?? false);
 
-                        $canChangeStatus = ($canApprove || $canUnapprove) && !$hasMoadianSuccess;
+                        $canChangeStatus = ($canApprove || $canUnapprove) && !$isSentToMoadian;
                     @endphp
 
                     @can('invoices.send-moadian')
@@ -1375,7 +1376,7 @@
                             </form>
                         @endif
 
-                        @if (($canChangeStatus || $canToggleActivation) && !$hasMoadianSuccess && !$fiscalYearClosed)
+                        @if (($canChangeStatus || $canToggleActivation) && !$isSentToMoadian && !$fiscalYearClosed)
                             @if ($changeStatusValidation->hasErrors())
                                 <a data-tip="{{ $changeStatusValidation->toText() }}"
                                     href="{{ route('invoices.conflicts', $invoice) }}"
@@ -1422,7 +1423,7 @@
                                 <button
                                     class="btn btn-warning btn-disabled cursor-not-allowed">{{ __('Unapprove') }}</button>
                             </span>
-                        @elseif ($invoice->status->isApprovedInactive() && $invoice->isSentToMoadian())
+                        @elseif ($invoice->status->isApprovedInactive() && $isSentToMoadian)
                             <a href="{{ route('invoices.inactive') }}" class="btn btn-sm lg:btn-md btn-warning tooltip"
                                 data-tip="{{ __('This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.') }}">
                                 {{ __('Inactive invoices') }}
@@ -1430,7 +1431,7 @@
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$invoice->isSentToMoadian())
+                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$isSentToMoadian)
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">

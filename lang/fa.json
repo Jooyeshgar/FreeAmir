@@ -3781,5 +3781,6 @@
     "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.": "این فاکتور به مودیان ارسال شده است. حل تعارض‌ها فاکتورها را غیرفعال می‌کند و ممکن است اطلاعات امیر با ارسال مودیان ناهماهنگ شود.",
     "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "این فاکتور به مودیان ارسال شده است. آیا از حل تعارض‌ها مطمئن هستید؟",
     "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "این فاکتور به مودیان ارسال شده است و وضعیت آن از اینجا قابل تغییر نیست. آن را از صفحه فاکتورهای غیرفعال دوباره فعال کنید.",
+    "The status of invoices sent to Moadian cannot be changed here.": "وضعیت فاکتورهای ارسال‌شده به مودیان از اینجا قابل تغییر نیست.",
     "Inactive invoices": "فاکتورهای غیرفعال"
 }

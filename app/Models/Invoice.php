@@ -112,7 +112,7 @@ class Invoice extends Model
 
     public function isSentToMoadian(): bool
     {
-        return $this->moadianHistories()->get()->contains(function ($history) {
+        return $this->moadianHistories->contains(function ($history) {
             $status = MoadianStatus::fromData($history->data['status'] ?? null);
 
             return $status === MoadianStatus::SUCCESS || $status === MoadianStatus::UNKNOWN;

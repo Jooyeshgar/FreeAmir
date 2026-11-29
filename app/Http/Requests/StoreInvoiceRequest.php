@@ -9,8 +9,8 @@ use App\Models\Service;
 use App\Models\WarehouseProductStock;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class StoreInvoiceRequest extends FormRequest
 {
@@ -29,9 +29,9 @@ class StoreInvoiceRequest extends FormRequest
 
     protected function failedAuthorization(): void
     {
-        throw ValidationException::withMessages([
-            'invoice' => [__('Editing is not allowed for invoices sent to Moadian.')],
-        ]);
+        throw new HttpResponseException(
+            redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'))
+        );
     }
 
     private function routeInvoice(): ?Invoice

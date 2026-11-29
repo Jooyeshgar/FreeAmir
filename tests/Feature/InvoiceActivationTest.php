@@ -94,7 +94,20 @@ class InvoiceActivationTest extends TestCase
             $this->from($url)->get(route('invoices.edit', $invoice))->assertRedirect($url)
                 ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
             $this->from($url)->put(route('invoices.update', $invoice), [])->assertRedirect($url)
-                ->assertSessionHasErrors(['invoice' => 'Editing is not allowed for invoices sent to Moadian.']);
+                ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
+        }
+    }
+
+    public function test_change_status_is_blocked_for_invoices_sent_to_moadian(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+
+        foreach (['SUCCESS', 'UNKNOWN'] as $status) {
+            $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+            MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['status' => $status]]);
+
+            $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertSessionHas('error');
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         }
     }
 
