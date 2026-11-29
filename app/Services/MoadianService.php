@@ -50,11 +50,20 @@ class MoadianService
         return Moadian::for($privateKey, $certificate, $company->moadian_username);
     }
 
+    /** A pending submission older than this is treated as abandoned and may be retried. */
+    private const PENDING_SUBMISSION_MINUTES = 10;
+
+    /**
+     * The remote call never runs inside a transaction: the invoice row and history locks are held only
+     * while validating and reserving the submission, and again while recording its result.
+     */
     public function sendInvoice(Invoice $invoice): bool
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        return DB::transaction(function () use ($invoice) {
+        // Reserve the submission. The pending UNKNOWN history marks the invoice as sent, so it cannot be
+        // edited, deleted or reversed, nor submitted concurrently, even if recording the result fails.
+        [$invoice, $history] = DB::transaction(function () use ($invoice) {
             $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id)->loadLockedMoadianHistories();
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
             $decision = $this->validateSendMoadian($invoice);
@@ -62,11 +71,22 @@ class MoadianService
                 throw ValidationException::withMessages(['invoice' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
             }
 
-            return $this->submitInvoice($invoice);
+            return [$invoice, $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN', 'pending' => true]])];
         });
+
+        [$success, $info] = $this->submitInvoice($invoice);
+
+        DB::transaction(function () use ($invoice, $history, $info) {
+            Invoice::lockForUpdate()->findOrFail($invoice->id);
+            $history->update(['data' => $info]);
+            $invoice->update(['taxID' => $this->header->taxid]);
+        });
+
+        return $success;
     }
 
-    private function submitInvoice(Invoice $invoice): bool
+    /** @return array{0: bool, 1: array} */
+    private function submitInvoice(Invoice $invoice): array
     {
         $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
 
@@ -78,22 +98,14 @@ class MoadianService
         $privateKey = $company->decryptedPrivateKey();
         $certificate = $company->decryptedCertificate();
 
-        $info = [];
-        $sentInvoiceToMoadianWithSuccess = true;
-
         try {
             $info = Moadian::for($privateKey, $certificate, $this->moadian_username)->sendInvoice($this->moadianInvoice);
             $info = $info->getBody();
-            $info = $info['result'][0] ?? $info;
+
+            return [true, $info['result'][0] ?? $info];
         } catch (\Exception $e) {
-            $sentInvoiceToMoadianWithSuccess = false;
-            $info = ['status' => 'FAILED', 'error' => $e->getMessage()];
+            return [false, ['status' => 'FAILED', 'error' => $e->getMessage()]];
         }
-
-        $invoice->moadianHistories()->create(['data' => $info]);
-        $invoice->update(['taxID' => $this->header->taxid]);
-
-        return $sentInvoiceToMoadianWithSuccess;
     }
 
     public function validateSendMoadian(Invoice $invoice): InvoiceStatusDecision
@@ -122,6 +134,11 @@ class MoadianService
             $decision->addMessage('error', __('Moadian credentials are not fully configured. Please set the username, tax ID, certificate and private key in company settings.'));
         }
 
+        $pendingSince = now()->subMinutes(self::PENDING_SUBMISSION_MINUTES);
+        if ($invoice->moadianHistories->contains(fn ($history) => ($history->data['pending'] ?? false) === true && $history->created_at > $pendingSince)) {
+            $decision->addMessage('error', __('A submission of this invoice to Moadian is already in progress.'));
+        }
+
         $hasMoadianSuccess = $invoice->hasMoadianSuccess();
 
         if ($hasMoadianSuccess) {
@@ -147,15 +164,20 @@ class MoadianService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        return DB::transaction(function () use ($referenceNumber, $invoice) {
+        // Inquire first, outside any transaction; only recording the result takes the invoice lock.
+        $statusData = $this->inquireMoadianStatus($referenceNumber, $invoice);
+
+        return DB::transaction(function () use ($statusData, $invoice) {
             $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-            return $this->recordMoadianStatus($referenceNumber, $invoice);
+            $invoice->moadianHistories()->create(['data' => $statusData]);
+
+            return $statusData;
         });
     }
 
-    private function recordMoadianStatus(string $referenceNumber, Invoice $invoice): array
+    private function inquireMoadianStatus(string $referenceNumber, Invoice $invoice): array
     {
         $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
         $client = $this->clientFor($company);
@@ -172,8 +194,6 @@ class MoadianService
         }
 
         $statusData['referenceNumber'] = $referenceNumber;
-
-        $invoice->moadianHistories()->create(['data' => $statusData]);
 
         return $statusData;
     }

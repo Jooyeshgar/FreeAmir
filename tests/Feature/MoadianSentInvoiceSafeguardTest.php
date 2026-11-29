@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\MoadianHistory;
 use App\Models\ProductGroup;
 use App\Models\Subject;
 use App\Models\User;
@@ -536,6 +537,85 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         }
 
         $this->assertSame(1, $invoice->moadianHistories()->count());
+    }
+
+    private function configureMoadianFor(): void
+    {
+        Storage::put('test-certificate', 'test-certificate');
+        Storage::put('test-private-key', 'test-private-key');
+        $this->customer->update(['type' => CustomerType::INDIVIDUAL, 'ecnmcs_code' => '123456789012']);
+        FiscalYear::findOrFail($this->fiscalYearId)->company->update([
+            'moadian_username' => 'A12345',
+            'tax_id' => '123456789012',
+            'certificate_path' => 'test-certificate',
+            'private_key_path' => 'test-private-key',
+        ]);
+    }
+
+    public function test_moadian_submission_runs_outside_a_transaction_and_records_the_result(): void
+    {
+        $this->configureMoadianFor();
+        $product = $this->createProduct(['quantity' => 10, 'sstid' => '1234567890123']);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+
+        $levelDuringCall = null;
+        $response = \Mockery::mock();
+        $response->shouldReceive('getBody')->andReturn(['result' => [['status' => 'SUCCESS', 'referenceNumber' => 'ref-1']]]);
+        $client = \Mockery::mock();
+        $client->shouldReceive('sendInvoice')->once()->andReturnUsing(function () use (&$levelDuringCall, $response) {
+            $levelDuringCall = DB::transactionLevel();
+
+            return $response;
+        });
+        Moadian::shouldReceive('for')->andReturn($client);
+
+        $transactionLevelBefore = DB::transactionLevel();
+        $this->assertTrue(app(MoadianService::class)->sendInvoice($invoice));
+
+        $this->assertSame($transactionLevelBefore, $levelDuringCall);
+        $histories = $invoice->moadianHistories()->get();
+        $this->assertCount(1, $histories);
+        $this->assertSame('SUCCESS', $histories->first()->data['status']);
+        $this->assertArrayNotHasKey('pending', $histories->first()->data);
+    }
+
+    public function test_invoice_stays_protected_when_recording_the_submission_result_fails(): void
+    {
+        $this->configureMoadianFor();
+        $product = $this->createProduct(['quantity' => 10, 'sstid' => '1234567890123']);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+
+        $response = \Mockery::mock();
+        $response->shouldReceive('getBody')->andReturn(['result' => [['status' => 'SUCCESS']]]);
+        $client = \Mockery::mock();
+        $client->shouldReceive('sendInvoice')->once()->andReturnUsing(function () use ($response) {
+            // Make the follow-up write fail, as a lock timeout would.
+            MoadianHistory::updating(fn () => throw new \RuntimeException('lock wait timeout'));
+
+            return $response;
+        });
+        Moadian::shouldReceive('for')->andReturn($client);
+
+        try {
+            app(MoadianService::class)->sendInvoice($invoice);
+            $this->fail('Recording failure must surface.');
+        } catch (\RuntimeException) {
+        } finally {
+            MoadianHistory::flushEventListeners();
+        }
+
+        $invoice = $invoice->fresh();
+        $this->assertTrue($invoice->isSentToMoadian());
+        $this->assertFalse($invoice->hasMoadianSuccess());
+
+        // A fresh pending reservation also refuses a concurrent submission.
+        Moadian::shouldReceive('for')->never();
+        try {
+            app(MoadianService::class)->sendInvoice($invoice);
+            $this->fail('A submission already in progress must be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertContains('A submission of this invoice to Moadian is already in progress.', $exception->errors()['invoice']);
+        }
     }
 
     public function test_delete_rechecks_submission_state_in_the_transaction(): void
