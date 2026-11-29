@@ -1422,10 +1422,15 @@
                                 <button
                                     class="btn btn-warning btn-disabled cursor-not-allowed">{{ __('Unapprove') }}</button>
                             </span>
+                        @elseif ($invoice->status->isApprovedInactive() && $invoice->isSentToMoadian())
+                            <a href="{{ route('invoices.inactive') }}" class="btn btn-sm lg:btn-md btn-warning tooltip"
+                                data-tip="{{ __('This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.') }}">
+                                {{ __('Inactive invoices') }}
+                            </a>
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$hasMoadianSuccess)
+                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$invoice->isSentToMoadian())
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">
