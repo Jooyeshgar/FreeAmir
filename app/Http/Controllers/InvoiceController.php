@@ -326,6 +326,10 @@ class InvoiceController extends Controller
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
             : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
 
+        if ($returnTo = \App\Services\OnboardingService::safeReturnUrl($request->input('return_to'))) {
+            return redirect($returnTo)->with($msgType, $msg);
+        }
+
         return $redirect->with($msgType, $msg);
     }
 
@@ -556,6 +560,10 @@ class InvoiceController extends Controller
         $redirect = $result['invoice']->invoice_type->isBeginningInventory()
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
             : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
+
+        if ($returnTo = \App\Services\OnboardingService::safeReturnUrl($request->input('return_to'))) {
+            return redirect($returnTo)->with($msgType, $msg);
+        }
 
         return $redirect->with($msgType, $msg);
     }

@@ -190,7 +190,9 @@ class CompanyController extends Controller
             $fiscalYear = $this->createCompany($request->user(), $data);
             Cookie::queue('active-fiscal-year-id', $fiscalYear->id, 362 * 24 * 60);
 
-            return redirect()->route('home')->with('success', __('Company created successfully.'));
+            return redirect()->route('home')
+                ->with('success', __('Company created successfully.'))
+                ->with('onboarding_wizard_prompt', true);
         } catch (\Throwable $e) {
             Log::error('Registered user company initialization failed.', [
                 'creator_id' => $request->user()->id,
@@ -267,8 +269,14 @@ class CompanyController extends Controller
             return back()->withInput()->with('error', __('Company initialization failed. No data was saved. Please try again.'));
         }
 
-        return redirect(route('companies.index'))
+        $redirect = redirect(route('companies.index'))
             ->with('success', __('Company created successfully.'));
+
+        if (! $sourceYearId && isset($fiscalYear)) {
+            $redirect->with('onboarding_wizard_fiscal_year_id', $fiscalYear->id);
+        }
+
+        return $redirect;
     }
 
     /**

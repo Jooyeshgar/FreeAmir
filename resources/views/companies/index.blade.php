@@ -1,6 +1,15 @@
 <x-platform-layout :title="__('Companies')">
     <x-show-message-bags />
 
+    @if (session('onboarding_wizard_fiscal_year_id'))
+        <div class="alert alert-info mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl shadow-sm" data-company-onboarding-prompt>
+            <span class="text-sm font-medium">{{ __('Company created successfully.') }} {{ __('Complete these quick steps to set up your workspace.') }}</span>
+            <a href="{{ route('onboarding.wizard') }}" class="btn btn-sm btn-primary">
+                {{ __('Opening & setup wizard') }}
+            </a>
+        </div>
+    @endif
+
     <div class="mb-6 px-2 flex justify-between gap-4 mt-2">
         <div>
             <p class="text-xs font-bold uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">{{ __('Organization') }}</p>

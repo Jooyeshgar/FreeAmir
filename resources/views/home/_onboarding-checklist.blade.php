@@ -22,6 +22,7 @@
             }
             this.menuOpen = false;
             this.dismissed = true;
+            window.dispatchEvent(new CustomEvent('onboarding-checklist-hidden'));
         },
         async dismissPermanently(event) {
             if (this.dismissing) {
@@ -43,6 +44,7 @@
                     this.menuOpen = false;
                     this.dismissed = true;
                     this.dismissing = false;
+                    window.dispatchEvent(new CustomEvent('onboarding-checklist-hidden'));
                     return;
                 }
             } catch (error) {
@@ -82,7 +84,15 @@
             </div>
         </div>
 
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1.5">
+            <a
+                href="{{ route('onboarding.wizard') }}"
+                data-onboarding-wizard-link
+                class="btn btn-xs btn-info btn-outline gap-1 font-medium"
+            >
+                <span>{{ __('Opening & setup wizard') }}</span>
+            </a>
+
             <button
                 type="button"
                 @click="collapsed = !collapsed"
