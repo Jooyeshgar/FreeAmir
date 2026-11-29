@@ -271,7 +271,7 @@ class InvoiceController extends Controller
         }
 
         $numberType = InvoiceType::fromName($invoice_type);
-        $previousInvoiceNumber = floor(Invoice::where('invoice_type', $numberType)->max('number') ?? 0);
+        $previousInvoiceNumber = app(InvoiceNumberService::class)->nextNumber($numberType, null, now()->format('Y-m-d')) - 1;
 
         $warehouses = Warehouse::get();
 
@@ -1005,7 +1005,7 @@ class InvoiceController extends Controller
     public function showVoidForm(Invoice $invoice)
     {
         $voidInvoiceDecision = $this->invoiceService->validateVoidingInvoice($invoice);
-        $previousInvoiceNumber = floor(Invoice::where('invoice_type', InvoiceType::VOID)->max('number') ?? 0);
+        $previousInvoiceNumber = app(InvoiceNumberService::class)->nextNumber(InvoiceType::VOID, null, now()->format('Y-m-d'), $invoice->id) - 1;
 
         if ($voidInvoiceDecision->hasErrors()) {
             return redirect()->route('invoices.show', $invoice)->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
@@ -1032,6 +1032,11 @@ class InvoiceController extends Controller
 
         if ($voidInvoiceDecision->hasErrors()) {
             return redirect()->back()->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
+        }
+
+        $orderError = app(InvoiceNumberService::class)->orderViolation(InvoiceType::VOID, $number, $date, (int) $invoice->fiscal_year_id, null, $invoice->id);
+        if ($orderError) {
+            return back()->withInput()->with('error', $orderError);
         }
 
         $voidInvoice = $this->invoiceService->voidInvoice($invoice, auth()->user(), $date, $number);
