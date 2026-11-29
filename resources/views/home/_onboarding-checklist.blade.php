@@ -155,30 +155,47 @@
     <div
         x-show="!collapsed"
         x-transition
-        class="onboarding-steps-grid mt-4"
+        class="mt-4 flex flex-col gap-2 md:grid md:grid-cols-[repeat(var(--onboarding-cols,5),minmax(0,1fr))] md:items-start md:gap-0"
         style="--onboarding-cols: {{ count($onboarding['steps']) }};"
         role="list"
         aria-label="{{ __('Getting started') }}"
     >
         @foreach ($onboarding['steps'] as $step)
             @php
-                $stateClass = $step['completed']
-                    ? 'is-done'
-                    : ($step['current'] ? 'is-current' : 'is-pending');
+                $arrowStateClasses = $step['completed']
+                    ? 'text-emerald-700 dark:text-emerald-300 md:bg-emerald-500/16 md:dark:bg-emerald-500/20'
+                    : ($step['current']
+                        ? 'text-info md:bg-info md:text-info-content'
+                        : 'text-base-content/65 md:bg-base-200');
+
+                $arrowGeometryClasses = $loop->first
+                    ? 'md:ms-0 md:ps-3 md:rounded-s-xl md:ltr:[clip-path:polygon(0_0,calc(100%-12px)_0,100%_50%,calc(100%-12px)_100%,0_100%)] md:rtl:[clip-path:polygon(12px_0,100%_0,100%_100%,12px_100%,0_50%)]'
+                    : ($loop->last
+                        ? 'md:-ms-2 md:pe-3 md:rounded-e-xl md:ltr:[clip-path:polygon(0_0,100%_0,100%_100%,0_100%,12px_50%)] md:rtl:[clip-path:polygon(0_0,100%_0,calc(100%-12px)_50%,100%_100%,0_100%)]'
+                        : 'md:-ms-2 md:ltr:[clip-path:polygon(0_0,calc(100%-12px)_0,100%_50%,calc(100%-12px)_100%,0_100%,12px_50%)] md:rtl:[clip-path:polygon(12px_0,100%_0,calc(100%-12px)_50%,100%_100%,12px_100%,0_50%)]');
+
+                $indexBgClasses = $step['current']
+                    ? 'bg-current/14 md:bg-info-content/22'
+                    : 'bg-current/14';
             @endphp
-            <div class="onboarding-step-col" role="listitem" data-onboarding-step="{{ $step['key'] }}" data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['current'] ? 'current' : 'pending') }}">
-                <div class="onboarding-arrow {{ $stateClass }}">
+            <div
+                class="flex items-center justify-between gap-3 rounded-xl border border-base-content/10 bg-base-200 px-3 py-2 md:flex-col md:items-stretch md:justify-start md:gap-2 md:rounded-none md:border-0 md:bg-transparent md:p-0"
+                role="listitem"
+                data-onboarding-step="{{ $step['key'] }}"
+                data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['current'] ? 'current' : 'pending') }}"
+            >
+                <div class="flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-tight md:h-10 md:justify-center md:whitespace-nowrap md:ps-[1.125rem] md:pe-[0.875rem] md:transition-colors md:duration-250 {{ $arrowStateClasses }} {{ $arrowGeometryClasses }}">
                     @if ($step['completed'])
                         <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="m4.5 12.75 6 6 9-13.5" />
                         </svg>
                     @else
-                        <span class="onboarding-step-index" aria-hidden="true">{{ formatNumber($loop->iteration) }}</span>
+                        <span class="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-bold {{ $indexBgClasses }}" aria-hidden="true">{{ formatNumber($loop->iteration) }}</span>
                     @endif
                     <span class="truncate">{{ $step['title'] }}</span>
                 </div>
 
-                <div class="onboarding-step-action">
+                <div class="flex shrink-0 items-center gap-1.5 md:min-h-7 md:flex-wrap md:justify-center md:px-1">
                     @if ($step['completed'])
                         <span class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                             {{ __('Completed') }}
