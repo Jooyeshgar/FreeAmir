@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\AncillaryCost;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\Product;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
@@ -27,13 +28,26 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        // Match status validation and inventory costing: date, then internal ID.
-        $invoices = Invoice::where(function ($query) {
-            $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
-                ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
-        })->orderBy('date')->orderBy('id')->get();
+        DB::transaction(function () {
+            InvoiceService::lockExternalReferenceScope((int) getActiveFiscalYear());
 
-        DB::transaction(function () use ($invoices) {
+            // Match status validation and inventory costing: date, then internal ID.
+            $invoices = Invoice::where(function ($query) {
+                $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
+                    ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
+            })->with(['items', 'moadianHistories' => fn ($histories) => $histories->lockForUpdate()])
+                ->orderBy('date')->orderBy('id')->lockForUpdate()->get();
+
+            $retainedMovements = $this->retainedMovementsToReplay($invoices);
+
+            // Put only the affected quantities back on their historical timeline.
+            // They are reapplied at each retained invoice's turn in this transaction.
+            foreach ($invoices->reverse() as $invoice) {
+                if (isset($retainedMovements[$invoice->id])) {
+                    ProductService::subProductsQuantities($retainedMovements[$invoice->id]['items'], $invoice->invoice_type);
+                }
+            }
+
             foreach ($invoices as $invoice) {
                 if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
                     $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
@@ -47,7 +61,14 @@ class GroupActionService
                         ]);
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved');
+                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', replayingRetainedMovements: true);
+
+                    if (isset($retainedMovements[$invoice->id])) {
+                        $movement = $retainedMovements[$invoice->id];
+                        ProductService::addProductsQuantities($movement['items'], $invoice->invoice_type);
+                        CostOfGoodsService::updateProductsAverageCost($invoice, array_column($movement['items'], 'itemable_id'));
+                        ProductService::updateWarehouseAverageCosts($invoice, $movement['warehouseProductIds']);
+                    }
                 }
 
                 // Restore costs before payments: a fully paid purchase may also
@@ -83,6 +104,46 @@ class GroupActionService
         });
     }
 
+    /**
+     * Retained product movements that follow another invoice being restored.
+     * Warehouse costs need replay only where an earlier invoice changed that warehouse's stock.
+     *
+     * @return array<int, array{items: array, warehouseProductIds: array}>
+     */
+    private function retainedMovementsToReplay(EloquentCollection $invoices): array
+    {
+        $restoredProducts = [];
+        $restoredWarehouseProducts = [];
+        $movements = [];
+
+        foreach ($invoices as $invoice) {
+            if (! $invoice->status->isApprovedInactive()) {
+                continue;
+            }
+
+            $productItems = $invoice->items->where('itemable_type', Product::class);
+            if ($invoice->document_id === null || ! $invoice->isSentToMoadian()) {
+                foreach ($productItems as $item) {
+                    $restoredProducts[$item->itemable_id] = true;
+                    $restoredWarehouseProducts[$invoice->warehouse_id][$item->itemable_id] = true;
+                }
+
+                continue;
+            }
+
+            $items = $productItems->filter(fn (InvoiceItem $item) => isset($restoredProducts[$item->itemable_id]));
+            if ($items->isNotEmpty()) {
+                $movements[$invoice->id] = [
+                    'items' => $items->values()->toArray(),
+                    'warehouseProductIds' => $items->filter(fn (InvoiceItem $item) => isset($restoredWarehouseProducts[$invoice->warehouse_id][$item->itemable_id]))
+                        ->pluck('itemable_id')->all(),
+                ];
+            }
+        }
+
+        return $movements;
+    }
+
     /** Conflicts are resolvable only when every conflicting product allows overselling. */
     public function canResolveConflicts(Invoice $invoice): bool
     {
@@ -115,28 +176,26 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        if ($invoice->isSentToMoadian()) {
-            throw ValidationException::withMessages([
-                'invoice' => [__('This invoice was sent to Moadian, so conflicts cannot be resolved for it.')],
-            ]);
-        }
+        DB::transaction(function () use ($invoice) {
+            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id)->loadLockedMoadianHistories();
 
-        // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
-        $conflictingInvoices = $this->getConflictingInvoices($invoice);
+            if ($invoice->isSentToMoadian()) {
+                throw ValidationException::withMessages([
+                    'invoice' => [__('This invoice was sent to Moadian, so conflicts cannot be resolved for it.')],
+                ]);
+            }
 
-        // Reverse the approval order so later inventory movements are undone first.
-        $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApprovedOrSettled())->sortBy([
-                ['date', 'desc'],
-                ['id', 'desc'],
-            ])->values()->all();
-        EloquentCollection::make($sortedInvoices)->loadMissing('moadianHistories');
+            // Reverse the approval order so later inventory movements are undone first.
+            $conflictIds = collect($this->getConflictingInvoices($invoice))->pluck('id');
+            $sortedInvoices = Invoice::whereKey($conflictIds->all())
+                ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                ->with(['moadianHistories' => fn ($histories) => $histories->lockForUpdate()])
+                ->orderByDesc('date')->orderByDesc('id')->lockForUpdate()->get();
 
-        DB::transaction(function () use ($sortedInvoices) {
             foreach ($sortedInvoices as $conflictInvoice) {
-                // Moadian holds this invoice's data: inactivate by status only, leaving its document, stock, average cost, quantity_at and cog_after unchanged.
                 if ($conflictInvoice->isSentToMoadian()) {
-                    $conflictInvoice->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+                    $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'approved_inactive');
 
                     continue;
                 }

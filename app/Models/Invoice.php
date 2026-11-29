@@ -124,7 +124,13 @@ class Invoice extends Model
     {
         $histories = $this->relationLoaded('moadianHistories') ? $this->moadianHistories : $this->moadianHistories()->get();
 
-        return $histories->contains(fn ($history) => $matches(MoadianStatus::fromData($history->data['status'] ?? null)));
+        return $histories->contains(fn ($history) => $matches(MoadianStatus::fromHistory($history->data ?? [])));
+    }
+
+    /** Read current history after acquiring the invoice row lock in the same transaction. */
+    public function loadLockedMoadianHistories(): self
+    {
+        return $this->load(['moadianHistories' => fn ($query) => $query->lockForUpdate()]);
     }
 
     public function moadianHistories()

@@ -181,9 +181,17 @@ class InvoiceService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen(Invoice::withoutGlobalScopes()->findOrFail($invoiceId));
 
-        $invoice = Invoice::findOrFail($invoiceId);
-        app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
-        self::assertNotSentToMoadian($invoice, __('This invoice was sent to Moadian and cannot be edited.'));
+        return DB::transaction(function () use ($invoiceId, $invoiceData, $items, $approved, $extensionPersister) {
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoiceId);
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            self::assertNotSentToMoadian($invoice->loadLockedMoadianHistories(), __('This invoice was sent to Moadian and cannot be edited.'));
+
+            return self::updateLockedInvoice($invoice, $invoiceData, $items, $approved, $extensionPersister);
+        });
+    }
+
+    private static function updateLockedInvoice(Invoice $invoice, array $invoiceData, array $items, bool $approved, ?Closure $extensionPersister): array
+    {
         $requestedInvoiceType = InvoiceType::tryFromName($invoiceData['invoice_type'] ?? null);
 
         if ($requestedInvoiceType !== $invoice->invoice_type) {
@@ -443,12 +451,10 @@ class InvoiceService
      */
     public static function deleteInvoice(int $invoiceId): void
     {
-        $invoice = Invoice::withoutGlobalScopes()->find($invoiceId);
-        app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
-        self::assertNotSentToMoadian($invoice, __('This invoice was sent to Moadian and cannot be deleted.'));
-
         DB::transaction(function () use ($invoiceId) {
-            $invoice = Invoice::withoutGlobalScopes()->findOrFail($invoiceId);
+            $invoice = Invoice::withoutGlobalScopes()->lockForUpdate()->findOrFail($invoiceId);
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            self::assertNotSentToMoadian($invoice->loadLockedMoadianHistories(), __('This invoice was sent to Moadian and cannot be deleted.'));
 
             $chequeIds = $invoice->payments()->whereNotNull('cheque_id')->pluck('cheque_id')->unique();
             Cheque::whereIn('id', $chequeIds)->each(fn (Cheque $cheque) => app(ChequeService::class)->delete($cheque));
@@ -647,14 +653,14 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status): void
+    public function changeInvoiceStatus(Invoice $invoice, string $status, bool $replayingRetainedMovements = false): void
     {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $replayingRetainedMovements) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -690,7 +696,7 @@ class InvoiceService
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
 
-            if ($invoice->isSentToMoadian()) {
+            if ($invoice->loadLockedMoadianHistories()->isSentToMoadian()) {
                 $statusError = self::sentInvoiceStatusError($status);
                 if ($statusError !== null) {
                     throw ValidationException::withMessages(['invoice' => [$statusError]]);
@@ -716,7 +722,7 @@ class InvoiceService
             match ($status) {
                 'ready_to_approve' => $invoice->update(['status' => InvoiceStatus::READY_TO_APPROVE]),
                 'rejected' => $invoice->update(['status' => InvoiceStatus::REJECTED]),
-                'approved' => $this->approveInvoice($invoice),
+                'approved' => $this->approveInvoice($invoice, $replayingRetainedMovements),
                 'approved_inactive' => $this->deactivateInvoice($invoice),
                 'unapproved' => $this->unapproveInvoice($invoice),
                 default => null,
@@ -769,7 +775,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice): void
+    private function approveInvoice(Invoice $invoice, bool $replayingRetainedMovements = false): void
     {
         self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
 
@@ -784,7 +790,7 @@ class InvoiceService
                 ->pluck('itemable')
                 ->filter()
                 ->unique('id');
-            $openingProducts->each(fn (Product $product) => ProductService::recalculateQuantity($product));
+            $openingProducts->each(fn (Product $product) => ProductService::recalculateQuantity($product, includeRetained: false));
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
@@ -798,8 +804,10 @@ class InvoiceService
         ProductService::updateWarehouseAverageCosts($invoice);
         self::syncCOGAfterForInvoiceItems($invoice);
 
-        // Opening quantities and costs are calculated before later movements. Restore retained quantities after posting.
-        $openingProducts->each(fn (Product $product) => ProductService::restoreRetainedMoadianQuantities($product->refresh()));
+        // Bulk restoration applies retained quantities at their original position in the invoice sequence.
+        if (! $replayingRetainedMovements) {
+            $openingProducts->each(fn (Product $product) => ProductService::restoreRetainedMoadianQuantities($product->refresh()));
+        }
     }
 
     /**

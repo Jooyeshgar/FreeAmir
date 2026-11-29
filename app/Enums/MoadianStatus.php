@@ -19,6 +19,18 @@ enum MoadianStatus: string
         return self::tryFrom(strtoupper($status));
     }
 
+    public static function fromHistory(array $data): ?self
+    {
+        $status = $data['status'] ?? null;
+        $referenceNumber = $data['referenceNumber'] ?? null;
+
+        if ($status === null && is_string($referenceNumber) && trim($referenceNumber) !== '') {
+            return self::UNKNOWN;
+        }
+
+        return is_string($status) ? self::fromData($status) : null;
+    }
+
     public function label(): string
     {
         return match ($this) {

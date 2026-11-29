@@ -226,12 +226,13 @@ class ProductService
         }
     }
 
-    public static function updateWarehouseAverageCosts(Invoice $invoice): void
+    public static function updateWarehouseAverageCosts(Invoice $invoice, ?array $productIds = null): void
     {
         $invoice->loadMissing('items.itemable', 'ancillaryCosts.items');
 
         foreach ($invoice->items as $invoiceItem) {
-            if ($invoiceItem->itemable_type !== Product::class || ! $invoice->warehouse_id) {
+            if ($invoiceItem->itemable_type !== Product::class || ! $invoice->warehouse_id
+                || ($productIds !== null && ! in_array($invoiceItem->itemable_id, $productIds, true))) {
                 continue;
             }
 
@@ -297,50 +298,49 @@ class ProductService
             : 0;
     }
 
-    public static function recalculateQuantity(Product $product): float
+    public static function recalculateQuantity(Product $product, bool $includeRetained = true): float
     {
-        return self::rebuildQuantities($product, restoreRetainedMoadianMovements: false);
+        return self::rebuildQuantities($product, $includeRetained, updateSnapshots: true);
     }
 
     public static function restoreRetainedMoadianQuantities(Product $product): void
     {
-        self::rebuildQuantities($product, restoreRetainedMoadianMovements: true);
+        self::rebuildQuantities($product, includeRetained: true, updateSnapshots: false);
     }
 
-    private static function rebuildQuantities(Product $product, bool $restoreRetainedMoadianMovements): float
+    private static function rebuildQuantities(Product $product, bool $includeRetained, bool $updateSnapshots): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return DB::transaction(function () use ($product, $restoreRetainedMoadianMovements): float {
+        return DB::transaction(function () use ($product, $includeRetained, $updateSnapshots): float {
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('warehouse_id');
 
-            $invoiceQuery = Invoice::withoutGlobalScopes()
+            $invoices = Invoice::withoutGlobalScopes()
+                ->where(function ($query) use ($includeRetained) {
+                    $query->whereIn('status', InvoiceStatus::approvedOrSettled());
+                    if ($includeRetained) {
+                        $query->orWhere(fn ($inactive) => $inactive->where('status', InvoiceStatus::APPROVED_INACTIVE)
+                            ->whereNotNull('document_id'));
+                    }
+                })
                 ->whereHas('items', function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
                 })
                 ->with(['items' => function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
-                }])
+                }, 'moadianHistories' => fn ($histories) => $histories->lockForUpdate()])
                 ->orderBy('date')
                 ->orderBy('id')
-                ->lockForUpdate();
+                ->lockForUpdate()
+                ->get()
+                ->filter(fn (Invoice $invoice) => $invoice->status->isApprovedOrSettled() || $invoice->isSentToMoadian());
 
-            $retainedMovements = collect();
-            if ($restoreRetainedMoadianMovements) {
-                $retainedMovements = (clone $invoiceQuery)
-                    ->where('status', InvoiceStatus::APPROVED_INACTIVE)
-                    ->whereNotNull('document_id')
-                    ->with('moadianHistories')
-                    ->get()
-                    ->filter(fn (Invoice $invoice) => $invoice->isSentToMoadian());
-
-                if ($retainedMovements->isEmpty()) {
-                    return (float) $product->quantity;
-                }
+            if (! $updateSnapshots && $invoices->every(fn (Invoice $invoice) => ! $invoice->status->isApprovedInactive())) {
+                return (float) $product->quantity;
             }
 
             foreach ($stocks as $stock) {
@@ -348,15 +348,13 @@ class ProductService
                 $stock->save();
             }
 
-            $invoices = $invoiceQuery->whereIn('status', InvoiceStatus::approvedOrSettled())->get();
-
             $quantity = 0.0;
             $warehouseQuantities = [];
 
-            foreach ($invoices->concat($retainedMovements) as $invoice) {
+            foreach ($invoices as $invoice) {
+                $warehouseId = $invoice->warehouse_id;
                 foreach ($invoice->items as $item) {
-                    $warehouseId = $invoice->warehouse_id;
-                    if (! $restoreRetainedMoadianMovements) {
+                    if ($updateSnapshots && ! $invoice->isSentToMoadian()) {
                         $item->quantity_at = $quantity;
                         $item->save();
                     }

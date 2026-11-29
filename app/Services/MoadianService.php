@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Jooyeshgar\Moadian\Facades\Moadian;
 use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
@@ -53,8 +54,21 @@ class MoadianService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        $fiscalyear = FiscalYear::find(getActiveFiscalYear());
-        $company = $fiscalyear->company;
+        return DB::transaction(function () use ($invoice) {
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id)->loadLockedMoadianHistories();
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            $decision = $this->validateSendMoadian($invoice);
+            if ($decision->hasErrors()) {
+                throw ValidationException::withMessages(['invoice' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
+            }
+
+            return $this->submitInvoice($invoice);
+        });
+    }
+
+    private function submitInvoice(Invoice $invoice): bool
+    {
+        $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
 
         $this->moadian_username = $company->moadian_username;
         $this->taxID = $company->tax_id;
@@ -115,14 +129,7 @@ class MoadianService
         }
 
         if ($invoice->invoice_type === InvoiceType::VOID) {
-            $originalInvoice = $invoice->voidedInvoice;
-            $originalHasMoadianSuccess = $originalInvoice?->moadianHistories->contains(function ($history) {
-                $data = $history->data;
-
-                return strtoupper($data['status'] ?? '') === 'SUCCESS';
-            }) ?? false;
-
-            if (! $originalHasMoadianSuccess) {
+            if (! $invoice->voidedInvoice?->hasMoadianSuccess()) {
                 $decision->addMessage('error', __('The original invoice must be sent successfully to Moadian before sending its void invoice.'));
             }
         }
@@ -140,8 +147,17 @@ class MoadianService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        $fiscalYear = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id);
-        $company = $fiscalYear->company;
+        return DB::transaction(function () use ($referenceNumber, $invoice) {
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+
+            return $this->recordMoadianStatus($referenceNumber, $invoice);
+        });
+    }
+
+    private function recordMoadianStatus(string $referenceNumber, Invoice $invoice): array
+    {
+        $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
         $client = $this->clientFor($company);
 
         try {

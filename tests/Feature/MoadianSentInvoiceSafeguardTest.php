@@ -13,12 +13,17 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
+use App\Services\MoadianService;
 use App\Services\PaymentService;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Jooyeshgar\Moadian\Facades\Moadian;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -92,6 +97,19 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $this->assertFalse($invoice->fresh()->hasMoadianSuccess());
         $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $this->assertTrue($invoice->fresh()->hasMoadianSuccess());
+    }
+
+    public function test_reference_receipt_without_status_protects_the_invoice_without_blocking_resend(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $invoice->moadianHistories()->create(['data' => ['referenceNumber' => 'reference-123']]);
+
+        $this->assertTrue($invoice->fresh()->isSentToMoadian());
+        $this->assertFalse($invoice->fresh()->hasMoadianSuccess());
+        $this->get(route('invoices.edit', $invoice))->assertSessionHas('error', 'This invoice was sent to Moadian and cannot be edited.');
+        $this->delete(route('invoices.destroy', $invoice).'?confirm=1')->assertSessionHas('error', 'This invoice was sent to Moadian and cannot be deleted.');
+        $this->assertDatabaseHas('invoices', ['id' => $invoice->id]);
     }
 
     #[DataProvider('sentStatuses')]
@@ -331,6 +349,80 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
     }
 
+    public function test_bulk_reactivation_replays_a_purchase_before_a_later_retained_sale_on_the_same_date(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => true]);
+        $opening = $this->createInvoice(InvoiceType::BEGINNING_INVENTORY, [$this->productItem($product, 20, 100)], date: '2026-01-01')['invoice'];
+        $purchase = $this->buy([$this->productItem($product, 10, 200)], date: '2026-01-02')['invoice'];
+        $sale = $this->markSent($this->sell([$this->productItem($product, 2, 250)], date: '2026-01-02')['invoice']);
+        $saleItem = $sale->items()->sole();
+        $documentCount = DB::table('documents')->count();
+        $before = Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']);
+        $this->assertEqualsWithDelta(133.33, (float) $product->warehouseStocks()->sole()->average_cost, 0.01);
+
+        $this->post(route('invoices.group-action', $opening))->assertRedirect(route('invoices.show', $opening));
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sale->fresh()->status);
+
+        $this->post(route('invoices.inactive.approve'))->assertSessionHas('success');
+
+        $this->assertSame(InvoiceStatus::APPROVED, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
+        $this->assertSame($sale->document_id, $sale->fresh()->document_id);
+        $this->assertSame($documentCount, DB::table('documents')->count());
+        $this->assertSame($saleItem->quantity_at, $saleItem->fresh()->quantity_at);
+        $this->assertSame($saleItem->cog_after, $saleItem->fresh()->cog_after);
+        $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
+    }
+
+    public function test_bulk_reactivation_keeps_the_cost_and_quantity_of_a_retained_return(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => true]);
+        $opening = $this->createInvoice(InvoiceType::BEGINNING_INVENTORY, [$this->productItem($product, 20, 100)], date: '2026-01-01')['invoice'];
+        $sale = $this->sell([$this->productItem($product, 2, 250)], date: '2026-01-02')['invoice'];
+        $this->buy([$this->productItem($product, 10, 200)], date: '2026-01-03');
+        $return = $this->markSent($this->createInvoice(
+            InvoiceType::RETURN_SELL,
+            [$this->productItem($product, 1, 250)],
+            date: '2026-01-04',
+            returnedInvoiceId: $sale->id,
+        )['invoice']);
+        $returnItem = $return->items()->sole();
+        $before = Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']);
+
+        $this->post(route('invoices.group-action', $opening))->assertRedirect(route('invoices.show', $opening));
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $return->fresh()->status);
+
+        $this->post(route('invoices.inactive.approve'))->assertSessionHas('success');
+
+        $this->assertSame(InvoiceStatus::APPROVED, $return->fresh()->status);
+        $this->assertSame($return->document_id, $return->fresh()->document_id);
+        $this->assertSame($returnItem->quantity_at, $returnItem->fresh()->quantity_at);
+        $this->assertSame($returnItem->cog_after, $returnItem->fresh()->cog_after);
+        $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
+    }
+
+    public function test_manual_stock_recalculation_preserves_retained_stock_and_invoice_snapshots(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('products.recalculate-quantity'));
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 20, 100)], date: '2026-01-01');
+        $sale = $this->markSent($this->sell([$this->productItem($product, 2, 150)], date: '2026-01-02')['invoice']);
+        $saleItem = $sale->items()->sole();
+        $before = Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']);
+
+        $this->post(route('invoices.approve', $sale))->assertSessionHas('success');
+
+        $this->post(route('products.recalculate-quantity', $product))->assertRedirect();
+        $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
+
+        $this->post(route('invoices.change-status', [$sale, 'approved']))->assertSessionHas('success');
+        $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
+        $this->assertSame($sale->document_id, $sale->fresh()->document_id);
+        $this->assertSame($saleItem->quantity_at, $saleItem->fresh()->quantity_at);
+        $this->assertSame($saleItem->cog_after, $saleItem->fresh()->cog_after);
+    }
+
     public function test_paid_sent_invoice_needs_confirmation_and_reactivation_rederives_paid_status(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
@@ -395,6 +487,56 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $after = $this->snapshot();
         $after['invoices'] = DB::table('invoices')->orderBy('id')->get()->map(fn ($row) => Arr::except((array) $row, ['updated_at', 'status']))->toJson();
         $this->assertSame($before, $after);
+    }
+
+    public function test_send_rechecks_submission_state_when_the_caller_has_a_stale_invoice(): void
+    {
+        Storage::fake();
+        Storage::put('test-certificate', 'test-certificate');
+        Storage::put('test-private-key', 'test-private-key');
+        $this->customer->update(['ecnmcs_code' => '123456789012']);
+        FiscalYear::findOrFail($this->fiscalYearId)->company->update([
+            'moadian_username' => 'A12345',
+            'tax_id' => '123456789012',
+            'certificate_path' => 'test-certificate',
+            'private_key_path' => 'test-private-key',
+        ]);
+
+        $product = $this->createProduct(['quantity' => 10, 'sstid' => '1234567890123']);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $invoice->load('moadianHistories');
+        $this->markSent($invoice);
+        Moadian::shouldReceive('for')->never();
+
+        try {
+            app(MoadianService::class)->sendInvoice($invoice);
+            $this->fail('Sending an invoice with a successful submission must be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertContains('Cannot send an invoice to moadian that already has successful status from moadian.', $exception->errors()['invoice']);
+        }
+
+        $this->assertSame(1, $invoice->moadianHistories()->count());
+    }
+
+    public function test_delete_rechecks_submission_state_in_the_transaction(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $before = $this->snapshot();
+        $historyRecorded = false;
+
+        Event::listen(TransactionBeginning::class, function () use ($invoice, &$historyRecorded) {
+            if (! $historyRecorded) {
+                $historyRecorded = true;
+                $this->markSent($invoice);
+            }
+        });
+
+        $this->delete(route('invoices.destroy', $invoice).'?confirm=1')
+            ->assertSessionHasErrors(['invoice' => 'This invoice was sent to Moadian and cannot be deleted.']);
+
+        $this->assertTrue($historyRecorded);
+        $this->assertSame($before, $this->snapshot());
     }
 
     public function test_service_refuses_update_and_delete_of_a_sent_invoice(): void

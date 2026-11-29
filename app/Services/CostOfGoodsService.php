@@ -22,18 +22,20 @@ class CostOfGoodsService
      * Average Cost = (Total Costs + Previous COG * Available Quantity) / (Available Quantity + New Quantity)
      *
      * @param  Invoice  $invoice  The invoice containing the items whose products need cost updates
+     * @param  array|null  $productIds  restrict recalculation to these products
      * @return void
      *
      * @throws \Exception May throw exceptions related to database operations during save
      */
-    public static function updateProductsAverageCost(Invoice $invoice)
+    public static function updateProductsAverageCost(Invoice $invoice, ?array $productIds = null)
     {
         if ($invoice->invoice_type === InvoiceType::SELL) {
             return;
         }
 
         foreach ($invoice->items as $invoiceItem) {
-            if ($invoiceItem->itemable_type !== Product::class) {
+            if ($invoiceItem->itemable_type !== Product::class
+                || ($productIds !== null && ! in_array($invoiceItem->itemable_id, $productIds, true))) {
                 continue;
             }
 
