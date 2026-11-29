@@ -272,7 +272,7 @@ class CompanyController extends Controller
         $redirect = redirect(route('companies.index'))
             ->with('success', __('Company created successfully.'));
 
-        if (! $sourceYearId && isset($fiscalYear)) {
+        if (empty($validated['source_year_id']) && isset($fiscalYear)) {
             $redirect->with('onboarding_wizard_fiscal_year_id', $fiscalYear->id);
         }
 
