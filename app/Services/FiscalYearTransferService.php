@@ -141,15 +141,20 @@ class FiscalYearTransferService
 
         // Transferred invoices get the next number of their type, which must not break the target year's date-ordered numbering.
         $numberedInvoices = $returnedCheck['needed'] && ! $returnedCheck['exists'] && $returnedCheck['source'] ? [$returnedCheck['source'], $invoice] : [$invoice];
+        $numberService = app(InvoiceNumberService::class);
+        $offset = 0;
         foreach ($numberedInvoices as $numbered) {
-            $orderError = app(InvoiceNumberService::class)->orderViolation(
+            $date = $numbered->date instanceof \DateTimeInterface ? $numbered->date->format('Y-m-d') : (string) $numbered->date;
+            // Each invoice of the chain is created in turn, so a later one gets the number after the earlier ones (a chain stays within one sequence).
+            $orderError = $numberService->orderViolation(
                 $numbered->invoice_type,
-                self::_nextInvoiceNumber($targetFiscalYearId, $numbered->invoice_type),
-                $numbered->date instanceof \DateTimeInterface ? $numbered->date->format('Y-m-d') : (string) $numbered->date,
+                self::_nextInvoiceNumber($targetFiscalYearId, $numbered->invoice_type, $numbered->returned_invoice_id) + $offset,
+                $date,
                 $targetFiscalYearId,
                 null,
                 $numbered->returned_invoice_id,
             );
+            $offset++;
             if ($orderError) {
                 $errors[] = $orderError;
             }
@@ -277,7 +282,7 @@ class FiscalYearTransferService
     private static function _createInvoiceInTarget(Invoice $invoice, int $targetFiscalYearId, User $user, array $validation, ?int $returnedInvoiceId = null): Invoice
     {
         $newInvoice = new Invoice;
-        $newInvoice->number = self::_nextInvoiceNumber($targetFiscalYearId, $invoice->invoice_type);
+        $newInvoice->number = self::_nextInvoiceNumber($targetFiscalYearId, $invoice->invoice_type, $returnedInvoiceId);
         $newInvoice->date = $invoice->date;
         $newInvoice->ship_date = $invoice->ship_date;
         $newInvoice->ship_via = $invoice->ship_via;
@@ -407,9 +412,9 @@ class FiscalYearTransferService
         return ((int) floor((float) ($maxNumber ?? 0))) + 1;
     }
 
-    private static function _nextInvoiceNumber(int $targetFiscalYearId, mixed $invoiceType): int
+    private static function _nextInvoiceNumber(int $targetFiscalYearId, mixed $invoiceType, ?int $returnedInvoiceId = null, ?string $date = null): int
     {
-        return app(InvoiceNumberService::class)->nextNumber(InvoiceType::fromName($invoiceType), $targetFiscalYearId);
+        return app(InvoiceNumberService::class)->nextNumber(InvoiceType::fromName($invoiceType), $targetFiscalYearId, $date, $returnedInvoiceId);
     }
 
     private static function _invoiceTypeValue(mixed $invoiceType): int

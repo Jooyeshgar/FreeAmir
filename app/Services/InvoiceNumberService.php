@@ -48,7 +48,7 @@ class InvoiceNumberService
 
         $other = $conflicts->first();
 
-        return __('Invoice number :number would break the date order of the numbering sequence: invoice :other is dated :date. A higher number cannot have an earlier date.', [
+        return __('Invoice number :number would break the date order of the numbering sequence: invoice :other is dated :date. A higher number cannot have an earlier date. If existing numbers are out of order, use the "Sort numbers" button on the invoices list.', [
             'number' => $number, 'other' => $other->number, 'date' => $other->date->format('Y-m-d'),
         ]);
     }
@@ -58,11 +58,13 @@ class InvoiceNumberService
      * With a date, the number follows the last invoice dated on or before it, so it never ranks above a later-dated invoice (e.g. a void with a manually high number);
      * when that number is already taken, or no date is given, it is the next number after the highest one in the sequence.
      */
-    public function nextNumber(InvoiceType|string $type, ?int $fiscalYearId = null, ?string $date = null): int
+    public function nextNumber(InvoiceType|string $type, ?int $fiscalYearId = null, ?string $date = null, ?int $returnedInvoiceId = null): int
     {
         $type = $type instanceof InvoiceType ? $type : InvoiceType::fromName($type);
         $fiscalYearId ??= (int) getActiveFiscalYear();
-        $sequenceTypes = $this->sequenceTypes($type);
+        // A void is numbered in the sequence of the invoice it references.
+        $referenceType = $type === InvoiceType::VOID && $returnedInvoiceId ? Invoice::withoutGlobalScopes()->find($returnedInvoiceId)?->invoice_type : $type;
+        $sequenceTypes = $this->sequenceTypes($referenceType);
         $query = fn () => $sequenceTypes
             ? $this->sequenceQuery($sequenceTypes, $fiscalYearId)
             : Invoice::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->where('invoice_type', $type->value);

@@ -248,6 +248,58 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertSame(0, Invoice::where('invoice_type', InvoiceType::VOID)->count());
     }
 
+    public function test_next_number_follows_the_whole_sequence_and_the_referenced_sequence_for_voids(): void
+    {
+        $service = app(InvoiceNumberService::class);
+        $sale = $this->invoice(InvoiceType::SELL, 5, '2026-06-01');
+        $this->invoice(InvoiceType::RETURN_SELL, 12, '2026-06-05', $sale);
+        $this->invoice(InvoiceType::BUY, 3, '2026-06-01');
+
+        $this->assertSame(13, $service->nextNumber(InvoiceType::SELL));
+        $this->assertSame(13, $service->nextNumber('return_sell'));
+        $this->assertSame(4, $service->nextNumber(InvoiceType::BUY));
+        // A void with no reference falls back to its own per-type numbering; with one it joins the referenced sequence.
+        $this->assertSame(1, $service->nextNumber(InvoiceType::VOID));
+        $this->assertSame(13, $service->nextNumber(InvoiceType::VOID, null, null, $sale->id));
+        // With a date, the number follows the last invoice dated on or before it unless that number is taken.
+        $this->assertSame(6, $service->nextNumber(InvoiceType::SELL, null, '2026-06-02'));
+        $this->assertSame(13, $service->nextNumber(InvoiceType::SELL, null, '2026-06-05'));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, $service->nextNumber(InvoiceType::SELL, null, '2026-06-02'), '2026-06-02'));
+    }
+
+    public function test_void_form_prefills_a_number_in_the_referenced_sequence(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.void-form'));
+        $this->invoice(InvoiceType::SELL, 49, '2026-06-01');
+        $sale = $this->invoice(InvoiceType::SELL, 50, '2026-06-01');
+        $sale->update(['status' => InvoiceStatus::APPROVED]);
+
+        $this->actingAs($this->user)->get(route('invoices.void-form', $sale))
+            ->assertOk()->assertSee("invoice_number: '".formatDocumentNumber(51)."'", false);
+    }
+
+    public function test_the_order_error_points_to_the_sort_button(): void
+    {
+        $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
+
+        $this->assertStringContainsString('Sort numbers', app(InvoiceNumberService::class)->orderViolation(InvoiceType::SELL, 10, '2026-06-05'));
+    }
+
+    public function test_store_request_rejects_a_number_that_breaks_the_date_order(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+        $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
+
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), [
+            'invoice_type' => 'sell',
+            'invoice_number' => 10,
+            'date' => convertToJalali('2026-06-05', true),
+            'customer_id' => $this->customer->id,
+        ])->assertSessionHasErrors('invoice_number');
+
+        $this->assertStringContainsString('date order', session('errors')->first('invoice_number'));
+    }
+
     public function test_failed_sort_rolls_back_all_numbers(): void
     {
         $first = $this->invoice(InvoiceType::SELL, 20, '2026-06-01');
