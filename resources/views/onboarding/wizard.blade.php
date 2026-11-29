@@ -80,26 +80,45 @@
                             @php
                                 $isActive = $activeStep === $step['key'];
                                 $isDone = $step['completed'];
-                                $rowState = ($isDone ? 'is-done' : ($isActive ? 'is-on' : 'is-off')) . ($isActive ? ' is-active' : '');
+                                $isOn = ! $isDone && $isActive;
+                                $isOff = ! $isDone && ! $isActive;
+
+                                $rowClasses = $isDone && $isActive
+                                    ? 'bg-emerald-500/11'
+                                    : ($isOn ? 'bg-info/9' : '');
+
+                                $dotClasses = $isDone
+                                    ? 'bg-emerald-500' . ($isActive ? ' ring-4 ring-emerald-500/22' : '')
+                                    : ($isOn ? 'border-[6px] border-info bg-base-100' : 'scale-[0.45] bg-info/45');
+
+                                $lineFillClasses = $isDone
+                                    ? 'h-full bg-emerald-500'
+                                    : ($isOn ? 'h-full bg-gradient-to-b from-info to-info/20' : 'h-0');
+
+                                $chevClasses = $isDone && $isActive
+                                    ? 'text-emerald-600'
+                                    : ($isOn ? 'text-info' : 'text-base-content/40');
                             @endphp
                             <li data-wizard-nav-step="{{ $step['key'] }}" data-wizard-step-done="{{ $isDone ? '1' : '0' }}">
                                 <a
                                     href="{{ $wizardUrlFor($step['key']) }}"
-                                    class="wizard-timeline-row {{ $rowState }}"
+                                    class="flex min-h-[3.85rem] items-start gap-3 rounded-2xl px-2 py-1.5 transition-colors duration-200 hover:bg-base-content/5 {{ $rowClasses }}"
                                 >
-                                    <div class="wizard-timeline-rail">
-                                        <div class="wizard-timeline-dot">
-                                            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                                    <div class="relative flex w-[30px] flex-none justify-center self-stretch">
+                                        <div class="relative z-[1] grid size-[30px] place-items-center rounded-full text-white transition-all duration-350 ease-[cubic-bezier(0.2,0.8,0.2,1)] {{ $dotClasses }}">
+                                            <svg width="15" height="15" viewBox="0 0 16 16" class="transition-opacity duration-250 ease-in-out {{ $isDone ? 'opacity-100' : 'opacity-0' }}" aria-hidden="true">
                                                 <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
                                             </svg>
                                         </div>
                                         @if (! $loop->last)
-                                            <div class="wizard-timeline-line"><b></b></div>
+                                            <div class="absolute top-[28px] -bottom-[14px] w-[6px] overflow-hidden rounded-[3px] bg-info/20">
+                                                <span class="block w-full transition-[height] duration-400 ease-in-out {{ $lineFillClasses }}"></span>
+                                            </div>
                                         @endif
                                     </div>
 
                                     <div class="min-w-0 flex-1 pt-0.5">
-                                        <p class="wizard-timeline-title truncate text-sm font-bold {{ $isActive ? ($isDone ? 'text-emerald-700 dark:text-emerald-300' : 'text-info') : 'text-base-content' }}">
+                                        <p class="truncate text-sm font-bold {{ $isActive ? ($isDone ? 'text-emerald-700 dark:text-emerald-300' : 'text-info') : 'text-base-content' }} {{ $isOff ? 'opacity-60' : '' }}">
                                             {{ $step['title'] }}
                                         </p>
                                         <p class="mt-0.5 truncate text-xs text-base-content/60">
@@ -107,8 +126,8 @@
                                         </p>
                                     </div>
 
-                                    <div class="wizard-timeline-chev" aria-hidden="true">
-                                        <svg width="14" height="14" viewBox="0 0 16 16">
+                                    <div class="shrink-0 pt-[0.45rem] transition-[transform,color] duration-200 {{ $chevClasses }}" aria-hidden="true">
+                                        <svg width="14" height="14" viewBox="0 0 16 16" class="rtl:rotate-180">
                                             <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                                         </svg>
                                     </div>
