@@ -60,6 +60,7 @@
     x-transition.opacity.duration.200ms
     aria-labelledby="onboarding-checklist-title"
     data-onboarding-checklist
+    style="direction: {{ app()->isLocale('en') ? 'ltr' : 'rtl' }};"
     class="relative rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm sm:p-5"
 >
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -194,7 +195,10 @@
                 data-onboarding-step="{{ $step['key'] }}"
                 data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['current'] ? 'current' : 'pending') }}"
             >
-                <div class="flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-tight md:h-10 md:justify-center md:whitespace-nowrap md:ps-[1.125rem] md:pe-[0.875rem] md:transition-colors md:duration-250 {{ $arrowStateClasses }} {{ $arrowGeometryClasses }}">
+                <a
+                    href="{{ $step['url'] }}"
+                    class="flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-tight transition-opacity hover:opacity-85 md:h-10 md:justify-center md:whitespace-nowrap md:ps-[1.125rem] md:pe-[0.875rem] md:transition-colors md:duration-250 {{ $arrowStateClasses }} {{ $arrowGeometryClasses }}"
+                >
                     @if ($step['completed'])
                         <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="m4.5 12.75 6 6 9-13.5" />
@@ -203,7 +207,7 @@
                         <span class="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-bold {{ $indexBgClasses }}" aria-hidden="true">{{ formatNumber($loop->iteration) }}</span>
                     @endif
                     <span class="truncate">{{ $step['title'] }}</span>
-                </div>
+                </a>
             </div>
         @endforeach
     </div>
