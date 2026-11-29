@@ -319,7 +319,6 @@ class ProductService
                 ->keyBy('warehouse_id');
 
             $invoiceQuery = Invoice::withoutGlobalScopes()
-                ->where('fiscal_year_id', $product->fiscal_year_id)
                 ->whereHas('items', function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
                 })
