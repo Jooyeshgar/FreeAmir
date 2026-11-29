@@ -207,7 +207,7 @@ Lists the invoice movements of one product (approved, partially paid and paid in
   - `product_id` or `code`: Product ID or exact product code (one is required).
   - `types`: Optional list of `buy`, `sell`, `return_buy`, `return_sell` (default all four).
   - `period` (`current_month`, `previous_month`, `fiscal_year`), `month`: Optional Jalali period; default is the whole fiscal year.
-  - `jalali_from`, `jalali_to`: Optional inclusive Jalali range (`YYYY/MM/DD`); overrides `period`/`month` and is clamped to the fiscal year.
+  - `jalali_from`, `jalali_to`: Optional inclusive Jalali range (`YYYY/MM/DD`) that overrides `period`/`month`. The tool uses the portion within the selected fiscal year and returns an error if there is no overlap.
   - `warehouse_id`: Optional warehouse. Only that warehouse's invoices count and stock is rebuilt per warehouse including warehouse transfers. Default is total across warehouses.
   - `group_by`: `month` adds `monthly` with per-month purchase, sales and return quantity/amount, `days_in_stock`, and `sales_quantity_per_day_in_stock` (net sales divided by days in stock; `null` when there were none). Future days of the current month are not counted.
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.

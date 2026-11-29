@@ -181,6 +181,27 @@ class McpProductMovementsToolTest extends TestCase
         self::assertEquals(0.0, $ordibehesht['sales_quantity_per_day_in_stock']);
     }
 
+    public function test_custom_date_range_must_overlap_the_selected_fiscal_year(): void
+    {
+        $arguments = ['product_id' => $this->product->id];
+
+        foreach (['1404', '1406'] as $year) {
+            $data = $this->callTool($arguments + [
+                'jalali_from' => $year.'/01/01',
+                'jalali_to' => $year.'/01/10',
+            ], true);
+            self::assertSame(__('The date range must overlap the selected fiscal year.'), $data['error']);
+        }
+
+        $data = $this->callTool($arguments + ['jalali_from' => '1404/12/01', 'jalali_to' => '1406/01/01']);
+        $fiscalYearPeriod = $this->callTool($arguments)['period'];
+        self::assertSame([
+            'mode' => 'custom',
+            'start_date' => $fiscalYearPeriod['start_date'],
+            'end_date' => $fiscalYearPeriod['end_date'],
+        ], $data['period']);
+    }
+
     public function test_month_without_stock_has_null_rate(): void
     {
         $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month', 'month' => 3]);
@@ -199,6 +220,20 @@ class McpProductMovementsToolTest extends TestCase
 
         self::assertSame(1, $data['monthly'][0]['days_in_stock']);
         self::assertEquals(4.0, $data['monthly'][0]['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_fractional_sellout_clears_reconstructed_stock(): void
+    {
+        $this->invoice('2026-03-25', InvoiceType::BUY, 0.10, 0);
+        $this->invoice('2026-03-26', InvoiceType::BUY, 0.20, 0.10);
+        $this->invoice('2026-03-27', InvoiceType::SELL, 0.30, null);
+
+        $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month', 'month' => 1]);
+
+        self::assertEquals(0.0, $data['movements'][2]['stock_after']);
+        self::assertSame('reconstructed', $data['movements'][2]['stock_source']);
+        self::assertSame(3, $data['monthly'][0]['days_in_stock']);
+        self::assertEquals(0.1, $data['monthly'][0]['sales_quantity_per_day_in_stock']);
     }
 
     public function test_historical_tehran_clock_change_counts_each_calendar_date_once(): void
@@ -297,6 +332,32 @@ class McpProductMovementsToolTest extends TestCase
         self::assertEquals([0, 5], [$data['movements'][1]['stock_before'], $data['movements'][1]['stock_after']]);
         self::assertNull($data['monthly'][0]['days_in_stock']);
         self::assertNull($data['monthly'][0]['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_fractional_transfer_can_empty_a_warehouse(): void
+    {
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $source = Warehouse::create(['name' => 'Source', 'code' => '01']);
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => '02']);
+
+        $this->invoice('2026-03-25', InvoiceType::BUY, 0.10, 0, ['warehouse_id' => $source->id]);
+        $this->invoice('2026-03-25', InvoiceType::BUY, 0.20, 0.10, ['warehouse_id' => $destination->id]);
+        config(['active-fiscal-year-id' => $this->year->id]);
+        WarehouseTransfer::create([
+            'product_id' => $this->product->id, 'from_warehouse_id' => $destination->id, 'to_warehouse_id' => $source->id,
+            'quantity' => 0.20, 'unit_cost' => 800, 'transferred_at' => '2026-03-26',
+        ]);
+        WarehouseTransfer::create([
+            'product_id' => $this->product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
+            'quantity' => 0.30, 'unit_cost' => 800, 'transferred_at' => '2026-03-27',
+        ]);
+        config(['active-fiscal-year-id' => null]);
+
+        $data = $this->callTool([
+            'product_id' => $this->product->id, 'warehouse_id' => $source->id, 'group_by' => 'month', 'month' => 1,
+        ]);
+
+        self::assertSame(3, $data['monthly'][0]['days_in_stock']);
     }
 
     public function test_tool_requires_invoices_show_permission(): void

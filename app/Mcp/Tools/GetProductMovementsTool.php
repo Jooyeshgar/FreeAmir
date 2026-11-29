@@ -26,6 +26,9 @@ class GetProductMovementsTool extends AccountingTool
 
     private const MOVEMENT_TYPES = [InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL];
 
+    // Invoice stock snapshots, invoice quantities and transfer quantities store two decimal places.
+    private const STOCK_QUANTITY_SCALE = 2;
+
     public function schema(JsonSchema $schema): array
     {
         return [
@@ -34,7 +37,7 @@ class GetProductMovementsTool extends AccountingTool
             'types' => $schema->array()->items($schema->string()->enum(array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES)))->description('Invoice types to include: buy, sell, return_buy, return_sell. Defaults to all four.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year (default).')->enum(['current_month', 'previous_month', 'fiscal_year']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12 in the selected fiscal year.'),
-            'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month.'),
+            'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month. The range must overlap the selected fiscal year.'),
             'jalali_to' => $schema->string()->description('Optional Jalali range end, YYYY/MM/DD (inclusive). Requires jalali_from.'),
             'warehouse_id' => $schema->integer()->min(1)->description('Optional warehouse ID. Stock is then computed for that warehouse only (rebuilt from its invoices and warehouse transfers); defaults to total across warehouses.'),
             'group_by' => $schema->string()->description('Set to month to add a Jalali monthly breakdown with days in stock and sales per day in stock.')->enum(['month']),
@@ -97,7 +100,7 @@ class GetProductMovementsTool extends AccountingTool
         $timeline = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
-                $after = $balance + $event['delta'];
+                $after = round($balance + $event['delta'], self::STOCK_QUANTITY_SCALE);
                 $timeline[] = [$event['date'], $balance, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
 
@@ -110,7 +113,7 @@ class GetProductMovementsTool extends AccountingTool
             $stored = (float) $item->quantity_at;
             $useStored = $warehouseId === null && ! ($stored == 0.0 && $balance != 0.0);
             $before = $useStored ? $stored : $balance;
-            $after = $before + $delta;
+            $after = round($before + $delta, self::STOCK_QUANTITY_SCALE);
             $balance = $after;
             $timeline[] = [$event['date'], $before, $after, $delta, $event['ambiguous']];
 
@@ -188,7 +191,13 @@ class GetProductMovementsTool extends AccountingTool
         }
 
         // Invoices are scoped to the fiscal year, so clamp the range to it.
-        return [max($start, $fiscalYearPeriod['start_date']), min($end, $fiscalYearPeriod['end_date']), $mode];
+        $start = max($start, $fiscalYearPeriod['start_date']);
+        $end = min($end, $fiscalYearPeriod['end_date']);
+        if ($start > $end) {
+            throw new InvalidArgumentException(__('The date range must overlap the selected fiscal year.'));
+        }
+
+        return [$start, $end, $mode];
     }
 
     private function jalaliToGregorian(string $jalali): string
@@ -323,7 +332,8 @@ class GetProductMovementsTool extends AccountingTool
                 }
                 if ($ambiguous) {
                     $hadStock = $opening > 0 || $balanceBefore > 0;
-                    $uncertainStockDays = $uncertainStockDays || (! $hadStock && $opening + $incoming > 0);
+                    $possiblePeak = round($opening + $incoming, self::STOCK_QUANTITY_SCALE);
+                    $uncertainStockDays = $uncertainStockDays || (! $hadStock && $possiblePeak > 0);
                 }
                 $daysCounted++;
                 if ($hadStock) {
