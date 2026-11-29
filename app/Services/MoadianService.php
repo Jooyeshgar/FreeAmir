@@ -74,12 +74,15 @@ class MoadianService
             return [$invoice, $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN', 'pending' => true]])];
         });
 
-        [$success, $info] = $this->submitInvoice($invoice);
+        [$success, $info, $taxId] = $this->submitInvoice($invoice);
 
-        DB::transaction(function () use ($invoice, $history, $info) {
+        DB::transaction(function () use ($invoice, $history, $info, $taxId) {
             Invoice::lockForUpdate()->findOrFail($invoice->id);
             $history->update(['data' => $info]);
-            $invoice->update(['taxID' => $this->header->taxid]);
+            // The tax ID only exists once the payload header was built.
+            if ($taxId !== null) {
+                $invoice->update(['taxID' => $taxId]);
+            }
         });
 
         return $success;
@@ -89,10 +92,12 @@ class MoadianService
      * Any failure, including building the payload, is recorded as FAILED so the pending reservation
      * never leaves an invoice marked as sent when nothing reached Moadian.
      *
-     * @return array{0: bool, 1: array}
+     * @return array{0: bool, 1: array, 2: ?string} success, result data, and the tax ID (null if the header was never built)
      */
     private function submitInvoice(Invoice $invoice): array
     {
+        $taxId = null;
+
         try {
             $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
 
@@ -100,6 +105,7 @@ class MoadianService
             $this->taxID = $company->tax_id;
 
             $this->moadianData($invoice);
+            $taxId = $this->header->taxid;
 
             $privateKey = $company->decryptedPrivateKey();
             $certificate = $company->decryptedCertificate();
@@ -107,9 +113,9 @@ class MoadianService
             $info = Moadian::for($privateKey, $certificate, $this->moadian_username)->sendInvoice($this->moadianInvoice);
             $info = $info->getBody();
 
-            return [true, $info['result'][0] ?? $info];
+            return [true, $info['result'][0] ?? $info, $taxId];
         } catch (\Throwable $e) {
-            return [false, ['status' => 'FAILED', 'error' => $e->getMessage()]];
+            return [false, ['status' => 'FAILED', 'error' => $e->getMessage()], $taxId];
         }
     }
 

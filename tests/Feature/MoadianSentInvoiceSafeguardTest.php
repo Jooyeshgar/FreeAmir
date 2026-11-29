@@ -656,6 +656,34 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $this->assertNull(Invoice::find($invoice->id));
     }
 
+    public function test_failure_building_the_moadian_header_does_not_leave_the_invoice_sent(): void
+    {
+        $this->configureMoadianFor();
+        $product = $this->createProduct(['quantity' => 10, 'sstid' => '1234567890123']);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        // The header cannot be built for this username (lowercase letters are not in the tax ID coding table).
+        // Change it only after the submission was reserved so validation still passes.
+        $company = FiscalYear::findOrFail($this->fiscalYearId)->company;
+        MoadianHistory::created(fn () => $company->update(['moadian_username' => 'a12345']));
+        Moadian::shouldReceive('for')->never();
+
+        try {
+            $this->assertFalse(app(MoadianService::class)->sendInvoice($invoice->fresh()));
+        } finally {
+            MoadianHistory::flushEventListeners();
+        }
+
+        $invoice = $invoice->fresh();
+        $histories = $invoice->moadianHistories()->get();
+        $this->assertCount(1, $histories);
+        $this->assertSame('FAILED', $histories->first()->data['status']);
+        $this->assertArrayNotHasKey('pending', $histories->first()->data);
+        $this->assertFalse($invoice->isSentToMoadian());
+
+        InvoiceService::deleteInvoice($invoice->id);
+        $this->assertNull(Invoice::find($invoice->id));
+    }
+
     public function test_delete_rechecks_submission_state_in_the_transaction(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
