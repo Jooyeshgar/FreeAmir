@@ -11,13 +11,14 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use InvalidArgumentException;
 use Laravel\Mcp\Response;
 
 class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Stock history is rebuilt from invoices (invoice_items.quantity_at, falling back to the cumulative sum of earlier invoices, marked as reconstructed) and is assumed constant between invoices. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Amounts use the selected company currency.';
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Stock history is rebuilt from invoices (invoice_items.quantity_at, falling back to the cumulative sum of earlier invoices, marked as reconstructed) and is assumed constant between invoices. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Monthly purchase/sales/return figures only cover the requested types. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
@@ -28,7 +29,7 @@ class GetProductMovementsTool extends AccountingTool
         return [
             'product_id' => $schema->integer()->min(1)->description('Product ID (provide product_id or code).'),
             'code' => $schema->string()->max(50)->description('Exact product code (provide product_id or code).'),
-            'types' => $schema->array()->items($schema->string()->enum(InvoiceType::valueNames()))->description('Invoice types to include: buy, sell, return_buy, return_sell. Defaults to all four.'),
+            'types' => $schema->array()->items($schema->string()->enum(array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES)))->description('Invoice types to include: buy, sell, return_buy, return_sell. Defaults to all four.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year (default).')->enum(['current_month', 'previous_month', 'fiscal_year']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12 in the selected fiscal year.'),
             'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month.'),
@@ -172,7 +173,7 @@ class GetProductMovementsTool extends AccountingTool
             $start = $this->jalaliToGregorian($arguments['jalali_from']);
             $end = $this->jalaliToGregorian($arguments['jalali_to']);
             if ($start > $end) {
-                throw new \InvalidArgumentException(__('The start date must not be after the end date.'));
+                throw new InvalidArgumentException(__('The start date must not be after the end date.'));
             }
             $mode = 'custom';
         } else {
@@ -190,7 +191,7 @@ class GetProductMovementsTool extends AccountingTool
     {
         [$y, $m, $d] = array_map('intval', preg_split('#[/-]#', $jalali));
         if ($m < 1 || $m > 12 || $d < 1 || $d > getDaysInJalaliMonth($y, $m)) {
-            throw new \InvalidArgumentException(__('Invalid Jalali date: :date', ['date' => $jalali]));
+            throw new InvalidArgumentException(__('Invalid Jalali date: :date', ['date' => $jalali]));
         }
         $g = jalali_to_gregorian($y, $m, $d);
 
