@@ -25,7 +25,7 @@ class InvoiceNumberService
         }
 
         $fiscalYearId ??= (int) getActiveFiscalYear();
-        $date = substr($date, 0, 10);
+        $date = str_replace('/', '-', substr($date, 0, 10));
         $sequence = $this->sequenceQuery($sequenceTypes, $fiscalYearId)
             ->with('moadianHistories')
             ->when($exceptInvoiceId, fn ($query) => $query->whereKeyNot($exceptInvoiceId));
@@ -53,16 +53,29 @@ class InvoiceNumberService
         ]);
     }
 
-    /** Next number after the highest one in the sequence of the given type (voids included), for callers that default the number. Beginning inventory keeps its own per-type numbering. */
-    public function nextNumber(InvoiceType|string $type, ?int $fiscalYearId = null): int
+    /**
+     * Default number for a new invoice of the given type (voids included in the sequence). Beginning inventory keeps its own per-type numbering.
+     * With a date, the number follows the last invoice dated on or before it, so it never ranks above a later-dated invoice (e.g. a void with a manually high number);
+     * when that number is already taken, or no date is given, it is the next number after the highest one in the sequence.
+     */
+    public function nextNumber(InvoiceType|string $type, ?int $fiscalYearId = null, ?string $date = null): int
     {
         $type = $type instanceof InvoiceType ? $type : InvoiceType::fromName($type);
         $fiscalYearId ??= (int) getActiveFiscalYear();
-        $query = ($types = $this->sequenceTypes($type))
-            ? $this->sequenceQuery($types, $fiscalYearId)
+        $sequenceTypes = $this->sequenceTypes($type);
+        $query = fn () => $sequenceTypes
+            ? $this->sequenceQuery($sequenceTypes, $fiscalYearId)
             : Invoice::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->where('invoice_type', $type->value);
 
-        return ((int) floor((float) ($query->max('number') ?? 0))) + 1;
+        $highest = ((int) floor((float) ($query()->max('number') ?? 0))) + 1;
+        if ($date === null || $sequenceTypes === null) {
+            return $highest;
+        }
+
+        $date = str_replace('/', '-', substr($date, 0, 10));
+        $candidate = ((int) floor((float) ($query()->whereDate('date', '<=', $date)->max('number') ?? 0))) + 1;
+
+        return $query()->where('number', $candidate)->exists() ? $highest : $candidate;
     }
 
     /** @param list<InvoiceType> $sequenceTypes */

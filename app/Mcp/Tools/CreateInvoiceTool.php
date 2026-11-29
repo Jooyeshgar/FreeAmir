@@ -131,8 +131,8 @@ class CreateInvoiceTool extends AccountingTool
             throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
         }
 
-        // Defaults to the next number of the whole sequence (voids included), so the date-ordered numbering rule is not tripped by it.
-        $invoiceNumber = $arguments['number'] ?? app(InvoiceNumberService::class)->nextNumber($arguments['invoice_type'], $yearId);
+        // Defaults to a number that keeps the date-ordered numbering rule (voids included in the sequence).
+        $invoiceNumber = $arguments['number'] ?? app(InvoiceNumberService::class)->nextNumber($arguments['invoice_type'], $yearId, $date);
 
         $items = collect($arguments['items']);
         $products = Product::query()->where('fiscal_year_id', $yearId)
