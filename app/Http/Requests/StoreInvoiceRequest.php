@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\WarehouseProductStock;
+use App\Services\InvoiceNumberService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -119,6 +120,20 @@ class StoreInvoiceRequest extends FormRequest
             $inputDate = $this->input('date');
             $invoice = $this->route('invoice');
             $isApproved = $this->has('approve');
+
+            // Within a numbering sequence a higher number must never carry an earlier date.
+            if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
+                $orderError = app(InvoiceNumberService::class)->orderViolation(
+                    $invoiceType,
+                    (int) $this->input('invoice_number'),
+                    (string) $inputDate,
+                    getActiveFiscalYear(),
+                    $invoice instanceof Invoice ? $invoice->id : null,
+                );
+                if ($orderError) {
+                    $validator->errors()->add('invoice_number', $orderError);
+                }
+            }
 
             foreach ($transactions as $index => $transaction) {
                 $quantity = (float) ($transaction['quantity'] ?? 0);

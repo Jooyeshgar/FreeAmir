@@ -905,6 +905,45 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($newAc->id, $newAcDoc->documentable_id);
     }
 
+    public function test_return_chain_transfer_numbers_both_invoices_in_date_order(): void
+    {
+        $customer = $this->makeCustomer($this->source, 'ACME');
+        $product = $this->makeProduct($this->source, 'Widget', 'P1');
+        $original = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::SELL, 'amount' => 100]);
+        $this->addProductItem($original, $product);
+        $return = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::RETURN_SELL, 'amount' => 100, 'date' => '2023-06-02', 'returned_invoice_id' => $original->id]);
+        $this->addProductItem($return, $product);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $this->makeProduct($this->target, 'Widget', 'P1');
+        $this->makeInvoice($this->target, ['customer_id' => $targetCustomer->id, 'invoice_type' => InvoiceType::SELL, 'number' => 5, 'date' => '2023-06-01']);
+
+        $result = FiscalYearTransferService::transferInvoice($return, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+
+        $targetInvoices = $this->targetInvoices();
+        $this->assertSame([5.0, 6.0], $targetInvoices->where('invoice_type', InvoiceType::SELL)->pluck('number')->map(fn ($n) => (float) $n)->sort()->values()->all());
+        $this->assertSame(7.0, (float) $targetInvoices->firstWhere('invoice_type', InvoiceType::RETURN_SELL)->number);
+    }
+
+    public function test_invoice_transfer_is_rejected_when_its_number_would_break_the_target_date_order(): void
+    {
+        $customer = $this->makeCustomer($this->source, 'ACME');
+        $product = $this->makeProduct($this->source, 'Widget', 'P1');
+        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::SELL, 'amount' => 100, 'date' => '2023-06-01']);
+        $this->addProductItem($invoice, $product);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $this->makeProduct($this->target, 'Widget', 'P1');
+        $this->makeInvoice($this->target, ['customer_id' => $targetCustomer->id, 'invoice_type' => InvoiceType::SELL, 'number' => 5, 'date' => '2023-07-01']);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('date order', implode(' ', $result['errors']));
+        $this->assertCount(1, $this->targetInvoices());
+    }
+
     public function test_return_invoice_transfer_creates_the_source_invoice_in_target_with_a_warning(): void
     {
         $customer = $this->makeCustomer($this->source, 'ACME');
