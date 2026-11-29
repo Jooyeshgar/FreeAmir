@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Company;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -16,6 +17,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -181,8 +183,11 @@ class McpProductMovementsToolTest extends TestCase
         self::assertEquals(0.0, $ordibehesht['sales_quantity_per_day_in_stock']);
     }
 
-    public function test_custom_date_range_must_overlap_the_selected_fiscal_year(): void
+    #[TestWith(['en', 'The date range must overlap the selected fiscal year.'])]
+    #[TestWith(['fa', 'بازهٔ تاریخ باید با سال مالی انتخاب‌شده هم‌پوشانی داشته باشد.'])]
+    public function test_custom_date_range_must_overlap_the_selected_fiscal_year(string $locale, string $message): void
     {
+        Config::create(['key' => 'app_locale', 'value' => $locale, 'type' => 1, 'category' => 1, 'fiscal_year_id' => $this->year->id]);
         $arguments = ['product_id' => $this->product->id];
 
         foreach (['1404', '1406'] as $year) {
@@ -190,7 +195,7 @@ class McpProductMovementsToolTest extends TestCase
                 'jalali_from' => $year.'/01/01',
                 'jalali_to' => $year.'/01/10',
             ], true);
-            self::assertSame(__('The date range must overlap the selected fiscal year.'), $data['error']);
+            self::assertSame($message, $data['error']);
         }
 
         $data = $this->callTool($arguments + ['jalali_from' => '1404/12/01', 'jalali_to' => '1406/01/01']);
