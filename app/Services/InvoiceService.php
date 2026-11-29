@@ -690,18 +690,19 @@ class InvoiceService
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
 
-            if ($invoice->isSentToMoadian()) {
-                $statusError = self::sentInvoiceStatusError($status);
-                if ($statusError !== null) {
-                    throw ValidationException::withMessages(['invoice' => [$statusError]]);
-                }
+            // A full reversal would delete the document and adjust stock for data Moadian already holds.
+            if ($status === 'unapproved' && $invoice->isSentToMoadian()) {
+                throw ValidationException::withMessages([
+                    'invoice' => [__('This invoice was sent to Moadian and cannot be unapproved. Deactivate it instead.')],
+                ]);
+            }
 
-                // An existing document means the invoice is still posted, even if a legacy transition changed its status.
-                if ($status === 'approved_inactive' || ($status === 'approved' && $invoice->document_id !== null)) {
-                    $this->changeSentInvoiceStatusOnly($invoice, $status);
+            // Moadian holds this invoice's data: only its status may change, so the document, stock, average cost, quantity_at and cog_after stay as they are.
+            // Reactivation needs the document to still exist; a legacy invoice that was fully deactivated goes through the normal approve flow.
+            if (($status === 'approved_inactive' || ($reactivating && $invoice->document_id !== null)) && $invoice->isSentToMoadian()) {
+                $this->changeSentInvoiceStatusOnly($invoice, $status);
 
-                    return;
-                }
+                return;
             }
 
             if ($status === 'approved_inactive' || $reactivating) {
@@ -737,15 +738,6 @@ class InvoiceService
         }
     }
 
-    private static function sentInvoiceStatusError(string $status): ?string
-    {
-        return match ($status) {
-            'unapproved' => __('This invoice was sent to Moadian and cannot be unapproved. Deactivate it instead.'),
-            'ready_to_approve', 'rejected' => __('This invoice was sent to Moadian and can only be deactivated or reactivated.'),
-            default => null,
-        };
-    }
-
     /**
      * Inactivate or reactivate an invoice sent to Moadian without touching accounting or inventory.
      * Reactivation re-derives paid / partially paid from the existing payments.
@@ -773,18 +765,17 @@ class InvoiceService
     {
         self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
 
-        $openingProducts = collect();
         if ($invoice->invoice_type === InvoiceType::BEGINNING_INVENTORY) {
             // Rebuild the stored stock baseline from posted invoice history before
             // applying this opening. This removes unsupported quantities while
             // retaining legitimate earlier openings in other warehouses.
             $invoice->loadMissing('items.itemable');
-            $openingProducts = $invoice->items
+            $invoice->items
                 ->where('itemable_type', Product::class)
                 ->pluck('itemable')
                 ->filter()
-                ->unique('id');
-            $openingProducts->each(fn (Product $product) => ProductService::recalculateQuantity($product));
+                ->unique('id')
+                ->each(fn (Product $product) => ProductService::recalculateQuantity($product));
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
@@ -797,9 +788,6 @@ class InvoiceService
         CostOfGoodsService::updateProductsAverageCost($invoice);
         ProductService::updateWarehouseAverageCosts($invoice);
         self::syncCOGAfterForInvoiceItems($invoice);
-
-        // Opening quantities and costs are calculated before later movements. Restore retained quantities after posting.
-        $openingProducts->each(fn (Product $product) => ProductService::restoreRetainedMoadianQuantities($product->refresh()));
     }
 
     /**
@@ -1280,14 +1268,6 @@ class InvoiceService
 
         // Status-only changes for invoices sent to Moadian need no stock or cost checks.
         if ($invoice->isSentToMoadian()) {
-            $statusError = self::sentInvoiceStatusError($nextStatus->valueName());
-            if ($statusError !== null) {
-                $decision = new InvoiceStatusDecision;
-                $decision->addMessage('error', $statusError);
-
-                return $decision;
-            }
-
             if ($nextStatus->isApprovedInactive()) {
                 $decision = new InvoiceStatusDecision;
                 if (! $invoice->status->isApprovedOrSettled()) {
@@ -1297,7 +1277,7 @@ class InvoiceService
                 return $decision;
             }
 
-            if ($nextStatus->isApproved() && $invoice->document_id !== null) {
+            if ($nextStatus->isApproved() && $invoice->status->isApprovedInactive() && $invoice->document_id !== null) {
                 return new InvoiceStatusDecision;
             }
         }

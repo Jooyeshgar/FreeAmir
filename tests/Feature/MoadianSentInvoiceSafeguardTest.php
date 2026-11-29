@@ -50,7 +50,7 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $this->withCookies(['active-fiscal-year-id' => (string) $this->fiscalYearId]);
         $this->user = User::factory()->create();
         $this->user->fiscalYears()->attach($this->fiscalYearId);
-        foreach (['show', 'edit', 'update', 'destroy', 'change-status', 'approve', 'conflicts', 'group-action', 'inactive.approve'] as $permission) {
+        foreach (['show', 'edit', 'update', 'destroy', 'change-status', 'approve', 'conflicts', 'group-action'] as $permission) {
             $this->user->givePermissionTo(Permission::findOrCreate('invoices.'.$permission));
         }
         $this->actingAs($this->user);
@@ -253,82 +253,6 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
 
         $this->expectException(ValidationException::class);
         (new InvoiceService)->changeInvoiceStatus($invoice, 'unapproved');
-    }
-
-    #[DataProvider('sentStatuses')]
-    public function test_sent_sale_cannot_be_reposted_through_review_statuses(string $moadianStatus): void
-    {
-        $product = $this->createProduct(['quantity' => 10]);
-        $invoice = $this->markSent($this->sell([$this->productItem($product, 2, 150)])['invoice'], $moadianStatus);
-        $url = route('invoices.show', $invoice);
-        $before = $this->snapshot();
-
-        $this->from($url)->post(route('invoices.approve', $invoice))->assertSessionHas('success');
-
-        foreach (['ready_to_approve', 'rejected'] as $status) {
-            $this->from($url)->post(route('invoices.change-status', [$invoice, $status]))
-                ->assertSessionHas('error', 'This invoice was sent to Moadian and can only be deactivated or reactivated.');
-            $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->fresh()->status);
-        }
-
-        $this->from($url)->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
-        $this->assertSame($before, $this->snapshot());
-    }
-
-    public function test_service_rejects_review_status_when_the_caller_has_a_stale_invoice(): void
-    {
-        $product = $this->createProduct(['quantity' => 10]);
-        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
-        $invoice->load('moadianHistories');
-        $this->markSent($invoice);
-        $before = $this->snapshot();
-
-        try {
-            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'rejected');
-            $this->fail('Rejecting a sent invoice must be refused.');
-        } catch (ValidationException $exception) {
-            $this->assertSame(['This invoice was sent to Moadian and can only be deactivated or reactivated.'], $exception->errors()['invoice']);
-        }
-
-        $this->assertSame($before, $this->snapshot());
-    }
-
-    public function test_approval_of_a_legacy_sent_sale_with_a_document_does_not_repost_it(): void
-    {
-        $product = $this->createProduct(['quantity' => 10]);
-        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
-        $before = $this->snapshot();
-
-        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'ready_to_approve');
-        $invoice = $this->markSent($invoice);
-        $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->status);
-        $url = route('invoices.show', $invoice);
-
-        $this->from($url)->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
-        $this->assertSame($before, $this->snapshot());
-    }
-
-    public function test_bulk_reactivation_of_opening_inventory_keeps_the_sent_sale_movement(): void
-    {
-        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => true]);
-        $opening = $this->createInvoice(InvoiceType::BEGINNING_INVENTORY, [$this->productItem($product, 20, 100)], date: '2026-01-01')['invoice'];
-        $sale = $this->markSent($this->sell([$this->productItem($product, 2, 150)], date: '2026-01-02')['invoice'], 'UNKNOWN');
-        $saleItem = $sale->items()->sole();
-        $documentId = $sale->document_id;
-        $before = Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']);
-
-        $this->post(route('invoices.group-action', $opening))->assertRedirect(route('invoices.show', $opening));
-        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sale->fresh()->status);
-        $this->assertSame($documentId, $sale->fresh()->document_id);
-
-        $this->post(route('invoices.inactive.approve'))->assertSessionHas('success');
-
-        $this->assertSame(InvoiceStatus::APPROVED, $opening->fresh()->status);
-        $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
-        $this->assertSame($documentId, $sale->fresh()->document_id);
-        $this->assertSame($saleItem->quantity_at, $saleItem->fresh()->quantity_at);
-        $this->assertSame($saleItem->cog_after, $saleItem->fresh()->cog_after);
-        $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
     }
 
     public function test_paid_sent_invoice_needs_confirmation_and_reactivation_rederives_paid_status(): void
