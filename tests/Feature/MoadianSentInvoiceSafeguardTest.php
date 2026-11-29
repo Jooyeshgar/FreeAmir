@@ -21,6 +21,7 @@ use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
@@ -616,6 +617,43 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         } catch (ValidationException $exception) {
             $this->assertContains('A submission of this invoice to Moadian is already in progress.', $exception->errors()['invoice']);
         }
+    }
+
+    public function test_failure_building_the_moadian_payload_does_not_leave_the_invoice_sent(): void
+    {
+        $this->configureMoadianFor();
+        $product = $this->createProduct(['quantity' => 10, 'sstid' => '1234567890123']);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        // A failure while reading the company key (outside the remote call) must not leave the reservation behind.
+        $reserved = false;
+        MoadianHistory::created(function () use (&$reserved) {
+            $reserved = true;
+        });
+        Crypt::shouldReceive('decryptString')->andReturnUsing(function ($value) use (&$reserved) {
+            if ($reserved) {
+                throw new \RuntimeException('cannot read key');
+            }
+
+            return $value;
+        });
+        Moadian::shouldReceive('for')->never();
+
+        try {
+            $this->assertFalse(app(MoadianService::class)->sendInvoice($invoice->fresh()));
+        } finally {
+            MoadianHistory::flushEventListeners();
+        }
+
+        $invoice = $invoice->fresh();
+        $histories = $invoice->moadianHistories()->get();
+        $this->assertCount(1, $histories);
+        $this->assertSame('FAILED', $histories->first()->data['status']);
+        $this->assertArrayNotHasKey('pending', $histories->first()->data);
+        $this->assertFalse($invoice->isSentToMoadian());
+
+        // The invoice can be deleted again, and the user is not locked out of fixing it.
+        InvoiceService::deleteInvoice($invoice->id);
+        $this->assertNull(Invoice::find($invoice->id));
     }
 
     public function test_delete_rechecks_submission_state_in_the_transaction(): void

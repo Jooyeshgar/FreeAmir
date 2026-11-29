@@ -85,25 +85,30 @@ class MoadianService
         return $success;
     }
 
-    /** @return array{0: bool, 1: array} */
+    /**
+     * Any failure, including building the payload, is recorded as FAILED so the pending reservation
+     * never leaves an invoice marked as sent when nothing reached Moadian.
+     *
+     * @return array{0: bool, 1: array}
+     */
     private function submitInvoice(Invoice $invoice): array
     {
-        $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
-
-        $this->moadian_username = $company->moadian_username;
-        $this->taxID = $company->tax_id;
-
-        $this->moadianData($invoice);
-
-        $privateKey = $company->decryptedPrivateKey();
-        $certificate = $company->decryptedCertificate();
-
         try {
+            $company = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id)->company;
+
+            $this->moadian_username = $company->moadian_username;
+            $this->taxID = $company->tax_id;
+
+            $this->moadianData($invoice);
+
+            $privateKey = $company->decryptedPrivateKey();
+            $certificate = $company->decryptedCertificate();
+
             $info = Moadian::for($privateKey, $certificate, $this->moadian_username)->sendInvoice($this->moadianInvoice);
             $info = $info->getBody();
 
             return [true, $info['result'][0] ?? $info];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return [false, ['status' => 'FAILED', 'error' => $e->getMessage()]];
         }
     }
