@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CustomerType;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Customer;
@@ -375,6 +376,25 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         $this->assertSame($before, Arr::only($this->snapshot(), ['products', 'warehouse_product_stocks']));
     }
 
+    public function test_bulk_reactivation_without_opening_inventory_preserves_the_warehouse_average_cost(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => true]);
+        $this->buy([$this->productItem($product, 20, 100)], date: '2026-01-01');
+        $purchase = $this->buy([$this->productItem($product, 10, 200)], date: '2026-01-02')['invoice'];
+        $sale = $this->markSent($this->sell([$this->productItem($product, 2, 250)], date: '2026-01-03')['invoice']);
+        $averageCost = (float) $product->warehouseStocks()->sole()->average_cost;
+
+        $this->post(route('invoices.group-action', $purchase))->assertRedirect(route('invoices.show', $purchase));
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sale->fresh()->status);
+
+        $this->post(route('invoices.inactive.approve'))->assertSessionHas('success');
+
+        $this->assertSame($sale->document_id, $sale->fresh()->document_id);
+        $stock = $product->warehouseStocks()->sole();
+        $this->assertEquals(28, $stock->quantity);
+        $this->assertEqualsWithDelta($averageCost, (float) $stock->average_cost, 0.01);
+    }
+
     public function test_bulk_reactivation_keeps_the_cost_and_quantity_of_a_retained_return(): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => true]);
@@ -494,7 +514,7 @@ class MoadianSentInvoiceSafeguardTest extends TestCase
         Storage::fake();
         Storage::put('test-certificate', 'test-certificate');
         Storage::put('test-private-key', 'test-private-key');
-        $this->customer->update(['ecnmcs_code' => '123456789012']);
+        $this->customer->update(['type' => CustomerType::INDIVIDUAL, 'ecnmcs_code' => '123456789012']);
         FiscalYear::findOrFail($this->fiscalYearId)->company->update([
             'moadian_username' => 'A12345',
             'tax_id' => '123456789012',

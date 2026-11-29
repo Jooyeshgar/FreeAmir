@@ -105,14 +105,14 @@ class GroupActionService
     }
 
     /**
-     * Retained product movements that follow another invoice being restored.
-     * Warehouse costs need replay only where an earlier invoice changed that warehouse's stock.
+     * Retained movements for products whose stock baseline is rebuilt by an opening.
+     * Warehouse cost replay starts once an earlier restoration affects that warehouse.
      *
      * @return array<int, array{items: array, warehouseProductIds: array}>
      */
     private function retainedMovementsToReplay(EloquentCollection $invoices): array
     {
-        $restoredProducts = [];
+        $openingProducts = [];
         $restoredWarehouseProducts = [];
         $movements = [];
 
@@ -124,14 +124,17 @@ class GroupActionService
             $productItems = $invoice->items->where('itemable_type', Product::class);
             if ($invoice->document_id === null || ! $invoice->isSentToMoadian()) {
                 foreach ($productItems as $item) {
-                    $restoredProducts[$item->itemable_id] = true;
+                    if ($invoice->invoice_type->isBeginningInventory()) {
+                        $openingProducts[$item->itemable_id] = true;
+                    }
+
                     $restoredWarehouseProducts[$invoice->warehouse_id][$item->itemable_id] = true;
                 }
 
                 continue;
             }
 
-            $items = $productItems->filter(fn (InvoiceItem $item) => isset($restoredProducts[$item->itemable_id]));
+            $items = $productItems->filter(fn (InvoiceItem $item) => isset($openingProducts[$item->itemable_id]));
             if ($items->isNotEmpty()) {
                 $movements[$invoice->id] = [
                     'items' => $items->values()->toArray(),
