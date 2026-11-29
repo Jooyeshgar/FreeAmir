@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\InvoiceType;
 use App\Models\BankAccount;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -12,15 +13,28 @@ use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class OnboardingWizardService
 {
     public const STEPS = ['banks', 'customers', 'partners', 'inventory', 'opening', 'done'];
 
+    public const OPENING_DOCUMENT_CONFIG_KEY = 'OPENING_DOCUMENT_ID';
+
     public function __construct(
         private readonly SubjectService $subjectService,
     ) {}
+
+    public function canAccessWizard(User $user): bool
+    {
+        return $user->can('bank-accounts.create') || $user->can('bank-accounts.*')
+            || $user->can('customers.create') || $user->can('customers.*')
+            || $user->can('subjects.create') || $user->can('subjects.*')
+            || $user->can('products.create') || $user->can('products.*')
+            || $user->can('invoices.create') || $user->can('invoices.*')
+            || $user->can('documents.create') || $user->can('documents.*');
+    }
 
     /**
      * Normalize requested step key to a valid wizard step.
@@ -43,9 +57,20 @@ class OnboardingWizardService
     {
         $fiscalYear = FiscalYear::with('company')->find(getActiveFiscalYear());
 
-        $bankAccounts = BankAccount::with('bank')->latest('id')->get();
-        $customers = Customer::with(['group', 'subject'])->latest('id')->get();
-        $partnersRoot = $this->findPartnersRootSubject();
+        $canViewBanks = $user->can('bank-accounts.index') || $user->can('bank-accounts.create') || $user->can('bank-accounts.*');
+        $canViewCustomers = $user->can('customers.index') || $user->can('customers.create') || $user->can('customers.*');
+        $canViewSubjects = $user->can('subjects.index') || $user->can('subjects.create') || $user->can('subjects.*');
+        $canViewProducts = $user->can('products.index') || $user->can('products.create') || $user->can('products.*');
+        $canViewInvoices = $user->can('invoices.index') || $user->can('invoices.create') || $user->can('invoices.*');
+        $canViewDocuments = $user->can('documents.index') || $user->can('documents.create') || $user->can('documents.*');
+
+        $bankAccounts = $canViewBanks
+            ? BankAccount::with('bank')->latest('id')->get()
+            : collect();
+        $customers = $canViewCustomers
+            ? Customer::with(['group', 'subject'])->latest('id')->get()
+            : collect();
+        $partnersRoot = $canViewSubjects ? $this->findPartnersRootSubject() : null;
         $partnerSubjects = $partnersRoot
             ? Subject::query()
                 ->where('parent_id', $partnersRoot->id)
@@ -56,14 +81,16 @@ class OnboardingWizardService
 
         $customPartners = $partnerSubjects->where('code', '!=', '068001')->values();
 
-        $productsCount = Product::query()->count();
-        $beginningInvoices = Invoice::query()
-            ->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)
-            ->with('warehouse')
-            ->latest('id')
-            ->get();
+        $productsCount = $canViewProducts ? Product::query()->count() : 0;
+        $beginningInvoices = $canViewInvoices
+            ? Invoice::query()
+                ->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)
+                ->with('warehouse')
+                ->latest('id')
+                ->get()
+            : collect();
 
-        $openingDocument = $this->findManualOpeningDocument();
+        $openingDocument = $canViewDocuments ? $this->findManualOpeningDocument() : null;
         $beginningInventoryTotal = (float) $beginningInvoices->sum('amount');
 
         $stepDefinitions = [
@@ -127,11 +154,12 @@ class OnboardingWizardService
             'beginningInvoices' => $beginningInvoices,
             'beginningInventoryTotal' => $beginningInventoryTotal,
             'openingDocument' => $openingDocument,
-            'openingGroups' => $activeStep === 'opening' ? $this->openingBalanceSubjectGroups() : [],
+            'openingGroups' => ($activeStep === 'opening' && $canViewDocuments && ! $openingDocument) ? $this->openingBalanceSubjectGroups() : [],
             'permissions' => [
                 'bankAccountsCreate' => $user->can('bank-accounts.create') || $user->can('bank-accounts.*'),
                 'customersCreate' => $user->can('customers.create') || $user->can('customers.*'),
                 'subjectsCreate' => $user->can('subjects.create') || $user->can('subjects.*'),
+                'subjectsDestroy' => $user->can('subjects.destroy') || $user->can('subjects.*'),
                 'productsCreate' => $user->can('products.create') || $user->can('products.*'),
                 'invoicesCreate' => $user->can('invoices.create') || $user->can('invoices.*'),
                 'documentsCreate' => $user->can('documents.create') || $user->can('documents.*'),
@@ -228,10 +256,18 @@ class OnboardingWizardService
         }
 
         $subjectIds = collect($normalized)->pluck('subject_id')->unique()->values();
-        $validSubjectCount = Subject::query()->whereIn('id', $subjectIds)->count();
+        $validSubjectCount = Subject::query()
+            ->whereIn('id', $subjectIds)
+            ->where('is_permanent', true)
+            ->whereNotExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('subjects as child_subjects')
+                    ->whereColumn('child_subjects.parent_id', 'subjects.id');
+            })
+            ->count();
         if ($validSubjectCount !== $subjectIds->count()) {
             throw ValidationException::withMessages([
-                'entries' => [__('One or more selected subjects do not belong to the active fiscal year.')],
+                'entries' => [__('One or more selected subjects are invalid for an opening document.')],
             ]);
         }
 
@@ -254,19 +290,41 @@ class OnboardingWizardService
             'fiscal_year_id' => $fiscalYearId,
         ];
 
-        $document = DocumentService::createDocument($user, $documentData, $transactions);
+        return DB::transaction(function () use ($user, $fiscalYearId, $documentData, $transactions, $approve): Document {
+            $existing = $this->findManualOpeningDocument();
+            if ($existing) {
+                throw ValidationException::withMessages([
+                    'entries' => [__('An opening document (#:number) has already been recorded for this fiscal year.', ['number' => formatNumber($existing->number)])],
+                ]);
+            }
 
-        if ($approve && ($user->can('documents.approve') || $user->can('documents.*'))) {
-            $document->approved_at = now();
-            $document->approver_id = $user->id;
-            $document->save();
-        }
+            $document = DocumentService::createDocument($user, $documentData, $transactions);
 
-        return $document;
+            if ($approve && ($user->can('documents.approve') || $user->can('documents.*'))) {
+                DocumentService::changeDocumentStatus($document, $user, 'approved');
+            }
+
+            Config::query()->updateOrCreate(
+                [
+                    'key' => self::OPENING_DOCUMENT_CONFIG_KEY,
+                    'fiscal_year_id' => $fiscalYearId,
+                ],
+                [
+                    'value' => (string) $document->id,
+                    'type' => 'integer',
+                    'category' => 'accounting',
+                    'desc' => 'Opening document ID',
+                ],
+            );
+
+            return $document->refresh();
+        });
     }
 
     /**
      * Group leaf permanent subjects into clear opening-balance categories.
+     *
+     * Assumes the default SubjectSeeder chart-of-accounts code prefixes (010, 011, 012, 068, 013-018, 020-023, 030).
      *
      * @return list<array{key: string, title: string, defaultSide: string, subjects: Collection<int, Subject>}>
      */
@@ -350,6 +408,17 @@ class OnboardingWizardService
 
     private function findManualOpeningDocument(): ?Document
     {
+        $configuredId = Config::query()
+            ->where('key', self::OPENING_DOCUMENT_CONFIG_KEY)
+            ->value('value');
+
+        if ($configuredId !== null && ctype_digit((string) $configuredId)) {
+            $configured = Document::query()->find((int) $configuredId);
+            if ($configured) {
+                return $configured;
+            }
+        }
+
         $openingTitle = __('Opening Document');
 
         return Document::query()
@@ -357,7 +426,9 @@ class OnboardingWizardService
             ->where(function ($query) use ($openingTitle) {
                 $query->where('title', $openingTitle)
                     ->orWhere('title', 'سند افتتاحیه')
-                    ->orWhere('title', 'Opening Document');
+                    ->orWhere('title', 'Opening Document')
+                    ->orWhere('title', __('Fiscal year opening Document', [], 'en'))
+                    ->orWhere('title', __('Fiscal year opening Document', [], 'fa'));
             })
             ->latest('id')
             ->first();

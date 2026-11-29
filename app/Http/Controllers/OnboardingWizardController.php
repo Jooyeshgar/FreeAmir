@@ -17,6 +17,8 @@ class OnboardingWizardController extends Controller
     public function show(Request $request): View
     {
         $user = $request->user();
+        abort_unless($this->wizardService->canAccessWizard($user), 403);
+
         $activeStep = $this->wizardService->resolveStep($request->query('step'));
 
         return view('onboarding.wizard', $this->wizardService->wizardData($user, $activeStep));
@@ -41,7 +43,7 @@ class OnboardingWizardController extends Controller
     public function destroyPartner(Request $request, Subject $subject): RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user->can('subjects.destroy') || $user->can('subjects.*') || $user->can('subjects.create'), 403);
+        abort_unless($user->can('subjects.destroy') || $user->can('subjects.*'), 403);
 
         $this->wizardService->deletePartner($subject);
 

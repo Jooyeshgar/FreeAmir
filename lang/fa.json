@@ -4147,5 +4147,6 @@
     "Back to dashboard": "بازگشت به میز کار",
     "Skip this step": "رد کردن این مرحله",
     "Next step": "مرحله بعد",
-    "Group": "گروه"
+    "Group": "گروه",
+    "One or more selected subjects are invalid for an opening document.": "یک یا چند حساب انتخاب‌شده برای ثبت سند افتتاحیه معتبر نیستند."
 }
