@@ -3783,5 +3783,12 @@
     "This employee no longer has a prepaid leave balance to reconcile.": "This employee no longer has a prepaid leave balance to reconcile.",
     "An invoice with this external reference ID already exists in the selected fiscal year.": "An invoice with this external reference ID already exists in the selected fiscal year.",
     "Full access": "Full access",
-    "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions."
+    "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.",
+    "Editing is not allowed for invoices sent to Moadian.": "Editing is not allowed for invoices sent to Moadian.",
+    "This invoice has been sent to Moadian. Confirm to resolve its conflicts.": "This invoice has been sent to Moadian. Confirm to resolve its conflicts.",
+    "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.": "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.",
+    "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?",
+    "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.",
+    "The status of invoices sent to Moadian cannot be changed here.": "The status of invoices sent to Moadian cannot be changed here.",
+    "Inactive invoices": "Inactive invoices"
 }

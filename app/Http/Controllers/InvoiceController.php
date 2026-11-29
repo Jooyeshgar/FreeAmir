@@ -428,6 +428,10 @@ class InvoiceController extends Controller
      */
     public function edit(Invoice $invoice)
     {
+        if ($invoice->isSentToMoadian()) {
+            return redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'));
+        }
+
         if ($invoice->invoice_type->isVoid()) {
             return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
         }
@@ -797,6 +801,10 @@ class InvoiceController extends Controller
 
     public function changeStatus(Invoice $invoice, string $status)
     {
+        if ($invoice->isSentToMoadian()) {
+            return redirect()->back()->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+        }
+
         $sellAllowedStatuses = ['approved', 'unapproved', 'ready_to_approve', 'rejected'];
         $defaultAllowedStatuses = ['approved', 'unapproved'];
         $allowedStatuses = $invoice->invoice_type === InvoiceType::SELL ? $sellAllowedStatuses : $defaultAllowedStatuses;
@@ -884,7 +892,9 @@ class InvoiceController extends Controller
 
         $allowedToResolve = $conflicts['products']->every(fn ($product) => $product->oversell === 1);
 
-        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve'));
+        $sentToMoadian = $invoice->isSentToMoadian();
+
+        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian'));
     }
 
     public function showMoreConflictsByType(Invoice $invoice, string $type)
@@ -903,6 +913,11 @@ class InvoiceController extends Controller
 
     public function groupAction(Invoice $invoice)
     {
+        if ($invoice->isSentToMoadian() && ! request()->boolean('confirm_moadian')) {
+            return redirect()->route('invoices.conflicts', $invoice)
+                ->with('error', __('This invoice has been sent to Moadian. Confirm to resolve its conflicts.'));
+        }
+
         $this->groupActionService->inactivateDependentInvoices($invoice);
 
         return redirect()->route('invoices.show', $invoice);

@@ -3775,5 +3775,12 @@
     "This employee no longer has a prepaid leave balance to reconcile.": "مانده پیش‌پرداخت مرخصی با حقوق این کارمند قبلاً تعیین تکلیف شده است.",
     "An invoice with this external reference ID already exists in the selected fiscal year.": "فاکتوری با این شناسه مرجع خارجی در سال مالی انتخاب‌شده قبلاً ثبت شده است.",
     "Full access": "دسترسی کامل",
-    "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "توکن همه‌ی دسترسی‌های شما را می‌گیرد، از جمله تأیید فاکتور و دسترسی‌هایی که بعداً اضافه می‌شوند. هیچ‌وقت بیشتر از دسترسی‌های خود شما نمی‌شود."
+    "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "توکن همه‌ی دسترسی‌های شما را می‌گیرد، از جمله تأیید فاکتور و دسترسی‌هایی که بعداً اضافه می‌شوند. هیچ‌وقت بیشتر از دسترسی‌های خود شما نمی‌شود.",
+    "Editing is not allowed for invoices sent to Moadian.": "ویرایش فاکتورهای ارسال‌شده به مودیان مجاز نیست.",
+    "This invoice has been sent to Moadian. Confirm to resolve its conflicts.": "این فاکتور به مودیان ارسال شده است. برای حل تعارض‌ها تأیید کنید.",
+    "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.": "این فاکتور به مودیان ارسال شده است. حل تعارض‌ها فاکتورها را غیرفعال می‌کند و ممکن است اطلاعات امیر با ارسال مودیان ناهماهنگ شود.",
+    "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "این فاکتور به مودیان ارسال شده است. آیا از حل تعارض‌ها مطمئن هستید؟",
+    "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "این فاکتور به مودیان ارسال شده است و وضعیت آن از اینجا قابل تغییر نیست. آن را از صفحه فاکتورهای غیرفعال دوباره فعال کنید.",
+    "The status of invoices sent to Moadian cannot be changed here.": "وضعیت فاکتورهای ارسال‌شده به مودیان از اینجا قابل تغییر نیست.",
+    "Inactive invoices": "فاکتورهای غیرفعال"
 }
