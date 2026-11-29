@@ -20,7 +20,7 @@ class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, zero or missing invoice_items.quantity_at values use the running balance and are marked as reconstructed. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales also deduct approved voids on their void date. Amounts use the selected company currency.';
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, zero or missing invoice_items.quantity_at values use the running balance and are marked as reconstructed. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
@@ -99,6 +99,7 @@ class GetProductMovementsTool extends AccountingTool
         $balance = 0.0;
         $timeline = [];
         $voids = [];
+        $netSales = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
                 $after = round($balance + $event['delta'], self::STOCK_QUANTITY_SCALE);
@@ -125,6 +126,10 @@ class GetProductMovementsTool extends AccountingTool
             if ($invoice->invoice_type === InvoiceType::VOID) {
                 // Approved voids reverse sales on their own date, regardless of the requested movement types.
                 $voids[] = ['date' => $event['date'], 'quantity' => (float) $item->quantity, 'amount' => (float) $item->amount];
+            }
+            if ($event['date'] >= $start && $event['date'] <= $end && in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_SELL], true)) {
+                // Net sales always use every sale and sales return, regardless of the requested types.
+                $netSales[] = ['date' => $event['date'], 'sign' => $invoice->invoice_type === InvoiceType::SELL ? 1 : -1, 'quantity' => (float) $item->quantity, 'amount' => (float) $item->amount];
             }
             if ($event['date'] < $start || $event['date'] > $end || ! in_array($invoice->invoice_type, $types, true)) {
                 continue;
@@ -165,7 +170,7 @@ class GetProductMovementsTool extends AccountingTool
         ];
 
         if (($arguments['group_by'] ?? null) === 'month') {
-            $data['monthly'] = $this->monthly($fiscalYear, $start, $end, $movements, $timeline, $voids);
+            $data['monthly'] = $this->monthly($fiscalYear, $start, $end, $movements, $timeline, $voids, $netSales);
         }
 
         $data['human_summary'] = __('Product :name (code :code): :count movements between :start and :end.', [
@@ -298,9 +303,10 @@ class GetProductMovementsTool extends AccountingTool
      * @param  array<int, array<string, mixed>>  $movements
      * @param  array<int, array{0: string, 1: float, 2: float, 3: float, 4: bool}>  $timeline
      * @param  array<int, array{date: string, quantity: float, amount: float}>  $voids
+     * @param  array<int, array{date: string, sign: int, quantity: float, amount: float}>  $netSales
      * @return array<int, array<string, mixed>>
      */
-    private function monthly(FiscalYear $fiscalYear, string $start, string $end, array $movements, array $timeline, array $voids = []): array
+    private function monthly(FiscalYear $fiscalYear, string $start, string $end, array $movements, array $timeline, array $voids = [], array $netSales = []): array
     {
         $today = now()->format('Y-m-d');
         $rows = [];
@@ -349,7 +355,7 @@ class GetProductMovementsTool extends AccountingTool
             }
 
             $sum = ['buy' => [0.0, 0.0], 'return_buy' => [0.0, 0.0], 'sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
-            $elapsedSales = ['sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
+            $netQuantity = $netAmount = $elapsedNetQuantity = $elapsedNetAmount = 0.0;
             foreach ($movements as $movement) {
                 if ($movement['date'] < $from || $movement['date'] > $to) {
                     continue;
@@ -358,9 +364,16 @@ class GetProductMovementsTool extends AccountingTool
                 $type = $movement['type_code'];
                 $sum[$type][0] += $movement['quantity'];
                 $sum[$type][1] += $movement['amount'];
-                if ($movement['date'] <= $countTo && isset($elapsedSales[$type])) {
-                    $elapsedSales[$type][0] += $movement['quantity'];
-                    $elapsedSales[$type][1] += $movement['amount'];
+            }
+            foreach ($netSales as $sale) {
+                if ($sale['date'] < $from || $sale['date'] > $to) {
+                    continue;
+                }
+                $netQuantity += $sale['sign'] * $sale['quantity'];
+                $netAmount += $sale['sign'] * $sale['amount'];
+                if ($sale['date'] <= $countTo) {
+                    $elapsedNetQuantity += $sale['sign'] * $sale['quantity'];
+                    $elapsedNetAmount += $sale['sign'] * $sale['amount'];
                 }
             }
             $voidQuantity = $voidAmount = $elapsedVoidQuantity = $elapsedVoidAmount = 0.0;
@@ -375,8 +388,8 @@ class GetProductMovementsTool extends AccountingTool
                     $elapsedVoidAmount += $void['amount'];
                 }
             }
-            $elapsedNetQuantity = $elapsedSales['sell'][0] - $elapsedSales['return_sell'][0] - $elapsedVoidQuantity;
-            $elapsedNetAmount = $elapsedSales['sell'][1] - $elapsedSales['return_sell'][1] - $elapsedVoidAmount;
+            $elapsedNetQuantity -= $elapsedVoidQuantity;
+            $elapsedNetAmount -= $elapsedVoidAmount;
 
             $rows[] = [
                 'month_number' => $m,
@@ -395,8 +408,8 @@ class GetProductMovementsTool extends AccountingTool
                 'sales_returns_amount' => $sum['return_sell'][1],
                 'sales_voids_quantity' => $voidQuantity,
                 'sales_voids_amount' => $voidAmount,
-                'net_sales_quantity' => $sum['sell'][0] - $sum['return_sell'][0] - $voidQuantity,
-                'net_sales_amount' => $sum['sell'][1] - $sum['return_sell'][1] - $voidAmount,
+                'net_sales_quantity' => $netQuantity - $voidQuantity,
+                'net_sales_amount' => $netAmount - $voidAmount,
                 'sales_quantity_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($elapsedNetQuantity / $daysInStock, 4) : null,
                 'sales_amount_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($elapsedNetAmount / $daysInStock, 2) : null,
             ];

@@ -246,6 +246,21 @@ class McpProductMovementsToolTest extends TestCase
         self::assertEquals(0.0, $month['sales_amount_per_day_in_stock']);
     }
 
+    public function test_net_sales_ignore_the_types_filter(): void
+    {
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $this->invoice('2026-03-26', InvoiceType::SELL, 4, 10);
+        $this->invoice('2026-03-27', InvoiceType::VOID, 1, 6);
+
+        $data = $this->callTool(['product_id' => $this->product->id, 'types' => ['buy'], 'group_by' => 'month', 'month' => 1]);
+
+        $month = $data['monthly'][0];
+        self::assertEquals(0.0, $month['sales_quantity']);
+        self::assertEquals(3.0, $month['net_sales_quantity']);
+        self::assertEquals(3000.0, $month['net_sales_amount']);
+        self::assertGreaterThan(0, $month['sales_quantity_per_day_in_stock']);
+    }
+
     public function test_cross_month_void_is_deducted_in_the_month_of_the_void(): void
     {
         $this->invoice('2026-04-10', InvoiceType::BUY, 10, 0);
