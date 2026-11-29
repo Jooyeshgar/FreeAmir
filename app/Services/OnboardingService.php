@@ -52,6 +52,8 @@ class OnboardingService
             return null;
         }
 
+        $homeReturnTo = route('home', [], false);
+
         $steps = [
             [
                 'key' => 'company',
@@ -71,7 +73,7 @@ class OnboardingService
                 'current' => false,
                 'primaryAction' => [
                     'label' => __('Add customer'),
-                    'url' => route('customers.create'),
+                    'url' => route('customers.create', ['return_to' => $homeReturnTo]),
                 ],
                 'secondaryAction' => null,
             ];
@@ -87,10 +89,10 @@ class OnboardingService
                 'completed' => Product::query()->exists() || Service::query()->exists(),
                 'current' => false,
                 'primaryAction' => $canCreateProduct
-                    ? ['label' => __('Add product'), 'url' => route('products.create')]
-                    : ['label' => __('Add service'), 'url' => route('services.create')],
+                    ? ['label' => __('Add product'), 'url' => route('products.create', ['return_to' => $homeReturnTo])]
+                    : ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])],
                 'secondaryAction' => ($canCreateProduct && $canCreateService)
-                    ? ['label' => __('or service'), 'url' => route('services.create')]
+                    ? ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])]
                     : null,
             ];
         }
@@ -108,7 +110,7 @@ class OnboardingService
                     ? ['label' => __('Create invoice'), 'url' => route('invoices.create')]
                     : ['label' => __('Create document'), 'url' => route('documents.create')],
                 'secondaryAction' => ($canCreateInvoice && $canCreateDocument)
-                    ? ['label' => __('or document'), 'url' => route('documents.create')]
+                    ? ['label' => __('Create document'), 'url' => route('documents.create')]
                     : null,
             ];
         }
@@ -135,10 +137,6 @@ class OnboardingService
         $totalCount = count($steps);
 
         if ($completedCount === $totalCount) {
-            $user->forceFill([
-                'onboarding_dismissed_at' => now(),
-            ])->save();
-
             return null;
         }
 
