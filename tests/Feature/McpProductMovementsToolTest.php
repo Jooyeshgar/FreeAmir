@@ -1,0 +1,255 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
+use App\Models\Company;
+use App\Models\Customer;
+use App\Models\FiscalYear;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\Product;
+use App\Models\ProductGroup;
+use App\Models\User;
+use App\Models\Warehouse;
+use App\Models\WarehouseTransfer;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\TestCase;
+
+class McpProductMovementsToolTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $user;
+
+    private FiscalYear $year;
+
+    private string $token;
+
+    private Product $product;
+
+    private Customer $customer;
+
+    private int $number = 1000;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['cache.default' => 'array']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $company = Company::factory()->create(['currency' => 'Toman']);
+        $this->year = FiscalYear::factory()->for($company)->create(['year' => 1405]);
+        $this->user = User::factory()->create();
+        $this->user->fiscalYears()->sync([$this->year->id]);
+        foreach (['api.access', 'invoices.show'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+        $this->token = $this->user->createToken('Movements', ['invoices.show'])->plainTextToken;
+
+        // Fixed "today" after the 1405 fiscal year so every month counts fully.
+        $this->travelTo(now()->setDate(2026, 12, 1)->setTime(12, 0));
+
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $group = ProductGroup::factory()->create(['fiscal_year_id' => $this->year->id]);
+        $this->product = Product::factory()->create(['fiscal_year_id' => $this->year->id, 'group' => $group->id, 'code' => '5501', 'quantity' => 0]);
+        $this->customer = Customer::create(['name' => 'Customer', 'fiscal_year_id' => $this->year->id]);
+        config(['active-fiscal-year-id' => null]);
+    }
+
+    private function callTool(array $arguments, bool $expectError = false): array
+    {
+        $response = $this->withToken($this->token)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'get_product_movements', 'arguments' => $arguments + ['fiscal_year_id' => $this->year->id]],
+        ])->assertOk();
+        $result = $response->json('result');
+        self::assertSame($expectError, $result['isError'] ?? false, json_encode($result, JSON_UNESCAPED_UNICODE));
+
+        return $expectError ? ['error' => $result['content'][0]['text']] : json_decode($result['content'][0]['text'], true);
+    }
+
+    /** Gregorian dates inside 1405: 1405/01/01 = 2026-03-21, 1405/02/01 = 2026-04-21, 1405/03/01 = 2026-05-22. */
+    private function invoice(string $date, InvoiceType $type, float $quantity, ?float $quantityAt, array $overrides = [], float $unitPrice = 1000, float $discount = 0): Invoice
+    {
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $invoice = Invoice::create($overrides + [
+            'number' => $this->number++,
+            'date' => $date,
+            'invoice_type' => $type,
+            'status' => InvoiceStatus::APPROVED,
+            'customer_id' => $this->customer->id,
+            'creator_id' => $this->user->id,
+            'amount' => 0,
+            'vat' => 0,
+            'subtraction' => 0,
+        ]);
+        InvoiceItem::create([
+            'invoice_id' => $invoice->id,
+            'itemable_id' => $this->product->id,
+            'itemable_type' => Product::class,
+            'quantity' => $quantity,
+            'unit_price' => $unitPrice,
+            'discount' => $discount,
+            'vat' => 0,
+            'amount' => $quantity * $unitPrice - $discount,
+            'cog_after' => 900,
+            'quantity_at' => $quantityAt ?? 0,
+        ]);
+        config(['active-fiscal-year-id' => null]);
+
+        return $invoice;
+    }
+
+    public function test_lists_movements_with_stock_before_after_and_only_counted_statuses(): void
+    {
+        $buy = $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0, unitPrice: 800);
+        $this->invoice('2026-03-28', InvoiceType::SELL, 4, 10, unitPrice: 1000, discount: 50);
+        $this->invoice('2026-03-29', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::PRE_INVOICE]);
+        $this->invoice('2026-03-30', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::REJECTED]);
+        $this->invoice('2026-04-01', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::PAID]);
+
+        $data = $this->callTool(['product_id' => $this->product->id]);
+
+        self::assertCount(3, $data['movements']);
+        self::assertSame('Toman', $data['currency']);
+        [$first, $second, $third] = $data['movements'];
+        self::assertSame('2026-03-25', $first['date']);
+        self::assertSame($buy->number, $first['invoice_number']);
+        self::assertSame('buy', $first['type_code']);
+        self::assertEquals([10.0, 800.0, 0.0, 8000.0, 0.0, 10.0, 900.0], [$first['quantity'], $first['unit_price'], $first['discount'], $first['amount'], $first['stock_before'], $first['stock_after'], $first['cog_after']]);
+        self::assertSame('sell', $second['type_code']);
+        self::assertEquals([4.0, 1000.0, 50.0, 3950.0, 10.0, 6.0], [$second['quantity'], $second['unit_price'], $second['discount'], $second['amount'], $second['stock_before'], $second['stock_after']]);
+        self::assertEquals(5.0, $third['stock_after']);
+        self::assertFalse($data['stock_reconstructed']);
+        self::assertSame('recorded', $first['stock_source']);
+        self::assertSame(['approved', 'partially_paid', 'paid'], $data['filter_applied']['status_codes']);
+    }
+
+    public function test_looks_up_by_code_and_filters_types_and_range(): void
+    {
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $this->invoice('2026-03-28', InvoiceType::SELL, 4, 10);
+        $this->invoice('2026-04-25', InvoiceType::RETURN_SELL, 1, 6);
+
+        $sellOnly = $this->callTool(['code' => '5501', 'types' => ['sell']]);
+        self::assertSame(['sell'], array_column($sellOnly['movements'], 'type_code'));
+        self::assertSame($this->product->id, $sellOnly['product']['id']);
+
+        $range = $this->callTool(['code' => '5501', 'jalali_from' => '1405/02/01', 'jalali_to' => '1405/02/31']);
+        self::assertSame(['return_sell'], array_column($range['movements'], 'type_code'));
+        self::assertEquals(6.0, $range['movements'][0]['stock_before']);
+        self::assertEquals(7.0, $range['movements'][0]['stock_after']);
+
+        $month = $this->callTool(['code' => '5501', 'month' => 1]);
+        self::assertSame(['buy', 'sell'], array_column($month['movements'], 'type_code'));
+
+        $this->callTool(['code' => '9999'], true);
+    }
+
+    public function test_monthly_grouping_counts_days_in_stock_and_normalizes_sales(): void
+    {
+        // Farvardin 1405: 2026-03-21 .. 2026-04-20 (31 days). Stock 0 until the 25th, sold out on 2026-04-04.
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $this->invoice('2026-04-01', InvoiceType::SELL, 4, 10, unitPrice: 1000);
+        $this->invoice('2026-04-04', InvoiceType::SELL, 6, 6, unitPrice: 1000);
+        $this->invoice('2026-04-10', InvoiceType::RETURN_SELL, 1, 0, unitPrice: 1000);
+
+        $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month']);
+        $months = collect($data['monthly'])->keyBy('month_number');
+        self::assertCount(12, $data['monthly']);
+
+        $farvardin = $months[1];
+        // In stock 03-25..04-04 (sell-out day counts) = 11 days, then 04-10..04-20 = 11 days.
+        self::assertSame(31, $farvardin['days_in_period']);
+        self::assertSame(22, $farvardin['days_in_stock']);
+        self::assertEquals(10.0, $farvardin['purchases_quantity']);
+        self::assertEquals(10.0, $farvardin['sales_quantity']);
+        self::assertEquals(1.0, $farvardin['sales_returns_quantity']);
+        self::assertEquals(9.0, $farvardin['net_sales_quantity']);
+        self::assertEquals(round(9 / 22, 4), $farvardin['sales_quantity_per_day_in_stock']);
+
+        $ordibehesht = $months[2];
+        self::assertSame(31, $ordibehesht['days_in_stock']); // 1 unit left through the rest of the year
+        self::assertEquals(0.0, $ordibehesht['sales_quantity']);
+        self::assertEquals(0.0, $ordibehesht['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_month_without_stock_has_null_rate(): void
+    {
+        $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month', 'month' => 3]);
+
+        self::assertCount(1, $data['monthly']);
+        self::assertSame(0, $data['monthly'][0]['days_in_stock']);
+        self::assertNull($data['monthly'][0]['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_reconstructs_stock_when_quantity_at_is_empty(): void
+    {
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $this->invoice('2026-03-28', InvoiceType::SELL, 4, null); // quantity_at never recorded
+        $this->invoice('2026-04-02', InvoiceType::SELL, 2, null);
+
+        $data = $this->callTool(['product_id' => $this->product->id]);
+
+        self::assertTrue($data['stock_reconstructed']);
+        self::assertSame('recorded', $data['movements'][0]['stock_source']);
+        self::assertSame('reconstructed', $data['movements'][1]['stock_source']);
+        self::assertEquals([10.0, 6.0], [$data['movements'][1]['stock_before'], $data['movements'][1]['stock_after']]);
+        self::assertEquals([6.0, 4.0], [$data['movements'][2]['stock_before'], $data['movements'][2]['stock_after']]);
+    }
+
+    public function test_warehouse_filter_rebuilds_stock_per_warehouse_with_transfers(): void
+    {
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $main = Warehouse::create(['fiscal_year_id' => $this->year->id, 'name' => 'W'.++$this->number, 'code' => (string) $this->number]);
+        $other = Warehouse::create(['fiscal_year_id' => $this->year->id, 'name' => 'W'.++$this->number, 'code' => (string) $this->number]);
+        config(['active-fiscal-year-id' => null]);
+
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0, ['warehouse_id' => $main->id]);
+        $this->invoice('2026-03-26', InvoiceType::BUY, 5, 10, ['warehouse_id' => $other->id]);
+        config(['active-fiscal-year-id' => $this->year->id]);
+        WarehouseTransfer::create([
+            'product_id' => $this->product->id, 'from_warehouse_id' => $main->id, 'to_warehouse_id' => $other->id,
+            'quantity' => 3, 'unit_cost' => 800, 'transferred_at' => '2026-03-27',
+        ]);
+        config(['active-fiscal-year-id' => null]);
+        $this->invoice('2026-03-28', InvoiceType::SELL, 2, 15, ['warehouse_id' => $main->id]);
+
+        $all = $this->callTool(['product_id' => $this->product->id]);
+        self::assertCount(3, $all['movements']);
+        self::assertFalse($all['stock_reconstructed']);
+
+        $filtered = $this->callTool(['product_id' => $this->product->id, 'warehouse_id' => $main->id]);
+        self::assertSame($main->id, $filtered['warehouse_id']);
+        self::assertCount(2, $filtered['movements']);
+        self::assertTrue($filtered['stock_reconstructed']);
+        $sell = $filtered['movements'][1];
+        self::assertEquals([7.0, 5.0], [$sell['stock_before'], $sell['stock_after']]);
+
+        $this->callTool(['product_id' => $this->product->id, 'warehouse_id' => 999999], true);
+    }
+
+    public function test_tool_requires_invoices_show_permission(): void
+    {
+        $this->user->revokePermissionTo('invoices.show');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $tools = $this->withToken($this->token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
+        self::assertNotContains('get_product_movements', array_column($tools, 'name'));
+
+        $this->withToken($this->token)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'get_product_movements', 'arguments' => ['product_id' => $this->product->id]],
+        ])->assertStatus(400);
+    }
+
+    public function test_tool_is_listed_with_invoices_show(): void
+    {
+        $tools = $this->withToken($this->token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
+        self::assertContains('get_product_movements', array_column($tools, 'name'));
+    }
+}

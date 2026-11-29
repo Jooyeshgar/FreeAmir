@@ -56,6 +56,7 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 | `get_customer` | Full profile details and ledger balance for one customer by ID | `customers.show` |
 | `list_products` | Search and paginate products by name, code, ID, or group | `products.index` or `products.show` |
 | `get_product` | Full details and warehouse stock for one product by ID or code | `products.show` |
+| `get_product_movements` | Invoice movements of one product by ID or code, with stock before/after, monthly breakdown and sales per day in stock | `invoices.show` |
 | `create_customer` | Customer/counterparty and its accounting subject | `customers.store` |
 | `create_product` | Product, pricing, category and accounting subjects | `products.store` |
 | `create_invoice` | Unapproved sales/purchase invoice with line items (and optional registered extensions) | `invoices.store` |
@@ -199,6 +200,18 @@ In addition to `ModelExtension`, a handler may provide these public methods.
 Provide `fiscal_year_id` and `invoice_id`. Both the user and the token need `invoices.approve`. The tool only approves an eligible draft or unapproved invoice dated within the selected open fiscal year. On success it posts the accounting document, updates stock and COGS where applicable, and returns `approved: true` and `document_id`.
 
 Call this tool only on explicit user instruction. `tools/list` announces `destructiveHint: true`. When a warning requires confirmation and `confirm` is absent or false, the tool returns `isError: true` with JSON in `content[0].text` containing `needs_confirmation: true`, `message`, and `conflicts`. An invoice conflict has `type: "invoice"`, `id`, `number`, and `invoice_type`. A product conflict has `type: "product"`, `id`, `code`, and `name`. Retry with `confirm: true` only after the user accepts that warning.
+
+### 14. `get_product_movements`
+Lists the invoice movements of one product (approved, partially paid and paid invoices only) and optionally groups them by Jalali month. Stock history is rebuilt from invoices: `stock_before`/`stock_after` use `invoice_items.quantity_at`; when it is empty the stock is rebuilt from the cumulative sum of earlier invoices and the row is marked `stock_source: "reconstructed"`. Stock is assumed constant between invoices.
+- **Arguments:**
+  - `product_id` or `code`: Product ID or exact product code (one is required).
+  - `types`: Optional list of `buy`, `sell`, `return_buy`, `return_sell` (default all four).
+  - `period` (`current_month`, `previous_month`, `fiscal_year`), `month`: Optional Jalali period; default is the whole fiscal year.
+  - `jalali_from`, `jalali_to`: Optional inclusive Jalali range (`YYYY/MM/DD`); overrides `period`/`month` and is clamped to the fiscal year.
+  - `warehouse_id`: Optional warehouse. Only that warehouse's invoices count and stock is rebuilt per warehouse including warehouse transfers. Default is total across warehouses.
+  - `group_by`: `month` adds `monthly` with per-month purchase, sales and return quantity/amount, `days_in_stock`, and `sales_quantity_per_day_in_stock` (net sales divided by days in stock; `null` when there were none). Future days of the current month are not counted.
+  - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
+- Each movement has `date`, `invoice_number`, `type_code`, `quantity`, `unit_price`, `discount`, `amount`, `stock_before`, `stock_after`, `cog_after` and `stock_source`.
 
 ## 4. Client Configuration Examples
 

@@ -1,0 +1,332 @@
+<?php
+
+namespace App\Mcp\Tools;
+
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
+use App\Mcp\Support\ContextResolver;
+use App\Models\FiscalYear;
+use App\Models\Invoice;
+use App\Models\Product;
+use App\Models\Warehouse;
+use App\Models\WarehouseTransfer;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Response;
+
+class GetProductMovementsTool extends AccountingTool
+{
+    protected string $name = 'get_product_movements';
+
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Stock history is rebuilt from invoices (invoice_items.quantity_at, falling back to the cumulative sum of earlier invoices, marked as reconstructed) and is assumed constant between invoices. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Amounts use the selected company currency.';
+
+    protected array $permissionGroups = [['invoices.show']];
+
+    private const MOVEMENT_TYPES = [InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL];
+
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'product_id' => $schema->integer()->min(1)->description('Product ID (provide product_id or code).'),
+            'code' => $schema->string()->max(50)->description('Exact product code (provide product_id or code).'),
+            'types' => $schema->array()->items($schema->string()->enum(InvoiceType::valueNames()))->description('Invoice types to include: buy, sell, return_buy, return_sell. Defaults to all four.'),
+            'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year (default).')->enum(['current_month', 'previous_month', 'fiscal_year']),
+            'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12 in the selected fiscal year.'),
+            'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month.'),
+            'jalali_to' => $schema->string()->description('Optional Jalali range end, YYYY/MM/DD (inclusive). Requires jalali_from.'),
+            'warehouse_id' => $schema->integer()->min(1)->description('Optional warehouse ID. Stock is then computed for that warehouse only (rebuilt from its invoices and warehouse transfers); defaults to total across warehouses.'),
+            'group_by' => $schema->string()->description('Set to month to add a Jalali monthly breakdown with days in stock and sales per day in stock.')->enum(['month']),
+            'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
+            'fiscal_year_id' => $schema->integer()->min(1)->description('Optional authorized fiscal year ID.'),
+        ];
+    }
+
+    protected function rules(): array
+    {
+        return [
+            'product_id' => ['required_without:arguments.code', 'integer', 'min:1'],
+            'code' => ['required_without:arguments.product_id', 'string', 'max:50'],
+            'types' => ['sometimes', 'array', 'min:1'],
+            'types.*' => ['string', 'in:'.implode(',', array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES))],
+            'period' => ['sometimes', 'string', 'in:current_month,previous_month,fiscal_year'],
+            'month' => ['sometimes', 'integer', 'min:1', 'max:12'],
+            'jalali_from' => ['required_with:arguments.jalali_to', 'string', 'regex:#^\d{4}[/-]\d{1,2}[/-]\d{1,2}$#'],
+            'jalali_to' => ['required_with:arguments.jalali_from', 'string', 'regex:#^\d{4}[/-]\d{1,2}[/-]\d{1,2}$#'],
+            'warehouse_id' => ['sometimes', 'integer', 'min:1'],
+            'group_by' => ['sometimes', 'string', 'in:month'],
+            'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
+            'fiscal_year_id' => ['sometimes', 'integer', 'min:1'],
+        ];
+    }
+
+    protected function report(array $arguments, FiscalYear $fiscalYear): Response
+    {
+        $contextBlock = ContextResolver::getCurrentContext($fiscalYear);
+        $currency = $contextBlock['active_fiscal_year']['currency'];
+
+        $productQuery = Product::query()->where('fiscal_year_id', $fiscalYear->id);
+        if (isset($arguments['product_id'])) {
+            $productQuery->where('id', (int) $arguments['product_id']);
+        }
+        if (isset($arguments['code'])) {
+            $productQuery->where('code', trim((string) $arguments['code']));
+        }
+        $product = $productQuery->first();
+        if (! $product) {
+            return $this->error(__('Product not found in the selected fiscal year.'));
+        }
+
+        $warehouseId = isset($arguments['warehouse_id']) ? (int) $arguments['warehouse_id'] : null;
+        if ($warehouseId !== null && ! Warehouse::query()->where('fiscal_year_id', $fiscalYear->id)->whereKey($warehouseId)->exists()) {
+            return $this->error(__('Warehouse not found in the selected fiscal year.'));
+        }
+
+        $types = isset($arguments['types'])
+            ? array_values(array_unique(array_map(fn (string $name) => InvoiceType::fromName($name), $arguments['types']), SORT_REGULAR))
+            : self::MOVEMENT_TYPES;
+
+        $fiscalYearPeriod = ContextResolver::resolvePeriod([], $fiscalYear);
+        [$start, $end, $periodMode] = $this->resolveRange($arguments, $fiscalYear, $fiscalYearPeriod);
+
+        $events = $this->stockEvents($product, $warehouseId);
+        $movements = [];
+        $reconstructed = false;
+        $balance = 0.0;
+        $timeline = []; // [date, balance after]
+        foreach ($events as $event) {
+            if ($event['kind'] === 'transfer') {
+                $balance += $event['delta'];
+                $timeline[] = [$event['date'], $balance];
+
+                continue;
+            }
+
+            $item = $event['item'];
+            $invoice = $event['invoice'];
+            $delta = $event['delta'];
+            $stored = (float) $item->quantity_at;
+            $useStored = $warehouseId === null && ! ($stored == 0.0 && $balance != 0.0);
+            $before = $useStored ? $stored : $balance;
+            $after = $before + $delta;
+            $balance = $after;
+            $timeline[] = [$event['date'], $after];
+
+            if (! $useStored) {
+                $reconstructed = true;
+            }
+            if ($event['date'] < $start || $event['date'] > $end || ! in_array($invoice->invoice_type, $types, true)) {
+                continue;
+            }
+
+            $movements[] = [
+                'date' => $event['date'],
+                'jalali_date' => gregorian_to_jalali_date($event['date'], '/', '-') ?: null,
+                'invoice_id' => (int) $invoice->id,
+                'invoice_number' => $invoice->number,
+                'type' => $invoice->invoice_type->label(),
+                'type_code' => $invoice->invoice_type->valueName(),
+                'quantity' => (float) $item->quantity,
+                'unit_price' => (float) $item->unit_price,
+                'discount' => (float) $item->discount,
+                'amount' => (float) $item->amount,
+                'stock_before' => $before,
+                'stock_after' => $after,
+                'cog_after' => (float) $item->cog_after,
+                'stock_source' => $useStored ? 'recorded' : 'reconstructed',
+            ];
+        }
+
+        $data = [
+            'context' => $contextBlock,
+            'currency' => $currency,
+            'product' => ['id' => (int) $product->id, 'code' => $product->code, 'name' => $product->name],
+            'warehouse_id' => $warehouseId,
+            'period' => ['mode' => $periodMode, 'start_date' => $start, 'end_date' => $end],
+            'filter_applied' => [
+                'types' => array_map(fn (InvoiceType $type) => $type->valueName(), $types),
+                'status_codes' => array_map(fn (InvoiceStatus $status) => $status->valueName(), InvoiceStatus::approvedOrSettled()),
+            ],
+            'stock_reconstructed' => $reconstructed,
+            'stock_note' => __('Stock is assumed constant between invoices. Rows with stock_source=reconstructed were rebuilt from the cumulative sum of earlier invoices (and warehouse transfers) because invoice_items.quantity_at was empty or a warehouse filter was used.'),
+            'movements' => $movements,
+        ];
+
+        if (($arguments['group_by'] ?? null) === 'month') {
+            $data['monthly'] = $this->monthly($fiscalYear, $start, $end, $movements, $timeline);
+        }
+
+        $data['human_summary'] = __('Product :name (code :code): :count movements between :start and :end.', [
+            'name' => $product->name,
+            'code' => $product->code ?: '-',
+            'count' => count($movements),
+            'start' => $start,
+            'end' => $end,
+        ]);
+
+        return $this->success($data);
+    }
+
+    /** @return array{0: string, 1: string, 2: string} */
+    private function resolveRange(array $arguments, FiscalYear $fiscalYear, array $fiscalYearPeriod): array
+    {
+        if (isset($arguments['jalali_from'])) {
+            $start = $this->jalaliToGregorian($arguments['jalali_from']);
+            $end = $this->jalaliToGregorian($arguments['jalali_to']);
+            if ($start > $end) {
+                throw new \InvalidArgumentException(__('The start date must not be after the end date.'));
+            }
+            $mode = 'custom';
+        } else {
+            $period = ContextResolver::resolvePeriod($arguments, $fiscalYear);
+            $start = $period['start_date'];
+            $end = $period['end_date'];
+            $mode = $period['mode'];
+        }
+
+        // Invoices are scoped to the fiscal year, so clamp the range to it.
+        return [max($start, $fiscalYearPeriod['start_date']), min($end, $fiscalYearPeriod['end_date']), $mode];
+    }
+
+    private function jalaliToGregorian(string $jalali): string
+    {
+        [$y, $m, $d] = array_map('intval', preg_split('#[/-]#', $jalali));
+        if ($m < 1 || $m > 12 || $d < 1 || $d > getDaysInJalaliMonth($y, $m)) {
+            throw new \InvalidArgumentException(__('Invalid Jalali date: :date', ['date' => $jalali]));
+        }
+        $g = jalali_to_gregorian($y, $m, $d);
+
+        return sprintf('%04d-%02d-%02d', $g[0], $g[1], $g[2]);
+    }
+
+    /**
+     * Chronological stock-affecting events of the product (all counted invoice types, plus warehouse
+     * transfers when a warehouse filter is applied).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function stockEvents(Product $product, ?int $warehouseId): array
+    {
+        $invoices = Invoice::query()
+            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->whereIn('invoice_type', array_map(fn (InvoiceType $type) => $type->value, [
+                InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY,
+            ]))
+            ->when($warehouseId !== null, fn ($query) => $query->where('warehouse_id', $warehouseId))
+            ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
+            ->with(['items' => fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id)->orderBy('id')])
+            ->get();
+
+        $events = [];
+        foreach ($invoices as $invoice) {
+            $type = $invoice->invoice_type;
+            $sign = in_array($type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true) ? -1 : 1;
+            foreach ($invoice->items as $item) {
+                $events[] = [
+                    'kind' => 'invoice',
+                    'date' => $invoice->date->format('Y-m-d'),
+                    'order' => 1,
+                    'id' => (int) $invoice->id,
+                    'item_id' => (int) $item->id,
+                    'invoice' => $invoice,
+                    'item' => $item,
+                    'delta' => $sign * (float) $item->quantity,
+                ];
+            }
+        }
+
+        if ($warehouseId !== null) {
+            $transfers = WarehouseTransfer::query()
+                ->where('product_id', $product->id)
+                ->where(fn ($query) => $query->where('from_warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId))
+                ->get();
+            foreach ($transfers as $transfer) {
+                $events[] = [
+                    'kind' => 'transfer',
+                    'date' => $transfer->transferred_at->format('Y-m-d'),
+                    'order' => 0,
+                    'id' => (int) $transfer->id,
+                    'item_id' => 0,
+                    'delta' => ((int) $transfer->to_warehouse_id === $warehouseId ? 1 : -1) * (float) $transfer->quantity,
+                ];
+            }
+        }
+
+        usort($events, fn (array $a, array $b) => [$a['date'], $a['order'], $a['id'], $a['item_id']] <=> [$b['date'], $b['order'], $b['id'], $b['item_id']]);
+
+        return $events;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $movements
+     * @param  array<int, array{0: string, 1: float}>  $timeline
+     * @return array<int, array<string, mixed>>
+     */
+    private function monthly(FiscalYear $fiscalYear, string $start, string $end, array $movements, array $timeline): array
+    {
+        $today = now()->format('Y-m-d');
+        $rows = [];
+        $index = 0;
+        $balanceBefore = 0.0;
+
+        for ($m = 1; $m <= 12; $m++) {
+            $range = ContextResolver::getJalaliMonthGregorianRange((int) $fiscalYear->year, $m);
+            $from = max($range['start'], $start);
+            $to = min($range['end'], $end);
+            if ($from > $to) {
+                continue;
+            }
+            // Days that have not happened yet are neither in nor out of stock.
+            $countTo = min($to, $today);
+
+            $daysInStock = 0;
+            $daysCounted = 0;
+            for ($day = strtotime($from); $day <= strtotime($countTo); $day += 86400) {
+                $date = date('Y-m-d', $day);
+                while (isset($timeline[$index]) && $timeline[$index][0] < $date) {
+                    $balanceBefore = $timeline[$index][1];
+                    $index++;
+                }
+                $endBalance = $balanceBefore;
+                for ($i = $index; isset($timeline[$i]) && $timeline[$i][0] === $date; $i++) {
+                    $endBalance = $timeline[$i][1];
+                }
+                $daysCounted++;
+                if ($balanceBefore > 0 || $endBalance > 0) {
+                    $daysInStock++;
+                }
+            }
+
+            $sum = ['buy' => [0.0, 0.0], 'return_buy' => [0.0, 0.0], 'sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
+            foreach ($movements as $movement) {
+                if ($movement['date'] >= $from && $movement['date'] <= $to) {
+                    $sum[$movement['type_code']][0] += $movement['quantity'];
+                    $sum[$movement['type_code']][1] += $movement['amount'];
+                }
+            }
+            $netQuantity = $sum['sell'][0] - $sum['return_sell'][0];
+            $netAmount = $sum['sell'][1] - $sum['return_sell'][1];
+
+            $rows[] = [
+                'month_number' => $m,
+                'month_name' => __(ContextResolver::MONTH_NAMES[$m]),
+                'start_date' => $from,
+                'end_date' => $to,
+                'days_in_period' => $daysCounted,
+                'days_in_stock' => $daysInStock,
+                'purchases_quantity' => $sum['buy'][0],
+                'purchases_amount' => $sum['buy'][1],
+                'purchase_returns_quantity' => $sum['return_buy'][0],
+                'purchase_returns_amount' => $sum['return_buy'][1],
+                'sales_quantity' => $sum['sell'][0],
+                'sales_amount' => $sum['sell'][1],
+                'sales_returns_quantity' => $sum['return_sell'][0],
+                'sales_returns_amount' => $sum['return_sell'][1],
+                'net_sales_quantity' => $netQuantity,
+                'net_sales_amount' => $netAmount,
+                'sales_quantity_per_day_in_stock' => $daysInStock > 0 ? round($netQuantity / $daysInStock, 4) : null,
+                'sales_amount_per_day_in_stock' => $daysInStock > 0 ? round($netAmount / $daysInStock, 2) : null,
+            ];
+        }
+
+        return $rows;
+    }
+}
