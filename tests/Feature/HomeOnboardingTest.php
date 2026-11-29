@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\BankAccountType;
+use App\Enums\CustomerType;
 use App\Models\Bank;
 use App\Models\BankAccount;
 use App\Models\Company;
@@ -10,10 +11,13 @@ use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\ProductGroup;
 use App\Models\Service;
 use App\Models\ServiceGroup;
 use App\Models\User;
 use App\Services\OnboardingService;
+use Database\Seeders\ConfigSeeder;
+use Database\Seeders\SubjectSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -136,13 +140,9 @@ class HomeOnboardingTest extends TestCase
             'bank_id' => $bank->id,
         ]);
 
-        // All 5 steps completed -> checklist disappears automatically.
+        // All 5 steps completed -> checklist disappears automatically without mutating user state.
         $this->assertNull($service->forUser($this->user));
-
-        // Even if the user deletes those test records afterwards, completed steps stay persisted.
-        Document::withoutGlobalScopes()->delete();
-        $this->user->refresh();
-        $this->assertNull($service->forUser($this->user));
+        $this->assertNull($this->user->fresh()->onboarding_dismissed_at);
 
         $response = $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id)
@@ -150,6 +150,19 @@ class HomeOnboardingTest extends TestCase
 
         $response->assertOk();
         $response->assertDontSee('data-onboarding-checklist', false);
+
+        // Switching to a fresh second company must still show onboarding for that company.
+        $secondCompany = Company::factory()->create(['name' => 'Second Co']);
+        $secondFiscalYear = FiscalYear::query()->create([
+            'company_id' => $secondCompany->id,
+            'year' => 1405,
+        ]);
+        $this->user->fiscalYears()->attach($secondFiscalYear->id);
+
+        config(['active-fiscal-year-id' => $secondFiscalYear->id]);
+        $secondState = $service->forUser($this->user);
+        $this->assertNotNull($secondState);
+        $this->assertSame(1, $secondState['completedCount']);
     }
 
     public function test_user_can_permanently_dismiss_onboarding_checklist(): void
@@ -255,5 +268,86 @@ class HomeOnboardingTest extends TestCase
         $this->assertNull(OnboardingService::safeReturnUrl("/\n/evil.example"));
         $this->assertNull(OnboardingService::safeReturnUrl("/\r/evil.example"));
         $this->assertNull(OnboardingService::safeReturnUrl('/ /evil.example'));
+    }
+
+    public function test_store_actions_honor_safe_return_to_and_reject_external_redirects(): void
+    {
+        foreach (['customers.store', 'products.store', 'services.store'] as $perm) {
+            Permission::findOrCreate($perm, 'web');
+            $this->user->givePermissionTo($perm);
+        }
+
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        app(SubjectSeeder::class)->run($this->fiscalYear->id);
+        app(ConfigSeeder::class)->run($this->fiscalYear->id);
+
+        $cookie = (string) $this->fiscalYear->id;
+        $customerGroup = CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYear->id]);
+        $productGroup = ProductGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
+        $serviceGroup = ServiceGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
+
+        // Valid internal return_to on customer, product, and service store endpoints.
+        $customerType = CustomerType::valueNames()[0];
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('customers.store'), [
+                'name' => 'Return Customer',
+                'group_id' => $customerGroup->id,
+                'type' => $customerType,
+                'return_to' => '/invoices?invoice_type=sell',
+            ])
+            ->assertRedirect('/invoices?invoice_type=sell');
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('products.store'), [
+                'code' => '1001',
+                'name' => 'Return Product',
+                'group' => $productGroup->id,
+                'return_to' => '/invoices?invoice_type=sell',
+            ])
+            ->assertRedirect('/invoices?invoice_type=sell');
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('services.store'), [
+                'code' => '2001',
+                'name' => 'Return Service',
+                'group' => $serviceGroup->id,
+                'return_to' => '/',
+            ])
+            ->assertRedirect('/');
+
+        // External / protocol-relative return_to must be ignored and fall back to index.
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('customers.store'), [
+                'name' => 'Unsafe Customer',
+                'group_id' => $customerGroup->id,
+                'type' => $customerType,
+                'return_to' => 'https://evil.example/phish',
+            ])
+            ->assertRedirect(route('customers.index'));
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('products.store'), [
+                'code' => '1002',
+                'name' => 'Unsafe Product',
+                'group' => $productGroup->id,
+                'return_to' => '//evil.example/phish',
+            ])
+            ->assertRedirect(route('products.index'));
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->post(route('services.store'), [
+                'code' => '2002',
+                'name' => 'Unsafe Service',
+                'group' => $serviceGroup->id,
+                'return_to' => 'https://evil.example/phish',
+            ])
+            ->assertRedirect(route('services.index'));
     }
 }

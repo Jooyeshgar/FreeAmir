@@ -45,30 +45,14 @@ class OnboardingService
 
     /**
      * Build the dashboard onboarding checklist state for the given user in the active fiscal year.
-     *
-     * Returns null when onboarding was permanently dismissed, no active fiscal year exists,
-     * the user has no actionable onboarding permissions, or every visible step is already done.
-     *
-     * @return array{
-     *     steps: list<array{
-     *         key: string,
-     *         title: string,
-     *         completed: bool,
-     *         current: bool,
-     *         primaryAction: ?array{label: string, url: string},
-     *         secondaryAction: ?array{label: string, url: string},
-     *     }>,
-     *     completedCount: int,
-     *     totalCount: int,
-     *     percentage: int,
-     *     dismissUrl: string,
-     * }|null
      */
     public function forUser(User $user): ?array
     {
         if ($user->hasDismissedOnboarding() || ! getActiveFiscalYear()) {
             return null;
         }
+
+        $homeReturnTo = route('home', [], false);
 
         $steps = [
             [
@@ -89,7 +73,7 @@ class OnboardingService
                 'current' => false,
                 'primaryAction' => [
                     'label' => __('Add customer'),
-                    'url' => route('customers.create'),
+                    'url' => route('customers.create', ['return_to' => $homeReturnTo]),
                 ],
                 'secondaryAction' => null,
             ];
@@ -105,10 +89,10 @@ class OnboardingService
                 'completed' => Product::query()->exists() || Service::query()->exists(),
                 'current' => false,
                 'primaryAction' => $canCreateProduct
-                    ? ['label' => __('Add product'), 'url' => route('products.create')]
-                    : ['label' => __('Add service'), 'url' => route('services.create')],
+                    ? ['label' => __('Add product'), 'url' => route('products.create', ['return_to' => $homeReturnTo])]
+                    : ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])],
                 'secondaryAction' => ($canCreateProduct && $canCreateService)
-                    ? ['label' => __('or service'), 'url' => route('services.create')]
+                    ? ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])]
                     : null,
             ];
         }
@@ -126,7 +110,7 @@ class OnboardingService
                     ? ['label' => __('Create invoice'), 'url' => route('invoices.create')]
                     : ['label' => __('Create document'), 'url' => route('documents.create')],
                 'secondaryAction' => ($canCreateInvoice && $canCreateDocument)
-                    ? ['label' => __('or document'), 'url' => route('documents.create')]
+                    ? ['label' => __('Create document'), 'url' => route('documents.create')]
                     : null,
             ];
         }
@@ -153,10 +137,6 @@ class OnboardingService
         $totalCount = count($steps);
 
         if ($completedCount === $totalCount) {
-            $user->forceFill([
-                'onboarding_dismissed_at' => now(),
-            ])->save();
-
             return null;
         }
 
