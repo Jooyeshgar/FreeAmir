@@ -2,6 +2,15 @@
     <x-show-message-bags />
 
     <main class="home-dashboard w-full px-2 pb-6 text-sm sm:px-4 sm:text-base md:px-5 lg:px-6">
+        @if (session('onboarding_wizard_prompt'))
+            <div class="alert alert-info mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl shadow-sm" data-company-onboarding-prompt>
+                <span class="text-sm font-medium">{{ __('Company created successfully.') }} {{ __('Complete these quick steps to set up your workspace.') }}</span>
+                <a href="{{ route('onboarding.wizard') }}" class="btn btn-sm btn-primary">
+                    {{ __('Opening & setup wizard') }}
+                </a>
+            </div>
+        @endif
+
         @include('home._header', compact('homeVariant', 'hasBusinessPerms', 'onboarding'))
 
         @includeWhen(! empty($onboarding), 'home._onboarding-checklist', ['onboarding' => $onboarding])

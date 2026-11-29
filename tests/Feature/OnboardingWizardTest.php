@@ -147,7 +147,113 @@ class OnboardingWizardTest extends TestCase
         $document = Document::query()->with('transactions')->first();
         $this->assertNotNull($document);
         $this->assertNotNull($document->approved_at);
+        $this->assertSame($this->user->id, $document->approver_id);
         $this->assertCount(2, $document->transactions);
         $this->assertSame(0.0, (float) $document->transactions->sum('value'));
+
+        // Renaming the opening document must not allow creating a duplicate opening document.
+        $document->update(['title' => 'Renamed Opening']);
+
+        $duplicateResponse = $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->from(route('onboarding.wizard', ['step' => 'opening']))
+            ->post(route('onboarding.opening-document.store'), [
+                'date' => '1405/01/01',
+                'entries' => [
+                    ['subject_id' => $cashSubject->id, 'side' => 'debit', 'amount' => '500000'],
+                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '500000'],
+                ],
+            ]);
+
+        $duplicateResponse->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
+        $duplicateResponse->assertSessionHasErrors('entries');
+        $this->assertSame(1, Document::query()->count());
+    }
+
+    public function test_opening_document_rejects_non_leaf_or_temporary_subjects(): void
+    {
+        $cookie = (string) $this->fiscalYear->id;
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+
+        $parentSubject = Subject::query()->where('code', '011')->whereNull('parent_id')->firstOrFail();
+        $capitalSubject = Subject::query()->where('code', '030001')->firstOrFail();
+
+        $response = $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->from(route('onboarding.wizard', ['step' => 'opening']))
+            ->post(route('onboarding.opening-document.store'), [
+                'date' => '1405/01/01',
+                'entries' => [
+                    ['subject_id' => $parentSubject->id, 'side' => 'debit', 'amount' => '100000'],
+                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '100000'],
+                ],
+            ]);
+
+        $response->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
+        $response->assertSessionHasErrors('entries');
+        $this->assertSame(0, Document::query()->count());
+    }
+
+    public function test_wizard_enforces_permissions_for_show_and_partner_deletion(): void
+    {
+        $cookie = (string) $this->fiscalYear->id;
+
+        // User with only 'home' permission cannot open the wizard.
+        $homeOnlyUser = User::factory()->create();
+        $homeOnlyUser->fiscalYears()->attach($this->fiscalYear->id);
+        $homeOnlyUser->givePermissionTo('home');
+
+        $this->actingAs($homeOnlyUser)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->get(route('onboarding.wizard'))
+            ->assertForbidden();
+
+        // User with only 'subjects.create' (without 'subjects.destroy') cannot delete a partner.
+        $createOnlyUser = User::factory()->create();
+        $createOnlyUser->fiscalYears()->attach($this->fiscalYear->id);
+        $createOnlyUser->givePermissionTo('subjects.create');
+
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        $partnersRoot = Subject::query()->where('code', '068')->whereNull('parent_id')->firstOrFail();
+        $partner = Subject::query()->create([
+            'name' => 'شریک تست',
+            'code' => '068002',
+            'parent_id' => $partnersRoot->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'type' => $partnersRoot->type,
+            'is_permanent' => true,
+        ]);
+
+        $this->actingAs($createOnlyUser)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->delete(route('onboarding.partners.destroy', $partner))
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('subjects', ['id' => $partner->id]);
+    }
+
+    public function test_closed_fiscal_year_blocks_wizard_mutations(): void
+    {
+        $this->fiscalYear->forceFill(['closed_at' => now()])->save();
+
+        $response = $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id)
+            ->post(route('onboarding.partners.store'), [
+                'name' => 'شریک سال بسته',
+            ]);
+
+        $response->assertRedirect();
+        $this->assertDatabaseMissing('subjects', ['name' => 'شریک سال بسته']);
+    }
+
+    public function test_home_renders_wizard_prompt_banner_when_flashed(): void
+    {
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id)
+            ->withSession(['onboarding_wizard_prompt' => true])
+            ->get(route('home'))
+            ->assertOk()
+            ->assertSee('data-company-onboarding-prompt', false)
+            ->assertSee(route('onboarding.wizard'), false);
     }
 }

@@ -307,7 +307,7 @@
                                             </td>
                                             <td class="font-mono text-xs">{{ $partner->formattedCode() }}</td>
                                             <td class="text-center">
-                                                @if ($partner->code !== '068001' && $partner->transactions_count === 0 && $permissions['subjectsCreate'])
+                                                @if ($partner->code !== '068001' && $partner->transactions_count === 0 && $permissions['subjectsDestroy'])
                                                     <form method="POST" action="{{ route('onboarding.partners.destroy', $partner) }}" class="inline">
                                                         @csrf
                                                         @method('DELETE')
@@ -429,7 +429,7 @@
                             </div>
                         @endif
 
-                        @if ($permissions['documentsCreate'])
+                        @if (! $openingDocument && $permissions['documentsCreate'])
                             @php
                                 $rowIndex = 0;
                             @endphp
