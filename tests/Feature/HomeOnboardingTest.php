@@ -168,6 +168,7 @@ class HomeOnboardingTest extends TestCase
 
         $homeResponse->assertOk();
         $homeResponse->assertDontSee('data-onboarding-checklist', false);
+        $homeResponse->assertSee('data-header-onboarding-wizard-link', false);
     }
 
     public function test_onboarding_respects_user_permissions(): void
