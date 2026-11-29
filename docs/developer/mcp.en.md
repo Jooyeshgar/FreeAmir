@@ -211,7 +211,8 @@ Lists the invoice movements of one product (approved, partially paid and paid in
   - `warehouse_id`: Optional warehouse. Only that warehouse's invoices count and stock is rebuilt per warehouse including warehouse transfers. Default is total across warehouses.
   - `group_by`: `month` adds `monthly` with per-month purchase, sales and return quantity/amount, `days_in_stock`, and `sales_quantity_per_day_in_stock` (net sales divided by days in stock; `null` when there were none). Future days of the current month are not counted.
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
-- Each movement has `date`, `invoice_number`, `type_code`, `quantity`, `unit_price`, `discount`, `amount`, `stock_before`, `stock_after`, `cog_after` and `stock_source`.
+- Each movement includes an `invoice_number` returned as a two-decimal string, for example `"1000.25"`. Sales returns have a null `cog_after` because their invoice items do not store the post-return cost.
+- A day counts as in stock if stock was positive at any point during the day. When an invoice and a warehouse transfer share a date, the report uses their posting timestamps if they establish the order. Otherwise the affected rows have `stock_source: "ambiguous"` and null `stock_before` and `stock_after`. If the order also affects whether a day counts as in stock, the monthly `days_in_stock` and normalized rates are null.
 
 ## 4. Client Configuration Examples
 

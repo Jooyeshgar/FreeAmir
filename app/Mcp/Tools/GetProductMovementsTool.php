@@ -10,6 +10,8 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use InvalidArgumentException;
 use Laravel\Mcp\Response;
@@ -92,11 +94,12 @@ class GetProductMovementsTool extends AccountingTool
         $movements = [];
         $reconstructed = false;
         $balance = 0.0;
-        $timeline = []; // [date, balance after]
+        $timeline = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
-                $balance += $event['delta'];
-                $timeline[] = [$event['date'], $balance];
+                $after = $balance + $event['delta'];
+                $timeline[] = [$event['date'], $balance, $after, $event['delta'], $event['ambiguous']];
+                $balance = $after;
 
                 continue;
             }
@@ -109,7 +112,7 @@ class GetProductMovementsTool extends AccountingTool
             $before = $useStored ? $stored : $balance;
             $after = $before + $delta;
             $balance = $after;
-            $timeline[] = [$event['date'], $after];
+            $timeline[] = [$event['date'], $before, $after, $delta, $event['ambiguous']];
 
             if (! $useStored) {
                 $reconstructed = true;
@@ -129,10 +132,11 @@ class GetProductMovementsTool extends AccountingTool
                 'unit_price' => (float) $item->unit_price,
                 'discount' => (float) $item->discount,
                 'amount' => (float) $item->amount,
-                'stock_before' => $before,
-                'stock_after' => $after,
-                'cog_after' => (float) $item->cog_after,
-                'stock_source' => $useStored ? 'recorded' : 'reconstructed',
+                'stock_before' => $event['ambiguous'] ? null : $before,
+                'stock_after' => $event['ambiguous'] ? null : $after,
+                // Sales returns keep the original sale's item cost rather than a post-return snapshot.
+                'cog_after' => $invoice->invoice_type === InvoiceType::RETURN_SELL ? null : (float) $item->cog_after,
+                'stock_source' => $event['ambiguous'] ? 'ambiguous' : ($useStored ? 'recorded' : 'reconstructed'),
             ];
         }
 
@@ -147,7 +151,7 @@ class GetProductMovementsTool extends AccountingTool
                 'status_codes' => array_map(fn (InvoiceStatus $status) => $status->valueName(), InvoiceStatus::approvedOrSettled()),
             ],
             'stock_reconstructed' => $reconstructed,
-            'stock_note' => __('Stock is assumed constant between invoices. Rows with stock_source=reconstructed were rebuilt from the cumulative sum of earlier invoices (and warehouse transfers) because invoice_items.quantity_at was empty or a warehouse filter was used.'),
+            'stock_note' => __('Stock is assumed constant between invoices and warehouse transfers. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=ambiguous have no reliable order for invoices and transfers on the same date.'),
             'movements' => $movements,
         ];
 
@@ -207,11 +211,13 @@ class GetProductMovementsTool extends AccountingTool
     private function stockEvents(Product $product, ?int $warehouseId): array
     {
         $invoices = Invoice::query()
+            ->withCasts(['number' => 'decimal:2'])
             ->whereIn('status', InvoiceStatus::approvedOrSettled())
             ->whereIn('invoice_type', array_map(fn (InvoiceType $type) => $type->value, [
                 InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY,
             ]))
             ->when($warehouseId !== null, fn ($query) => $query->where('warehouse_id', $warehouseId))
+            ->when($warehouseId !== null, fn ($query) => $query->with('document:id,created_at'))
             ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
             ->with(['items' => fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id)->orderBy('id')])
             ->get();
@@ -220,11 +226,13 @@ class GetProductMovementsTool extends AccountingTool
         foreach ($invoices as $invoice) {
             $type = $invoice->invoice_type;
             $sign = in_array($type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true) ? -1 : 1;
+            $date = $invoice->date->toDateString();
+            $postedAt = $warehouseId !== null ? $invoice->document?->created_at : null;
             foreach ($invoice->items as $item) {
-                $events[] = [
+                $events[$date][] = [
                     'kind' => 'invoice',
-                    'date' => $invoice->date->format('Y-m-d'),
-                    'order' => 1,
+                    'date' => $date,
+                    'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
                     'id' => (int) $invoice->id,
                     'item_id' => (int) $item->id,
                     'invoice' => $invoice,
@@ -240,10 +248,12 @@ class GetProductMovementsTool extends AccountingTool
                 ->where(fn ($query) => $query->where('from_warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId))
                 ->get();
             foreach ($transfers as $transfer) {
-                $events[] = [
+                $date = $transfer->transferred_at->toDateString();
+                $postedAt = $transfer->created_at;
+                $events[$date][] = [
                     'kind' => 'transfer',
-                    'date' => $transfer->transferred_at->format('Y-m-d'),
-                    'order' => 0,
+                    'date' => $date,
+                    'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
                     'id' => (int) $transfer->id,
                     'item_id' => 0,
                     'delta' => ((int) $transfer->to_warehouse_id === $warehouseId ? 1 : -1) * (float) $transfer->quantity,
@@ -251,14 +261,27 @@ class GetProductMovementsTool extends AccountingTool
             }
         }
 
-        usort($events, fn (array $a, array $b) => [$a['date'], $a['order'], $a['id'], $a['item_id']] <=> [$b['date'], $b['order'], $b['id'], $b['item_id']]);
+        ksort($events);
+        $ordered = [];
+        foreach ($events as $dayEvents) {
+            $dayEvents = collect($dayEvents);
+            $postingTimes = $dayEvents->groupBy('kind')->map(fn ($group) => $group->pluck('posting_time')->all());
+            // Posting timestamps can establish the order only for movements posted on their effective date.
+            $mixed = $postingTimes->count() > 1;
+            $ambiguous = $mixed && ($postingTimes->flatten()->containsStrict(null)
+                || array_intersect($postingTimes['invoice'], $postingTimes['transfer']) !== []);
+            $sort = $mixed && ! $ambiguous ? ['posting_time', 'id', 'item_id'] : ['kind', 'id', 'item_id'];
+            foreach ($dayEvents->sortBy($sort) as $event) {
+                $ordered[] = $event + ['ambiguous' => $ambiguous];
+            }
+        }
 
-        return $events;
+        return $ordered;
     }
 
     /**
      * @param  array<int, array<string, mixed>>  $movements
-     * @param  array<int, array{0: string, 1: float}>  $timeline
+     * @param  array<int, array{0: string, 1: float, 2: float, 3: float, 4: bool}>  $timeline
      * @return array<int, array<string, mixed>>
      */
     private function monthly(FiscalYear $fiscalYear, string $start, string $end, array $movements, array $timeline): array
@@ -267,6 +290,7 @@ class GetProductMovementsTool extends AccountingTool
         $rows = [];
         $index = 0;
         $balanceBefore = 0.0;
+        $calendarTimezone = new DateTimeZone('UTC');
 
         for ($m = 1; $m <= 12; $m++) {
             $range = ContextResolver::getJalaliMonthGregorianRange((int) $fiscalYear->year, $m);
@@ -280,18 +304,29 @@ class GetProductMovementsTool extends AccountingTool
 
             $daysInStock = 0;
             $daysCounted = 0;
-            for ($day = strtotime($from); $day <= strtotime($countTo); $day += 86400) {
-                $date = date('Y-m-d', $day);
+            $uncertainStockDays = false;
+            $lastDay = new DateTimeImmutable($countTo, $calendarTimezone);
+            for ($day = new DateTimeImmutable($from, $calendarTimezone); $day <= $lastDay; $day = $day->modify('+1 day')) {
+                $date = $day->format('Y-m-d');
                 while (isset($timeline[$index]) && $timeline[$index][0] < $date) {
-                    $balanceBefore = $timeline[$index][1];
+                    $balanceBefore = $timeline[$index][2];
                     $index++;
                 }
-                $endBalance = $balanceBefore;
-                for ($i = $index; isset($timeline[$i]) && $timeline[$i][0] === $date; $i++) {
-                    $endBalance = $timeline[$i][1];
+                $opening = $balanceBefore;
+                $hadStock = $opening > 0;
+                $ambiguous = false;
+                $incoming = 0.0;
+                while (isset($timeline[$index]) && $timeline[$index][0] === $date) {
+                    [, $before, $balanceBefore, $delta, $ambiguous] = $timeline[$index++];
+                    $hadStock = $hadStock || $before > 0 || $balanceBefore > 0;
+                    $incoming += max(0, $delta);
+                }
+                if ($ambiguous) {
+                    $hadStock = $opening > 0 || $balanceBefore > 0;
+                    $uncertainStockDays = $uncertainStockDays || (! $hadStock && $opening + $incoming > 0);
                 }
                 $daysCounted++;
-                if ($balanceBefore > 0 || $endBalance > 0) {
+                if ($hadStock) {
                     $daysInStock++;
                 }
             }
@@ -312,7 +347,7 @@ class GetProductMovementsTool extends AccountingTool
                 'start_date' => $from,
                 'end_date' => $to,
                 'days_in_period' => $daysCounted,
-                'days_in_stock' => $daysInStock,
+                'days_in_stock' => $uncertainStockDays ? null : $daysInStock,
                 'purchases_quantity' => $sum['buy'][0],
                 'purchases_amount' => $sum['buy'][1],
                 'purchase_returns_quantity' => $sum['return_buy'][0],
@@ -323,8 +358,8 @@ class GetProductMovementsTool extends AccountingTool
                 'sales_returns_amount' => $sum['return_sell'][1],
                 'net_sales_quantity' => $netQuantity,
                 'net_sales_amount' => $netAmount,
-                'sales_quantity_per_day_in_stock' => $daysInStock > 0 ? round($netQuantity / $daysInStock, 4) : null,
-                'sales_amount_per_day_in_stock' => $daysInStock > 0 ? round($netAmount / $daysInStock, 2) : null,
+                'sales_quantity_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($netQuantity / $daysInStock, 4) : null,
+                'sales_amount_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($netAmount / $daysInStock, 2) : null,
             ];
         }
 

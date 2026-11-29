@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Company;
 use App\Models\Customer;
+use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -50,7 +51,7 @@ class McpProductMovementsToolTest extends TestCase
         }
         $this->token = $this->user->createToken('Movements', ['invoices.show'])->plainTextToken;
 
-        // Fixed "today" after the 1405 fiscal year so every month counts fully.
+        // Fixed "today" after the dates used by the stock-day assertions.
         $this->travelTo(now()->setDate(2026, 12, 1)->setTime(12, 0));
 
         config(['active-fiscal-year-id' => $this->year->id]);
@@ -106,7 +107,7 @@ class McpProductMovementsToolTest extends TestCase
 
     public function test_lists_movements_with_stock_before_after_and_only_counted_statuses(): void
     {
-        $buy = $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0, unitPrice: 800);
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0, ['number' => '1000.25'], unitPrice: 800);
         $this->invoice('2026-03-28', InvoiceType::SELL, 4, 10, unitPrice: 1000, discount: 50);
         $this->invoice('2026-03-29', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::PRE_INVOICE]);
         $this->invoice('2026-03-30', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::REJECTED]);
@@ -118,7 +119,8 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame('Toman', $data['currency']);
         [$first, $second, $third] = $data['movements'];
         self::assertSame('2026-03-25', $first['date']);
-        self::assertSame($buy->number, $first['invoice_number']);
+        self::assertSame('1000.25', $first['invoice_number']);
+        self::assertSame('1001.00', $second['invoice_number']);
         self::assertSame('buy', $first['type_code']);
         self::assertEquals([10.0, 800.0, 0.0, 8000.0, 0.0, 10.0, 900.0], [$first['quantity'], $first['unit_price'], $first['discount'], $first['amount'], $first['stock_before'], $first['stock_after'], $first['cog_after']]);
         self::assertSame('sell', $second['type_code']);
@@ -143,6 +145,7 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame(['return_sell'], array_column($range['movements'], 'type_code'));
         self::assertEquals(6.0, $range['movements'][0]['stock_before']);
         self::assertEquals(7.0, $range['movements'][0]['stock_after']);
+        self::assertNull($range['movements'][0]['cog_after']);
 
         $month = $this->callTool(['code' => '5501', 'month' => 1]);
         self::assertSame(['buy', 'sell'], array_column($month['movements'], 'type_code'));
@@ -185,6 +188,34 @@ class McpProductMovementsToolTest extends TestCase
         self::assertCount(1, $data['monthly']);
         self::assertSame(0, $data['monthly'][0]['days_in_stock']);
         self::assertNull($data['monthly'][0]['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_same_day_purchase_and_sellout_count_as_one_stock_day(): void
+    {
+        $this->invoice('2026-04-01', InvoiceType::BUY, 4, 0);
+        $this->invoice('2026-04-01', InvoiceType::SELL, 4, 4);
+
+        $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month', 'month' => 1]);
+
+        self::assertSame(1, $data['monthly'][0]['days_in_stock']);
+        self::assertEquals(4.0, $data['monthly'][0]['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_historical_tehran_clock_change_counts_each_calendar_date_once(): void
+    {
+        $this->year->update(['year' => 1400]);
+        $this->invoice('2021-09-21', InvoiceType::BUY, 4, 0);
+        $this->invoice('2021-09-21', InvoiceType::SELL, 4, 4);
+
+        $data = $this->callTool([
+            'product_id' => $this->product->id,
+            'group_by' => 'month',
+            'jalali_from' => gregorian_to_jalali_date('2021-09-20', '/', '-'),
+            'jalali_to' => gregorian_to_jalali_date('2021-09-25', '/', '-'),
+        ]);
+
+        self::assertSame([3, 3], array_column($data['monthly'], 'days_in_period'));
+        self::assertSame([1, 0], array_column($data['monthly'], 'days_in_stock'));
     }
 
     public function test_reconstructs_stock_when_quantity_at_is_empty(): void
@@ -231,6 +262,41 @@ class McpProductMovementsToolTest extends TestCase
         self::assertEquals([7.0, 5.0], [$sell['stock_before'], $sell['stock_after']]);
 
         $this->callTool(['product_id' => $this->product->id, 'warehouse_id' => 999999], true);
+    }
+
+    public function test_same_day_warehouse_events_use_posting_times_and_report_ties(): void
+    {
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $source = Warehouse::create(['name' => 'Source', 'code' => '01']);
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => '02']);
+        $this->travelTo(now()->setDate(2026, 4, 1)->setTime(9, 0));
+        $document = Document::factory()->create(['fiscal_year_id' => $this->year->id]);
+        $this->invoice('2026-04-01', InvoiceType::BUY, 10, 0, ['warehouse_id' => $source->id, 'document_id' => $document->id]);
+
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $this->travelTo(now()->setTime(10, 0));
+        $transfer = WarehouseTransfer::create([
+            'product_id' => $this->product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
+            'quantity' => 10, 'unit_cost' => 800, 'transferred_at' => '2026-04-01',
+        ]);
+        config(['active-fiscal-year-id' => null]);
+        $this->invoice('2026-04-02', InvoiceType::BUY, 5, 10, ['warehouse_id' => $source->id]);
+        $this->travelTo(now()->setDate(2026, 4, 3));
+
+        $arguments = ['product_id' => $this->product->id, 'warehouse_id' => $source->id, 'group_by' => 'month', 'month' => 1];
+        $data = $this->callTool($arguments);
+        self::assertEquals([0, 10], [$data['movements'][0]['stock_before'], $data['movements'][0]['stock_after']]);
+        self::assertSame(3, $data['monthly'][0]['days_in_stock']);
+
+        $transfer->created_at = $document->created_at;
+        $transfer->save();
+        $data = $this->callTool($arguments);
+        self::assertSame('ambiguous', $data['movements'][0]['stock_source']);
+        self::assertNull($data['movements'][0]['stock_before']);
+        self::assertNull($data['movements'][0]['stock_after']);
+        self::assertEquals([0, 5], [$data['movements'][1]['stock_before'], $data['movements'][1]['stock_after']]);
+        self::assertNull($data['monthly'][0]['days_in_stock']);
+        self::assertNull($data['monthly'][0]['sales_quantity_per_day_in_stock']);
     }
 
     public function test_tool_requires_invoices_show_permission(): void
