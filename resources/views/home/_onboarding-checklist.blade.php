@@ -58,6 +58,7 @@
     x-transition.opacity.duration.200ms
     aria-labelledby="onboarding-checklist-title"
     data-onboarding-checklist
+    style="direction: {{ app()->isLocale('en') ? 'ltr' : 'rtl' }};"
     class="relative rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm sm:p-5"
 >
     <div class="flex flex-wrap items-center justify-between gap-2">
