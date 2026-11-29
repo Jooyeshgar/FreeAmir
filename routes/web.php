@@ -33,6 +33,13 @@ Route::middleware(['auth', 'ensure-feature-enabled:email_verification'])->group(
     Route::post('/registered-user/company', [Controllers\CompanyController::class, 'storeCompanyForRegisteredUser'])->name('registered-user.company.store');
 });
 
+Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->prefix('onboarding')->name('onboarding.')->group(function () {
+    Route::get('/', [Controllers\OnboardingWizardController::class, 'show'])->name('wizard');
+    Route::post('/partners', [Controllers\OnboardingWizardController::class, 'storePartner'])->name('partners.store');
+    Route::delete('/partners/{subject}', [Controllers\OnboardingWizardController::class, 'destroyPartner'])->name('partners.destroy');
+    Route::post('/opening-document', [Controllers\OnboardingWizardController::class, 'storeOpeningDocument'])->name('opening-document.store');
+});
+
 Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-feature-enabled:email_verification'])->prefix('management')->group(function () {
     Route::get('/', [Controllers\HomeController::class, 'managementDashboard'])->name('management.dashboard');
     Route::get('/activity-logs', [Controllers\Management\ActivityLogController::class, 'index'])
