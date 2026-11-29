@@ -14,6 +14,7 @@ use App\Mcp\Tools\GetCustomerTool;
 use App\Mcp\Tools\GetFinancialSummaryTool;
 use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\GetInvoiceTool;
+use App\Mcp\Tools\GetProductMovementsTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetProfitLossTool;
 use App\Mcp\Tools\ListCustomersTool;
@@ -44,6 +45,7 @@ class AccountingServer extends Server
         GetCustomerTool::class,
         ListProductsTool::class,
         GetProductTool::class,
+        GetProductMovementsTool::class,
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
