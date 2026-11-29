@@ -20,7 +20,7 @@ class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Stock history is rebuilt from invoices (invoice_items.quantity_at, falling back to the cumulative sum of earlier invoices, marked as reconstructed) and is assumed constant between invoices. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Monthly purchase/sales/return figures only cover the requested types. Amounts use the selected company currency.';
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, zero or missing invoice_items.quantity_at values use the running balance and are marked as reconstructed. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
@@ -40,7 +40,7 @@ class GetProductMovementsTool extends AccountingTool
             'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month. The range must overlap the selected fiscal year.'),
             'jalali_to' => $schema->string()->description('Optional Jalali range end, YYYY/MM/DD (inclusive). Requires jalali_from.'),
             'warehouse_id' => $schema->integer()->min(1)->description('Optional warehouse ID. Stock is then computed for that warehouse only (rebuilt from its invoices and warehouse transfers); defaults to total across warehouses.'),
-            'group_by' => $schema->string()->description('Set to month to add a Jalali monthly breakdown with days in stock and sales per day in stock.')->enum(['month']),
+            'group_by' => $schema->string()->description('Set to month to add Jalali monthly totals for the requested range, with days in stock and sales per day in stock calculated through today.')->enum(['month']),
             'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
             'fiscal_year_id' => $schema->integer()->min(1)->description('Optional authorized fiscal year ID.'),
         ];
@@ -111,7 +111,8 @@ class GetProductMovementsTool extends AccountingTool
             $invoice = $event['invoice'];
             $delta = $event['delta'];
             $stored = (float) $item->quantity_at;
-            $useStored = $warehouseId === null && ! ($stored == 0.0 && $balance != 0.0);
+            // Legacy rows default to zero, so a zero value cannot establish snapshot provenance.
+            $useStored = $warehouseId === null && $stored !== 0.0;
             $before = $useStored ? $stored : $balance;
             $after = round($before + $delta, self::STOCK_QUANTITY_SCALE);
             $balance = $after;
@@ -342,14 +343,22 @@ class GetProductMovementsTool extends AccountingTool
             }
 
             $sum = ['buy' => [0.0, 0.0], 'return_buy' => [0.0, 0.0], 'sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
+            $elapsedSales = ['sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
             foreach ($movements as $movement) {
-                if ($movement['date'] >= $from && $movement['date'] <= $to) {
-                    $sum[$movement['type_code']][0] += $movement['quantity'];
-                    $sum[$movement['type_code']][1] += $movement['amount'];
+                if ($movement['date'] < $from || $movement['date'] > $to) {
+                    continue;
+                }
+
+                $type = $movement['type_code'];
+                $sum[$type][0] += $movement['quantity'];
+                $sum[$type][1] += $movement['amount'];
+                if ($movement['date'] <= $countTo && isset($elapsedSales[$type])) {
+                    $elapsedSales[$type][0] += $movement['quantity'];
+                    $elapsedSales[$type][1] += $movement['amount'];
                 }
             }
-            $netQuantity = $sum['sell'][0] - $sum['return_sell'][0];
-            $netAmount = $sum['sell'][1] - $sum['return_sell'][1];
+            $elapsedNetQuantity = $elapsedSales['sell'][0] - $elapsedSales['return_sell'][0];
+            $elapsedNetAmount = $elapsedSales['sell'][1] - $elapsedSales['return_sell'][1];
 
             $rows[] = [
                 'month_number' => $m,
@@ -366,10 +375,10 @@ class GetProductMovementsTool extends AccountingTool
                 'sales_amount' => $sum['sell'][1],
                 'sales_returns_quantity' => $sum['return_sell'][0],
                 'sales_returns_amount' => $sum['return_sell'][1],
-                'net_sales_quantity' => $netQuantity,
-                'net_sales_amount' => $netAmount,
-                'sales_quantity_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($netQuantity / $daysInStock, 4) : null,
-                'sales_amount_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($netAmount / $daysInStock, 2) : null,
+                'net_sales_quantity' => $sum['sell'][0] - $sum['return_sell'][0],
+                'net_sales_amount' => $sum['sell'][1] - $sum['return_sell'][1],
+                'sales_quantity_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($elapsedNetQuantity / $daysInStock, 4) : null,
+                'sales_amount_per_day_in_stock' => ! $uncertainStockDays && $daysInStock > 0 ? round($elapsedNetAmount / $daysInStock, 2) : null,
             ];
         }
 

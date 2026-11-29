@@ -128,8 +128,9 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame('sell', $second['type_code']);
         self::assertEquals([4.0, 1000.0, 50.0, 3950.0, 10.0, 6.0], [$second['quantity'], $second['unit_price'], $second['discount'], $second['amount'], $second['stock_before'], $second['stock_after']]);
         self::assertEquals(5.0, $third['stock_after']);
-        self::assertFalse($data['stock_reconstructed']);
-        self::assertSame('recorded', $first['stock_source']);
+        self::assertTrue($data['stock_reconstructed']);
+        self::assertSame('reconstructed', $first['stock_source']);
+        self::assertSame('recorded', $second['stock_source']);
         self::assertSame(['approved', 'partially_paid', 'paid'], $data['filter_applied']['status_codes']);
     }
 
@@ -181,6 +182,26 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame(31, $ordibehesht['days_in_stock']); // 1 unit left through the rest of the year
         self::assertEquals(0.0, $ordibehesht['sales_quantity']);
         self::assertEquals(0.0, $ordibehesht['sales_quantity_per_day_in_stock']);
+    }
+
+    public function test_monthly_sales_rates_use_the_same_cutoff_as_stock_days(): void
+    {
+        $this->travelTo(now()->setDate(2026, 3, 26)->setTime(12, 0));
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $this->invoice('2026-03-26', InvoiceType::SELL, 4, 10);
+        $this->invoice('2026-03-26', InvoiceType::RETURN_SELL, 1, 6);
+        $this->invoice('2026-03-28', InvoiceType::SELL, 4, 7);
+        $this->invoice('2026-03-29', InvoiceType::RETURN_SELL, 2, 3);
+
+        $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month']);
+
+        $month = $data['monthly'][0];
+        self::assertSame(2, $month['days_in_stock']);
+        self::assertEquals(8.0, $month['sales_quantity']);
+        self::assertEquals(3.0, $month['sales_returns_quantity']);
+        self::assertEquals(5.0, $month['net_sales_quantity']);
+        self::assertEquals(1.5, $month['sales_quantity_per_day_in_stock']);
+        self::assertEquals(1500.0, $month['sales_amount_per_day_in_stock']);
     }
 
     #[TestWith(['en', 'The date range must overlap the selected fiscal year.'])]
@@ -260,14 +281,15 @@ class McpProductMovementsToolTest extends TestCase
 
     public function test_reconstructs_stock_when_quantity_at_is_empty(): void
     {
-        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
-        $this->invoice('2026-03-28', InvoiceType::SELL, 4, null); // quantity_at never recorded
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, null); // Legacy default with a zero running balance.
+        $this->invoice('2026-03-28', InvoiceType::SELL, 4, null); // Legacy default with a positive running balance.
         $this->invoice('2026-04-02', InvoiceType::SELL, 2, null);
 
         $data = $this->callTool(['product_id' => $this->product->id]);
 
         self::assertTrue($data['stock_reconstructed']);
-        self::assertSame('recorded', $data['movements'][0]['stock_source']);
+        self::assertSame('reconstructed', $data['movements'][0]['stock_source']);
+        self::assertEquals(0.0, $data['movements'][0]['stock_before']);
         self::assertSame('reconstructed', $data['movements'][1]['stock_source']);
         self::assertEquals([10.0, 6.0], [$data['movements'][1]['stock_before'], $data['movements'][1]['stock_after']]);
         self::assertEquals([6.0, 4.0], [$data['movements'][2]['stock_before'], $data['movements'][2]['stock_after']]);
@@ -292,7 +314,7 @@ class McpProductMovementsToolTest extends TestCase
 
         $all = $this->callTool(['product_id' => $this->product->id]);
         self::assertCount(3, $all['movements']);
-        self::assertFalse($all['stock_reconstructed']);
+        self::assertTrue($all['stock_reconstructed']);
 
         $filtered = $this->callTool(['product_id' => $this->product->id, 'warehouse_id' => $main->id]);
         self::assertSame($main->id, $filtered['warehouse_id']);
