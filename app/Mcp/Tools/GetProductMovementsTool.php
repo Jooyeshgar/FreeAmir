@@ -20,7 +20,7 @@ class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, zero or missing invoice_items.quantity_at values use the running balance and are marked as reconstructed. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date. Amounts use the selected company currency.';
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, a zero or missing invoice_items.quantity_at that disagrees with the running balance uses the running balance and is marked as reconstructed; a zero that agrees is marked zero_snapshot. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. days_counted is the number of days evaluated (through today), not the full period length. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date, so a void of a sale from an earlier month can make the net sales of the void month negative. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
@@ -115,12 +115,15 @@ class GetProductMovementsTool extends AccountingTool
             $stored = (float) $item->quantity_at;
             // Legacy rows default to zero, so a zero value cannot establish snapshot provenance.
             $useStored = $warehouseId === null && $stored !== 0.0;
+            // A stored zero that agrees with the running balance (typical restock into empty stock) gives the
+            // same value either way, so it is reliable and does not count as a reconstruction.
+            $zeroSnapshot = $warehouseId === null && ! $useStored && $balance === 0.0;
             $before = $useStored ? $stored : $balance;
             $after = round($before + $delta, self::STOCK_QUANTITY_SCALE);
             $balance = $after;
             $timeline[] = [$event['date'], $before, $after, $delta, $event['ambiguous']];
 
-            if (! $useStored) {
+            if (! $useStored && ! $zeroSnapshot) {
                 $reconstructed = true;
             }
             if ($invoice->invoice_type === InvoiceType::VOID) {
@@ -150,7 +153,7 @@ class GetProductMovementsTool extends AccountingTool
                 'stock_after' => $event['ambiguous'] ? null : $after,
                 // Sales returns keep the original sale's item cost rather than a post-return snapshot.
                 'cog_after' => $invoice->invoice_type === InvoiceType::RETURN_SELL ? null : (float) $item->cog_after,
-                'stock_source' => $event['ambiguous'] ? 'ambiguous' : ($useStored ? 'recorded' : 'reconstructed'),
+                'stock_source' => $event['ambiguous'] ? 'ambiguous' : ($useStored ? 'recorded' : ($zeroSnapshot ? 'zero_snapshot' : 'reconstructed')),
             ];
         }
 
@@ -165,7 +168,7 @@ class GetProductMovementsTool extends AccountingTool
                 'status_codes' => array_map(fn (InvoiceStatus $status) => $status->valueName(), InvoiceStatus::approvedOrSettled()),
             ],
             'stock_reconstructed' => $reconstructed,
-            'stock_note' => __('Stock is assumed constant between invoices and warehouse transfers. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=ambiguous have no reliable order for invoices and transfers on the same date.'),
+            'stock_note' => __('Stock is assumed constant between invoices and warehouse transfers. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for invoices and transfers on the same date.'),
             'movements' => $movements,
         ];
 
@@ -396,7 +399,7 @@ class GetProductMovementsTool extends AccountingTool
                 'month_name' => __(ContextResolver::MONTH_NAMES[$m]),
                 'start_date' => $from,
                 'end_date' => $to,
-                'days_in_period' => $daysCounted,
+                'days_counted' => $daysCounted,
                 'days_in_stock' => $uncertainStockDays ? null : $daysInStock,
                 'purchases_quantity' => $sum['buy'][0],
                 'purchases_amount' => $sum['buy'][1],

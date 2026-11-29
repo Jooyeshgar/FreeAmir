@@ -128,8 +128,8 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame('sell', $second['type_code']);
         self::assertEquals([4.0, 1000.0, 50.0, 3950.0, 10.0, 6.0], [$second['quantity'], $second['unit_price'], $second['discount'], $second['amount'], $second['stock_before'], $second['stock_after']]);
         self::assertEquals(5.0, $third['stock_after']);
-        self::assertTrue($data['stock_reconstructed']);
-        self::assertSame('reconstructed', $first['stock_source']);
+        self::assertFalse($data['stock_reconstructed']);
+        self::assertSame('zero_snapshot', $first['stock_source']);
         self::assertSame('recorded', $second['stock_source']);
         self::assertSame(['approved', 'partially_paid', 'paid'], $data['filter_applied']['status_codes']);
     }
@@ -170,7 +170,7 @@ class McpProductMovementsToolTest extends TestCase
 
         $farvardin = $months[1];
         // In stock 03-25..04-04 (sell-out day counts) = 11 days, then 04-10..04-20 = 11 days.
-        self::assertSame(31, $farvardin['days_in_period']);
+        self::assertSame(31, $farvardin['days_counted']);
         self::assertSame(22, $farvardin['days_in_stock']);
         self::assertEquals(10.0, $farvardin['purchases_quantity']);
         self::assertEquals(10.0, $farvardin['sales_quantity']);
@@ -323,7 +323,7 @@ class McpProductMovementsToolTest extends TestCase
             'jalali_to' => gregorian_to_jalali_date('2021-09-25', '/', '-'),
         ]);
 
-        self::assertSame([3, 3], array_column($data['monthly'], 'days_in_period'));
+        self::assertSame([3, 3], array_column($data['monthly'], 'days_counted'));
         self::assertSame([1, 0], array_column($data['monthly'], 'days_in_stock'));
     }
 
@@ -336,7 +336,7 @@ class McpProductMovementsToolTest extends TestCase
         $data = $this->callTool(['product_id' => $this->product->id]);
 
         self::assertTrue($data['stock_reconstructed']);
-        self::assertSame('reconstructed', $data['movements'][0]['stock_source']);
+        self::assertSame('zero_snapshot', $data['movements'][0]['stock_source']);
         self::assertEquals(0.0, $data['movements'][0]['stock_before']);
         self::assertSame('reconstructed', $data['movements'][1]['stock_source']);
         self::assertEquals([10.0, 6.0], [$data['movements'][1]['stock_before'], $data['movements'][1]['stock_after']]);
@@ -362,7 +362,7 @@ class McpProductMovementsToolTest extends TestCase
 
         $all = $this->callTool(['product_id' => $this->product->id]);
         self::assertCount(3, $all['movements']);
-        self::assertTrue($all['stock_reconstructed']);
+        self::assertFalse($all['stock_reconstructed']);
 
         $filtered = $this->callTool(['product_id' => $this->product->id, 'warehouse_id' => $main->id]);
         self::assertSame($main->id, $filtered['warehouse_id']);
