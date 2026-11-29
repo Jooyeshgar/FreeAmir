@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\MoadianStatus;
 use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -107,6 +108,15 @@ class Invoice extends Model
     public function moadianHistories()
     {
         return $this->hasMany(MoadianHistory::class, 'invoice_id');
+    }
+
+    public function isSentToMoadian(): bool
+    {
+        return $this->moadianHistories->contains(function ($history) {
+            $status = MoadianStatus::fromData($history->data['status'] ?? null);
+
+            return $status === MoadianStatus::SUCCESS || $status === MoadianStatus::UNKNOWN;
+        });
     }
 
     public function payments()

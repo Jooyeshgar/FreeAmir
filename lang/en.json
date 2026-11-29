@@ -3732,6 +3732,7 @@
     "Please specify a fiscal year ID to select a fiscal year.": "Please specify a fiscal year ID to select a fiscal year.",
     "Month number must be between 1 and 12. Given: :month": "Month number must be between 1 and 12. Given: :month",
     "The relative period is not in the selected fiscal year. Select the authorized fiscal year for that period or specify the month explicitly.": "The relative period is not in the selected fiscal year. Select the authorized fiscal year for that period or specify the month explicitly.",
+    "The date range must overlap the selected fiscal year.": "The date range must overlap the selected fiscal year.",
     "Jalali month must be between 1 and 12. Given: :month": "Jalali month must be between 1 and 12. Given: :month",
     "No customer found matching ':query'.": "No customer found matching ':query'.",
     "Failed to create record. Please try again or contact support.": "Failed to create record. Please try again or contact support.",
@@ -3827,5 +3828,14 @@
     "Draft invoices can be edited or deleted anytime before final approval.": "Draft invoices can be edited or deleted anytime before final approval.",
     "First service": "First service",
     "Approving an invoice automatically creates its accounting document and updates inventory.": "Approving an invoice automatically creates its accounting document and updates inventory.",
-    "Use the buttons above to add your first customer manually or import a list from CSV.": "Use the buttons above to add your first customer manually or import a list from CSV."
+    "Use the buttons above to add your first customer manually or import a list from CSV.": "Use the buttons above to add your first customer manually or import a list from CSV.",
+    "Full access": "Full access",
+    "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.",
+    "Editing is not allowed for invoices sent to Moadian.": "Editing is not allowed for invoices sent to Moadian.",
+    "This invoice has been sent to Moadian. Confirm to resolve its conflicts.": "This invoice has been sent to Moadian. Confirm to resolve its conflicts.",
+    "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.": "This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.",
+    "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?",
+    "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.",
+    "The status of invoices sent to Moadian cannot be changed here.": "The status of invoices sent to Moadian cannot be changed here.",
+    "Inactive invoices": "Inactive invoices"
 }

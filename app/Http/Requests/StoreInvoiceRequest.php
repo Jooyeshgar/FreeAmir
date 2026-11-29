@@ -9,6 +9,7 @@ use App\Models\Service;
 use App\Models\WarehouseProductStock;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Validation\Rule;
 
 class StoreInvoiceRequest extends FormRequest
@@ -23,7 +24,21 @@ class StoreInvoiceRequest extends FormRequest
     public function authorize(): bool
     {
         // Adjust permission if you have a policy/ability; keep permissive for now
-        return auth()->check();
+        return auth()->check() && ! $this->routeInvoice()?->isSentToMoadian();
+    }
+
+    protected function failedAuthorization(): void
+    {
+        throw new HttpResponseException(
+            redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'))
+        );
+    }
+
+    private function routeInvoice(): ?Invoice
+    {
+        $invoice = $this->route('invoice');
+
+        return $invoice instanceof Invoice ? $invoice : null;
     }
 
     /**

@@ -37,6 +37,7 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 2. **Two-Layer Authorization (User Permissions & Token Abilities):** Tools are exposed and executed only if:
    - The token owner holds the underlying permission.
    - The token was granted the matching ability at creation time.
+   - The **Full access** option on the token form stores a single `*` ability that matches every permission, including `invoices.approve` and abilities added later. Such a token still never exceeds the owner's current permissions. `update_invoice` and `update_product` need `invoices.edit` and `products.edit`, or full access.
 3. **Operation Hints:** Reports use `readOnlyHint: true`. Creation tools use `readOnlyHint: false`, `destructiveHint: false` and require explicit access to an open fiscal year.
 4. **Fiscal-Year Scoping:** Tool calls temporarily activate the requested fiscal year and company context, safely restoring the previous state in a `finally` block. If accessible fiscal years span multiple companies, reports require an explicit `fiscal_year_id` or a `year` that identifies a single company. For a single company, omission uses its active authorized fiscal year or the latest assigned year. On a fiscal-year selection error, `get_current_context` returns `isError: true` and JSON text containing `message` and `available_fiscal_years`; no report or active fiscal year is selected. Use the returned company and fiscal-year IDs to ask the user which one they intended.
 
@@ -55,6 +56,7 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 | `get_customer` | Full profile details and ledger balance for one customer by ID | `customers.show` |
 | `list_products` | Search and paginate products by name, code, ID, or group | `products.index` or `products.show` |
 | `get_product` | Full details and warehouse stock for one product by ID or code | `products.show` |
+| `get_product_movements` | Invoice movements of one product by ID or code, with stock before/after, monthly breakdown and sales per day in stock | `invoices.show` |
 | `create_customer` | Customer/counterparty and its accounting subject | `customers.store` |
 | `create_product` | Product, pricing, category and accounting subjects | `products.store` |
 | `create_invoice` | Unapproved sales/purchase invoice with line items (and optional registered extensions) | `invoices.store` |
@@ -198,6 +200,19 @@ In addition to `ModelExtension`, a handler may provide these public methods.
 Provide `fiscal_year_id` and `invoice_id`. Both the user and the token need `invoices.approve`. The tool only approves an eligible draft or unapproved invoice dated within the selected open fiscal year. On success it posts the accounting document, updates stock and COGS where applicable, and returns `approved: true` and `document_id`.
 
 Call this tool only on explicit user instruction. `tools/list` announces `destructiveHint: true`. When a warning requires confirmation and `confirm` is absent or false, the tool returns `isError: true` with JSON in `content[0].text` containing `needs_confirmation: true`, `message`, and `conflicts`. An invoice conflict has `type: "invoice"`, `id`, `number`, and `invoice_type`. A product conflict has `type: "product"`, `id`, `code`, and `name`. Retry with `confirm: true` only after the user accepts that warning.
+
+### 14. `get_product_movements`
+Lists the invoice movements of one product (approved, partially paid and paid invoices only) and optionally groups them by Jalali month. Company-wide stock uses nonzero `invoice_items.quantity_at` snapshots. A zero or missing snapshot that disagrees with the running balance from earlier invoices uses the running balance and is marked `stock_source: "reconstructed"`. Legacy records default to zero, so a stored zero alone cannot establish that a snapshot was taken. A stored zero that equals the running balance (typically a restock into empty stock) is marked `stock_source: "zero_snapshot"`: the value is reliable and does not set `stock_reconstructed`. Stock is assumed constant between invoices.
+- **Arguments:**
+  - `product_id` or `code`: Product ID or exact product code (one is required).
+  - `types`: Optional list of `buy`, `sell`, `return_buy`, `return_sell` (default all four).
+  - `period` (`current_month`, `previous_month`, `fiscal_year`), `month`: Optional Jalali period; default is the whole fiscal year.
+  - `jalali_from`, `jalali_to`: Optional inclusive Jalali range (`YYYY/MM/DD`) that overrides `period`/`month`. The tool uses the portion within the selected fiscal year and returns an error if there is no overlap.
+  - `warehouse_id`: Optional warehouse. Only that warehouse's invoices count and stock is rebuilt per warehouse including warehouse transfers. Default is total across warehouses.
+  - `group_by`: `month` adds `monthly` with purchase, sales and return totals for the requested dates. `days_in_stock` and both sales rates per day in stock use the portion of each month through today, inclusive. Each rate divides net sales through that cutoff by days in stock and is `null` when there are no stock days. Net sales and both rates always use all sales and sales returns, regardless of `types`, and deduct approved voids on the void's own date rather than the original sale's date (so a month's net sales can be lower than its gross sales, and negative when a void reverses a sale from an earlier month). `days_counted` is the number of days evaluated in each month (through today), not the month's full length; `sales_voids_quantity` and `sales_voids_amount` report them.
+  - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
+- Each movement includes an `invoice_number` returned as a two-decimal string, for example `"1000.25"`. Sales returns have a null `cog_after` because their invoice items do not store the post-return cost.
+- A day counts as in stock if stock was positive at any point during the day. When an invoice and a warehouse transfer share a date, the report uses their posting timestamps if they establish the order. Otherwise the affected rows have `stock_source: "ambiguous"` and null `stock_before` and `stock_after`. If the order also affects whether a day counts as in stock, the monthly `days_in_stock` and normalized rates are null.
 
 ## 4. Client Configuration Examples
 
