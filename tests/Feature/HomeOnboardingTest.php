@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\BankAccountType;
 use App\Enums\CustomerType;
+use App\Enums\InvoiceType;
 use App\Models\Bank;
 use App\Models\BankAccount;
 use App\Models\Company;
@@ -11,9 +12,11 @@ use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\ProductGroup;
 use App\Models\Service;
 use App\Models\ServiceGroup;
+use App\Models\Subject;
 use App\Models\User;
 use App\Services\OnboardingService;
 use Database\Seeders\ConfigSeeder;
@@ -59,6 +62,8 @@ class HomeOnboardingTest extends TestCase
             'services.create',
             'invoices.index',
             'invoices.create',
+            'subjects.index',
+            'subjects.create',
             'bank-accounts.index',
             'bank-accounts.create',
         ] as $permissionName) {
@@ -77,53 +82,32 @@ class HomeOnboardingTest extends TestCase
         $response->assertSee('data-onboarding-checklist', false);
         $response->assertSee('data-onboarding-hide-now', false);
         $response->assertSee('data-onboarding-dismiss', false);
-        $response->assertSee('data-onboarding-step="company"', false);
-        $response->assertSee('data-onboarding-step="customer"', false);
-        $response->assertSee('data-onboarding-step="catalog"', false);
-        $response->assertSee('data-onboarding-step="transaction"', false);
-        $response->assertSee('data-onboarding-step="bank_account"', false);
-        $response->assertSee('data-onboarding-wizard-link', false);
-        $response->assertSee(route('onboarding.wizard'), false);
+        $response->assertSee('data-onboarding-step="banks"', false);
+        $response->assertSee('data-onboarding-step="customers"', false);
+        $response->assertSee('data-onboarding-step="partners"', false);
+        $response->assertSee('data-onboarding-step="inventory"', false);
+        $response->assertSee('data-onboarding-step="opening"', false);
+        $response->assertSee(route('customers.create'), false);
+        $response->assertSee(route('products.create'), false);
+        $response->assertSee(route('services.create'), false);
+        $response->assertSee(route('invoices.create'), false);
+        $response->assertSee(route('documents.create'), false);
+        $response->assertSee(route('bank-accounts.create'), false);
     }
 
     public function test_steps_complete_automatically_and_hide_when_all_done(): void
     {
         $this->actingAs($this->user);
         config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        app(SubjectSeeder::class)->run($this->fiscalYear->id);
 
         $service = app(OnboardingService::class);
         $initial = $service->forUser($this->user);
 
         $this->assertNotNull($initial);
-        $this->assertSame(1, $initial['completedCount']);
+        $this->assertSame(0, $initial['completedCount']);
         $this->assertSame(5, $initial['totalCount']);
-        $this->assertTrue($initial['steps'][1]['current']); // customer is first incomplete
-
-        $customerGroup = CustomerGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
-        Customer::factory()->create([
-            'fiscal_year_id' => $this->fiscalYear->id,
-            'group_id' => $customerGroup->id,
-        ]);
-
-        // Creating a service (without a product) should satisfy the catalog step.
-        $serviceGroup = ServiceGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
-        Service::factory()->create([
-            'fiscal_year_id' => $this->fiscalYear->id,
-            'group' => $serviceGroup->id,
-        ]);
-
-        // Creating a document (without an invoice) should satisfy the transaction step.
-        Document::withoutGlobalScopes()->create([
-            'number' => 1,
-            'date' => now()->toDateString(),
-            'creator_id' => $this->user->id,
-            'fiscal_year_id' => $this->fiscalYear->id,
-        ]);
-
-        $mid = $service->forUser($this->user);
-        $this->assertNotNull($mid);
-        $this->assertSame(4, $mid['completedCount']);
-        $this->assertTrue($mid['steps'][4]['current']); // bank_account is now current
+        $this->assertTrue($initial['steps'][0]['current']); // banks is first incomplete
 
         $bank = Bank::query()->create([
             'name' => 'Melli',
@@ -134,6 +118,46 @@ class HomeOnboardingTest extends TestCase
             'number' => '1234567890',
             'type' => BankAccountType::cases()[0],
             'bank_id' => $bank->id,
+        ]);
+
+        $customerGroup = CustomerGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
+        Customer::factory()->create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'group_id' => $customerGroup->id,
+        ]);
+
+        $partnersRoot = Subject::query()->where('code', '068')->whereNull('parent_id')->firstOrFail();
+        Subject::query()->create([
+            'name' => 'Partner One',
+            'code' => '068002',
+            'parent_id' => $partnersRoot->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'type' => $partnersRoot->type,
+            'is_permanent' => true,
+        ]);
+
+        Invoice::withoutGlobalScopes()->create([
+            'number' => 1,
+            'date' => now()->toDateString(),
+            'invoice_type' => InvoiceType::BEGINNING_INVENTORY,
+            'amount' => 100000,
+            'vat' => 0,
+            'subtraction' => 0,
+            'creator_id' => $this->user->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+
+        $mid = $service->forUser($this->user);
+        $this->assertNotNull($mid);
+        $this->assertSame(4, $mid['completedCount']);
+        $this->assertTrue($mid['steps'][4]['current']); // opening is now current
+
+        Document::withoutGlobalScopes()->create([
+            'number' => 1,
+            'title' => __('Opening Document'),
+            'date' => now()->toDateString(),
+            'creator_id' => $this->user->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
         ]);
 
         // All 5 steps completed -> checklist disappears automatically without mutating user state.
@@ -158,7 +182,7 @@ class HomeOnboardingTest extends TestCase
         config(['active-fiscal-year-id' => $secondFiscalYear->id]);
         $secondState = $service->forUser($this->user);
         $this->assertNotNull($secondState);
-        $this->assertSame(1, $secondState['completedCount']);
+        $this->assertSame(0, $secondState['completedCount']);
     }
 
     public function test_user_can_permanently_dismiss_onboarding_checklist(): void
@@ -177,7 +201,6 @@ class HomeOnboardingTest extends TestCase
 
         $homeResponse->assertOk();
         $homeResponse->assertDontSee('data-onboarding-checklist', false);
-        $homeResponse->assertSee('data-header-onboarding-wizard-link', false);
     }
 
     public function test_onboarding_respects_user_permissions(): void
@@ -192,7 +215,7 @@ class HomeOnboardingTest extends TestCase
         $state = app(OnboardingService::class)->forUser($limitedUser);
 
         $this->assertNotNull($state);
-        $this->assertSame(['company', 'customer'], array_column($state['steps'], 'key'));
+        $this->assertSame(['customers'], array_column($state['steps'], 'key'));
     }
 
     public function test_core_index_pages_show_onboarding_empty_states_and_switch_to_filtered_state(): void

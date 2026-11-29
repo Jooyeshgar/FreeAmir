@@ -2,16 +2,14 @@
 
 namespace App\Services;
 
-use App\Models\BankAccount;
-use App\Models\Customer;
-use App\Models\Document;
-use App\Models\Invoice;
-use App\Models\Product;
-use App\Models\Service;
 use App\Models\User;
 
 class OnboardingService
 {
+    public function __construct(
+        private readonly OnboardingWizardService $wizardService,
+    ) {}
+
     /**
      * Validate that a return_to parameter is a safe internal relative path.
      */
@@ -52,84 +50,19 @@ class OnboardingService
             return null;
         }
 
-        $homeReturnTo = route('home', [], false);
-
-        $steps = [
-            [
-                'key' => 'company',
-                'title' => __('Company & fiscal year'),
-                'completed' => true,
+        $steps = collect($this->wizardService->stepDefinitions($user))
+            ->filter(fn (array $step): bool => $step['permitted'])
+            ->map(fn (array $step): array => [
+                'key' => $step['key'],
+                'title' => $step['title'],
+                'completed' => $step['completed'],
                 'current' => false,
-                'primaryAction' => null,
-                'secondaryAction' => null,
-            ],
-        ];
+                'url' => $step['url'],
+            ])
+            ->values()
+            ->all();
 
-        if ($user->can('customers.create') || $user->can('customers.*')) {
-            $steps[] = [
-                'key' => 'customer',
-                'title' => __('First customer'),
-                'completed' => Customer::query()->exists(),
-                'current' => false,
-                'primaryAction' => [
-                    'label' => __('Add customer'),
-                    'url' => route('customers.create', ['return_to' => $homeReturnTo]),
-                ],
-                'secondaryAction' => null,
-            ];
-        }
-
-        $canCreateProduct = $user->can('products.create') || $user->can('products.*');
-        $canCreateService = $user->can('services.create') || $user->can('services.*');
-
-        if ($canCreateProduct || $canCreateService) {
-            $steps[] = [
-                'key' => 'catalog',
-                'title' => __('Product or service'),
-                'completed' => Product::query()->exists() || Service::query()->exists(),
-                'current' => false,
-                'primaryAction' => $canCreateProduct
-                    ? ['label' => __('Add product'), 'url' => route('products.create', ['return_to' => $homeReturnTo])]
-                    : ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])],
-                'secondaryAction' => ($canCreateProduct && $canCreateService)
-                    ? ['label' => __('Add service'), 'url' => route('services.create', ['return_to' => $homeReturnTo])]
-                    : null,
-            ];
-        }
-
-        $canCreateInvoice = $user->can('invoices.create') || $user->can('invoices.*');
-        $canCreateDocument = $user->can('documents.create') || $user->can('documents.*');
-
-        if ($canCreateInvoice || $canCreateDocument) {
-            $steps[] = [
-                'key' => 'transaction',
-                'title' => __('Invoice or document'),
-                'completed' => Invoice::query()->exists() || Document::query()->exists(),
-                'current' => false,
-                'primaryAction' => $canCreateInvoice
-                    ? ['label' => __('Create invoice'), 'url' => route('invoices.create')]
-                    : ['label' => __('Create document'), 'url' => route('documents.create')],
-                'secondaryAction' => ($canCreateInvoice && $canCreateDocument)
-                    ? ['label' => __('Create document'), 'url' => route('documents.create')]
-                    : null,
-            ];
-        }
-
-        if ($user->can('bank-accounts.create') || $user->can('bank-accounts.*')) {
-            $steps[] = [
-                'key' => 'bank_account',
-                'title' => __('Bank account'),
-                'completed' => BankAccount::query()->exists(),
-                'current' => false,
-                'primaryAction' => [
-                    'label' => __('Add bank account'),
-                    'url' => route('bank-accounts.create'),
-                ],
-                'secondaryAction' => null,
-            ];
-        }
-
-        if (count($steps) <= 1) {
+        if ($steps === []) {
             return null;
         }
 

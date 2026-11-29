@@ -49,6 +49,91 @@ class OnboardingWizardService
     }
 
     /**
+     * Build the ordered wizard step definitions (single source of truth for dashboard checklist and wizard).
+     *
+     * @return list<array{key: string, title: string, subtitle: string, completed: bool, permitted: bool, url: string}>
+     */
+    public function stepDefinitions(User $user): array
+    {
+        $canViewBanks = $user->can('bank-accounts.index') || $user->can('bank-accounts.create') || $user->can('bank-accounts.*');
+        $canViewCustomers = $user->can('customers.index') || $user->can('customers.create') || $user->can('customers.*');
+        $canViewSubjects = $user->can('subjects.index') || $user->can('subjects.create') || $user->can('subjects.*');
+        $canViewInvoices = $user->can('invoices.index') || $user->can('invoices.create') || $user->can('invoices.*');
+        $canViewDocuments = $user->can('documents.index') || $user->can('documents.create') || $user->can('documents.*');
+
+        $banksCount = $canViewBanks ? BankAccount::query()->count() : 0;
+        $customersCount = $canViewCustomers ? Customer::query()->count() : 0;
+
+        $partnersRoot = $canViewSubjects ? $this->findPartnersRootSubject() : null;
+        $customPartnersCount = $partnersRoot
+            ? Subject::query()
+                ->where('parent_id', $partnersRoot->id)
+                ->where('code', '!=', '068001')
+                ->count()
+            : 0;
+
+        $beginningInvoicesCount = $canViewInvoices
+            ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count()
+            : 0;
+
+        $openingDocument = $canViewDocuments ? $this->findManualOpeningDocument() : null;
+
+        return [
+            [
+                'key' => 'banks',
+                'title' => __('Bank accounts'),
+                'subtitle' => $banksCount > 0
+                    ? __(':count registered', ['count' => formatNumber($banksCount)])
+                    : __('Business bank accounts'),
+                'completed' => $banksCount > 0,
+                'permitted' => $user->can('bank-accounts.create') || $user->can('bank-accounts.*'),
+                'url' => route('onboarding.wizard', ['step' => 'banks']),
+            ],
+            [
+                'key' => 'customers',
+                'title' => __('Customers & suppliers'),
+                'subtitle' => $customersCount > 0
+                    ? __(':count registered', ['count' => formatNumber($customersCount)])
+                    : __('Opening debtors & creditors'),
+                'completed' => $customersCount > 0,
+                'permitted' => $user->can('customers.create') || $user->can('customers.*'),
+                'url' => route('onboarding.wizard', ['step' => 'customers']),
+            ],
+            [
+                'key' => 'partners',
+                'title' => __('Partners & shareholders'),
+                'subtitle' => $customPartnersCount > 0
+                    ? __(':count partners', ['count' => formatNumber($customPartnersCount)])
+                    : __('Partner current accounts'),
+                'completed' => $customPartnersCount > 0,
+                'permitted' => $user->can('subjects.create') || $user->can('subjects.*'),
+                'url' => route('onboarding.wizard', ['step' => 'partners']),
+            ],
+            [
+                'key' => 'inventory',
+                'title' => __('Products & beginning inventory'),
+                'subtitle' => $beginningInvoicesCount > 0
+                    ? __(':count opening invoice(s)', ['count' => formatNumber($beginningInvoicesCount)])
+                    : __('Warehouse opening stock'),
+                'completed' => $beginningInvoicesCount > 0,
+                'permitted' => $user->can('products.create') || $user->can('products.*')
+                    || $user->can('invoices.create') || $user->can('invoices.*'),
+                'url' => route('onboarding.wizard', ['step' => 'inventory']),
+            ],
+            [
+                'key' => 'opening',
+                'title' => __('Opening document'),
+                'subtitle' => $openingDocument
+                    ? __('Document #:number recorded', ['number' => formatNumber($openingDocument->number)])
+                    : __('Opening balances'),
+                'completed' => $openingDocument !== null,
+                'permitted' => $user->can('documents.create') || $user->can('documents.*'),
+                'url' => route('onboarding.wizard', ['step' => 'opening']),
+            ],
+        ];
+    }
+
+    /**
      * Build full wizard state, step progress, and step-specific data for the active fiscal year.
      *
      * @return array<string, mixed>
