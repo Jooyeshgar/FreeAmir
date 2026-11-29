@@ -139,6 +139,22 @@ class FiscalYearTransferService
             $errors = array_merge($errors, $acVal['errors']);
         }
 
+        // Transferred invoices get the next number of their type, which must not break the target year's date-ordered numbering.
+        $numberedInvoices = $returnedCheck['needed'] && ! $returnedCheck['exists'] && $returnedCheck['source'] ? [$returnedCheck['source'], $invoice] : [$invoice];
+        foreach ($numberedInvoices as $numbered) {
+            $orderError = app(InvoiceNumberService::class)->orderViolation(
+                $numbered->invoice_type,
+                self::_nextInvoiceNumber($targetFiscalYearId, $numbered->invoice_type),
+                $numbered->date instanceof \DateTimeInterface ? $numbered->date->format('Y-m-d') : (string) $numbered->date,
+                $targetFiscalYearId,
+                null,
+                $numbered->returned_invoice_id,
+            );
+            if ($orderError) {
+                $errors[] = $orderError;
+            }
+        }
+
         $errors = array_values(array_unique($errors));
         if (! empty($errors)) {
             return ['success' => false, 'errors' => $errors];
@@ -393,9 +409,7 @@ class FiscalYearTransferService
 
     private static function _nextInvoiceNumber(int $targetFiscalYearId, mixed $invoiceType): int
     {
-        $maxNumber = Invoice::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('invoice_type', self::_invoiceTypeValue($invoiceType))->max('number');
-
-        return ((int) floor((float) ($maxNumber ?? 0))) + 1;
+        return app(InvoiceNumberService::class)->nextNumber(InvoiceType::fromName($invoiceType), $targetFiscalYearId);
     }
 
     private static function _invoiceTypeValue(mixed $invoiceType): int

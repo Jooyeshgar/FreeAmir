@@ -2,7 +2,6 @@
 
 namespace App\Mcp\Tools;
 
-use App\Enums\InvoiceType;
 use App\Extensions\InvoiceExtensionRegistry;
 use App\Http\Requests\StoreInvoiceRequest;
 use App\Mcp\Support\ContextResolver;
@@ -13,6 +12,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\Warehouse;
+use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request as HttpRequest;
@@ -47,7 +47,7 @@ class CreateInvoiceTool extends AccountingTool
             'invoice_type' => $schema->string()->enum(['buy', 'sell'])->required(),
             'customer_id' => $schema->integer()->min(1)->required(),
             'warehouse_id' => $schema->integer()->min(1)->description('Optional warehouse ID. Defaults to the first warehouse in the selected fiscal year.'),
-            'number' => $schema->integer()->min(1)->description('Optional invoice number. Defaults to the next number for this invoice type in the selected fiscal year.'),
+            'number' => $schema->integer()->min(1)->description('Optional invoice number. Defaults to the next number of the purchase or sales numbering sequence in the selected fiscal year. A number that would give a later date a lower number than another invoice in the sequence (or vice versa) is rejected.'),
             'external_reference_id' => $schema->string()->max(100)->description('Optional external reference ID to prevent duplicate invoices for external orders (recommended format: "<source>:<order_code>", e.g. "fnirsi:FN-180625").'),
             'date' => $schema->string()->description('Gregorian date in YYYY-MM-DD format, regardless of locale. Defaults to today if it falls within the selected fiscal year.'),
             'title' => $schema->string()->max(255),
@@ -131,11 +131,8 @@ class CreateInvoiceTool extends AccountingTool
             throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
         }
 
-        $invoiceNumber = $arguments['number'] ?? (
-            (Invoice::where('fiscal_year_id', $yearId)
-                ->where('invoice_type', InvoiceType::fromName($arguments['invoice_type']))
-                ->max('number') ?? 0) + 1
-        );
+        // Defaults to the next number of the whole sequence (voids included), so the date-ordered numbering rule is not tripped by it.
+        $invoiceNumber = $arguments['number'] ?? app(InvoiceNumberService::class)->nextNumber($arguments['invoice_type'], $yearId);
 
         $items = collect($arguments['items']);
         $products = Product::query()->where('fiscal_year_id', $yearId)

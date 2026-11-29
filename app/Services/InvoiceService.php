@@ -1222,7 +1222,7 @@ class InvoiceService
         $nextStatus = $nextStatus instanceof InvoiceStatus ? $nextStatus : InvoiceStatus::fromName($nextStatus);
 
         if ($nextStatus->isApprovedInactive()) {
-            if (! $invoice->status->isApproved() || $invoice->moadianHistories->contains(fn ($history) => strtoupper($history->data['status'] ?? '') === 'SUCCESS')) {
+            if (! $invoice->status->isApproved() || $invoice->isSentToMoadian()) {
                 $decision = new InvoiceStatusDecision;
                 $decision->addMessage('error', __('Invalid status action.'));
 

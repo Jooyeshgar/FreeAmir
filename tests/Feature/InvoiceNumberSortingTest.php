@@ -8,6 +8,7 @@ use App\Http\Requests\StoreInvoiceRequest;
 use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\MoadianHistory;
 use App\Models\User;
 use App\Services\InvoiceNumberService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -158,6 +159,93 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertTrue(Validator::make(['invoice_number' => 1], [
             'invoice_number' => $purchaseRequest->rules()['invoice_number'],
         ])->passes());
+    }
+
+    public function test_a_higher_number_cannot_carry_an_earlier_date(): void
+    {
+        $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
+        $service = app(InvoiceNumberService::class);
+
+        $this->assertNotNull($service->orderViolation(InvoiceType::SELL, 10, '2026-06-05'));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 10, '2026-06-10'));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 10, '2026-06-20'));
+        // A lower number may not be dated after a higher-numbered invoice either.
+        $this->assertNotNull($service->orderViolation(InvoiceType::SELL, 8, '2026-06-11'));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 8, '2026-06-10'));
+    }
+
+    public function test_editing_a_date_is_checked_against_the_rest_of_the_sequence_but_not_itself(): void
+    {
+        $first = $this->invoice(InvoiceType::SELL, 1, '2026-06-01');
+        $second = $this->invoice(InvoiceType::SELL, 2, '2026-06-10');
+        $service = app(InvoiceNumberService::class);
+
+        $this->assertNotNull($service->orderViolation(InvoiceType::SELL, 2, '2026-05-20', null, $second->id));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 2, '2026-06-12', null, $second->id));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 1, '2026-06-02', null, $first->id));
+    }
+
+    public function test_sequences_are_separate_and_returns_and_voids_use_their_reference_sequence(): void
+    {
+        $sale = $this->invoice(InvoiceType::SELL, 5, '2026-06-10');
+        $this->invoice(InvoiceType::BUY, 5, '2026-06-10');
+        $service = app(InvoiceNumberService::class);
+
+        $this->assertNull($service->orderViolation(InvoiceType::BUY, 6, '2026-06-10'));
+        $this->assertNotNull($service->orderViolation(InvoiceType::BUY, 1, '2026-06-20'));
+        $this->assertNotNull($service->orderViolation(InvoiceType::RETURN_SELL, 6, '2026-06-01'));
+        $this->assertNull($service->orderViolation(InvoiceType::RETURN_BUY, 3, '2026-06-10'));
+        $this->assertNotNull($service->orderViolation(InvoiceType::VOID, 6, '2026-06-01', null, null, $sale->id));
+        $this->assertNull($service->orderViolation(InvoiceType::VOID, 6, '2026-06-11', null, null, $sale->id));
+
+        // Existing voids count in the sales sequence, not the purchases one.
+        $this->invoice(InvoiceType::VOID, 7, '2026-06-30', $sale);
+        $this->assertNotNull($service->orderViolation(InvoiceType::SELL, 8, '2026-06-20'));
+        $this->assertNull($service->orderViolation(InvoiceType::BUY, 8, '2026-06-20'));
+    }
+
+    public function test_beginning_inventory_is_not_checked(): void
+    {
+        $this->invoice(InvoiceType::BEGINNING_INVENTORY, 1, '2026-06-10');
+        $this->assertNull(app(InvoiceNumberService::class)->orderViolation(InvoiceType::BEGINNING_INVENTORY, 2, '2026-01-01'));
+    }
+
+    public function test_conflict_with_a_moadian_sent_invoice_has_a_dedicated_message(): void
+    {
+        $sent = $this->invoice(InvoiceType::SELL, 5, '2026-06-10');
+        MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'SUCCESS']]);
+        $plain = $this->invoice(InvoiceType::SELL, 6, '2026-06-10');
+
+        $service = app(InvoiceNumberService::class);
+        $this->assertStringContainsString('Moadian', $service->orderViolation(InvoiceType::SELL, 4, '2026-06-20'));
+        $this->assertStringNotContainsString('Moadian', $service->orderViolation(InvoiceType::SELL, 7, '2026-06-01', null, $sent->id));
+        $this->assertNull($service->orderViolation(InvoiceType::SELL, 7, '2026-06-10', null, $plain->id));
+    }
+
+    public function test_sort_leaves_moadian_sent_invoices_unchanged(): void
+    {
+        $late = $this->invoice(InvoiceType::SELL, 1, '2026-06-20');
+        $early = $this->invoice(InvoiceType::SELL, 2, '2026-06-01');
+        $sent = $this->invoice(InvoiceType::SELL, 3, '2026-06-10');
+        MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'UNKNOWN']]);
+
+        app(InvoiceNumberService::class)->sort();
+
+        $this->assertNumbers([$sent], [3]);
+        $this->assertNumbers([$early, $late], [1, 2]);
+    }
+
+    public function test_void_form_rejects_a_number_that_breaks_the_date_order(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.void'));
+        $sale = $this->invoice(InvoiceType::SELL, 1, '2026-06-01');
+        $this->invoice(InvoiceType::SELL, 9, '2026-06-20');
+
+        $response = $this->actingAs($this->user)->from('/back')
+            ->post(route('invoices.void', $sale), ['date' => convertToJalali('2026-06-05', true), 'invoice_number' => 3]);
+
+        $response->assertRedirect('/back')->assertSessionHas('error');
+        $this->assertSame(0, Invoice::where('invoice_type', InvoiceType::VOID)->count());
     }
 
     public function test_failed_sort_rolls_back_all_numbers(): void
