@@ -120,7 +120,8 @@ class InvoiceExtensionPersistenceTest extends TestCase
         $data['title'] = 'Updated invoice';
         InvoiceService::updateInvoice($invoice->id, $data, $items, $approved, $this->persister('updated'));
         self::assertSame(['original', 'updated'], $this->extension->persisted[$invoice->id]);
-        self::assertSame([$this->transactionLevel + 1, $this->transactionLevel + 1], $this->extension->levels);
+        // Creation runs in one transaction; update adds an outer transaction that holds the invoice row lock.
+        self::assertSame([$this->transactionLevel + 1, $this->transactionLevel + 2], $this->extension->levels);
 
         $before = $this->snapshot();
         $this->extension->fail = true;
