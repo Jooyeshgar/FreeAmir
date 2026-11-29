@@ -1028,15 +1028,15 @@ class InvoiceController extends Controller
 
         $date = jalaliInputToGregorian($validated['date']);
 
-        $orderError = app(InvoiceNumberService::class)->orderViolation(InvoiceType::VOID, $number, $date, (int) $invoice->fiscal_year_id, null, $invoice->id);
-        if ($orderError) {
-            return back()->withInput()->with('error', $orderError);
-        }
-
         $voidInvoiceDecision = $this->invoiceService->validateVoidingInvoice($invoice, $date);
 
         if ($voidInvoiceDecision->hasErrors()) {
             return redirect()->back()->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
+        }
+
+        $orderError = app(InvoiceNumberService::class)->orderViolation(InvoiceType::VOID, $number, $date, (int) $invoice->fiscal_year_id, null, $invoice->id);
+        if ($orderError) {
+            return back()->withInput()->with('error', $orderError);
         }
 
         $voidInvoice = $this->invoiceService->voidInvoice($invoice, auth()->user(), $date, $number);
