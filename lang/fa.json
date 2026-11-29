@@ -3778,6 +3778,7 @@
     "This invoice was sent to Moadian and cannot be edited.": "این فاکتور به مودیان ارسال شده و قابل ویرایش نیست.",
     "This invoice was sent to Moadian and cannot be deleted.": "این فاکتور به مودیان ارسال شده و قابل حذف نیست.",
     "This invoice was sent to Moadian and cannot be unapproved. Deactivate it instead.": "این فاکتور به مودیان ارسال شده و قابل لغو تأیید نیست. به‌جای آن آن را غیرفعال کنید.",
+    "This invoice was sent to Moadian and can only be deactivated or reactivated.": "این فاکتور به مودیان ارسال شده و فقط می‌توان آن را غیرفعال یا دوباره فعال کرد.",
     "This invoice was sent to Moadian, so conflicts cannot be resolved for it.": "این فاکتور به مودیان ارسال شده است، بنابراین تداخل‌های آن قابل رفع نیست.",
     "The conflicts of this invoice cannot be resolved automatically.": "تداخل‌های این فاکتور به‌صورت خودکار قابل رفع نیست.",
     "Deactivating this paid or partially paid invoice sent to Moadian only changes its status. Its payments, accounting documents, product stock and cost of goods stay unchanged. Please confirm this action.": "غیرفعال‌سازی این فاکتور پرداخت‌شده یا نیمه‌پرداخت‌شده که به مودیان ارسال شده فقط وضعیت آن را تغییر می‌دهد. پرداخت‌ها، اسناد حسابداری، موجودی کالا و بهای تمام‌شده بدون تغییر می‌مانند. لطفاً این اقدام را تأیید کنید.",

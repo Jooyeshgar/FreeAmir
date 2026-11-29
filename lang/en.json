@@ -3786,6 +3786,7 @@
     "This invoice was sent to Moadian and cannot be edited.": "This invoice was sent to Moadian and cannot be edited.",
     "This invoice was sent to Moadian and cannot be deleted.": "This invoice was sent to Moadian and cannot be deleted.",
     "This invoice was sent to Moadian and cannot be unapproved. Deactivate it instead.": "This invoice was sent to Moadian and cannot be unapproved. Deactivate it instead.",
+    "This invoice was sent to Moadian and can only be deactivated or reactivated.": "This invoice was sent to Moadian and can only be deactivated or reactivated.",
     "This invoice was sent to Moadian, so conflicts cannot be resolved for it.": "This invoice was sent to Moadian, so conflicts cannot be resolved for it.",
     "The conflicts of this invoice cannot be resolved automatically.": "The conflicts of this invoice cannot be resolved automatically.",
     "Deactivating this paid or partially paid invoice sent to Moadian only changes its status. Its payments, accounting documents, product stock and cost of goods stay unchanged. Please confirm this action.": "Deactivating this paid or partially paid invoice sent to Moadian only changes its status. Its payments, accounting documents, product stock and cost of goods stay unchanged. Please confirm this action.",
