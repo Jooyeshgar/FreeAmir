@@ -55,9 +55,42 @@
             </span>
 
             <div class="min-w-0 pt-0.5">
-                <div class="flex items-center gap-1">
+                @php
+                    $showHeaderWizardShortcut = ($hasBusinessPerms ?? false)
+                        && ! (\App\Models\FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
+                    $checklistInitiallyVisible = ! empty($onboarding);
+                @endphp
+                <div
+                    class="flex flex-wrap items-center gap-1.5"
+                    @if ($showHeaderWizardShortcut)
+                        x-data="{
+                            showWizardBtn: {{ $checklistInitiallyVisible ? 'false' : 'true' }},
+                            init() {
+                                if (!this.showWizardBtn) {
+                                    try {
+                                        if (sessionStorage.getItem('freeamir_onboarding_hidden_{{ (int) auth()->id() }}') === '1') {
+                                            this.showWizardBtn = true;
+                                        }
+                                    } catch (e) {}
+                                }
+                            }
+                        }"
+                        x-on:onboarding-checklist-hidden.window="showWizardBtn = true"
+                    @endif
+                >
                     <h1 class="text-xl font-black tracking-tight text-base-content sm:text-2xl">{{ __('Welcome back, :name', ['name' => auth()->user()->name]) }}</h1>
                     <x-user-guide-link source="management/system/companies/getting-started-fiscal-year.md" />
+                    @if ($showHeaderWizardShortcut)
+                        <a
+                            href="{{ route('onboarding.wizard') }}"
+                            x-show="showWizardBtn"
+                            @if ($checklistInitiallyVisible) x-cloak @endif
+                            data-header-onboarding-wizard-link
+                            class="btn btn-xs border border-info/25 bg-info/10 font-medium text-info hover:bg-info hover:text-info-content"
+                        >
+                            {{ __('Opening & setup wizard') }}
+                        </a>
+                    @endif
                 </div>
                 @php
                     $homeProfilesDesc = [
