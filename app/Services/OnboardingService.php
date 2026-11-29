@@ -45,24 +45,6 @@ class OnboardingService
 
     /**
      * Build the dashboard onboarding checklist state for the given user in the active fiscal year.
-     *
-     * Returns null when onboarding was permanently dismissed, no active fiscal year exists,
-     * the user has no actionable onboarding permissions, or every visible step is already done.
-     *
-     * @return array{
-     *     steps: list<array{
-     *         key: string,
-     *         title: string,
-     *         completed: bool,
-     *         current: bool,
-     *         primaryAction: ?array{label: string, url: string},
-     *         secondaryAction: ?array{label: string, url: string},
-     *     }>,
-     *     completedCount: int,
-     *     totalCount: int,
-     *     percentage: int,
-     *     dismissUrl: string,
-     * }|null
      */
     public function forUser(User $user): ?array
     {

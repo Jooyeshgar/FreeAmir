@@ -78,12 +78,8 @@ class HomeOnboardingTest extends TestCase
         $response->assertSee('data-onboarding-step="catalog"', false);
         $response->assertSee('data-onboarding-step="transaction"', false);
         $response->assertSee('data-onboarding-step="bank_account"', false);
-        $response->assertSee(route('customers.create'), false);
-        $response->assertSee(route('products.create'), false);
-        $response->assertSee(route('services.create'), false);
-        $response->assertSee(route('invoices.create'), false);
-        $response->assertSee(route('documents.create'), false);
-        $response->assertSee(route('bank-accounts.create'), false);
+        $response->assertSee('data-onboarding-wizard-link', false);
+        $response->assertSee(route('onboarding.wizard'), false);
     }
 
     public function test_steps_complete_automatically_and_hide_when_all_done(): void

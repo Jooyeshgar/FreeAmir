@@ -204,33 +204,6 @@
                     @endif
                     <span class="truncate">{{ $step['title'] }}</span>
                 </div>
-
-                <div class="flex shrink-0 items-center gap-1.5 md:min-h-7 md:flex-wrap md:justify-center md:px-1">
-                    @if ($step['completed'])
-                        <span class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                            {{ __('Completed') }}
-                        </span>
-                    @elseif ($step['primaryAction'])
-                        <a
-                            href="{{ $step['primaryAction']['url'] }}"
-                            class="btn btn-xs {{ $step['current'] ? 'btn-info' : 'btn-ghost border border-base-300 bg-base-100 hover:border-info/40 hover:bg-info/10 hover:text-info' }} gap-1 font-medium"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="size-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 4.5v15m7.5-7.5h-15" />
-                            </svg>
-                            <span>{{ $step['primaryAction']['label'] }}</span>
-                        </a>
-
-                        @if ($step['secondaryAction'])
-                            <a
-                                href="{{ $step['secondaryAction']['url'] }}"
-                                class="text-[11px] font-medium text-base-content/60 underline-offset-2 transition-colors hover:text-info hover:underline"
-                            >
-                                {{ $step['secondaryAction']['label'] }}
-                            </a>
-                        @endif
-                    @endif
-                </div>
             </div>
         @endforeach
     </div>
