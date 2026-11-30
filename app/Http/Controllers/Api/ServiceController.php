@@ -54,13 +54,13 @@ class ServiceController extends Controller
 
         if ($result['reused']) {
             return response()->json([
-                'data' => $result['service']->load('serviceGroup'),
+                'data' => ServiceService::formatSummary($result['service']->loadMissing('serviceGroup')),
                 'reused' => true,
             ], 200);
         }
 
         return response()->json([
-            'data' => $result['service']->load('serviceGroup'),
+            'data' => ServiceService::formatSummary($result['service']->loadMissing('serviceGroup')),
             'message' => __('Service created successfully.'),
             'reused' => false,
         ], 201);

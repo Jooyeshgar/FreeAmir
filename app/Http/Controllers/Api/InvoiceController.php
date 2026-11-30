@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Http\Controllers\Api\Concerns\NormalizesDates;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
@@ -12,11 +13,13 @@ use App\Services\InvoiceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class InvoiceController extends Controller
 {
+    use NormalizesDates;
+
     public function show(int $company, int $id): JsonResponse
     {
         $invoice = Invoice::query()
@@ -106,29 +109,7 @@ class InvoiceController extends Controller
 
     public function index(Request $request, $company): JsonResponse
     {
-        $dateFilterRule = function (string $attribute, mixed $value, $fail): void {
-            $normalized = toEnglish(str_replace('-', '/', trim((string) $value)));
-
-            if (! preg_match('/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/', $normalized)) {
-                $fail(__('The :attribute must be a valid date in Jalali (1405/08/10) or Gregorian (2026-11-01) format.', ['attribute' => $attribute]));
-
-                return;
-            }
-
-            [$year, $month, $day] = array_map('intval', explode('/', $normalized));
-
-            if ($year < 1700) {
-                if (! jcheckdate($month, $day, $year)) {
-                    $fail(__('The :attribute must be a valid date in Jalali (1405/08/10) or Gregorian (2026-11-01) format.', ['attribute' => $attribute]));
-                }
-
-                return;
-            }
-
-            if (! checkdate($month, $day, $year)) {
-                $fail(__('The :attribute must be a valid date in Jalali (1405/08/10) or Gregorian (2026-11-01) format.', ['attribute' => $attribute]));
-            }
-        };
+        $dateFilterRule = $this->apiDateFilterRule();
 
         $request->validate([
             'invoice_type' => ['nullable', 'string', Rule::in(InvoiceType::valueNames())],
@@ -151,8 +132,8 @@ class InvoiceController extends Controller
             'exact_number' => $request->filled('number') ? $request->input('number') : null,
             'invoice_type' => $invoiceType,
             'status' => $status,
-            'date_from' => $request->filled('start_date') ? $this->normalizeDateFilter($request->input('start_date')) : null,
-            'date_to' => $request->filled('end_date') ? $this->normalizeDateFilter($request->input('end_date')) : null,
+            'date_from' => $request->filled('start_date') ? $this->normalizeApiDate($request->input('start_date')) : null,
+            'date_to' => $request->filled('end_date') ? $this->normalizeApiDate($request->input('end_date')) : null,
             'with_customer' => $canReadCustomers,
         ])->paginate($request->integer('per_page', 15));
 
@@ -175,10 +156,11 @@ class InvoiceController extends Controller
 
     public function store(StoreInvoiceRequest $request): JsonResponse
     {
-        if ($request->boolean('approve') && ! $request->user()->can('invoices.approve')) {
-            throw ValidationException::withMessages([
-                'approve' => __('You do not have permission to approve invoices.'),
-            ]);
+        if ($request->boolean('approve')
+            && (! $request->user()->can('invoices.approve') || ! $request->user()->tokenCan('invoices.approve'))) {
+            return response()->json([
+                'message' => __('You do not have permission to approve invoices.'),
+            ], 403);
         }
 
         $validated = $request->validated();
@@ -295,26 +277,5 @@ class InvoiceController extends Controller
                 'approver_id' => $invoice->approver_id,
             ],
         ]);
-    }
-
-    private function normalizeDateFilter(?string $date): ?string
-    {
-        if ($date === null || trim($date) === '') {
-            return null;
-        }
-
-        $normalized = toEnglish(str_replace('-', '/', trim($date)));
-
-        if (! preg_match('/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/', $normalized, $parts)) {
-            return $date;
-        }
-
-        [$year, $month, $day] = [(int) $parts[1], (int) $parts[2], (int) $parts[3]];
-
-        if ($year < 1700) {
-            return jalali_to_gregorian_date($normalized);
-        }
-
-        return sprintf('%04d-%02d-%02d', $year, $month, $day);
     }
 }

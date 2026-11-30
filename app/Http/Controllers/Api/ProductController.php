@@ -54,13 +54,13 @@ class ProductController extends Controller
 
         if ($result['reused']) {
             return response()->json([
-                'data' => $result['product']->load('productGroup'),
+                'data' => ProductService::formatSummary($result['product']->loadMissing('productGroup')),
                 'reused' => true,
             ], 200);
         }
 
         return response()->json([
-            'data' => $result['product']->load('productGroup'),
+            'data' => ProductService::formatSummary($result['product']->loadMissing('productGroup')),
             'message' => __('Product created successfully.'),
             'reused' => false,
         ], 201);

@@ -21,14 +21,15 @@ class ApiAuthTest extends TestCase
     {
         parent::setUp();
 
-        // The throttle middleware stores counters under md5('<limiter>:<key>').
+        // The throttle middleware stores counters under md5('<limiter><key>')
+        // (no separator), so clear those exact keys to keep runs independent
+        // of the configured cache driver.
         foreach ([
             'ip:127.0.0.1',
             'email:'.sha1('api-auth@example.com'),
             'email:'.sha1('no-access@example.com'),
         ] as $key) {
-            RateLimiter::clear('api-login:'.$key);
-            RateLimiter::clear(md5('api-login:'.$key));
+            RateLimiter::clear(md5('api-login'.$key));
         }
 
         $this->fiscalYear = FiscalYear::factory()->create();
@@ -81,6 +82,24 @@ class ApiAuthTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('data.abilities', ['customers.index', 'invoices.store']);
+    }
+
+    public function test_login_resolves_wildcard_permissions_into_specific_abilities(): void
+    {
+        $wildcardUser = User::factory()->create([
+            'email' => 'wildcard@example.com',
+            'password' => 'secret-password',
+        ]);
+        $this->fiscalYear->users()->attach($wildcardUser);
+        $wildcardUser->givePermissionTo(Permission::firstOrCreate(['name' => 'api.access']));
+        $wildcardUser->givePermissionTo(Permission::firstOrCreate(['name' => 'customers.*']));
+
+        $this->postJson('/api/login', [
+            'email' => 'wildcard@example.com',
+            'password' => 'secret-password',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.abilities', ['customers.index', 'customers.show', 'customers.store']);
     }
 
     public function test_login_rejects_wrong_password(): void

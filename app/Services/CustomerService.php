@@ -111,6 +111,32 @@ class CustomerService
         ]);
     }
 
+    /**
+     * Find an existing customer sharing the given national or economic code,
+     * or null when neither code is provided or no match exists.
+     */
+    public function findDuplicateIdentity(array $data): ?Customer
+    {
+        $personalCode = trim((string) ($data['personal_code'] ?? ''));
+        $ecnmcsCode = trim((string) ($data['ecnmcs_code'] ?? ''));
+
+        if ($personalCode === '' && $ecnmcsCode === '') {
+            return null;
+        }
+
+        return Customer::query()
+            ->where(function ($query) use ($personalCode, $ecnmcsCode) {
+                if ($personalCode !== '') {
+                    $query->orWhere('personal_code', $personalCode);
+                }
+
+                if ($ecnmcsCode !== '') {
+                    $query->orWhere('ecnmcs_code', $ecnmcsCode);
+                }
+            })
+            ->first();
+    }
+
     public function create(array $data): Customer
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($data['fiscal_year_id'] ?? getActiveFiscalYear());

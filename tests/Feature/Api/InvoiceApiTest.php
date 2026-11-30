@@ -250,6 +250,42 @@ class InvoiceApiTest extends TestCase
         $this->assertDatabaseCount('invoices', 1);
     }
 
+    public function test_store_invoice_with_approve_requires_token_ability(): void
+    {
+        // The user holds the permission, but the token was not granted the ability.
+        $this->grant($this->user, ['api.access', 'invoices.store', 'invoices.approve']);
+        $tokenAbilities = ['api.access', 'invoices.store'];
+
+        $response = $this->postJson(
+            $this->apiUrl('/invoices'),
+            $this->invoicePayload(['approve' => true]),
+            $this->apiHeaders($this->user, $tokenAbilities)
+        )->assertForbidden();
+
+        $this->assertSame(__('You do not have permission to approve invoices.'), $response->json('message'));
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_store_invoice_approves_when_permission_and_token_ability_granted(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+
+        $this->postJson(
+            $this->apiUrl('/invoices'),
+            $this->invoicePayload(['approve' => true, 'invoice_number' => 3001, 'document_number' => 3001]),
+            $this->apiHeaders($this->user, $permissions)
+        )->assertCreated()
+            ->assertJsonPath('meta.approved', true);
+
+        $this->assertDatabaseHas('invoices', [
+            'status' => InvoiceStatus::APPROVED->value,
+        ]);
+        $this->assertDatabaseHas('documents', [
+            'approver_id' => $this->user->id,
+        ]);
+    }
+
     public function test_approve_requires_approve_permission(): void
     {
         $this->grant($this->user, ['api.access', 'invoices.store']);

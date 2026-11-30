@@ -72,30 +72,15 @@ class CustomerController extends Controller
     {
         $validated = $request->validated();
 
-        $duplicate = Customer::query()
-            ->where(function ($query) use ($validated) {
-                $hasCondition = false;
-
-                if (isset($validated['personal_code']) && trim($validated['personal_code']) !== '') {
-                    $query->orWhere('personal_code', trim($validated['personal_code']));
-                    $hasCondition = true;
-                }
-
-                if (isset($validated['ecnmcs_code']) && trim($validated['ecnmcs_code']) !== '') {
-                    $query->orWhere('ecnmcs_code', trim($validated['ecnmcs_code']));
-                    $hasCondition = true;
-                }
-
-                if (! $hasCondition) {
-                    $query->whereRaw('1 = 0');
-                }
-            })
-            ->first(['id', 'name', 'personal_code', 'ecnmcs_code']);
+        $duplicate = $this->customerService->findDuplicateIdentity($validated);
 
         if ($duplicate) {
             return response()->json([
                 'message' => __('A customer with the provided national or economic code already exists.'),
-                'existing_customer' => $duplicate,
+                'existing_customer' => [
+                    'id' => (int) $duplicate->id,
+                    'name' => $duplicate->name,
+                ],
             ], 409);
         }
 
@@ -103,9 +88,12 @@ class CustomerController extends Controller
 
         $customer = $this->customerService->create($validated);
         $customer->refresh();
+        $customer->load(['group:id,name', 'subject', 'introducer:id,name']);
+
+        $currency = (string) (FiscalYear::query()->find(getActiveFiscalYear())?->company?->currency ?: 'Rial');
 
         return response()->json([
-            'data' => $customer,
+            'data' => CustomerService::formatDetail($customer, $currency),
         ], 201);
     }
 }

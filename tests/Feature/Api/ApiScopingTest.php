@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api;
 
+use App\Enums\CommercialLedgerType;
+use App\Models\CommercialLedgerExport;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
@@ -93,10 +95,10 @@ class ApiScopingTest extends TestCase
     {
         $this->getJson($this->apiUrl('/fiscal-years'), $this->headers())
             ->assertOk()
-            ->assertJsonPath('data.fiscal_years.0.id', $this->fiscalYear->id)
-            ->assertJsonPath('data.fiscal_years.0.company_id', $this->fiscalYear->company_id)
-            ->assertJsonPath('data.meta.company_id', $this->fiscalYear->company_id)
-            ->assertJsonPath('data.meta.current_fiscal_year_id', $this->fiscalYear->id);
+            ->assertJsonPath('data.0.id', $this->fiscalYear->id)
+            ->assertJsonPath('data.0.company_id', $this->fiscalYear->company_id)
+            ->assertJsonPath('meta.company_id', $this->fiscalYear->company_id)
+            ->assertJsonPath('meta.current_fiscal_year_id', $this->fiscalYear->id);
     }
 
     public function test_customers_endpoints_respect_fiscal_year_scope(): void
@@ -167,7 +169,7 @@ class ApiScopingTest extends TestCase
 
         $this->getJson($this->apiUrl('/config?only_mapped=1'), $this->headers())
             ->assertOk()
-            ->assertJsonPath('data.meta.fiscal_year_id', $this->fiscalYear->id);
+            ->assertJsonPath('meta.fiscal_year_id', $this->fiscalYear->id);
 
         $document = $this->postJson($this->apiUrl('/documents'), [
             'title' => 'سند تستی',
@@ -187,6 +189,60 @@ class ApiScopingTest extends TestCase
             [],
             $this->headers()
         )->assertOk()->assertJsonPath('data.status', 'approved');
+    }
+
+    public function test_customer_store_rejects_duplicate_codes_without_returning_code_details(): void
+    {
+        $groupId = DB::table('customer_groups')
+            ->where('fiscal_year_id', $this->fiscalYear->id)
+            ->value('id');
+
+        $payload = [
+            'name' => 'مشتری اول',
+            'type' => 'individual',
+            'group_id' => $groupId,
+            'personal_code' => '2222222222',
+        ];
+
+        $this->postJson($this->apiUrl('/customers'), $payload, $this->headers())->assertCreated();
+
+        $this->postJson($this->apiUrl('/customers'), array_merge($payload, ['name' => 'مشتری دوم']), $this->headers())
+            ->assertStatus(409)
+            ->assertJsonStructure(['existing_customer' => ['id', 'name']])
+            ->assertJsonMissingPath('existing_customer.personal_code')
+            ->assertJsonMissingPath('existing_customer.ecnmcs_code');
+    }
+
+    public function test_documents_index_accepts_jalali_and_gregorian_date_filters(): void
+    {
+        $document = $this->postJson($this->apiUrl('/documents'), [
+            'title' => 'سند تستی',
+            'date' => now()->toDateString(),
+            'transactions' => [
+                ['subject_id' => 1, 'desc' => 'بدهکار', 'value' => -1000],
+                ['subject_id' => 2, 'desc' => 'بستانکار', 'value' => 1000],
+            ],
+        ], $this->headers())->assertCreated();
+
+        $this->getJson($this->apiUrl('/documents?from_date='.now()->subDays(2)->toDateString().'&to_date='.now()->addDays(2)->toDateString()), $this->headers())
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $document->json('data.id'))
+            ->assertJsonPath('meta.total', 1);
+
+        $jalaliFrom = gregorian_to_jalali_date(now()->subDays(2)->toDateString(), '/', '-');
+        $jalaliTo = gregorian_to_jalali_date(now()->addDays(2)->toDateString(), '/', '-');
+
+        $this->getJson($this->apiUrl('/documents?from_date='.$jalaliFrom.'&to_date='.$jalaliTo), $this->headers())
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $document->json('data.id'));
+
+        $this->getJson($this->apiUrl('/documents?from_date=1405/12/29&to_date=1405/01/01'), $this->headers())
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['to_date']);
+
+        $this->getJson($this->apiUrl('/documents?from_date=not-a-date'), $this->headers())
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['from_date']);
     }
 
     public function test_product_and_service_store_reuse_identity_and_reject_code_conflicts(): void
@@ -247,14 +303,14 @@ class ApiScopingTest extends TestCase
 
     public function test_document_store_requires_ledger_confirmation_when_commercial_ledger_covers_the_date(): void
     {
-        \App\Models\CommercialLedgerExport::create([
+        CommercialLedgerExport::create([
             'fiscal_year_id' => $this->fiscalYear->id,
             'creator_id' => $this->user->id,
             'from_date' => now()->subDays(5)->toDateString(),
             'to_date' => now()->addDays(5)->toDateString(),
             'format' => 'pdf',
             'seal_tracking_code' => 'TEST-0001',
-            'ledger_type' => \App\Enums\CommercialLedgerType::ALL_GENERAL,
+            'ledger_type' => CommercialLedgerType::ALL_GENERAL,
             'status' => 'ready',
             'file_path' => 'commercial-ledgers/test.pdf',
         ]);
