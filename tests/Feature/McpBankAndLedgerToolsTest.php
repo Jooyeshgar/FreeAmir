@@ -348,6 +348,15 @@ class McpBankAndLedgerToolsTest extends TestCase
         $this->assertSame([], array_values(array_intersect(['list_subjects', 'list_bank_accounts', 'get_subject_ledger'], $this->toolNames($token))));
     }
 
+    public function test_current_context_is_available_to_tokens_scoped_to_the_new_tools(): void
+    {
+        foreach ([['bank-accounts.index', 'bank-accounts.show'], ['transactions.index']] as $held) {
+            $token = $this->tokenFor(array_merge(['api.access'], $held));
+            $this->assertContains('get_current_context', $this->toolNames($token), implode(',', $held));
+            $this->callTool('get_current_context', [], $token);
+        }
+    }
+
     public function test_new_abilities_are_grantable(): void
     {
         $abilities = app(ApiTokenAbilityService::class)->abilities();
@@ -359,8 +368,8 @@ class McpBankAndLedgerToolsTest extends TestCase
     public function test_closing_document_is_excluded_consistently_by_all_three_tools(): void
     {
         $this->seedLedger();
-        // The closing document moves every bank balance to a closing subject on the last day of the year.
-        $closing = $this->document('2027-03-20', 'Closing');
+        // The closing document moves every bank balance to a closing subject at the end of the year.
+        $closing = $this->document('2027-03-19', 'Closing');
         Transaction::create(['subject_id' => $this->bankSubject->id, 'document_id' => $closing->id, 'user_id' => $this->user->id, 'desc' => 'closing', 'value' => 1200]);
         Transaction::create(['subject_id' => $this->expense->id, 'document_id' => $closing->id, 'user_id' => $this->user->id, 'desc' => 'closing', 'value' => -1200]);
         DB::table('fiscal_years')->where('id', $this->year->id)->update(['closing_document_id' => $closing->id]);
@@ -376,8 +385,8 @@ class McpBankAndLedgerToolsTest extends TestCase
         $this->assertEquals(1500, $ledger['total_debit']);
         $this->assertEquals(300, $ledger['total_credit']);
 
-        // Opening balance of a range that starts after the closing document also ignores it.
-        $this->document('2027-03-21', 'Next year marker');
+        // Opening balance of a range that starts after the closing document also ignores it: the closing document
+        // is dated before start_date, so only the closing_document_id exclusion keeps it out.
         $late = $this->callTool('get_subject_ledger', ['subject_id' => $this->bankSubject->id, 'start_date' => '2027-03-20', 'end_date' => '2027-03-20']);
         $this->assertSame(0, $late['pagination']['total']);
         $this->assertEquals(1200, $late['opening_balance']['balance']);

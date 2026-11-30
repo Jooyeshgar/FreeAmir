@@ -45,7 +45,7 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 
 | Tool Name | Description | Required Permissions / Abilities |
 |---|---|---|
-| `get_current_context` | Calendar context, active fiscal year, and accessible fiscal years | A supported report/read permission or one of `customers.store`, `products.store`, `invoices.store`, `invoices.approve` |
+| `get_current_context` | Calendar context, active fiscal year, and accessible fiscal years | A supported report/read permission (including `bank-accounts.index` + `bank-accounts.show` or `transactions.index`) or one of `customers.store`, `products.store`, `invoices.store`, `invoices.approve` |
 | `get_profit_loss` | P&L calculation, income, cost, and profit margin | `reports.cost-income`, `reports.result`, or (`reports.company-overview` + `documents.show`) |
 | `get_financial_summary` | Overall financial totals and top income/expense subjects | `reports.trial-balance`, `reports.ledger`, or (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |

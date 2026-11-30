@@ -47,7 +47,7 @@ php artisan mcp:serve
 
 | نام ابزار | کارکرد | مجوزهای مورد نیاز |
 |---|---|---|
-| `get_current_context` | تقویم جاری، سال مالی فعال و لیست سال‌های مالی در دسترس | یکی از دسترسی‌های خواندن (فاکتور، گزارش، مشتریان یا کالاها)، یا یکی از `customers.store`، `products.store`، `invoices.store` و `invoices.approve` |
+| `get_current_context` | تقویم جاری، سال مالی فعال و لیست سال‌های مالی در دسترس | یکی از دسترسی‌های خواندن (فاکتور، گزارش، مشتریان، کالاها، حساب‌های بانکی یا اسناد)، یا یکی از `customers.store`، `products.store`، `invoices.store` و `invoices.approve` |
 | `get_profit_loss` | سود و زیان، درآمدها، هزینه‌ها و حاشیه سود | `reports.cost-income` یا `reports.result` یا (`reports.company-overview` + `documents.show`) |
 | `get_financial_summary` | خلاصه وضعیت مالی کل و برترین سرفصل‌های درآمد و هزینه | `reports.trial-balance` یا `reports.ledger` یا (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | خلاصه فروش و خرید، تفکیک ۱۲ ماهه و فاکتورهای اخیر | `invoices.index` یا `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |
