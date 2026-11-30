@@ -3802,5 +3802,14 @@
     "Warehouse assigned to the product successfully.": "Warehouse assigned to the product successfully.",
     "This product is already linked to a warehouse.": "This product is already linked to a warehouse.",
     "Assign warehouse": "Assign warehouse",
-    "Select warehouse": "Select warehouse"
+    "Select warehouse": "Select warehouse",
+    "Provide a document date within the selected fiscal year.": "Provide a document date within the selected fiscal year.",
+    "Each row needs exactly one of debit or credit, greater than zero.": "Each row needs exactly one of debit or credit, greater than zero.",
+    "The document is not balanced: total debit :debit differs from total credit :credit.": "The document is not balanced: total debit :debit differs from total credit :credit.",
+    "A commercial ledger already exists for this date. Set ledger_confirmation to true to continue.": "A commercial ledger already exists for this date. Set ledger_confirmation to true to continue.",
+    "Document created successfully as an unapproved draft.": "Document created successfully as an unapproved draft.",
+    "Provide exactly one of subject_id or subject_code for each row.": "Provide exactly one of subject_id or subject_code for each row.",
+    "The selected subject is invalid.": "The selected subject is invalid.",
+    "The name field is required.": "The name field is required.",
+    "A subject with this name already exists under the same parent; the existing subject is returned.": "A subject with this name already exists under the same parent; the existing subject is returned."
 }
