@@ -3798,5 +3798,9 @@
     "No bank accounts or cash boxes found in fiscal year :year.": "No bank accounts or cash boxes found in fiscal year :year.",
     "Found :total bank accounts and cash boxes (showing page :page of :last_page).": "Found :total bank accounts and cash boxes (showing page :page of :last_page).",
     "No subjects found in fiscal year :year.": "No subjects found in fiscal year :year.",
-    "Found :total matching subjects (showing page :page of :last_page).": "Found :total matching subjects (showing page :page of :last_page)."
+    "Found :total matching subjects (showing page :page of :last_page).": "Found :total matching subjects (showing page :page of :last_page).",
+    "Warehouse assigned to the product successfully.": "Warehouse assigned to the product successfully.",
+    "This product is already linked to a warehouse.": "This product is already linked to a warehouse.",
+    "Assign warehouse": "Assign warehouse",
+    "Select warehouse": "Select warehouse"
 }

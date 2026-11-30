@@ -110,6 +110,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('products/import', [Controllers\ProductController::class, 'importForm'])->name('products.import');
     Route::post('products/import', [Controllers\ProductController::class, 'import'])->name('products.import.store');
     Route::post('products/{product}/recalculate-quantity', [Controllers\ProductController::class, 'recalculateQuantity'])->name('products.recalculate-quantity');
+    Route::post('products/{product}/assign-warehouse', [Controllers\ProductController::class, 'assignWarehouse'])->name('products.assign-warehouse');
     Route::resource('products', Controllers\ProductController::class);
     Route::get('warehouses/transfer', [Controllers\WarehouseController::class, 'transferForm'])->name('warehouses.transfer');
     Route::get('warehouses/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('warehouses.search-products');

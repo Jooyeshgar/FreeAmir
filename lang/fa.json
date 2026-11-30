@@ -3790,5 +3790,9 @@
     "No bank accounts or cash boxes found in fiscal year :year.": "در سال مالی :year هیچ حساب بانکی یا صندوقی یافت نشد.",
     "Found :total bank accounts and cash boxes (showing page :page of :last_page).": ":total حساب بانکی و صندوق یافت شد (صفحه :page از :last_page).",
     "No subjects found in fiscal year :year.": "در سال مالی :year هیچ سرفصلی یافت نشد.",
-    "Found :total matching subjects (showing page :page of :last_page).": ":total سرفصل مطابق یافت شد (صفحه :page از :last_page)."
+    "Found :total matching subjects (showing page :page of :last_page).": ":total سرفصل مطابق یافت شد (صفحه :page از :last_page).",
+    "Warehouse assigned to the product successfully.": "انبار با موفقیت به کالا اختصاص یافت.",
+    "This product is already linked to a warehouse.": "این کالا قبلاً به یک انبار متصل است.",
+    "Assign warehouse": "اختصاص انبار",
+    "Select warehouse": "انتخاب انبار"
 }

@@ -81,6 +81,21 @@
                                 </a>
                             @empty
                                 <span>{{ __('No warehouse stock found.') }}</span>
+                                @can('products.assign-warehouse')
+                                    @if ($assignableWarehouses->isNotEmpty() && ! $fiscalYearClosed)
+                                        <form method="POST" action="{{ route('products.assign-warehouse', $product) }}"
+                                            class="flex items-center gap-1">
+                                            @csrf
+                                            <select name="warehouse_id" class="select select-bordered select-xs" required>
+                                                <option value="">{{ __('Select warehouse') }}</option>
+                                                @foreach ($assignableWarehouses as $warehouse)
+                                                    <option value="{{ $warehouse->id }}">{{ $warehouse->name }}</option>
+                                                @endforeach
+                                            </select>
+                                            <button type="submit" class="btn btn-primary btn-xs">{{ __('Assign warehouse') }}</button>
+                                        </form>
+                                    @endif
+                                @endcan
                             @endforelse
                         </div>
                     </div>
