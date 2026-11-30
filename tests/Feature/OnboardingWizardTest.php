@@ -311,7 +311,7 @@ class OnboardingWizardTest extends TestCase
             ->withSession(['onboarding_wizard_prompt' => true])
             ->get(route('home'))
             ->assertOk()
-            ->assertSee('data-company-onboarding-prompt', false)
-            ->assertSee(route('onboarding.wizard'), false);
+            ->assertSee('data-onboarding-checklist', false)
+            ->assertDontSee('data-company-onboarding-prompt', false);
     }
 }
