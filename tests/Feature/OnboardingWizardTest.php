@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\OnboardingService;
 use Database\Seeders\ConfigSeeder;
 use Database\Seeders\SubjectSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -69,6 +71,54 @@ class OnboardingWizardTest extends TestCase
             $response->assertOk();
             $response->assertSee('data-onboarding-wizard', false);
         }
+    }
+
+    public function test_wizard_shows_only_permitted_steps_and_counts_progress_for_them(): void
+    {
+        Permission::findOrCreate('products.index', 'web');
+        $this->user->syncPermissions(['home', 'subjects.create', 'products.create', 'products.index']);
+        $this->actingAs($this->user)->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id);
+
+        $this->get(route('onboarding.wizard', ['step' => 'opening']))
+            ->assertOk()
+            ->assertViewHas('activeStep', 'partners')
+            ->assertViewHas('totalCount', 2)
+            ->assertSee('data-wizard-nav-step="partners"', false)
+            ->assertSee('data-wizard-nav-step="inventory"', false)
+            ->assertDontSee('data-wizard-nav-step="banks"', false)
+            ->assertDontSee('data-wizard-nav-step="customers"', false)
+            ->assertDontSee('data-wizard-nav-step="opening"', false)
+            ->assertSee('href="'.route('onboarding.wizard', ['step' => 'inventory']).'" class="btn btn-info btn-sm" data-wizard-next', false);
+
+        $this->post(route('onboarding.partners.store'), ['name' => 'علی رضایی'])
+            ->assertRedirect(route('onboarding.wizard', ['step' => 'partners']));
+
+        $inventoryUrl = route('onboarding.wizard', ['step' => 'inventory']);
+        $this->get($inventoryUrl)
+            ->assertOk()
+            ->assertViewHas('percentage', 50)
+            ->assertDontSee(__('Beginning inventory invoices'))
+            ->assertSee('href="'.route('onboarding.wizard', ['step' => 'done']).'" class="btn btn-info btn-sm" data-wizard-next', false);
+
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        $this->assertSame(50, app(OnboardingService::class)->forUser($this->user)['percentage']);
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('data-onboarding-wizard-link', false);
+
+        Product::factory()->create();
+
+        $this->get($inventoryUrl)
+            ->assertOk()
+            ->assertViewHas('percentage', 100);
+        $this->assertNull(app(OnboardingService::class)->forUser($this->user));
+
+        $this->withSession(['onboarding_wizard_prompt' => true])
+            ->get(route('home'))
+            ->assertOk()
+            ->assertDontSee('data-onboarding-checklist', false)
+            ->assertDontSee('data-header-onboarding-wizard-link', false)
+            ->assertDontSee('data-company-onboarding-prompt', false);
     }
 
     public function test_user_can_add_and_delete_partner_accounts_under_current_partners_subject(): void

@@ -18,8 +18,6 @@ use Illuminate\Validation\ValidationException;
 
 class OnboardingWizardService
 {
-    public const STEPS = ['banks', 'customers', 'partners', 'inventory', 'opening', 'done'];
-
     public const OPENING_DOCUMENT_CONFIG_KEY = 'OPENING_DOCUMENT_ID';
 
     public function __construct(
@@ -28,57 +26,57 @@ class OnboardingWizardService
 
     public function canAccessWizard(User $user): bool
     {
-        return $user->can('bank-accounts.create') || $user->can('bank-accounts.*')
-            || $user->can('customers.create') || $user->can('customers.*')
-            || $user->can('subjects.create') || $user->can('subjects.*')
-            || $user->can('products.create') || $user->can('products.*')
-            || $user->can('invoices.create') || $user->can('invoices.*')
-            || $user->can('documents.create') || $user->can('documents.*');
+        return in_array(true, $this->setupPermissions($user), true);
     }
 
-    /**
-     * Normalize requested step key to a valid wizard step.
-     */
-    public function resolveStep(?string $requestedStep): string
+    private function setupPermissions(User $user): array
     {
-        if (is_string($requestedStep) && in_array($requestedStep, self::STEPS, true)) {
-            return $requestedStep;
-        }
-
-        return 'banks';
+        return [
+            'bankAccountsCreate' => $user->can('bank-accounts.create') || $user->can('bank-accounts.*'),
+            'customersCreate' => $user->can('customers.create') || $user->can('customers.*'),
+            'subjectsCreate' => $user->can('subjects.create') || $user->can('subjects.*'),
+            'productsCreate' => $user->can('products.create') || $user->can('products.*'),
+            'invoicesCreate' => $user->can('invoices.create') || $user->can('invoices.*'),
+            'documentsCreate' => $user->can('documents.create') || $user->can('documents.*'),
+        ];
     }
 
     /**
-     * Build the ordered wizard step definitions (single source of truth for dashboard checklist and wizard).
-     *
-     * @return list<array{key: string, title: string, subtitle: string, completed: bool, permitted: bool, url: string}>
+     * Build the available dashboard checklist steps without loading the wizard's record lists.
      */
     public function stepDefinitions(User $user): array
     {
-        $canViewBanks = $user->can('bank-accounts.index') || $user->can('bank-accounts.create') || $user->can('bank-accounts.*');
-        $canViewCustomers = $user->can('customers.index') || $user->can('customers.create') || $user->can('customers.*');
-        $canViewSubjects = $user->can('subjects.index') || $user->can('subjects.create') || $user->can('subjects.*');
-        $canViewInvoices = $user->can('invoices.index') || $user->can('invoices.create') || $user->can('invoices.*');
-        $canViewDocuments = $user->can('documents.index') || $user->can('documents.create') || $user->can('documents.*');
+        $permissions = $this->setupPermissions($user);
+        $partnersRoot = $permissions['subjectsCreate'] ? $this->findPartnersRootSubject() : null;
 
-        $banksCount = $canViewBanks ? BankAccount::query()->count() : 0;
-        $customersCount = $canViewCustomers ? Customer::query()->count() : 0;
+        return $this->buildStepDefinitions(
+            $permissions,
+            $permissions['bankAccountsCreate'] ? BankAccount::query()->count() : 0,
+            $permissions['customersCreate'] ? Customer::query()->count() : 0,
+            $partnersRoot ? Subject::query()->where('parent_id', $partnersRoot->id)->where('code', '!=', '068001')->count() : 0,
+            $permissions['productsCreate'] && ! $permissions['invoicesCreate'] ? Product::query()->count() : 0,
+            $permissions['invoicesCreate'] ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count() : 0,
+            $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null,
+        );
+    }
 
-        $partnersRoot = $canViewSubjects ? $this->findPartnersRootSubject() : null;
-        $customPartnersCount = $partnersRoot
-            ? Subject::query()
-                ->where('parent_id', $partnersRoot->id)
-                ->where('code', '!=', '068001')
-                ->count()
-            : 0;
+    /**
+     * Share the same visible steps and completion rules between the dashboard and wizard.
+     *
+     * @return list<array{key: string, title: string, subtitle: string, completed: bool, permitted: bool, url: string}>
+     */
+    private function buildStepDefinitions(
+        array $permissions,
+        int $banksCount,
+        int $customersCount,
+        int $customPartnersCount,
+        int $productsCount,
+        int $beginningInvoicesCount,
+        ?Document $openingDocument,
+    ): array {
+        $inventoryUsesInvoices = $permissions['invoicesCreate'];
 
-        $beginningInvoicesCount = $canViewInvoices
-            ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count()
-            : 0;
-
-        $openingDocument = $canViewDocuments ? $this->findManualOpeningDocument() : null;
-
-        return [
+        $steps = [
             [
                 'key' => 'banks',
                 'title' => __('Bank accounts'),
@@ -86,7 +84,7 @@ class OnboardingWizardService
                     ? __(':count registered', ['count' => formatNumber($banksCount)])
                     : __('Business bank accounts'),
                 'completed' => $banksCount > 0,
-                'permitted' => $user->can('bank-accounts.create') || $user->can('bank-accounts.*'),
+                'permitted' => $permissions['bankAccountsCreate'],
                 'url' => route('onboarding.wizard', ['step' => 'banks']),
             ],
             [
@@ -96,7 +94,7 @@ class OnboardingWizardService
                     ? __(':count registered', ['count' => formatNumber($customersCount)])
                     : __('Opening debtors & creditors'),
                 'completed' => $customersCount > 0,
-                'permitted' => $user->can('customers.create') || $user->can('customers.*'),
+                'permitted' => $permissions['customersCreate'],
                 'url' => route('onboarding.wizard', ['step' => 'customers']),
             ],
             [
@@ -106,18 +104,23 @@ class OnboardingWizardService
                     ? __(':count partners', ['count' => formatNumber($customPartnersCount)])
                     : __('Partner current accounts'),
                 'completed' => $customPartnersCount > 0,
-                'permitted' => $user->can('subjects.create') || $user->can('subjects.*'),
+                'permitted' => $permissions['subjectsCreate'],
                 'url' => route('onboarding.wizard', ['step' => 'partners']),
             ],
             [
                 'key' => 'inventory',
-                'title' => __('Products & beginning inventory'),
-                'subtitle' => $beginningInvoicesCount > 0
-                    ? __(':count opening invoice(s)', ['count' => formatNumber($beginningInvoicesCount)])
-                    : __('Warehouse opening stock'),
-                'completed' => $beginningInvoicesCount > 0,
-                'permitted' => $user->can('products.create') || $user->can('products.*')
-                    || $user->can('invoices.create') || $user->can('invoices.*'),
+                'title' => match (true) {
+                    ! $inventoryUsesInvoices => __('Products'),
+                    ! $permissions['productsCreate'] => __('Beginning Inventory'),
+                    default => __('Products & beginning inventory'),
+                },
+                'subtitle' => $inventoryUsesInvoices
+                    ? ($beginningInvoicesCount > 0
+                        ? __(':count opening invoice(s)', ['count' => formatNumber($beginningInvoicesCount)])
+                        : __('Warehouse opening stock'))
+                    : __('Defined products'),
+                'completed' => $inventoryUsesInvoices ? $beginningInvoicesCount > 0 : $productsCount > 0,
+                'permitted' => $permissions['productsCreate'] || $inventoryUsesInvoices,
                 'url' => route('onboarding.wizard', ['step' => 'inventory']),
             ],
             [
@@ -127,10 +130,12 @@ class OnboardingWizardService
                     ? __('Document #:number recorded', ['number' => formatNumber($openingDocument->number)])
                     : __('Opening balances'),
                 'completed' => $openingDocument !== null,
-                'permitted' => $user->can('documents.create') || $user->can('documents.*'),
+                'permitted' => $permissions['documentsCreate'],
                 'url' => route('onboarding.wizard', ['step' => 'opening']),
             ],
         ];
+
+        return collect($steps)->where('permitted', true)->values()->all();
     }
 
     /**
@@ -138,24 +143,18 @@ class OnboardingWizardService
      *
      * @return array<string, mixed>
      */
-    public function wizardData(User $user, string $activeStep): array
+    public function wizardData(User $user, mixed $requestedStep): array
     {
         $fiscalYear = FiscalYear::with('company')->find(getActiveFiscalYear());
 
-        $canViewBanks = $user->can('bank-accounts.index') || $user->can('bank-accounts.create') || $user->can('bank-accounts.*');
-        $canViewCustomers = $user->can('customers.index') || $user->can('customers.create') || $user->can('customers.*');
-        $canViewSubjects = $user->can('subjects.index') || $user->can('subjects.create') || $user->can('subjects.*');
-        $canViewProducts = $user->can('products.index') || $user->can('products.create') || $user->can('products.*');
-        $canViewInvoices = $user->can('invoices.index') || $user->can('invoices.create') || $user->can('invoices.*');
-        $canViewDocuments = $user->can('documents.index') || $user->can('documents.create') || $user->can('documents.*');
+        $permissions = $this->setupPermissions($user);
+        $showInventory = $permissions['productsCreate'] || $permissions['invoicesCreate'];
+        $canViewProducts = $showInventory && ($permissions['productsCreate'] || $user->can('products.index'));
+        $canViewInvoices = $showInventory && ($permissions['invoicesCreate'] || $user->can('invoices.index'));
 
-        $bankAccounts = $canViewBanks
-            ? BankAccount::with('bank')->latest('id')->get()
-            : collect();
-        $customers = $canViewCustomers
-            ? Customer::with(['group', 'subject'])->latest('id')->get()
-            : collect();
-        $partnersRoot = $canViewSubjects ? $this->findPartnersRootSubject() : null;
+        $bankAccounts = $permissions['bankAccountsCreate'] ? BankAccount::with('bank')->latest('id')->get() : collect();
+        $customers = $permissions['customersCreate'] ? Customer::with(['group', 'subject'])->latest('id')->get() : collect();
+        $partnersRoot = $permissions['subjectsCreate'] ? $this->findPartnersRootSubject() : null;
         $partnerSubjects = $partnersRoot
             ? Subject::query()
                 ->where('parent_id', $partnersRoot->id)
@@ -175,79 +174,41 @@ class OnboardingWizardService
                 ->get()
             : collect();
 
-        $openingDocument = $canViewDocuments ? $this->findManualOpeningDocument() : null;
-        $beginningInventoryTotal = (float) $beginningInvoices->sum('amount');
-
-        $stepDefinitions = [
-            [
-                'key' => 'banks',
-                'title' => __('Bank accounts'),
-                'subtitle' => $bankAccounts->isNotEmpty()
-                    ? __(':count registered', ['count' => formatNumber($bankAccounts->count())])
-                    : __('Business bank accounts'),
-                'completed' => $bankAccounts->isNotEmpty(),
-            ],
-            [
-                'key' => 'customers',
-                'title' => __('Customers & suppliers'),
-                'subtitle' => $customers->isNotEmpty()
-                    ? __(':count registered', ['count' => formatNumber($customers->count())])
-                    : __('Opening debtors & creditors'),
-                'completed' => $customers->isNotEmpty(),
-            ],
-            [
-                'key' => 'partners',
-                'title' => __('Partners & shareholders'),
-                'subtitle' => $customPartners->isNotEmpty()
-                    ? __(':count partners', ['count' => formatNumber($customPartners->count())])
-                    : __('Partner current accounts'),
-                'completed' => $customPartners->isNotEmpty(),
-            ],
-            [
-                'key' => 'inventory',
-                'title' => __('Products & beginning inventory'),
-                'subtitle' => $beginningInvoices->isNotEmpty()
-                    ? __(':count opening invoice(s)', ['count' => formatNumber($beginningInvoices->count())])
-                    : __('Warehouse opening stock'),
-                'completed' => $beginningInvoices->isNotEmpty(),
-            ],
-            [
-                'key' => 'opening',
-                'title' => __('Opening document'),
-                'subtitle' => $openingDocument
-                    ? __('Document #:number recorded', ['number' => formatNumber($openingDocument->number)])
-                    : __('Opening balances'),
-                'completed' => $openingDocument !== null,
-            ],
-        ];
-
-        $completedCount = collect($stepDefinitions)->where('completed', true)->count();
-        $totalCount = count($stepDefinitions);
+        $openingDocument = $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null;
+        $steps = $this->buildStepDefinitions(
+            $permissions,
+            $bankAccounts->count(),
+            $customers->count(),
+            $customPartners->count(),
+            $productsCount,
+            $beginningInvoices->count(),
+            $openingDocument,
+        );
+        $stepKeys = [...array_column($steps, 'key'), 'done'];
+        $activeStep = in_array($requestedStep, $stepKeys, true) ? $requestedStep : $stepKeys[0];
+        $completedCount = collect($steps)->where('completed', true)->count();
+        $totalCount = count($steps);
 
         return [
             'fiscalYear' => $fiscalYear,
             'activeStep' => $activeStep,
-            'steps' => $stepDefinitions,
+            'steps' => $steps,
             'completedCount' => $completedCount,
             'totalCount' => $totalCount,
-            'percentage' => (int) round(($completedCount / $totalCount) * 100),
+            'percentage' => $totalCount > 0 ? (int) round(($completedCount / $totalCount) * 100) : 0,
             'bankAccounts' => $bankAccounts,
             'customers' => $customers,
             'partnersRoot' => $partnersRoot,
             'partnerSubjects' => $partnerSubjects,
             'productsCount' => $productsCount,
             'beginningInvoices' => $beginningInvoices,
-            'beginningInventoryTotal' => $beginningInventoryTotal,
+            'beginningInventoryTotal' => (float) $beginningInvoices->sum('amount'),
             'openingDocument' => $openingDocument,
-            'openingGroups' => ($activeStep === 'opening' && $canViewDocuments && ! $openingDocument) ? $this->openingBalanceSubjectGroups() : [],
-            'permissions' => [
-                'bankAccountsCreate' => $user->can('bank-accounts.create') || $user->can('bank-accounts.*'),
-                'customersCreate' => $user->can('customers.create') || $user->can('customers.*'),
-                'subjectsCreate' => $user->can('subjects.create') || $user->can('subjects.*'),
+            'openingGroups' => ($activeStep === 'opening' && ! $openingDocument) ? $this->openingBalanceSubjectGroups() : [],
+            'permissions' => $permissions + [
                 'subjectsDestroy' => $user->can('subjects.destroy') || $user->can('subjects.*'),
-                'productsCreate' => $user->can('products.create') || $user->can('products.*'),
-                'invoicesCreate' => $user->can('invoices.create') || $user->can('invoices.*'),
-                'documentsCreate' => $user->can('documents.create') || $user->can('documents.*'),
+                'productsView' => $canViewProducts,
+                'invoicesView' => $canViewInvoices,
             ],
         ];
     }

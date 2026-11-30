@@ -269,7 +269,7 @@
             :reset-url="route('invoices.index', $resetParams)"
             :title="__('No invoices recorded yet')"
             :description="__('Approving an invoice automatically creates its accounting document and updates inventory.')"
-            :prerequisites="$invoicePrerequisites"
+            :prerequisites="array_filter($invoicePrerequisites, fn (array $item) => ! $item['done'])"
             :prerequisites-title="__('Prepare these prerequisites first (after saving, you will return right here):')"
             :tip="in_array($invoiceType, ['sell', 'buy']) ? __('Draft invoices can be edited or deleted anytime before final approval.') : null"
             :fiscal-year-closed="$isFiscalYearClosed"

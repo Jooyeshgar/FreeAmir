@@ -72,6 +72,8 @@ class HomeController extends Controller
             abort(403);
         }
 
+        $pendingOnboarding = $hasBusinessPerms ? $this->onboardingService->forUser($user, includeDismissed: true) : null;
+
         $data = [
             'hasBusinessPerms' => $hasBusinessPerms,
             'canSeePersonalPortal' => $canSeePersonalPortal,
@@ -79,7 +81,8 @@ class HomeController extends Controller
             'canSales' => $canSales,
             'canInventory' => $canInventory,
             'homeVariant' => $homeVariant,
-            'onboarding' => $hasBusinessPerms ? $this->onboardingService->forUser($user) : null,
+            'hasPendingOnboarding' => $pendingOnboarding !== null,
+            'onboarding' => $user->hasDismissedOnboarding() ? null : $pendingOnboarding,
         ];
 
         if ($canFinancial) {

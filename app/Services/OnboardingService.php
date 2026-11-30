@@ -44,14 +44,13 @@ class OnboardingService
     /**
      * Build the dashboard onboarding checklist state for the given user in the active fiscal year.
      */
-    public function forUser(User $user): ?array
+    public function forUser(User $user, bool $includeDismissed = false): ?array
     {
-        if ($user->hasDismissedOnboarding() || ! getActiveFiscalYear()) {
+        if (! getActiveFiscalYear() || (! $includeDismissed && $user->hasDismissedOnboarding())) {
             return null;
         }
 
         $steps = collect($this->wizardService->stepDefinitions($user))
-            ->filter(fn (array $step): bool => $step['permitted'])
             ->map(fn (array $step): array => [
                 'key' => $step['key'],
                 'title' => $step['title'],
@@ -59,7 +58,6 @@ class OnboardingService
                 'current' => false,
                 'url' => $step['url'],
             ])
-            ->values()
             ->all();
 
         if ($steps === []) {

@@ -56,7 +56,7 @@
 
             <div class="min-w-0 pt-0.5">
                 @php
-                    $showHeaderWizardShortcut = ($hasBusinessPerms ?? false)
+                    $showHeaderWizardShortcut = $hasPendingOnboarding
                         && ! (\App\Models\FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
                     $checklistInitiallyVisible = ! empty($onboarding);
                 @endphp

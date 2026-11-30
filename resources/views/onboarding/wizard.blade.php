@@ -7,12 +7,10 @@
         <x-show-message-bags />
 
         @php
-            $stepOrder = ['banks', 'customers', 'partners', 'inventory', 'opening'];
+            $stepOrder = [...array_column($steps, 'key'), 'done'];
             $currentIndex = array_search($activeStep, $stepOrder, true);
-            $prevStep = ($currentIndex !== false && $currentIndex > 0) ? $stepOrder[$currentIndex - 1] : null;
-            $nextStep = ($currentIndex !== false && $currentIndex < count($stepOrder) - 1)
-                ? $stepOrder[$currentIndex + 1]
-                : ($activeStep === 'opening' ? 'done' : null);
+            $prevStep = $stepOrder[$currentIndex - 1] ?? null;
+            $nextStep = $stepOrder[$currentIndex + 1] ?? null;
             $wizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step]);
             $relativeWizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step], false);
         @endphp
@@ -152,7 +150,7 @@
                 {{-- STEP 1: BANK ACCOUNTS --}}
                 @if ($activeStep === 'banks')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
-                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber(1), 'total' => formatNumber(5)]) }}</span>
+                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
                         <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Bank accounts') }}</h2>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Define your business bank accounts here so you can enter their opening balances in the opening document. Cash and petty cash accounts are already created by default.') }}
@@ -205,7 +203,7 @@
                 {{-- STEP 2: CUSTOMERS --}}
                 @elseif ($activeStep === 'customers')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
-                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber(2), 'total' => formatNumber(5)]) }}</span>
+                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
                         <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Customers & suppliers') }}</h2>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Add customers or suppliers who have an opening debit or credit balance at the start of the fiscal year.') }}
@@ -258,7 +256,7 @@
                 {{-- STEP 3: PARTNERS / SHAREHOLDERS (جاری شرکا) --}}
                 @elseif ($activeStep === 'partners')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
-                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber(3), 'total' => formatNumber(5)]) }}</span>
+                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
                         <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Partners & shareholders') }}</h2>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Add each partner or shareholder so a dedicated sub-account is created under Partners Current Account (068) for tracking their opening balances and drawings.') }}
@@ -335,38 +333,44 @@
                 {{-- STEP 4: PRODUCTS & BEGINNING INVENTORY --}}
                 @elseif ($activeStep === 'inventory')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
-                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber(4), 'total' => formatNumber(5)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Products & beginning inventory') }}</h2>
-                        <p class="mt-1.5 text-sm leading-6 text-base-content/65">
-                            {{ __('If you hold physical inventory at the start of the year, define your products first and then record a Beginning Inventory invoice before issuing any regular purchase or sales invoices.') }}
-                        </p>
+                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
+                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ $steps[$currentIndex]['title'] }}</h2>
+                        @if ($permissions['invoicesView'])
+                            <p class="mt-1.5 text-sm leading-6 text-base-content/65">
+                                {{ __('If you hold physical inventory at the start of the year, define your products first and then record a Beginning Inventory invoice before issuing any regular purchase or sales invoices.') }}
+                            </p>
+                        @endif
                     </div>
 
                     <div class="space-y-5 p-5 sm:p-6">
                         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            <div class="rounded-2xl border border-base-200 bg-base-200/35 p-4">
-                                <p class="text-xs font-medium text-base-content/60">{{ __('Defined products') }}</p>
-                                <p class="mt-1 text-2xl font-black text-base-content">{{ formatNumber($productsCount) }}</p>
-                                @if ($permissions['productsCreate'])
-                                    <div class="mt-3">
-                                        <a href="{{ route('products.create', ['return_to' => $relativeWizardUrlFor('inventory')]) }}" class="btn btn-outline btn-sm gap-1.5">
-                                            <span>+ {{ __('Add product') }}</span>
-                                        </a>
-                                    </div>
-                                @endif
-                            </div>
+                            @if ($permissions['productsView'])
+                                <div class="rounded-2xl border border-base-200 bg-base-200/35 p-4">
+                                    <p class="text-xs font-medium text-base-content/60">{{ __('Defined products') }}</p>
+                                    <p class="mt-1 text-2xl font-black text-base-content">{{ formatNumber($productsCount) }}</p>
+                                    @if ($permissions['productsCreate'])
+                                        <div class="mt-3">
+                                            <a href="{{ route('products.create', ['return_to' => $relativeWizardUrlFor('inventory')]) }}" class="btn btn-outline btn-sm gap-1.5">
+                                                <span>+ {{ __('Add product') }}</span>
+                                            </a>
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
 
-                            <div class="rounded-2xl border border-base-200 bg-base-200/35 p-4">
-                                <p class="text-xs font-medium text-base-content/60">{{ __('Beginning inventory invoices') }}</p>
-                                <p class="mt-1 text-2xl font-black text-base-content">{{ formatNumber($beginningInvoices->count()) }}</p>
-                                @if ($permissions['invoicesCreate'])
-                                    <div class="mt-3">
-                                        <a href="{{ route('invoices.create', ['invoice_type' => 'beginning_inventory', 'return_to' => $relativeWizardUrlFor('inventory')]) }}" class="btn btn-primary btn-sm gap-1.5">
-                                            <span>+ {{ __('Add Beginning Inventory') }}</span>
-                                        </a>
-                                    </div>
-                                @endif
-                            </div>
+                            @if ($permissions['invoicesView'])
+                                <div class="rounded-2xl border border-base-200 bg-base-200/35 p-4">
+                                    <p class="text-xs font-medium text-base-content/60">{{ __('Beginning inventory invoices') }}</p>
+                                    <p class="mt-1 text-2xl font-black text-base-content">{{ formatNumber($beginningInvoices->count()) }}</p>
+                                    @if ($permissions['invoicesCreate'])
+                                        <div class="mt-3">
+                                            <a href="{{ route('invoices.create', ['invoice_type' => 'beginning_inventory', 'return_to' => $relativeWizardUrlFor('inventory')]) }}" class="btn btn-primary btn-sm gap-1.5">
+                                                <span>+ {{ __('Add Beginning Inventory') }}</span>
+                                            </a>
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
 
                         @if ($beginningInvoices->isNotEmpty())
@@ -394,7 +398,7 @@
                                     </tbody>
                                 </table>
                             </div>
-                        @else
+                        @elseif ($permissions['invoicesView'])
                             <div class="alert alert-info alert-soft text-xs">
                                 <span>{{ __('Service-based businesses without physical inventory can safely skip this step.') }}</span>
                             </div>
@@ -404,7 +408,7 @@
                 {{-- STEP 5: OPENING DOCUMENT --}}
                 @elseif ($activeStep === 'opening')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
-                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber(5), 'total' => formatNumber(5)]) }}</span>
+                        <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
                         <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Opening document') }}</h2>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Enter opening balances for your accounts below. Total debits and total credits must be equal to record a balanced opening accounting document.') }}
