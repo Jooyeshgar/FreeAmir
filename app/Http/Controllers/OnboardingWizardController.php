@@ -72,7 +72,7 @@ class OnboardingWizardController extends Controller
             'approve' => ['nullable', 'boolean'],
         ]);
 
-        $gregorianDate = convertToGregorian($validated['date']);
+        $gregorianDate = jalaliInputToGregorian($validated['date']);
         $document = $this->wizardService->createOpeningDocument(
             $user,
             $gregorianDate,

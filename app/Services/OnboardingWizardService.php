@@ -20,6 +20,16 @@ class OnboardingWizardService
 {
     public const OPENING_DOCUMENT_CONFIG_KEY = 'OPENING_DOCUMENT_ID';
 
+    public const OPENING_AMOUNT_PATTERN = '^(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})(?:\.[0-9]{1,2})?$';
+
+    public const OPENING_AMOUNT_CHARACTERS = [
+        '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+        '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+        '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        '٬' => ',', '٫' => '.',
+    ];
+
     public function __construct(
         private readonly SubjectService $subjectService,
     ) {}
@@ -262,15 +272,36 @@ class OnboardingWizardService
     public function createOpeningDocument(User $user, string $date, array $entries, bool $approve = false): Document
     {
         $fiscalYearId = (int) getActiveFiscalYear();
-        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYearId);
+        $fiscalYear = app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYearId);
+        [$start, $end] = $fiscalYear->range();
+        if ($date < $start->toDateString() || $date > $end->toDateString()) {
+            throw ValidationException::withMessages([
+                'date' => [__('The :attribute must be within the selected fiscal year (:from to :to).', [
+                    'attribute' => __('Opening document date'),
+                    'from' => formatDate($start),
+                    'to' => formatDate($end),
+                ])],
+            ]);
+        }
 
         $normalized = [];
-        $totalDebit = 0.0;
-        $totalCredit = 0.0;
+        $totalDebit = 0;
+        $totalCredit = 0;
 
         foreach ($entries as $entry) {
-            $amount = round((float) convertToFloat($entry['amount'] ?? 0), 2);
-            if ($amount <= 0) {
+            $rawAmount = $entry['amount'] ?? '';
+            $amount = is_scalar($rawAmount) ? trim(strtr((string) $rawAmount, self::OPENING_AMOUNT_CHARACTERS)) : null;
+            if ($amount === '') {
+                continue;
+            }
+            if ($amount === null || ! preg_match('/'.self::OPENING_AMOUNT_PATTERN.'/D', $amount)) {
+                throw ValidationException::withMessages([
+                    'entries' => [__('Enter a valid opening balance amount.')],
+                ]);
+            }
+
+            $amountInCents = (int) round((float) str_replace(',', '', $amount) * 100);
+            if ($amountInCents === 0) {
                 continue;
             }
 
@@ -284,14 +315,14 @@ class OnboardingWizardService
             $normalized[] = [
                 'subject_id' => $subjectId,
                 'side' => $side,
-                'amount' => $amount,
+                'amount' => $amountInCents / 100,
                 'desc' => trim((string) ($entry['desc'] ?? '')) ?: __('Opening balance'),
             ];
 
             if ($side === 'debit') {
-                $totalDebit += $amount;
+                $totalDebit += $amountInCents;
             } else {
-                $totalCredit += $amount;
+                $totalCredit += $amountInCents;
             }
         }
 
@@ -317,10 +348,10 @@ class OnboardingWizardService
             ]);
         }
 
-        $difference = round($totalDebit - $totalCredit, 2);
-        if (abs($difference) >= 0.01) {
+        $difference = $totalDebit - $totalCredit;
+        if ($difference !== 0) {
             throw ValidationException::withMessages([
-                'entries' => [__('Opening document must be balanced. Difference: :diff', ['diff' => formatNumber(abs($difference))])],
+                'entries' => [__('Opening document must be balanced. Difference: :diff', ['diff' => formatNumber(abs($difference) / 100)])],
             ]);
         }
 
@@ -380,13 +411,11 @@ class OnboardingWizardService
      */
     private function openingBalanceSubjectGroups(): array
     {
-        $allSubjects = Subject::query()
+        $leafSubjects = Subject::query()
             ->where('is_permanent', true)
+            ->whereDoesntHave('children')
             ->orderBy('code')
             ->get(['id', 'code', 'name', 'parent_id', 'type']);
-
-        $parentIds = $allSubjects->pluck('parent_id')->filter()->unique()->flip();
-        $leafSubjects = $allSubjects->filter(fn (Subject $s) => ! isset($parentIds[$s->id]))->values();
 
         $matchPrefixes = fn (array $prefixes): Collection => $leafSubjects
             ->filter(function (Subject $subject) use ($prefixes): bool {
@@ -443,6 +472,14 @@ class OnboardingWizardService
                 'defaultSide' => 'credit',
                 'subjects' => $matchPrefixes(['030']),
             ],
+        ];
+
+        $groupedSubjects = collect($groups)->flatMap(fn (array $group) => $group['subjects']);
+        $groups[] = [
+            'key' => 'other',
+            'title' => __('Other accounts'),
+            'defaultSide' => 'debit',
+            'subjects' => $leafSubjects->diff($groupedSubjects),
         ];
 
         return array_values(array_filter($groups, fn (array $group) => $group['subjects']->isNotEmpty()));
