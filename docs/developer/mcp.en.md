@@ -57,6 +57,9 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 | `list_products` | Search and paginate products by name, code, ID, or group | `products.index` or `products.show` |
 | `get_product` | Full details and warehouse stock for one product by ID or code | `products.show` |
 | `get_product_movements` | Invoice movements of one product by ID or code, with stock before/after, monthly breakdown and sales per day in stock | `invoices.show` |
+| `list_bank_accounts` | Bank accounts and cash boxes with current balance | `bank-accounts.index` + `subjects.index` |
+| `list_subjects` | Chart of accounts with code and balance, searchable by name or code | `subjects.index` |
+| `get_subject_ledger` | Ledger / turnover of one account for a date range with running balance | `reports.ledger` + `transactions.index` |
 | `create_customer` | Customer/counterparty and its accounting subject | `customers.store` |
 | `create_product` | Product, pricing, category and accounting subjects | `products.store` |
 | `create_invoice` | Unapproved sales/purchase invoice with line items (and optional registered extensions) | `invoices.store` |
@@ -213,6 +216,18 @@ Lists the invoice movements of one product (approved, partially paid and paid in
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
 - Each movement includes an `invoice_number` returned as a two-decimal string, for example `"1000.25"`. Sales returns have a null `cog_after` because their invoice items do not store the post-return cost.
 - A day counts as in stock if stock was positive at any point during the day. When an invoice and a warehouse transfer share a date, the report uses their posting timestamps if they establish the order. Otherwise the affected rows have `stock_source: "ambiguous"` and null `stock_before` and `stock_after`. If the order also affects whether a day counts as in stock, the monthly `days_in_stock` and normalized rates are null.
+
+### 15. `list_bank_accounts`
+Read-only list of bank accounts and cash boxes with bank name, title, account number, IBAN, subject code and balance. `balance` is a positive amount; `balance_status_code` is `debtor`, `creditor` or `settled`. All required permissions must be held (the whole tool is denied otherwise, no partial data).
+- **Arguments:** `type` (`all`, `bank`, `cash_box`), `query`, `page`, `limit` (max 50), `year`, `fiscal_year_id`.
+
+### 16. `list_subjects`
+Read-only chart of accounts (subject code, name, parent, balance including descendants).
+- **Arguments:** `query` (name or code), `parent_id` (direct children only), `page`, `limit` (max 50), `year`, `fiscal_year_id`.
+
+### 17. `get_subject_ledger`
+Read-only ledger of one subject (with its descendants) or bank account: document number and date, title, description, debit, credit and running balance, with opening balance, period totals and closing balance. Dates are Gregorian, inside the fiscal year.
+- **Arguments:** `subject_id` or `bank_account_id` (one required), `start_date`, `end_date` (`YYYY-MM-DD`), `page`, `limit` (max 100), `year`, `fiscal_year_id`.
 
 ## 4. Client Configuration Examples
 
