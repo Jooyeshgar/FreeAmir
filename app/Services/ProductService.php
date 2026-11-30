@@ -19,6 +19,35 @@ class ProductService
 {
     public function __construct(private readonly SubjectService $subjectService) {}
 
+    /**
+     * Link a product that has no warehouse yet to a warehouse with a zero-quantity stock row.
+     * Opening quantity and cost are entered afterwards through a beginning-inventory invoice.
+     */
+    public function assignWarehouse(Product $product, int $warehouseId): WarehouseProductStock
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen($product->fiscal_year_id);
+
+        return DB::transaction(function () use ($product, $warehouseId): WarehouseProductStock {
+            Product::whereKey($product->id)->lockForUpdate()->first();
+
+            $warehouse = Warehouse::where('fiscal_year_id', $product->fiscal_year_id)->find($warehouseId);
+            if (! $warehouse) {
+                throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
+            }
+
+            if (WarehouseProductStock::where('product_id', $product->id)->exists()) {
+                throw ValidationException::withMessages(['warehouse_id' => __('This product is already linked to a warehouse.')]);
+            }
+
+            return WarehouseProductStock::create([
+                'warehouse_id' => $warehouse->id,
+                'product_id' => $product->id,
+                'quantity' => 0,
+                'average_cost' => 0,
+            ]);
+        });
+    }
+
     public function create(array $data): Product
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($data['fiscal_year_id'] ?? getActiveFiscalYear());
