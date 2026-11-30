@@ -9,16 +9,21 @@ use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\MoadianHistory;
+use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\Service;
 use App\Models\ServiceGroup;
 use App\Models\User;
+use App\Models\Warehouse;
+use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
 use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\InvoiceTestHelper;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
@@ -480,5 +485,133 @@ class VoidSellInvoiceTest extends TestCase
         $this->get(route('invoices.show', $voidInvoice))
             ->assertOk()->assertSee(__('The void invoice of sell invoice number #:number', ['number' => formatDocumentNumber($sell->number)]))
             ->assertSee(route('invoices.show', $sell), false);
+    }
+
+    public function test_all_product_stocks_can_be_recalculated_at_once(): void
+    {
+        $first = $this->createProduct();
+        $second = $this->createProduct();
+
+        $this->buy([$this->productItem($first, 10, 100), $this->productItem($second, 6, 100)], true, 7141, '2026-07-01');
+        $this->sell([$this->productItem($first, 4, 180)], true, 7142, '2026-07-02');
+
+        $first->update(['quantity' => 999]);
+        $second->update(['quantity' => 999]);
+
+        $this->post(route('products.recalculate-all-quantities'))
+            ->assertRedirect(route('products.index'))
+            ->assertSessionHas('success')
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(6.0, (float) $this->findProduct($first->id)->quantity);
+        $this->assertSame(6.0, (float) $this->findProduct($second->id)->quantity);
+    }
+
+    public function test_bulk_recalculation_isolates_a_failing_product_and_names_it(): void
+    {
+        $good = $this->createProduct();
+        $bad = $this->createProduct();
+
+        $this->buy([$this->productItem($good, 10, 100), $this->productItem($bad, 3, 100)], true, 7151, '2026-07-01');
+        $good->update(['quantity' => 999]);
+        $bad->update(['quantity' => 999]);
+
+        Product::saving(function (Product $product) use ($bad) {
+            if ($product->id === $bad->id) {
+                throw new \RuntimeException('boom');
+            }
+        });
+
+        $this->post(route('products.recalculate-all-quantities'))
+            ->assertRedirect(route('products.index'))
+            ->assertSessionHas('success')
+            ->assertSessionHasErrors(['recalculate']);
+
+        $this->assertStringContainsString($bad->name, session('errors')->first('recalculate'));
+        $this->assertSame(10.0, (float) $this->findProduct($good->id)->quantity);
+        $this->assertSame(999.0, (float) $this->findProduct($bad->id)->quantity);
+    }
+
+    public function test_bulk_recalculation_is_rejected_for_a_closed_fiscal_year(): void
+    {
+        $product = $this->createProduct();
+        $product->update(['quantity' => 999]);
+        FiscalYear::find($this->fiscalYearId)->update(['closed_at' => now()]);
+
+        $this->post(route('products.recalculate-all-quantities'))->assertSessionHasErrors('fiscal_year');
+
+        $this->assertSame(999.0, (float) $this->findProduct($product->id)->quantity);
+    }
+
+    public function test_bulk_recalculation_requires_the_recalculate_quantity_permission(): void
+    {
+        $this->user->revokePermissionTo('products.recalculate-quantity');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->post(route('products.recalculate-all-quantities'))->assertForbidden();
+    }
+
+    public function test_bulk_recalculation_applies_warehouse_transfers(): void
+    {
+        $product = $this->createProduct();
+        $main = Warehouse::withoutGlobalScopes()->where('fiscal_year_id', $this->fiscalYearId)->where('code', 'MAIN')->firstOrFail();
+        $other = Warehouse::withoutGlobalScopes()->create(['fiscal_year_id' => $this->fiscalYearId, 'code' => 'SECOND', 'name' => 'انبار دوم']);
+
+        $this->buy([$this->productItem($product, 10, 100)], true, 7161, '2026-07-01');
+        WarehouseTransfer::create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'product_id' => $product->id,
+            'from_warehouse_id' => $main->id,
+            'to_warehouse_id' => $other->id,
+            'quantity' => 3,
+            'unit_cost' => 100,
+            'transferred_at' => '2026-07-02',
+        ]);
+
+        $product->update(['quantity' => 999]);
+        WarehouseProductStock::query()->where('product_id', $product->id)->update(['quantity' => 999]);
+
+        $this->post(route('products.recalculate-all-quantities'))->assertSessionHasNoErrors();
+
+        $this->assertSame(10.0, (float) $this->findProduct($product->id)->quantity);
+        $this->assertSame(7.0, (float) WarehouseProductStock::query()->where('product_id', $product->id)->where('warehouse_id', $main->id)->value('quantity'));
+        $this->assertSame(3.0, (float) WarehouseProductStock::query()->where('product_id', $product->id)->where('warehouse_id', $other->id)->value('quantity'));
+    }
+
+    public function test_products_index_shows_the_bulk_recalculation_button_to_permitted_users(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.index']));
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->get(route('products.index'))
+            ->assertOk()
+            ->assertSee(route('products.recalculate-all-quantities'), false)
+            ->assertSee(__('Recalculate stock of all products'));
+    }
+
+    public function test_products_index_hides_the_bulk_recalculation_button_without_permission(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.index']));
+        $this->user->revokePermissionTo('products.recalculate-quantity');
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->get(route('products.index'))
+            ->assertOk()
+            ->assertDontSee(route('products.recalculate-all-quantities'), false)
+            ->assertDontSee(__('Recalculate stock of all products'));
+    }
+
+    public function test_products_index_disables_the_bulk_recalculation_button_in_a_closed_fiscal_year(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.index']));
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        FiscalYear::find($this->fiscalYearId)->update(['closed_at' => now()]);
+
+        $html = $this->get(route('products.index'))->assertOk()->getContent();
+
+        $this->assertMatchesRegularExpression(
+            '/<button[^>]*\bdisabled\b[^>]*title="'.preg_quote(e(__('This fiscal year is already closed.')), '/').'"[^>]*>\s*'.preg_quote(e(__('Recalculate stock of all products')), '/').'/s',
+            $html
+        );
     }
 }

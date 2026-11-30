@@ -326,6 +326,39 @@ class ProductService
             : 0;
     }
 
+    /**
+     * Recalculate the stock of every product in the active fiscal year, one transaction per product.
+     *
+     * A closed-year error from the per-product guard stops the run; any other failure is isolated and reported by product name.
+     *
+     * @return array{processed: int, failed: list<string>}
+     */
+    public static function recalculateAllQuantities(): array
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen();
+
+        $processed = 0;
+        $failed = [];
+
+        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed): void {
+            try {
+                self::recalculateQuantity($product);
+                $processed++;
+            } catch (ValidationException $e) {
+                if ($e->validator->errors()->has('fiscal_year')) {
+                    throw $e;
+                }
+
+                $failed[] = $product->name;
+            } catch (\Throwable $e) {
+                report($e);
+                $failed[] = $product->name;
+            }
+        });
+
+        return ['processed' => $processed, 'failed' => $failed];
+    }
+
     public static function recalculateQuantity(Product $product): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
