@@ -337,6 +337,10 @@ class OnboardingWizardService
         ];
 
         return DB::transaction(function () use ($user, $fiscalYearId, $documentData, $transactions, $approve): Document {
+            // Serialize submissions even when there is no opening document to lock.
+            $fiscalYear = FiscalYear::query()->whereKey($fiscalYearId)->lockForUpdate()->firstOrFail();
+            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+
             $existing = $this->findManualOpeningDocument();
             if ($existing) {
                 throw ValidationException::withMessages([
