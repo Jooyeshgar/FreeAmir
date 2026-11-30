@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class DocumentController extends Controller
 {
+    use Concerns\NormalizesDates;
+
     public function __construct(private readonly FiscalYearMutationGuard $fiscalYearMutationGuard) {}
 
     public function store(StoreDocumentRequest $request): JsonResponse
@@ -118,15 +120,27 @@ class DocumentController extends Controller
 
     public function index(Request $request, int $company): JsonResponse
     {
+        $dateFilterRule = $this->apiDateFilterRule();
+
         $validated = $request->validate([
             'number' => ['nullable', 'numeric'],
             'text' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', 'in:all,approved,unapproved'],
-            'from_date' => ['nullable', 'date_format:Y-m-d'],
-            'to_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from_date'],
+            'from_date' => ['nullable', 'string', $dateFilterRule],
+            'to_date' => ['nullable', 'string', $dateFilterRule],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
+
+        // Dates are validated in either calendar; comparisons run on Gregorian values.
+        $fromDate = $this->normalizeApiDate($validated['from_date'] ?? null);
+        $toDate = $this->normalizeApiDate($validated['to_date'] ?? null);
+
+        if ($fromDate !== null && $toDate !== null && $fromDate > $toDate) {
+            throw ValidationException::withMessages([
+                'to_date' => __('The to date must be after or equal to the from date.'),
+            ]);
+        }
 
         $query = Document::query()
             ->withCount('transactions')
@@ -144,12 +158,12 @@ class DocumentController extends Controller
             $query->whereNull('approved_at');
         }
 
-        if (! empty($validated['from_date'])) {
-            $query->where('date', '>=', $validated['from_date']);
+        if ($fromDate !== null) {
+            $query->where('date', '>=', $fromDate);
         }
 
-        if (! empty($validated['to_date'])) {
-            $query->where('date', '<=', $validated['to_date']);
+        if ($toDate !== null) {
+            $query->where('date', '<=', $toDate);
         }
 
         if (! empty($validated['text'])) {
@@ -179,6 +193,8 @@ class DocumentController extends Controller
                 'per_page' => $paginator->perPage(),
                 'total' => $paginator->total(),
                 'last_page' => $paginator->lastPage(),
+                'from' => $paginator->firstItem(),
+                'to' => $paginator->lastItem(),
             ],
         ]);
     }

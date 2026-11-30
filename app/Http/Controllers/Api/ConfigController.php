@@ -117,8 +117,13 @@ class ConfigController extends Controller
         $offset = ($page - 1) * $perPage;
         $pageItems = $mapped->slice($offset, $perPage)->values();
 
-        $payload = [
-            'items' => $pageItems,
+        $meta = [
+            'current_page' => $page,
+            'per_page' => $perPage,
+            'total' => $total,
+            'last_page' => $lastPage,
+            'from' => $total === 0 ? null : $offset + 1,
+            'to' => $total === 0 ? null : min($offset + $perPage, $total),
             'filters' => [
                 'category' => $request->input('category'),
                 'key' => $request->input('key') ? strtolower($request->input('key')) : null,
@@ -126,32 +131,24 @@ class ConfigController extends Controller
                 'only_mapped' => $request->boolean('only_mapped'),
                 'as_map' => $request->boolean('as_map'),
             ],
-            'meta' => [
-                'fiscal_year_id' => getActiveFiscalYear(),
-                'count' => $total,
-                'account_mapping_keys' => array_map(
-                    fn (ConfigTitle $t) => strtolower($t->value),
-                    ConfigTitle::cases()
-                ),
-                'note' => __('Company configs are fiscal-year scoped. Global configs have no fiscal year. For account mappings, value is usually a subject (account) id.'),
-            ],
-            'pagination' => [
-                'current_page' => $page,
-                'per_page' => $perPage,
-                'total' => $total,
-                'last_page' => $lastPage,
-                'from' => $total === 0 ? null : $offset + 1,
-                'to' => $total === 0 ? null : min($offset + $perPage, $total),
-            ],
+            'fiscal_year_id' => getActiveFiscalYear(),
+            'account_mapping_keys' => array_map(
+                fn (ConfigTitle $t) => strtolower($t->value),
+                ConfigTitle::cases()
+            ),
+            'note' => __('Company configs are fiscal-year scoped. Global configs have no fiscal year. For account mappings, value is usually a subject (account) id.'),
         ];
 
         if ($request->boolean('as_map')) {
-            $payload['map'] = $mapped->mapWithKeys(
+            $meta['map'] = $mapped->mapWithKeys(
                 fn (array $row) => [$row['key'] => $row['typed_value']]
             );
         }
 
-        return response()->json(['data' => $payload]);
+        return response()->json([
+            'data' => $pageItems,
+            'meta' => $meta,
+        ]);
     }
 
     private function castValue(mixed $value, bool $isAccountMapping): mixed

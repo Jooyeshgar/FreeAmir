@@ -69,28 +69,19 @@ class FiscalYearController extends Controller
         $pageItems = $mapped->slice($offset, $perPage)->values();
 
         return response()->json([
-            'data' => [
-                'fiscal_years' => $pageItems,
-                'filters' => [
-                    'only_open' => $request->boolean('only_open'),
-                    'only_closed' => $request->boolean('only_closed'),
-                ],
-                'meta' => [
-                    'company_id' => $currentFiscalYear->company_id,
-                    'current_fiscal_year_id' => $currentFiscalYear->id,
-                    'count' => $total,
-                    'open_count' => $mapped->where('is_closed', false)->count(),
-                    'closed_count' => $mapped->where('is_closed', true)->count(),
-                    'note' => __('Each fiscal year is a separate workspace. Use its id as {fiscal_year} in other API routes.'),
-                ],
-                'pagination' => [
-                    'current_page' => $page,
-                    'per_page' => $perPage,
-                    'total' => $total,
-                    'last_page' => $lastPage,
-                    'from' => $total === 0 ? null : $offset + 1,
-                    'to' => $total === 0 ? null : min($offset + $perPage, $total),
-                ],
+            'data' => $pageItems,
+            'meta' => [
+                'current_page' => $page,
+                'per_page' => $perPage,
+                'total' => $total,
+                'last_page' => $lastPage,
+                'from' => $total === 0 ? null : $offset + 1,
+                'to' => $total === 0 ? null : min($offset + $perPage, $total),
+                'company_id' => $currentFiscalYear->company_id,
+                'current_fiscal_year_id' => $currentFiscalYear->id,
+                'open_count' => $mapped->where('is_closed', false)->count(),
+                'closed_count' => $mapped->where('is_closed', true)->count(),
+                'note' => __('Each fiscal year is a separate workspace. Use its id as {fiscal_year} in other API routes.'),
             ],
         ]);
     }

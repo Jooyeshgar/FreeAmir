@@ -84,12 +84,12 @@ class TrialBalanceTest extends TestCase
         $response->assertOk()
             ->assertJsonStructure([
                 'data' => [
-                    'subjects' => [
-                        '*' => [
-                            'id', 'code', 'name', 'parent_id', 'depth',
-                            'opening', 'turnover_debit', 'turnover_credit', 'balance',
-                        ],
+                    '*' => [
+                        'id', 'code', 'name', 'parent_id', 'depth',
+                        'opening', 'turnover_debit', 'turnover_credit', 'balance',
                     ],
+                ],
+                'meta' => [
                     'filters' => [
                         'subject_name', 'parent_id', 'include_children',
                         'start_date', 'end_date',
@@ -97,8 +97,28 @@ class TrialBalanceTest extends TestCase
                     ],
                 ],
             ])
-            ->assertJsonPath('data.subjects.0.code', '011')
-            ->assertJsonPath('data.meta.fiscal_year_id', $this->fiscalYear->id);
+            ->assertJsonPath('data.0.code', '011')
+            ->assertJsonPath('meta.fiscal_year_id', $this->fiscalYear->id);
+    }
+
+    public function test_trial_balance_accepts_gregorian_date_filters(): void
+    {
+        Subject::create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'code' => '011',
+            'name' => 'بانک ها',
+            'parent_id' => null,
+            'type' => SubjectType::BOTH,
+        ]);
+
+        [$start, $end] = $this->fiscalYear->range();
+
+        $this->getJson(
+            $this->apiUrl('?start_date='.$start->toDateString().'&end_date='.$end->toDateString()),
+            $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
+        )->assertOk()
+            ->assertJsonPath('meta.filters.start_date', convertToJalali($start->toDateString(), true))
+            ->assertJsonPath('meta.filters.end_date', convertToJalali($end->toDateString(), true));
     }
 
     public function test_trial_balance_rejects_start_date_after_end_date(): void
@@ -139,7 +159,7 @@ class TrialBalanceTest extends TestCase
             $this->apiUrl(),
             $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
         )->assertOk()
-            ->assertJsonCount(0, 'data.subjects')
-            ->assertJsonPath('data.meta.subject_count', 0);
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.subject_count', 0);
     }
 }

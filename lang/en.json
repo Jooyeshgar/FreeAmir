@@ -1495,6 +1495,7 @@
     "The service code is already used by another service.": "The service code is already used by another service.",
     "The service group ID is invalid.": "The service group ID is invalid.",
     "The start date must be within the active fiscal year.": "The start date must be within the active fiscal year.",
+    "The to date must be after or equal to the from date.": "The to date must be after or equal to the from date.",
     "Provide an invoice date within the selected fiscal year.": "Provide an invoice date within the selected fiscal year.",
     "The status change is not possible.": "The status change is not possible.",
     "The sum of amounts must be zero (debit negative, credit positive).": "The sum of amounts must be zero (debit negative, credit positive).",

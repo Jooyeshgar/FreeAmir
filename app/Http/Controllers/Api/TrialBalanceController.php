@@ -2,19 +2,42 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\NormalizesDates;
 use App\Http\Controllers\Controller;
 use App\Services\TrialBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class TrialBalanceController extends Controller
 {
+    use NormalizesDates;
+
     public function __construct(
         private readonly TrialBalanceService $trialBalanceService
     ) {}
 
     public function __invoke(Request $request, int $company): JsonResponse
     {
+        // The shared service normalizes Jalali-first inputs, so Gregorian
+        // filters (year >= 1700) are converted to Jalali in the API layer.
+        foreach (['start_date', 'end_date'] as $field) {
+            if ($request->filled($field)) {
+                $jalali = $this->apiDateToJalaliInput($request->input($field));
+
+                if ($jalali === null) {
+                    throw ValidationException::withMessages([
+                        $field => [__('validation.date_format', [
+                            'attribute' => str_replace('_', ' ', $field),
+                            'format' => 'Y/m/d',
+                        ])],
+                    ]);
+                }
+
+                $request->merge([$field => $jalali]);
+            }
+        }
+
         $data = $this->trialBalanceService->getTrialBalanceData($request);
 
         $mapped = $data['subjects']->map(function ($subject) {
@@ -71,8 +94,14 @@ class TrialBalanceController extends Controller
         });
 
         return response()->json([
-            'data' => [
-                'subjects' => $pageItems,
+            'data' => $pageItems,
+            'meta' => [
+                'current_page' => $page,
+                'per_page' => $perPage,
+                'total' => $total,
+                'last_page' => $lastPage,
+                'from' => $total === 0 ? null : $offset + 1,
+                'to' => $total === 0 ? null : min($offset + $perPage, $total),
                 'filters' => [
                     'subject_name' => $data['subject_name'],
                     'parent_id' => $data['currentParent']?->id,
@@ -89,22 +118,12 @@ class TrialBalanceController extends Controller
                     'balance_formula' => 'opening + turnover_debit + turnover_credit',
                     'note' => __('Signed fields keep FreeAmir internal sign. Absolute fields (*_debit / *_credit) are always >= 0.'),
                 ],
-                'meta' => [
-                    'fiscal_year_id' => getActiveFiscalYear(),
-                    'subject_count' => $total,
-                    'has_non_zero_balance' => $hasNonZero,
-                    'message' => $hasNonZero
-                        ? null
-                        : __('No movements in selected period (or all balances are zero).'),
-                ],
-                'pagination' => [
-                    'current_page' => $page,
-                    'per_page' => $perPage,
-                    'total' => $total,
-                    'last_page' => $lastPage,
-                    'from' => $total === 0 ? null : $offset + 1,
-                    'to' => $total === 0 ? null : min($offset + $perPage, $total),
-                ],
+                'fiscal_year_id' => getActiveFiscalYear(),
+                'subject_count' => $total,
+                'has_non_zero_balance' => $hasNonZero,
+                'message' => $hasNonZero
+                    ? null
+                    : __('No movements in selected period (or all balances are zero).'),
             ],
         ]);
     }
