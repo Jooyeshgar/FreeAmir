@@ -53,6 +53,19 @@ class InvoiceNumberService
         ]);
     }
 
+    public function numberIsTaken(InvoiceType $type, float $number, int $fiscalYearId, ?int $returnedInvoiceId): bool
+    {
+        $referenceType = $type === InvoiceType::VOID ? Invoice::withoutGlobalScopes()->find($returnedInvoiceId)?->invoice_type : $type;
+        $sequenceTypes = $this->sequenceTypes($referenceType);
+
+        if ($sequenceTypes && $this->sequenceQuery($sequenceTypes, $fiscalYearId)->where('number', $number)->exists()) {
+            return true;
+        }
+
+        return Invoice::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)
+            ->where('invoice_type', $type)->where('number', $number)->exists();
+    }
+
     /**
      * Default number for a new invoice of the given type (voids included in the sequence). Beginning inventory keeps its own per-type numbering.
      * With a date, the number follows the last invoice dated on or before it, so it never ranks above a later-dated invoice (e.g. a void with a manually high number);

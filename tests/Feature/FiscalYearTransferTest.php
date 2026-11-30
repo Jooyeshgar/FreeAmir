@@ -16,12 +16,15 @@ use App\Models\DocumentFile;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\MoadianHistory;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\Warehouse;
+use App\Models\WarehouseProductStock;
 use App\Services\FiscalYearTransferService;
 use App\Services\MoadianService;
 use App\Services\PaymentService;
@@ -31,6 +34,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -903,6 +907,169 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($this->target->id, (int) $newAcDoc->fiscal_year_id);
         $this->assertSame(AncillaryCost::class, $newAcDoc->documentable_type);
         $this->assertSame($newAc->id, $newAcDoc->documentable_id);
+    }
+
+    public function test_sent_sale_keeps_its_number_and_history_and_posts_using_destination_inventory(): void
+    {
+        [$invoice, $product, $warehouse, $otherStock] = $this->makeSentSaleForTransfer();
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame($this->source->id, getActiveFiscalYear());
+        $this->assertSame(InvoiceStatus::PENDING, $invoice->fresh()->status);
+        $this->assertNull($invoice->fresh()->document_id);
+        $this->assertCount(2, $invoice->moadianHistories);
+        $this->activate($this->target);
+        $copy = Invoice::query()->sole();
+        $this->assertEquals(12.5, $copy->number);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertSame($warehouse->id, $copy->warehouse_id);
+        $this->assertSame($invoice->taxID, $copy->taxID);
+        $this->assertSame('moadian-ref', $copy->moadianReferenceNumber());
+        $this->assertSame($invoice->moadianHistories->pluck('data')->all(), $copy->moadianHistories->pluck('data')->all());
+        $this->assertNotNull($copy->document->approved_at);
+        $this->assertEquals(0, $copy->document->transactions()->sum('value'));
+        $this->assertEquals(-70, $copy->document->transactions()->where('subject_id', $product->cogs_subject_id)->sole()->value);
+        $this->assertEquals(8, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+        $this->assertEquals(20, $otherStock->fresh()->quantity);
+        $this->assertContains(__('This invoice has already been sent to Moadian and cannot be sent again.'), app(MoadianService::class)->validateSendMoadian($copy)->messages->pluck('text')->all());
+    }
+
+    #[DataProvider('sentAdjustmentTypes')]
+    public function test_sent_adjustment_is_posted_against_the_destination_original(InvoiceType $type): void
+    {
+        [$original, $product, $warehouse] = $this->makeSentSaleForTransfer(number: 12.5);
+        $invoice = $this->makeInvoice($this->source, [
+            'number' => $original->number + 1,
+            'date' => '2023-06-02',
+            'invoice_type' => $type,
+            'customer_id' => $original->customer_id,
+            'warehouse_id' => $original->warehouse_id,
+            'returned_invoice_id' => $original->id,
+            'status' => InvoiceStatus::PENDING,
+        ]);
+        $this->addProductItem($invoice, $original->items->sole()->itemable);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS', 'referenceNumber' => 'ref-'.$type->valueName()]]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame(InvoiceStatus::PENDING, $invoice->fresh()->status);
+        $this->activate($this->target);
+        $copy = Invoice::where('invoice_type', $type)->sole();
+        $this->assertEquals($invoice->number, $copy->number);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->returnedInvoice->status);
+        $this->assertNotNull($copy->document->approved_at);
+        $this->assertEquals(0, $copy->document->transactions()->sum('value'));
+        $this->assertEquals(70, $copy->document->transactions()->where('subject_id', $product->cogs_subject_id)->sole()->value);
+        $this->assertEquals(10, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+    }
+
+    public static function sentAdjustmentTypes(): array
+    {
+        return [
+            'return' => [InvoiceType::RETURN_SELL],
+            'void' => [InvoiceType::VOID],
+        ];
+    }
+
+    public function test_sent_return_number_collision_rolls_back_a_posted_destination_original(): void
+    {
+        [$original, $product, $warehouse] = $this->makeSentSaleForTransfer();
+        $return = $this->makeInvoice($this->source, [
+            'number' => 14,
+            'date' => '2023-06-02',
+            'invoice_type' => InvoiceType::RETURN_SELL,
+            'customer_id' => $original->customer_id,
+            'warehouse_id' => $original->warehouse_id,
+            'returned_invoice_id' => $original->id,
+            'status' => InvoiceStatus::PENDING,
+        ]);
+        $this->addProductItem($return, $original->items->sole()->itemable, qty: 1);
+        $return->moadianHistories()->create(['data' => ['status' => 'SUCCESS', 'referenceNumber' => 'return-ref']]);
+        $collision = $this->makeInvoice($this->target, ['invoice_type' => InvoiceType::SELL, 'number' => 14, 'date' => '2023-06-02']);
+
+        $result = FiscalYearTransferService::transferInvoice($return, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success']);
+        $this->assertContains(__('Invoice number :number is already in use in the target fiscal year.', ['number' => 14]), $result['errors']);
+        $this->assertSame([$collision->id], $this->targetInvoices()->modelKeys());
+        $this->assertFalse(Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->exists());
+        $this->assertEquals(10, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+        $this->assertEquals(30, $product->fresh()->quantity);
+        $this->assertEquals(3, MoadianHistory::count());
+    }
+
+    public function test_sent_invoice_transfer_rolls_back_when_destination_checks_fail(): void
+    {
+        foreach (['number', 'date', 'warehouse', 'stock', 'posting'] as $index => $failure) {
+            [$invoice, $product, $warehouse] = $this->makeSentSaleForTransfer(number: 25 + $index, suffix: $failure);
+            $documentsBefore = Document::withoutGlobalScopes()->count();
+            if ($failure === 'number') {
+                $this->makeInvoice($this->target, ['invoice_type' => InvoiceType::RETURN_SELL, 'number' => $invoice->number]);
+            } elseif ($failure === 'date') {
+                $this->makeInvoice($this->target, ['invoice_type' => InvoiceType::SELL, 'number' => 1, 'date' => '2023-06-02']);
+            } elseif ($failure === 'warehouse') {
+                $warehouse->update(['code' => 'renamed', 'name' => 'unmatched']);
+            } elseif ($failure === 'stock') {
+                $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->update(['quantity' => 1]);
+            } else {
+                $product->update(['cogs_subject_id' => null]);
+            }
+
+            $invoiceCount = $this->targetInvoices()->count();
+            $historyCount = MoadianHistory::count();
+            $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+            $this->assertFalse($result['success'], $failure);
+            $this->assertNotEmpty($result['errors']);
+            $this->assertCount($invoiceCount, $this->targetInvoices());
+            $this->assertEquals($historyCount, MoadianHistory::count());
+            $this->assertEquals($documentsBefore, Document::withoutGlobalScopes()->count());
+            $this->assertSame($this->source->id, getActiveFiscalYear());
+
+            Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->delete();
+        }
+    }
+
+    private function makeSentSaleForTransfer(float $number = 12.5, string $suffix = ''): array
+    {
+        $suffix = $suffix ?: (string) $number;
+        $sourceWarehouse = Warehouse::create(['fiscal_year_id' => $this->source->id, 'code' => 'MAIN-'.$suffix, 'name' => 'Source '.$suffix]);
+        $warehouse = Warehouse::create(['fiscal_year_id' => $this->target->id, 'code' => 'MAIN-'.$suffix, 'name' => 'Target '.$suffix]);
+        $otherWarehouse = Warehouse::create(['fiscal_year_id' => $this->target->id, 'code' => 'OTHER-'.$suffix, 'name' => 'Other '.$suffix]);
+        $sourceProduct = $this->makeProduct($this->source, 'Widget '.$suffix, 'P-'.$suffix);
+        $product = $this->makeProduct($this->target, 'Widget '.$suffix, 'P-'.$suffix);
+        $customer = $this->makeCustomer($this->source, 'ACME '.$suffix);
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME '.$suffix);
+
+        $targetCustomer->subject()->save($this->makeSubject($this->target, 'customer-'.$suffix, 'Customer '.$suffix));
+        $product->update([
+            'income_subject_id' => $this->makeSubject($this->target, 'sales-'.$suffix, 'Sales '.$suffix)->id,
+            'cogs_subject_id' => $this->makeSubject($this->target, 'cost-'.$suffix, 'Cost '.$suffix)->id,
+            'inventory_subject_id' => $this->makeSubject($this->target, 'inventory-'.$suffix, 'Inventory '.$suffix)->id,
+            'sales_returns_subject_id' => $this->makeSubject($this->target, 'returns-'.$suffix, 'Returns '.$suffix)->id,
+            'average_cost' => 35,
+            'quantity' => 30,
+        ]);
+
+        WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $warehouse->id, 'quantity' => 10, 'average_cost' => 35]);
+        $otherStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $otherWarehouse->id, 'quantity' => 20, 'average_cost' => 35]);
+
+        $invoice = $this->makeInvoice($this->source, [
+            'number' => $number,
+            'invoice_type' => InvoiceType::SELL,
+            'customer_id' => $customer->id,
+            'warehouse_id' => $sourceWarehouse->id,
+            'status' => InvoiceStatus::PENDING,
+            'amount' => 100,
+            'taxID' => 'tax-id-'.$suffix,
+        ]);
+        $this->addProductItem($invoice, $sourceProduct);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN', 'referenceNumber' => 'moadian-ref']]);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'FAILED']]);
+
+        return [$invoice, $product, $warehouse, $otherStock];
     }
 
     public function test_return_chain_transfer_numbers_both_invoices_in_date_order(): void

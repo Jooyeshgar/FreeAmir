@@ -12,7 +12,7 @@
         <div class="card-body">
             <x-show-messages type="warning" message="{{ __('conflict_notice') }}" />
             @if ($sentToMoadian)
-                <x-show-messages type="warning" message="{{ __('This invoice has been sent to Moadian. Resolving its conflicts deactivates invoices and may leave Amir inconsistent with the Moadian submission.') }}" />
+                <x-show-messages type="warning" message="{{ __('The status of invoices sent to Moadian cannot be changed here.') }}" />
             @endif
 
             @include('invoices.conflicts.header', ['invoice' => $invoice])
@@ -47,12 +47,8 @@
 
             @if ($allowedToResolve)
                 <div class="px-4 py-2 text-left">
-                    <form method="POST" action="{{ route('invoices.group-action', $invoice) }}"
-                        @if ($sentToMoadian) onsubmit="return confirm(@js(__('This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?')))" @endif>
+                    <form method="POST" action="{{ route('invoices.group-action', $invoice) }}">
                         @csrf
-                        @if ($sentToMoadian)
-                            <input type="hidden" name="confirm_moadian" value="1">
-                        @endif
                         <button type="submit" class="btn btn-primary {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
                             @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">{{ $invoice->status->isApprovedOrSettled() ? __('Resolve conflicts and deactivate invoice') : __('Delete All Documents') }}</button>
                     </form>
