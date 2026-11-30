@@ -9,9 +9,11 @@ use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\OnboardingService;
+use App\Services\OnboardingWizardService;
 use Database\Seeders\ConfigSeeder;
 use Database\Seeders\SubjectSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -212,6 +214,7 @@ class OnboardingWizardTest extends TestCase
         // Renaming the opening document must not allow creating a duplicate opening document.
         $document->update(['title' => 'Renamed Opening']);
 
+        DB::enableQueryLog();
         $duplicateResponse = $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', $cookie)
             ->from(route('onboarding.wizard', ['step' => 'opening']))
@@ -222,6 +225,21 @@ class OnboardingWizardTest extends TestCase
                     ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '500000'],
                 ],
             ]);
+        $queries = collect(DB::getQueryLog());
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+
+        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+            $lockIndex = $queries->search(fn (array $query): bool => str_contains($query['query'], '`fiscal_years`')
+                && str_contains(strtolower($query['query']), 'for update')
+                && $query['bindings'] === [$this->fiscalYear->id]);
+            $lookupIndex = $queries->search(fn (array $query): bool => str_contains($query['query'], '`configs`')
+                && in_array(OnboardingWizardService::OPENING_DOCUMENT_CONFIG_KEY, $query['bindings'], true));
+
+            $this->assertIsInt($lockIndex);
+            $this->assertIsInt($lookupIndex);
+            $this->assertLessThan($lookupIndex, $lockIndex);
+        }
 
         $duplicateResponse->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
         $duplicateResponse->assertSessionHasErrors('entries');
