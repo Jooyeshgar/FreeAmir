@@ -937,6 +937,79 @@ class FiscalYearTransferTest extends TestCase
         $this->assertContains(__('This invoice has already been sent to Moadian and cannot be sent again.'), app(MoadianService::class)->validateSendMoadian($copy)->messages->pluck('text')->all());
     }
 
+    public function test_sent_prior_year_sales_return_posts_without_a_linked_original(): void
+    {
+        [$invoice, $product, $warehouse, $otherStock] = $this->makeSentSaleForTransfer();
+        $invoice->update(['invoice_type' => InvoiceType::RETURN_SELL, 'returned_invoice_id' => null]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame(InvoiceStatus::PENDING, $invoice->fresh()->status);
+        $this->assertNull($invoice->fresh()->document_id);
+        $this->activate($this->target);
+        $copy = Invoice::query()->sole();
+        $this->assertSame(InvoiceType::RETURN_SELL, $copy->invoice_type);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertNull($copy->returned_invoice_id);
+        $this->assertEquals($invoice->number, $copy->number);
+        $this->assertSame('moadian-ref', $copy->moadianReferenceNumber());
+        $this->assertSame($warehouse->id, $copy->warehouse_id);
+        $this->assertNotNull($copy->document->approved_at);
+        $this->assertEquals(0, $copy->document->transactions()->sum('value'));
+        $this->assertEquals(70, $copy->document->transactions()->where('subject_id', $product->cogs_subject_id)->sole()->value);
+        $this->assertEquals(12, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+        $this->assertEquals(20, $otherStock->fresh()->quantity);
+    }
+
+    public function test_sent_void_cannot_transfer_without_a_linked_original(): void
+    {
+        [$invoice, $product, $warehouse] = $this->makeSentSaleForTransfer();
+        $invoice->update(['invoice_type' => InvoiceType::VOID, 'returned_invoice_id' => null]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success']);
+        $this->assertContains(__('The original invoice must be approved in the target fiscal year.'), $result['errors']);
+        $this->assertCount(0, $this->targetInvoices());
+        $this->assertFalse(Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->exists());
+        $this->assertEquals(10, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+    }
+
+    #[DataProvider('sentSalePayments')]
+    public function test_sent_sale_transfer_syncs_status_from_copied_payments(int $amount, InvoiceStatus $status): void
+    {
+        [$invoice] = $this->makeSentSaleForTransfer();
+        $invoice->update(['status' => InvoiceStatus::APPROVED]);
+        $receivable = $this->makeSubject($this->source, 'source-client', 'Customer account');
+        $invoice->customer->subject()->save($receivable);
+        $cashRoot = $this->makeSubject($this->source, '100', 'Cash');
+        $cash = $this->makeSubject($this->source, '100001', 'Cash account', $cashRoot);
+        $paymentService = app(PaymentService::class);
+        $paymentService->createPayment($this->user, $invoice, ['amount' => $amount, 'subject_id' => $cash->id]);
+        $this->assertSame($status, $invoice->fresh()->status);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame($status, $invoice->fresh()->status);
+        $this->activate($this->target);
+        $copy = Invoice::query()->sole();
+        $this->assertNotNull($copy->document->approved_at);
+        $this->assertNotNull($copy->payments()->sole()->document);
+        $this->assertEquals($amount, $paymentService->paidAmount($copy));
+        $this->assertEquals(100 - $amount, $paymentService->remainingAmount($copy));
+        $this->assertSame($status, $copy->status);
+    }
+
+    public static function sentSalePayments(): array
+    {
+        return [
+            'partially paid' => [40, InvoiceStatus::PARTIALLY_PAID],
+            'paid' => [100, InvoiceStatus::PAID],
+        ];
+    }
+
     #[DataProvider('sentAdjustmentTypes')]
     public function test_sent_adjustment_is_posted_against_the_destination_original(InvoiceType $type): void
     {

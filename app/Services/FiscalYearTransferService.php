@@ -183,7 +183,9 @@ class FiscalYearTransferService
             $warnings[] = __('Source invoice #:number was created in the target fiscal year.', ['number' => $returnedCheck['source']->number]);
         }
 
-        if ($postInTarget && in_array($invoice->invoice_type, [InvoiceType::RETURN_SELL, InvoiceType::VOID], true)) {
+        $requiresOriginal = $invoice->invoice_type === InvoiceType::VOID
+            || ($invoice->invoice_type === InvoiceType::RETURN_SELL && $invoice->returned_invoice_id !== null);
+        if ($postInTarget && $requiresOriginal) {
             $original = Invoice::withoutGlobalScope(FiscalYearScope::class)->find($returnedInvoiceId);
             if (! $original?->status->isApprovedOrSettled() || ! $original->document_id) {
                 throw ValidationException::withMessages(['invoice' => __('The original invoice must be approved in the target fiscal year.')]);
@@ -214,6 +216,10 @@ class FiscalYearTransferService
         }
 
         self::_transferInvoicePayments($invoice, $newInvoice, $targetFiscalYearId, $user, $invValidation['customer_id']);
+        if ($postInTarget && $invoice->payments->isNotEmpty()) {
+            self::_withActiveFiscalYear($targetFiscalYearId, fn () => app(PaymentService::class)->syncInvoiceStatus($newInvoice));
+        }
+
         self::_transferBankServiceFeeConfig($invoice, $targetFiscalYearId);
 
         return ['success' => true, 'warnings' => $warnings];
