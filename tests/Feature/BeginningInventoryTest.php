@@ -338,6 +338,25 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, ProductService::recalculateQuantity($pendingProduct->fresh()), 0.001);
     }
 
+    public function test_bulk_recalculation_includes_only_approved_beginning_inventory(): void
+    {
+        $this->createBeginningInventory($this->product, 6, $this->mainWarehouse, 900, true);
+        $pendingProduct = $this->product('P-2', 0);
+        $this->setStock($pendingProduct, $this->otherWarehouse, 0, 0);
+        $this->createBeginningInventory($pendingProduct, 4, $this->otherWarehouse, 500, false, 2);
+
+        $this->product->update(['quantity' => 999]);
+        $pendingProduct->update(['quantity' => 999]);
+        WarehouseProductStock::query()->update(['quantity' => 999]);
+
+        $result = ProductService::recalculateAllQuantities();
+
+        $this->assertSame(['processed' => 2, 'failed' => []], $result);
+        $this->assertEqualsWithDelta(6, (float) $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(6, (float) WarehouseProductStock::query()->where('product_id', $this->product->id)->where('warehouse_id', $this->mainWarehouse->id)->value('quantity'), 0.001);
+        $this->assertEqualsWithDelta(0, (float) $pendingProduct->fresh()->quantity, 0.001);
+    }
+
     public function test_only_one_beginning_inventory_record_is_allowed_per_warehouse(): void
     {
         $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
