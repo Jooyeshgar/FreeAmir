@@ -1,4 +1,5 @@
 {
+    "Dependent invoices sent to Moadian cannot be deactivated: :numbers": "فاکتورهای وابسته ارسال‌شده به سامانه مودیان قابل غیرفعال‌سازی نیستند: :numbers",
     "Deleting is not allowed for invoices sent to Moadian.": "حذف فاکتورهای ارسال‌شده به سامانه مودیان مجاز نیست.",
     "This invoice has already been sent to Moadian and cannot be sent again.": "این فاکتور قبلاً به سامانه مودیان ارسال شده است و امکان ارسال مجدد آن وجود ندارد.",
     "The original invoice must be approved in the target fiscal year.": "فاکتور اصلی باید در سال مالی مقصد تأیید شده باشد.",

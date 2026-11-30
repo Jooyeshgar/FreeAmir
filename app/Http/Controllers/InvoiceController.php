@@ -891,9 +891,10 @@ class InvoiceController extends Controller
         ];
 
         $sentToMoadian = $invoice->isSentToMoadian();
-        $allowedToResolve = ! $sentToMoadian && $conflicts['products']->every(fn ($product) => $product->oversell === 1);
+        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice);
+        $allowedToResolve = ! $sentToMoadian && $sentDependents->isEmpty() && $conflicts['products']->every(fn ($product) => $product->oversell === 1);
 
-        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian'));
+        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian', 'sentDependents'));
     }
 
     public function showMoreConflictsByType(Invoice $invoice, string $type)
@@ -915,6 +916,12 @@ class InvoiceController extends Controller
         if ($invoice->isSentToMoadian()) {
             return redirect()->route('invoices.conflicts', $invoice)
                 ->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+        }
+
+        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice);
+        if ($sentDependents->isNotEmpty()) {
+            return redirect()->route('invoices.conflicts', $invoice)
+                ->with('error', __('Dependent invoices sent to Moadian cannot be deactivated: :numbers', ['numbers' => $sentDependents->pluck('number')->implode(', ')]));
         }
 
         $this->groupActionService->inactivateDependentInvoices($invoice);

@@ -54,7 +54,7 @@ class MoadianService
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         if ($invoice->isSentToMoadian()) {
-            return false;
+            throw ValidationException::withMessages(['invoice' => __('This invoice has already been sent to Moadian and cannot be sent again.')]);
         }
 
         $fiscalyear = FiscalYear::find(getActiveFiscalYear());

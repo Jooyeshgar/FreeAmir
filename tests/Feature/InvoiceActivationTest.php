@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\AncillaryCostService;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
+use App\Services\MoadianService;
 use App\Services\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -133,6 +134,37 @@ class InvoiceActivationTest extends TestCase
         $before = $this->accountingAndInventoryState();
         $this->post($action, ['confirm_moadian' => 1])->assertRedirect($conflicts)->assertSessionHas('error');
         $this->assertSame($before, $this->accountingAndInventoryState());
+    }
+
+    public function test_conflict_resolution_is_blocked_when_a_dependent_invoice_was_sent_to_moadian(): void
+    {
+        $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $dependent->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $conflicts = route('invoices.conflicts', $invoice);
+        $action = route('invoices.group-action', $invoice);
+
+        $this->get($conflicts)->assertOk()
+            ->assertDontSee($action, false)
+            ->assertSeeText('Dependent invoices sent to Moadian cannot be deactivated: '.$dependent->number);
+
+        $before = $this->accountingAndInventoryState();
+        $this->post($action)->assertRedirect($conflicts)->assertSessionHas('error');
+        $this->assertSame($before, $this->accountingAndInventoryState());
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+    }
+
+    public function test_resending_a_sent_invoice_to_moadian_is_rejected_with_a_message(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+        $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('This invoice has already been sent to Moadian and cannot be sent again.');
+        app(MoadianService::class)->sendInvoice($invoice->fresh());
     }
 
     public function test_pending_sent_invoices_can_be_approved_without_unlocking_other_workflow_actions(): void

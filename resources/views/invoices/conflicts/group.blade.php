@@ -14,6 +14,9 @@
             @if ($sentToMoadian)
                 <x-show-messages type="warning" message="{{ __('The status of invoices sent to Moadian cannot be changed here.') }}" />
             @endif
+            @if ($sentDependents->isNotEmpty())
+                <x-show-messages type="warning" message="{{ __('Dependent invoices sent to Moadian cannot be deactivated: :numbers', ['numbers' => $sentDependents->pluck('number')->implode(', ')]) }}" />
+            @endif
 
             @include('invoices.conflicts.header', ['invoice' => $invoice])
 

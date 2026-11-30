@@ -82,9 +82,26 @@ class GroupActionService
         });
     }
 
+    /**
+     * Dependent invoices that would have to be deactivated but were sent to Moadian and so cannot change status.
+     */
+    public function sentDependentInvoices(Invoice $invoice): Collection
+    {
+        return collect($this->getConflictingInvoices($invoice))->unique('id')
+            ->filter(fn ($conflict) => $conflict->status->isApprovedOrSettled() && $conflict->isSentToMoadian())
+            ->values();
+    }
+
     public function inactivateDependentInvoices(Invoice $invoice): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+
+        $sent = $this->sentDependentInvoices($invoice);
+        if ($sent->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'invoice' => [__('Dependent invoices sent to Moadian cannot be deactivated: :numbers', ['numbers' => $sent->pluck('number')->implode(', ')])],
+            ]);
+        }
 
         // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
         $conflictingInvoices = $this->getConflictingInvoices($invoice);
