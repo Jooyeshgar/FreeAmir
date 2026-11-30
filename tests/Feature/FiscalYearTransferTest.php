@@ -976,7 +976,7 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(10, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
     }
 
-    #[DataProvider('sentSalePayments')]
+    #[DataProvider('settlementPayments')]
     public function test_sent_sale_transfer_syncs_status_from_copied_payments(int $amount, InvoiceStatus $status): void
     {
         [$invoice] = $this->makeSentSaleForTransfer();
@@ -1002,7 +1002,7 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($status, $copy->status);
     }
 
-    public static function sentSalePayments(): array
+    public static function settlementPayments(): array
     {
         return [
             'partially paid' => [40, InvoiceStatus::PARTIALLY_PAID],
@@ -1135,6 +1135,63 @@ class FiscalYearTransferTest extends TestCase
         $make(InvoiceType::VOID, InvoiceStatus::APPROVED, 92, $quantity, false);
         $secondVoid = $make(InvoiceType::VOID, InvoiceStatus::PENDING, 93, $quantity, true);
         $this->assertTrue(InvoiceService::getChangeStatusDecision($secondVoid, InvoiceStatus::APPROVED)->hasErrors());
+    }
+
+    #[DataProvider('settlementPayments')]
+    public function test_sent_return_transfer_rejects_excess_quantity_after_a_prior_return_is_settled(int $amount, InvoiceStatus $status): void
+    {
+        [$sale, $product, $warehouse] = $this->makeSentSaleForTransfer();
+        $saleItem = $sale->items->sole();
+        $returns = [];
+        foreach ([21, 22] as $number) {
+            $return = $this->makeInvoice($this->source, [
+                'number' => $number,
+                'date' => '2023-06-02',
+                'invoice_type' => InvoiceType::RETURN_SELL,
+                'customer_id' => $sale->customer_id,
+                'warehouse_id' => $sale->warehouse_id,
+                'returned_invoice_id' => $sale->id,
+                'status' => InvoiceStatus::PENDING,
+                'amount' => 100,
+            ]);
+            $this->addProductItem($return, $saleItem->itemable, qty: $saleItem->quantity);
+            $return->moadianHistories()->create(['data' => ['status' => 'SUCCESS', 'referenceNumber' => 'return-'.$number]]);
+            $returns[] = $return;
+        }
+        [$firstReturn, $excessReturn] = $returns;
+
+        $firstTransfer = FiscalYearTransferService::transferInvoice($firstReturn, $this->target->id, $this->user);
+        $this->assertTrue($firstTransfer['success'], json_encode($firstTransfer));
+
+        $this->activate($this->target);
+        $postedReturn = Invoice::where('invoice_type', InvoiceType::RETURN_SELL)->sole();
+        $cashRoot = $this->makeSubject($this->target, '100', 'Cash');
+        $cash = $this->makeSubject($this->target, '100001', 'Cash account', $cashRoot);
+        $payment = app(PaymentService::class)->createPayment($this->user, $postedReturn, [
+            'amount' => $amount,
+            'subject_id' => $cash->id,
+            'date' => '2023-06-03',
+        ]);
+        $this->assertFalse($payment->hasErrors(), $payment->toText());
+        $this->assertSame($status, $postedReturn->fresh()->status);
+
+        $stock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
+        $this->assertEquals(10, $stock->quantity);
+        $invoiceIds = $this->targetInvoices()->modelKeys();
+        $documentCount = Document::count();
+        $historyCount = MoadianHistory::count();
+        $this->activate($this->source);
+
+        $result = FiscalYearTransferService::transferInvoice($excessReturn, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success'], json_encode($result));
+        $this->assertContains(__('The addition quantity for this item and its last returned invoice items cannot exceed the original invoice quantity of :quantity.', ['quantity' => $saleItem->quantity]), $result['errors']);
+        $this->assertSame(InvoiceStatus::PENDING, $excessReturn->fresh()->status);
+        $this->assertEquals($stock->quantity, $stock->fresh()->quantity);
+        $this->assertSame($invoiceIds, $this->targetInvoices()->modelKeys());
+        $this->activate($this->target);
+        $this->assertSame($documentCount, Document::count());
+        $this->assertSame($historyCount, MoadianHistory::count());
     }
 
     private function makeSentSaleForTransfer(float $number = 12.5, string $suffix = ''): array

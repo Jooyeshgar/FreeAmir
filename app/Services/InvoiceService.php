@@ -1186,7 +1186,7 @@ class InvoiceService
                 $postedReturns = Invoice::where('returned_invoice_id', $originalInvoice->id)
                     ->whereNot('id', $invoice->id)
                     ->whereNot('invoice_type', InvoiceType::VOID)
-                    ->whereIn('status', [InvoiceStatus::APPROVED, InvoiceStatus::APPROVED_INACTIVE])
+                    ->whereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE])
                     ->with('items')
                     ->get();
                 if ($originalInvoice->voidInvoice()->exists()) {
