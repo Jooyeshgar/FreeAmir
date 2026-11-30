@@ -118,10 +118,12 @@ class ListDocumentsTool extends AccountingTool
 
         $text = trim((string) ($arguments['text'] ?? ''));
         if ($text !== '') {
-            $like = '%'.addcslashes($text, '\\%_').'%';
+            $like = '%'.strtr($text, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
             $query->where(fn (Builder $q) => $q
-                ->where('documents.title', 'like', $like)
-                ->orWhereExists(fn ($sub) => $sub->from('transactions')->whereColumn('transactions.document_id', 'documents.id')->where('transactions.desc', 'like', $like)));
+                ->whereRaw("documents.title LIKE ? ESCAPE '!'", [$like])
+                ->orWhereExists(fn ($sub) => $sub->from('transactions')
+                    ->whereColumn('transactions.document_id', 'documents.id')
+                    ->whereRaw("transactions.desc LIKE ? ESCAPE '!'", [$like])));
         }
 
         if (isset($arguments['subject_id'])) {
@@ -135,7 +137,12 @@ class ListDocumentsTool extends AccountingTool
 
         foreach (['min_amount' => '>=', 'max_amount' => '<='] as $key => $operator) {
             if (isset($arguments[$key])) {
-                $query->whereRaw('('.self::sumSubquery('<')->toSql().') '.$operator.' ?', [...self::sumSubquery('<')->getBindings(), (float) $arguments[$key]]);
+                $totalDebit = self::sumSubquery('<');
+                // SQLite can sum fractional rows as floats, and PDO binds fractional limits as text.
+                $query->whereRaw(
+                    'ROUND(('.$totalDebit->toSql().'), 2) '.$operator.' CAST(? AS DECIMAL(65, 30))',
+                    [...$totalDebit->getBindings(), $arguments[$key]],
+                );
             }
         }
 
@@ -166,13 +173,13 @@ class ListDocumentsTool extends AccountingTool
     /** Document header fields shared by list_documents and get_document. */
     public static function summary(Document $document, FiscalYear $fiscalYear): array
     {
-        $date = Carbon::parse($document->date)->toDateString();
+        $date = $document->date?->toDateString();
 
         return [
             'id' => (int) $document->id,
             'number' => $document->number,
             'date' => $date,
-            'jalali_date' => (gregorian_to_jalali_date($date, '/', '-') ?: null),
+            'jalali_date' => $date === null ? null : (gregorian_to_jalali_date($date, '/', '-') ?: null),
             'title' => $document->title,
             'approved' => $document->approved_at !== null,
             'approved_at' => $document->approved_at ? Carbon::parse($document->approved_at)->toDateString() : null,

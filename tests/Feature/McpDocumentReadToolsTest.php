@@ -58,7 +58,7 @@ class McpDocumentReadToolsTest extends TestCase
 
     private int $foreignId;
 
-    private function makeDocument(string $date, string $title, int $amount, string $debitDesc = 'debit row', string $creditDesc = 'credit row'): Document
+    private function makeDocument(?string $date, string $title, int|float $amount, string $debitDesc = 'debit row', string $creditDesc = 'credit row'): Document
     {
         $document = Document::withoutGlobalScopes()->create([
             'number' => $this->number++, 'date' => $date, 'title' => $title,
@@ -211,6 +211,49 @@ class McpDocumentReadToolsTest extends TestCase
         $this->year->update(['closing_document_id' => $c->id]);
         $this->assertSame(['Rent', 'Office charge'], $titles(['exclude_closing_document' => true]));
         $this->assertTrue($this->callTool('list_documents')['documents'][0]['is_closing_document']);
+    }
+
+    public function test_list_and_get_document_preserve_missing_dates(): void
+    {
+        $document = $this->makeDocument(null, 'Undated', 100);
+
+        $listed = $this->callTool('list_documents')['documents'][0];
+        $detail = $this->callTool('get_document', ['document_id' => $document->id])['document'];
+
+        foreach ([$listed, $detail] as $summary) {
+            $this->assertNull($summary['date']);
+            $this->assertNull($summary['jalali_date']);
+        }
+    }
+
+    public function test_list_documents_matches_literal_search_characters(): void
+    {
+        $this->makeDocument('2026-04-01', 'Discount 10%', 100);
+        $this->makeDocument('2026-04-02', 'Office charge', 100, 'Reference A_B!');
+        $this->makeDocument('2026-04-03', 'Discount 100', 100, 'Reference AXB');
+
+        $titles = fn (string $text): array => array_column($this->callTool('list_documents', ['text' => $text])['documents'], 'title');
+
+        $this->assertSame(['Discount 10%'], $titles('%'));
+        $this->assertSame(['Office charge'], $titles('_'));
+        $this->assertSame(['Office charge'], $titles('!'));
+    }
+
+    public function test_list_documents_compares_fractional_totals_at_inclusive_limits(): void
+    {
+        $this->makeDocument('2026-04-01', 'Below', 0.29);
+        $boundary = $this->makeDocument('2026-04-02', 'Boundary', 0.10);
+        $boundary->transactions()->createMany([
+            ['subject_id' => $this->expense->id, 'user_id' => $this->user->id, 'value' => -0.20],
+            ['subject_id' => $this->bank->id, 'user_id' => $this->user->id, 'value' => 0.20],
+        ]);
+        $this->makeDocument('2026-04-03', 'Above', 0.31);
+
+        $titles = fn (array $arguments): array => array_column($this->callTool('list_documents', $arguments)['documents'], 'title');
+
+        $this->assertSame(['Boundary', 'Below'], $titles(['max_amount' => 0.30]));
+        $this->assertSame(['Above', 'Boundary'], $titles(['min_amount' => 0.30]));
+        $this->assertSame(['Boundary'], $titles(['min_amount' => 0.30, 'max_amount' => 0.30]));
     }
 
     public function test_list_documents_rejects_bad_arguments(): void
