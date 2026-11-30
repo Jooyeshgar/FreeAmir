@@ -26,6 +26,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Services\FiscalYearTransferService;
+use App\Services\InvoiceService;
 use App\Services\MoadianService;
 use App\Services\PaymentService;
 use Illuminate\Database\Eloquent\Collection;
@@ -1030,6 +1031,37 @@ class FiscalYearTransferTest extends TestCase
 
             Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->delete();
         }
+    }
+
+    public function test_sent_adjustment_approval_is_rejected_when_destination_original_is_already_voided_or_fully_returned(): void
+    {
+        [$original] = $this->makeSentSaleForTransfer();
+        $this->assertTrue(FiscalYearTransferService::transferInvoice($original, $this->target->id, $this->user)['success']);
+        $this->activate($this->target);
+        $sale = Invoice::query()->sole();
+        $product = $sale->items->sole()->itemable;
+        $quantity = $sale->items->sole()->quantity;
+
+        $make = function (InvoiceType $type, InvoiceStatus $status, float $number, float $qty, bool $sent) use ($sale, $product) {
+            $invoice = $this->makeInvoice($this->target, [
+                'number' => $number, 'date' => '2023-06-03', 'invoice_type' => $type, 'customer_id' => $sale->customer_id,
+                'warehouse_id' => $sale->warehouse_id, 'returned_invoice_id' => $sale->id, 'status' => $status,
+            ]);
+            $this->addProductItem($invoice, $product, qty: $qty);
+            if ($sent) {
+                $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS', 'referenceNumber' => 'r'.$number]]);
+            }
+
+            return $invoice;
+        };
+
+        $make(InvoiceType::RETURN_SELL, InvoiceStatus::APPROVED, 90, $quantity, false);
+        $excess = $make(InvoiceType::RETURN_SELL, InvoiceStatus::PENDING, 91, 1, true);
+        $this->assertTrue(InvoiceService::getChangeStatusDecision($excess, InvoiceStatus::APPROVED)->hasErrors());
+
+        $make(InvoiceType::VOID, InvoiceStatus::APPROVED, 92, $quantity, false);
+        $secondVoid = $make(InvoiceType::VOID, InvoiceStatus::PENDING, 93, $quantity, true);
+        $this->assertTrue(InvoiceService::getChangeStatusDecision($secondVoid, InvoiceStatus::APPROVED)->hasErrors());
     }
 
     private function makeSentSaleForTransfer(float $number = 12.5, string $suffix = ''): array

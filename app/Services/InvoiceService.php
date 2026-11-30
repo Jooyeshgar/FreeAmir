@@ -133,7 +133,7 @@ class InvoiceService
             if ($approved) {
                 $invoice->unsetRelation('items');
                 $invoice->load('items');
-                (new self)->approveInvoice($invoice);
+                (new self)->approveInvoice($invoice, $user);
             }
 
             return $invoice->refresh();
@@ -391,7 +391,7 @@ class InvoiceService
             if ($approved) {
                 $invoice->unsetRelation('items');
                 $invoice->load('items');
-                (new self)->approveInvoice($invoice);
+                (new self)->approveInvoice($invoice, auth()->user() ?? User::findOrFail($invoice->creator_id));
             }
         });
 
@@ -1171,21 +1171,38 @@ class InvoiceService
             return;
         }
 
-        $returnedInvoices = Invoice::where('returned_invoice_id', $invoice->id)->whereNot('id', $invoice->id)->with('items')->get();
-        $sumLastReturnedInvoiceItems = 0;
-        foreach ($originalInvoice->items as $item) {
-            $returnedInvoiceItem = null;
-            foreach ($returnedInvoices as $returnedInvoice) {
-                $returnedInvoiceItem = $returnedInvoice->items()
-                    ->where('itemable_type', $item->itemable_type)
-                    ->where('itemable_id', $item->itemable_id)
-                    ->first();
-
-                $sumReturnedInvoiceItem += $returnedInvoiceItem?->quantity ?? 0;
-            }
-            if ($item->quantity < $returnedInvoiceItem?->quantity + $sumLastReturnedInvoiceItems) {
-                $decision->addMessage('error', __('The addition quantity for this item and its last returned invoice items cannot exceed the original invoice quantity of :quantity.', ['quantity' => $item->quantity]));
-                $decision->addConflict($originalInvoice);
+        if ($nextStatus->isApproved() && $invoice->isSentToMoadian()) {
+            // Sent adjustments post into a year with an independently created original; apply the normal eligibility rules.
+            if ($invoice->invoice_type->isVoid()) {
+                $otherVoid = Invoice::where('returned_invoice_id', $originalInvoice->id)
+                    ->where('invoice_type', InvoiceType::VOID)
+                    ->whereNot('id', $invoice->id)
+                    ->exists();
+                if ($otherVoid || $originalInvoice->getReturnInvoice()->isNotEmpty()) {
+                    $decision->addMessage('error', __('Invoice has voided already.'));
+                    $decision->addConflict($originalInvoice);
+                }
+            } else {
+                $postedReturns = Invoice::where('returned_invoice_id', $originalInvoice->id)
+                    ->whereNot('id', $invoice->id)
+                    ->whereNot('invoice_type', InvoiceType::VOID)
+                    ->whereIn('status', [InvoiceStatus::APPROVED, InvoiceStatus::APPROVED_INACTIVE])
+                    ->with('items')
+                    ->get();
+                if ($originalInvoice->voidInvoice()->exists()) {
+                    $decision->addMessage('error', __('Invoice has voided already.'));
+                    $decision->addConflict($originalInvoice);
+                }
+                $invoice->loadMissing('items');
+                foreach ($originalInvoice->items as $item) {
+                    $sameItem = fn ($line) => $line->itemable_type === $item->itemable_type && $line->itemable_id === $item->itemable_id;
+                    $returned = $invoice->items->filter($sameItem)->sum('quantity')
+                        + $postedReturns->flatMap->items->filter($sameItem)->sum('quantity');
+                    if ($returned > $item->quantity) {
+                        $decision->addMessage('error', __('The addition quantity for this item and its last returned invoice items cannot exceed the original invoice quantity of :quantity.', ['quantity' => $item->quantity]));
+                        $decision->addConflict($originalInvoice);
+                    }
+                }
             }
         }
 
