@@ -270,6 +270,53 @@ class OnboardingWizardTest extends TestCase
         $this->assertSame(0, Document::query()->count());
     }
 
+    public function test_opening_document_accepts_localized_amounts_and_opposite_sides_as_a_draft(): void
+    {
+        $this->actingAs($this->user)->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id);
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        $openingUrl = route('onboarding.wizard', ['step' => 'opening']);
+        $otherAccount = Subject::query()->where('code', '014001')->firstOrFail();
+        $cashAccount = Subject::query()->where('code', '011001')->firstOrFail();
+        [$start, $end] = $this->fiscalYear->range();
+
+        $this->get($openingUrl)
+            ->assertOk()
+            ->assertSee(formatDate($start))
+            ->assertSee($otherAccount->name)
+            ->assertDontSee('name="approve" value="1" class="checkbox checkbox-sm checkbox-primary" checked', false);
+
+        $entries = [
+            ['subject_id' => $otherAccount->id, 'side' => 'debit', 'amount' => '۵٬۰۰۰٫۵۰'],
+            ['subject_id' => $cashAccount->id, 'side' => 'credit', 'amount' => '٥٠٠٠٫٥٠'],
+        ];
+        foreach ([$start->copy()->subDay(), $end->copy()->addDay()] as $outsideDate) {
+            $this->from($openingUrl)->post(route('onboarding.opening-document.store'), [
+                'date' => formatDate($outsideDate),
+                'entries' => $entries,
+            ])->assertRedirect($openingUrl)->assertSessionHasErrors('date');
+        }
+
+        $invalidEntries = $entries;
+        $invalidEntries[0]['amount'] = '1.2.3';
+        $this->from($openingUrl)->post(route('onboarding.opening-document.store'), [
+            'date' => formatDate($start),
+            'entries' => $invalidEntries,
+        ])->assertRedirect($openingUrl)->assertSessionHasErrors([
+            'entries' => __('Enter a valid opening balance amount.'),
+        ]);
+        $this->assertSame(0, Document::query()->count());
+
+        $this->post(route('onboarding.opening-document.store'), [
+            'date' => formatDate($start),
+            'entries' => $entries,
+        ])->assertRedirect(route('onboarding.wizard', ['step' => 'done']));
+
+        $document = Document::query()->firstOrFail();
+        $this->assertNull($document->approved_at);
+        $this->assertDatabaseHas('transactions', ['document_id' => $document->id, 'subject_id' => $otherAccount->id, 'value' => -5000.50]);
+        $this->assertDatabaseHas('transactions', ['document_id' => $document->id, 'subject_id' => $cashAccount->id, 'value' => 5000.50]);
+    }
+
     public function test_wizard_enforces_permissions_for_show_and_partner_deletion(): void
     {
         $cookie = (string) $this->fiscalYear->id;

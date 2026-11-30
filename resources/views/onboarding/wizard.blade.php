@@ -13,6 +13,7 @@
             $nextStep = $stepOrder[$currentIndex + 1] ?? null;
             $wizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step]);
             $relativeWizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step], false);
+            $usesJalaliDate = in_array(app()->getLocale(), ['fa', 'fa_IR'], true);
         @endphp
 
         {{-- Mobile compact header --}}
@@ -442,25 +443,31 @@
                                 action="{{ route('onboarding.opening-document.store') }}"
                                 x-data="{
                                     rows: {},
+                                    amountPattern: new RegExp(@js(\App\Services\OnboardingWizardService::OPENING_AMOUNT_PATTERN)),
+                                    amountCharacters: @js(\App\Services\OnboardingWizardService::OPENING_AMOUNT_CHARACTERS),
                                     updateRow(idx, side, rawVal) {
-                                        const cleaned = String(rawVal || '').replace(/[^0-9.]/g, '');
-                                        const val = parseFloat(cleaned);
-                                        this.rows[idx] = { side: side, amount: Number.isFinite(val) ? val : 0 };
+                                        const amount = rawVal.trim().replace(/[۰-۹٠-٩٬٫]/g, character => this.amountCharacters[character]);
+                                        const valid = amount === '' || this.amountPattern.test(amount);
+                                        const cents = valid ? Math.round(Number(amount.replaceAll(',', '')) * 100) : 0;
+                                        this.rows[idx] = { side, valid, cents };
                                     },
                                     get totalDebit() {
-                                        return Object.values(this.rows).reduce((sum, r) => sum + (r.side === 'debit' ? r.amount : 0), 0);
+                                        return Object.values(this.rows).reduce((sum, row) => sum + (row.side === 'debit' ? row.cents : 0), 0);
                                     },
                                     get totalCredit() {
-                                        return Object.values(this.rows).reduce((sum, r) => sum + (r.side === 'credit' ? r.amount : 0), 0);
+                                        return Object.values(this.rows).reduce((sum, row) => sum + (row.side === 'credit' ? row.cents : 0), 0);
                                     },
                                     get diff() {
-                                        return Math.round((this.totalDebit - this.totalCredit) * 100) / 100;
+                                        return this.totalDebit - this.totalCredit;
+                                    },
+                                    get hasInvalidAmounts() {
+                                        return Object.values(this.rows).some(row => !row.valid);
                                     },
                                     get isBalanced() {
-                                        return this.totalDebit > 0 && Math.abs(this.diff) < 0.01;
+                                        return this.totalDebit > 0 && this.diff === 0 && !this.hasInvalidAmounts;
                                     },
-                                    formatNum(n) {
-                                        return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n);
+                                    formatNum(cents) {
+                                        return new Intl.NumberFormat(@js(str_replace('_', '-', app()->getLocale())), { maximumFractionDigits: 2 }).format(cents / 100);
                                     }
                                 }"
                                 class="space-y-5"
@@ -472,7 +479,8 @@
                                     <x-date-picker
                                         id="opening-date"
                                         name="date"
-                                        value="{{ old('date', formatDate(now())) }}"
+                                        :type="$usesJalaliDate ? 'text' : 'date'"
+                                        :value="old('date', formatDate($fiscalYear?->range()[0], $usesJalaliDate ? 'Y/m/d' : 'Y-m-d'))"
                                         placeholder="{{ __('Date') }}"
                                         class="datePicker input-sm"
                                         required
@@ -489,35 +497,40 @@
                                                 @foreach ($group['subjects'] as $subject)
                                                     @php
                                                         $idx = $rowIndex++;
-                                                        $defaultSide = $group['defaultSide'];
-                                                        $oldAmount = old("entries.{$idx}.amount", '');
+                                                        $side = old("entries.{$idx}.side");
+                                                        $side = in_array($side, ['debit', 'credit'], true) ? $side : $group['defaultSide'];
+                                                        $amount = old("entries.{$idx}.amount", '');
+                                                        $amount = is_scalar($amount) ? (string) $amount : '';
                                                     @endphp
                                                     <div
                                                         class="grid grid-cols-1 items-center gap-2.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_7rem_12rem]"
-                                                        x-init="if (@js($oldAmount) !== '') updateRow({{ $idx }}, @js($defaultSide), @js($oldAmount))"
+                                                        x-data="{ side: @js($side), amount: @js($amount) }"
+                                                        x-effect="updateRow({{ $idx }}, side, amount)"
                                                     >
                                                         <input type="hidden" name="entries[{{ $idx }}][subject_id]" value="{{ $subject->id }}">
-                                                        <input type="hidden" name="entries[{{ $idx }}][side]" value="{{ $defaultSide }}">
                                                         <div class="min-w-0">
                                                             <p class="truncate text-sm font-semibold text-base-content">{{ $subject->name }}</p>
                                                             <p class="font-mono text-xs text-base-content/55">{{ $subject->formattedCode() }}</p>
                                                         </div>
 
                                                         <div class="sm:text-center">
-                                                            <span class="badge badge-sm font-semibold {{ $defaultSide === 'debit' ? 'border-info/30 bg-info/10 text-info' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' }}">
-                                                                {{ $defaultSide === 'debit' ? __('Debit') : __('Credit') }}
-                                                            </span>
+                                                            <select name="entries[{{ $idx }}][side]" x-model="side" class="select select-bordered select-sm w-full" aria-label="{{ $subject->name }}">
+                                                                <option value="debit" @selected($side === 'debit')>{{ __('Debit') }}</option>
+                                                                <option value="credit" @selected($side === 'credit')>{{ __('Credit') }}</option>
+                                                            </select>
                                                         </div>
 
                                                         <input
                                                             type="text"
                                                             inputmode="decimal"
                                                             name="entries[{{ $idx }}][amount]"
-                                                            value="{{ $oldAmount }}"
+                                                            value="{{ $amount }}"
                                                             placeholder="0"
                                                             dir="ltr"
                                                             class="input input-bordered input-sm w-full font-mono text-sm"
-                                                            x-on:input="updateRow({{ $idx }}, @js($defaultSide), $event.target.value)"
+                                                            x-model="amount"
+                                                            x-on:blur="if (rows[{{ $idx }}]?.valid && amount.trim() !== '') amount = formatNum(rows[{{ $idx }}].cents)"
+                                                            :aria-invalid="rows[{{ $idx }}]?.valid === false"
                                                         >
                                                     </div>
                                                 @endforeach
@@ -528,6 +541,9 @@
 
                                 {{-- Balance Summary Bar (inline, non-sticky) --}}
                                 <div class="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-xs">
+                                    <p x-cloak x-show="hasInvalidAmounts" role="status" class="mb-3 text-sm text-error">
+                                        {{ __('Enter a valid opening balance amount.') }}
+                                    </p>
                                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                         <div class="rounded-xl bg-base-200/60 px-3.5 py-2.5">
                                             <span class="block text-xs text-base-content/65">{{ __('Total Debit') }}</span>
@@ -546,7 +562,7 @@
                                     <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
                                         @if (auth()->user()?->can('documents.approve') || auth()->user()?->can('documents.*'))
                                             <label class="label cursor-pointer gap-2 p-0">
-                                                <input type="checkbox" name="approve" value="1" class="checkbox checkbox-sm checkbox-primary" @checked(old('approve', true))>
+                                                <input type="checkbox" name="approve" value="1" class="checkbox checkbox-sm checkbox-primary" @checked(old('approve', false))>
                                                 <span class="text-sm text-base-content/80">{{ __('Approve opening document immediately') }}</span>
                                             </label>
                                         @else
@@ -574,9 +590,9 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
                             </svg>
                         </span>
-                        <h2 class="text-xl font-bold text-base-content">{{ __('Your workspace is ready!') }}</h2>
+                        <h2 class="text-xl font-bold text-base-content">{{ __('You can start working now') }}</h2>
                         <p class="mx-auto mt-2 max-w-md text-sm leading-6 text-base-content/65">
-                            {{ __('You can start working in the dashboard now, or return to this setup wizard anytime to complete any skipped steps.') }}
+                            {{ __('You can complete the remaining setup steps (:count) later from the dashboard.', ['count' => formatNumber($totalCount - $completedCount)]) }}
                         </p>
 
                         <div class="mt-6 flex flex-wrap items-center justify-center gap-2">
@@ -620,9 +636,11 @@
         </div>
     </div>
 
-    @pushOnce('scripts')
-        <script type="module">
-            jalaliDatepicker.startWatch({'persianDigits': true});
-        </script>
-    @endPushOnce
+    @if ($usesJalaliDate)
+        @pushOnce('scripts')
+            <script type="module">
+                jalaliDatepicker.startWatch({'persianDigits': true});
+            </script>
+        @endPushOnce
+    @endif
 </x-app-layout>
