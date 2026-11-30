@@ -13,6 +13,7 @@ use App\Models\CustomerGroup;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\Service;
 use App\Models\ServiceGroup;
@@ -197,6 +198,7 @@ class HomeOnboardingTest extends TestCase
 
         $homeResponse->assertOk();
         $homeResponse->assertDontSee('data-onboarding-checklist', false);
+        $homeResponse->assertSee('data-header-onboarding-wizard-link', false);
     }
 
     public function test_onboarding_respects_user_permissions(): void
@@ -260,7 +262,7 @@ class HomeOnboardingTest extends TestCase
         $response->assertSee('data-prerequisite-item="catalog" data-prerequisite-done="0"', false);
         $response->assertSee('return_to=%2Finvoices%3Finvoice_type%3Dsell', false);
 
-        // Create a customer and verify the prerequisite flips to done.
+        // Only missing prerequisites are shown after a customer is created.
         $customerGroup = CustomerGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
         Customer::factory()->create([
             'fiscal_year_id' => $this->fiscalYear->id,
@@ -272,8 +274,17 @@ class HomeOnboardingTest extends TestCase
             ->get($sellUrl);
 
         $afterCustomer->assertOk();
-        $afterCustomer->assertSee('data-prerequisite-item="customer" data-prerequisite-done="1"', false);
+        $afterCustomer->assertDontSee('data-prerequisite-item="customer"', false);
         $afterCustomer->assertSee('data-prerequisite-item="catalog" data-prerequisite-done="0"', false);
+
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        Product::factory()->create();
+
+        $this->withCookie('active-fiscal-year-id', $cookie)
+            ->get($sellUrl)
+            ->assertOk()
+            ->assertDontSee('data-empty-state-prerequisites', false)
+            ->assertSee(route('invoices.create', ['invoice_type' => 'sell']), false);
 
         // Verify safeReturnUrl rejects external, protocol-relative, and control-character bypass URLs.
         $this->assertSame('/invoices?invoice_type=sell', OnboardingService::safeReturnUrl('/invoices?invoice_type=sell'));

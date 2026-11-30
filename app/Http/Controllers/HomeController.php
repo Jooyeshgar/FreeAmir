@@ -79,6 +79,8 @@ class HomeController extends Controller
             abort(403);
         }
 
+        $pendingOnboarding = $hasBusinessPerms ? $this->onboardingService->forUser($user, includeDismissed: true) : null;
+
         $activeFiscalYear = config('active-fiscal-year-id')
             ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
             : null;
@@ -92,6 +94,7 @@ class HomeController extends Controller
             'canSales' => $canSales,
             'canInventory' => $canInventory,
             'homeVariant' => $homeVariant,
+            'hasPendingOnboarding' => $pendingOnboarding !== null,
             'operationalSummary' => $this->service->operationalSummary($user),
             'aiConfigured' => $canUseAi && $this->aiConfigService->isConfigured(),
             'aiQuota' => $canUseAi && $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
@@ -101,7 +104,7 @@ class HomeController extends Controller
                 : [],
             'employeeRecentRequests' => $this->service->employeeRecentRequests($user),
             'activeFiscalYear' => $activeFiscalYear,
-            'onboarding' => $hasBusinessPerms ? $this->onboardingService->forUser($user) : null,
+            'onboarding' => $user->hasDismissedOnboarding() ? null : $pendingOnboarding,
         ];
 
         if ($canUseAi && ($canFinancial || $canSales)) {

@@ -19,9 +19,7 @@ class OnboardingWizardController extends Controller
         $user = $request->user();
         abort_unless($this->wizardService->canAccessWizard($user), 403);
 
-        $activeStep = $this->wizardService->resolveStep($request->query('step'));
-
-        return view('onboarding.wizard', $this->wizardService->wizardData($user, $activeStep));
+        return view('onboarding.wizard', $this->wizardService->wizardData($user, $request->query('step')));
     }
 
     public function storePartner(Request $request): RedirectResponse
