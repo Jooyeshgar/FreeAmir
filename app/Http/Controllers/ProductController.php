@@ -155,6 +155,21 @@ class ProductController extends Controller
         ]));
     }
 
+    public function recalculateAllQuantities(): RedirectResponse
+    {
+        $result = ProductService::recalculateAllQuantities();
+
+        $message = __('Stock recalculated for :count products.', ['count' => formatNumber($result['processed'])]);
+
+        if ($result['failed'] === []) {
+            return redirect()->route('products.index')->with('success', $message);
+        }
+
+        return redirect()->route('products.index')
+            ->with('success', $message)
+            ->withErrors(['recalculate' => __('Stock recalculation failed for these products: :products', ['products' => implode(', ', $result['failed'])])]);
+    }
+
     public function destroy(Product $product)
     {
         $this->productService->delete($product);
