@@ -6,8 +6,10 @@ use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\CreateCustomerTool;
+use App\Mcp\Tools\CreateDocumentTool;
 use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
+use App\Mcp\Tools\CreateSubjectTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Mcp\Tools\GetCustomerBalanceTool;
 use App\Mcp\Tools\GetCustomerTool;
@@ -55,6 +57,8 @@ class AccountingServer extends Server
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
+        CreateSubjectTool::class,
+        CreateDocumentTool::class,
         ApproveInvoiceTool::class,
         UpdateInvoiceTool::class,
         UpdateProductTool::class,

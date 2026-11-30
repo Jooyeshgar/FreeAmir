@@ -3763,7 +3763,6 @@
     "Line :line: invalid product weight.": "ردیف :line: وزن کالا نامعتبر است.",
     "Automatic allocation must include each invoice product exactly once.": "در تخصیص خودکار، هر کالای فاکتور باید دقیقاً یک بار درج شود.",
     "The product share does not match the selected allocation method and amount.": "سهم کالا با روش تخصیص و مبلغ انتخاب‌شده مطابقت ندارد.",
-    "No warehouse stock found.": "موجودی انباری یافت نشد.",
     "Monthly attendance can only be posted after the last eligible day of the month.": "ثبت کارکرد ماهانه پس از پایان آخرین روز مشمول قرارداد در آن ماه امکان‌پذیر است.",
     "This monthly attendance cannot be deleted because its original paid leave credit is unknown.": "حذف این کارکرد ماهانه امکان‌پذیر نیست، زیرا سهمیه مرخصی با حقوق ثبت‌شده در زمان محاسبه مشخص نیست.",
     "The resulting remaining paid leave is outside the supported range.": "مانده حاصل مرخصی با حقوق خارج از محدوده مجاز است.",
@@ -3794,5 +3793,15 @@
     "Warehouse assigned to the product successfully.": "انبار با موفقیت به کالا اختصاص یافت.",
     "This product is already linked to a warehouse.": "این کالا قبلاً به یک انبار متصل است.",
     "Assign warehouse": "اختصاص انبار",
-    "Select warehouse": "انتخاب انبار"
+    "Select warehouse": "انتخاب انبار",
+    "Provide a document date within the selected fiscal year.": "تاریخ سند را در محدوده سال مالی انتخاب‌شده وارد کنید.",
+    "Each row needs exactly one of debit or credit, greater than zero.": "هر ردیف باید دقیقاً یکی از بدهکار یا بستانکار را با مقدار بزرگ‌تر از صفر داشته باشد.",
+    "The document is not balanced: total debit :debit differs from total credit :credit.": "سند تراز نیست: جمع بدهکار :debit با جمع بستانکار :credit برابر نیست.",
+    "A commercial ledger already exists for this date. Set ledger_confirmation to true to continue.": "برای این تاریخ دفتر کل بازرگانی صادر شده است. برای ادامه ledger_confirmation را true کنید.",
+    "Document created successfully as an unapproved draft.": "سند با موفقیت به صورت پیش‌نویس تأییدنشده ایجاد شد.",
+    "Provide exactly one of subject_id or subject_code for each row.": "برای هر ردیف دقیقاً یکی از subject_id یا subject_code را وارد کنید.",
+    "The selected subject is invalid.": "سرفصل انتخاب‌شده نامعتبر است.",
+    "Parent subject not found in the given fiscal year.": "سرفصل پدر در سال مالی داده‌شده یافت نشد.",
+    "The name field is required.": "فیلد نام الزامی است.",
+    "A subject with this name already exists under the same parent; the existing subject is returned.": "سرفصلی با همین نام زیر همین پدر وجود دارد؛ سرفصل موجود برگردانده شد."
 }
