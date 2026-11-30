@@ -13,6 +13,7 @@ use App\Mcp\Tools\CreateSubjectTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Mcp\Tools\GetCustomerBalanceTool;
 use App\Mcp\Tools\GetCustomerTool;
+use App\Mcp\Tools\GetDocumentTool;
 use App\Mcp\Tools\GetFinancialSummaryTool;
 use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\GetInvoiceTool;
@@ -22,6 +23,7 @@ use App\Mcp\Tools\GetProfitLossTool;
 use App\Mcp\Tools\GetSubjectLedgerTool;
 use App\Mcp\Tools\ListBankAccountsTool;
 use App\Mcp\Tools\ListCustomersTool;
+use App\Mcp\Tools\ListDocumentsTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
 use App\Mcp\Tools\ListSubjectsTool;
@@ -54,6 +56,8 @@ class AccountingServer extends Server
         ListBankAccountsTool::class,
         ListSubjectsTool::class,
         GetSubjectLedgerTool::class,
+        ListDocumentsTool::class,
+        GetDocumentTool::class,
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
