@@ -9,6 +9,7 @@ use App\Models\Subject;
 use App\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Laravel\Mcp\Response;
 
@@ -16,9 +17,9 @@ class GetSubjectLedgerTool extends AccountingTool
 {
     protected string $name = 'get_subject_ledger';
 
-    protected string $description = 'Get the ledger / turnover (گردش) of one account for a date range: per entry the document number and date, document title, entry description, debit, credit and running balance, plus opening balance, period totals and closing balance. The account is a subject_id (any chart-of-accounts subject, including bank and cash box subjects) or a bank_account_id; entries of all its descendant subjects are included. Dates are Gregorian YYYY-MM-DD, must lie inside the fiscal year, and default to the whole fiscal year. Entries are ordered by document date, document number and entry id. Balances are positive amounts with a debtor/creditor/settled status code. Read-only. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'Get the ledger / turnover (گردش) of one account for a date range: per entry the document number and date, document title, entry description, debit, credit and running balance, plus opening balance, period totals and closing balance. The account is a subject_id (any chart-of-accounts subject, including bank and cash box subjects) or a bank_account_id; entries of all its descendant subjects are included. Dates are Gregorian YYYY-MM-DD, must lie inside the fiscal year, and default to the whole fiscal year. Entries are ordered by document date, document number and entry id. Balances are positive amounts with a debtor/creditor/settled status code. The fiscal year closing document is excluded from the opening balance, the entries and the totals. Requires transactions access or ledger and result report access. Read-only. Monetary values use the selected fiscal year company currency.';
 
-    protected array $permissionGroups = [['reports.ledger', 'transactions.index']];
+    protected array $permissionGroups = [['transactions.index'], ['reports.ledger', 'reports.result']];
 
     public function schema(JsonSchema $schema): array
     {
@@ -39,7 +40,7 @@ class GetSubjectLedgerTool extends AccountingTool
         return [
             'fiscal_year_id' => ['sometimes', 'integer', 'min:1'],
             'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
-            'subject_id' => ['required_without:arguments.bank_account_id', 'integer', 'min:1'],
+            'subject_id' => ['required_without:arguments.bank_account_id', 'prohibits:arguments.bank_account_id', 'integer', 'min:1'],
             'bank_account_id' => ['required_without:arguments.subject_id', 'integer', 'min:1'],
             'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
@@ -76,16 +77,15 @@ class GetSubjectLedgerTool extends AccountingTool
         $base = fn () => Transaction::query()
             ->join('documents', 'documents.id', '=', 'transactions.document_id')
             ->where('documents.fiscal_year_id', $fiscalYear->id)
-            ->whereIn('transactions.subject_id', $subjectIds);
+            ->whereIn('transactions.subject_id', $subjectIds)
+            ->when($closingDocumentId, fn ($q) => $q->where('documents.id', '!=', $closingDocumentId));
 
         $openingBalance = (float) $base()
-            ->when($closingDocumentId, fn ($q) => $q->where('documents.id', '!=', $closingDocumentId))
-            ->whereDate('documents.date', '<', $start)
+            ->where('documents.date', '<', $start)
             ->sum('transactions.value');
 
         $period = fn () => $base()
-            ->whereDate('documents.date', '>=', $start)
-            ->whereDate('documents.date', '<=', $end)
+            ->whereBetween('documents.date', [$start, $end])
             ->orderBy('documents.date')->orderBy('documents.number')->orderBy('transactions.id');
 
         $totals = $period()->reorder()->selectRaw('COUNT(*) as entries, COALESCE(SUM(CASE WHEN transactions.value < 0 THEN -transactions.value ELSE 0 END), 0) as total_debit, COALESCE(SUM(CASE WHEN transactions.value > 0 THEN transactions.value ELSE 0 END), 0) as total_credit')->first();
@@ -95,7 +95,9 @@ class GetSubjectLedgerTool extends AccountingTool
 
         $balanceBeforePage = $openingBalance;
         if ($page > 1) {
-            $balanceBeforePage += (float) $period()->select('transactions.value')->limit(($page - 1) * $limit)->get()->sum('value');
+            $balanceBeforePage += (float) DB::query()
+                ->fromSub($period()->select('transactions.value')->limit(($page - 1) * $limit), 'previous_entries')
+                ->sum('previous_entries.value');
         }
 
         $rows = $period()
@@ -114,7 +116,7 @@ class GetSubjectLedgerTool extends AccountingTool
                 'document_id' => (int) $row->document_id,
                 'document_number' => $row->document_number,
                 'date' => $date,
-                'jalali_date' => BalanceFormatter::jalaliDate($date),
+                'jalali_date' => (gregorian_to_jalali_date($date, '/', '-') ?: null),
                 'document_title' => $row->document_title,
                 'description' => $row->desc,
                 'debit' => $value < 0 ? round(-$value, 2) : 0.0,

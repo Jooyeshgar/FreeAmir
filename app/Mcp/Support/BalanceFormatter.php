@@ -27,15 +27,4 @@ class BalanceFormatter
             'balance_status_code' => $code,
         ];
     }
-
-    public static function jalaliDate(?string $date): ?string
-    {
-        if ($date === null || $date === '') {
-            return null;
-        }
-
-        [$year, $month, $day] = gregorian_to_jalali((int) substr($date, 0, 4), (int) substr($date, 5, 2), (int) substr($date, 8, 2));
-
-        return sprintf('%04d/%02d/%02d', $year, $month, $day);
-    }
 }

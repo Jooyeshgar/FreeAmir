@@ -14,9 +14,9 @@ class ListBankAccountsTool extends AccountingTool
 {
     protected string $name = 'list_bank_accounts';
 
-    protected string $description = 'List the bank accounts and cash boxes (صندوق) of the selected authorized fiscal year with their current ledger balance: bank name, account title, account number, IBAN, accounting subject code, balance and debtor/creditor status. balance is always a positive amount; balance_status_code says whether it is debtor (money held, for bank and cash accounts), creditor or settled. Cash boxes are the accounting subjects under the cash balances parent subject. Requires both bank account and chart of accounts access; read-only. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'List the bank accounts and cash boxes (صندوق) of the selected authorized fiscal year with their current ledger balance: bank name, account title, account number, IBAN, accounting subject code, balance and debtor/creditor status. balance is always a positive amount; balance_status_code says whether it is debtor (money held, for bank and cash accounts), creditor or settled. Cash boxes are the accounting subjects under the cash balances parent subject; bank-type subjects without a bank account record are listed with kind bank_subject, and a bank account without an accounting subject has a null balance (unknown, not zero). The closing document is excluded from balances. Requires bank account list and detail access; read-only. Monetary values use the selected fiscal year company currency.';
 
-    protected array $permissionGroups = [['bank-accounts.index', 'subjects.index']];
+    protected array $permissionGroups = [['bank-accounts.index', 'bank-accounts.show']];
 
     public function schema(JsonSchema $schema): array
     {
@@ -73,26 +73,23 @@ class ListBankAccountsTool extends AccountingTool
                     '_subject' => $subject,
                 ]);
             }
+
+            // Bank-type subjects without a bank account record, as the company overview also counts them.
+            if (config('amir.bank')) {
+                $linked = $bankAccounts->pluck('subject_id')->filter()->all();
+                $bankSubjects = Subject::query()->where('parent_id', (int) config('amir.bank'))->whereNotIn('id', $linked)->orderBy('code')->orderBy('id')->get();
+
+                foreach ($bankSubjects as $bankSubject) {
+                    $accounts->push($this->subjectRow('bank_subject', $bankSubject));
+                }
+            }
         }
 
         if ($type !== 'bank' && config('amir.cash_book')) {
             $cashBoxes = Subject::query()->where('parent_id', (int) config('amir.cash_book'))->orderBy('code')->orderBy('id')->get();
 
             foreach ($cashBoxes as $cashBox) {
-                $accounts->push([
-                    'kind' => 'cash_box',
-                    'id' => (int) $cashBox->id,
-                    'name' => (string) $cashBox->name,
-                    'bank_id' => null,
-                    'bank_name' => null,
-                    'account_number' => null,
-                    'iban' => null,
-                    'account_type' => null,
-                    'owner' => null,
-                    'subject_id' => (int) $cashBox->id,
-                    'subject_code' => $cashBox->code,
-                    '_subject' => $cashBox,
-                ]);
+                $accounts->push($this->subjectRow('cash_box', $cashBox));
             }
         }
 
@@ -104,12 +101,22 @@ class ListBankAccountsTool extends AccountingTool
         $total = $accounts->count();
         $lastPage = max(1, (int) ceil($total / $limit));
 
-        $items = $accounts->forPage($page, $limit)->map(function (array $account): array {
-            $subject = $account['_subject'];
+        $pageAccounts = $accounts->forPage($page, $limit)->values();
+        $sums = SubjectService::sumSubjects(
+            $pageAccounts->pluck('subject_id')->filter()->all(),
+            $fiscalYear->closing_document_id ? (int) $fiscalYear->closing_document_id : null,
+        );
+
+        $items = $pageAccounts->map(function (array $account) use ($sums): array {
             unset($account['_subject']);
 
-            return $account + BalanceFormatter::describe($subject ? SubjectService::sumSubject($subject) : 0);
-        })->values()->all();
+            if ($account['subject_id'] === null) {
+                // A bank account without an accounting subject has no ledger: do not report it as a settled zero.
+                return $account + ['balance' => null, 'balance_status' => null, 'balance_status_code' => null];
+            }
+
+            return $account + BalanceFormatter::describe($sums[$account['subject_id']] ?? 0);
+        })->all();
 
         return $this->success([
             'fiscal_year_id' => (int) $fiscalYear->id,
@@ -125,5 +132,23 @@ class ListBankAccountsTool extends AccountingTool
                 ? __('No bank accounts or cash boxes found in fiscal year :year.', ['year' => $fiscalYear->year])
                 : __('Found :total bank accounts and cash boxes (showing page :page of :last_page).', ['total' => $total, 'page' => $page, 'last_page' => $lastPage]),
         ]);
+    }
+
+    private function subjectRow(string $kind, Subject $subject): array
+    {
+        return [
+            'kind' => $kind,
+            'id' => (int) $subject->id,
+            'name' => (string) $subject->name,
+            'bank_id' => null,
+            'bank_name' => null,
+            'account_number' => null,
+            'iban' => null,
+            'account_type' => null,
+            'owner' => null,
+            'subject_id' => (int) $subject->id,
+            'subject_code' => $subject->code,
+            '_subject' => $subject,
+        ];
     }
 }

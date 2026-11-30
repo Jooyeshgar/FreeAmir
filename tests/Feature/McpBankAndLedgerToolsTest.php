@@ -12,7 +12,8 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\ApiTokenAbilityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use PHPUnit\Framework\Attributes\TestWith;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\SeederHelper;
@@ -22,7 +23,7 @@ class McpBankAndLedgerToolsTest extends TestCase
 {
     use RefreshDatabase, SeederHelper;
 
-    private const ALL = ['api.access', 'bank-accounts.index', 'subjects.index', 'reports.ledger', 'transactions.index'];
+    private const ALL = ['api.access', 'bank-accounts.index', 'bank-accounts.show', 'subjects.index', 'reports.trial-balance', 'reports.ledger', 'reports.result', 'transactions.index'];
 
     private User $user;
 
@@ -37,6 +38,10 @@ class McpBankAndLedgerToolsTest extends TestCase
     private Subject $cashBox;
 
     private Subject $expense;
+
+    private int $cashParentId;
+
+    private int $bankParentId;
 
     private int $number = 1;
 
@@ -61,13 +66,17 @@ class McpBankAndLedgerToolsTest extends TestCase
             'name' => 'Main account', 'number' => '123456', 'fiscal_year_id' => $this->year->id,
         ]);
         $this->bankSubject = Subject::findOrFail($this->bankAccount->fresh()->subject_id);
-        $this->cashBox = Subject::factory()->withParent(Subject::findOrFail(2))->create(['name' => 'Front desk cash', 'fiscal_year_id' => $this->year->id]);
-        $this->expense = Subject::findOrFail(7);
+        $this->cashParentId = (int) config('amir.cash_book');
+        $this->bankParentId = (int) config('amir.bank');
+        $this->cashBox = Subject::factory()->withParent(Subject::findOrFail($this->cashParentId))->create(['name' => 'Front desk cash', 'fiscal_year_id' => $this->year->id]);
+        $this->expense = Subject::where('code', '040013')->firstOrFail();
 
-        // Foreign company: same kinds of data that must never leak.
+        // Foreign company data. The foreign subjects deliberately hang under THIS year's cash/bank parents,
+        // so only fiscal-year scoping keeps them out of the results.
         config(['active-fiscal-year-id' => $this->otherYear->id]);
         $foreignBank = Bank::create(['name' => 'Foreign bank', 'fiscal_year_id' => $this->otherYear->id]);
-        $foreignSubject = Subject::factory()->create(['name' => 'Foreign cash', 'fiscal_year_id' => $this->otherYear->id]);
+        $foreignSubject = Subject::withoutGlobalScopes()->create(['name' => 'Foreign cash', 'code' => '011900', 'parent_id' => $this->cashParentId, 'type' => 3, 'fiscal_year_id' => $this->otherYear->id]);
+        Subject::withoutGlobalScopes()->create(['name' => 'Foreign bank subject', 'code' => '010900', 'parent_id' => $this->bankParentId, 'type' => 3, 'fiscal_year_id' => $this->otherYear->id]);
         BankAccount::factory()->withBank($foreignBank)->create(['name' => 'Foreign account', 'number' => '999999', 'fiscal_year_id' => $this->otherYear->id]);
         $foreignDocument = $this->document('2026-04-01', 'Foreign doc', $this->otherYear);
         Transaction::create(['subject_id' => $foreignSubject->id, 'document_id' => $foreignDocument->id, 'user_id' => $this->user->id, 'desc' => 'foreign', 'value' => -777]);
@@ -139,14 +148,6 @@ class McpBankAndLedgerToolsTest extends TestCase
         return collect($this->withToken($token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools'))->pluck('name')->all();
     }
 
-    public function test_ability_service_offers_the_new_permissions(): void
-    {
-        $abilities = app(ApiTokenAbilityService::class)->abilities();
-        foreach (['bank-accounts.index', 'subjects.index', 'transactions.index', 'reports.ledger'] as $permission) {
-            $this->assertTrue($abilities->contains($permission), $permission);
-        }
-    }
-
     public function test_list_bank_accounts_returns_banks_and_cash_boxes_with_balances(): void
     {
         $this->seedLedger();
@@ -183,6 +184,7 @@ class McpBankAndLedgerToolsTest extends TestCase
         $names = collect($data['accounts'])->pluck('name')->all();
         $this->assertNotContains('Foreign account', $names);
         $this->assertNotContains('Foreign cash', $names);
+        $this->assertNotContains('Foreign bank subject', $names);
 
         $this->callTool('list_bank_accounts', ['fiscal_year_id' => $this->otherYear->id], expectError: true);
     }
@@ -205,12 +207,12 @@ class McpBankAndLedgerToolsTest extends TestCase
         $byName = $this->callTool('list_subjects', ['query' => 'Front desk']);
         $this->assertSame(1, $byName['pagination']['total']);
         $this->assertSame($this->cashBox->code, $byName['subjects'][0]['code']);
-        $this->assertSame('011', $byName['subjects'][0]['parent_code']);
+        $this->assertSame(Subject::findOrFail($this->cashParentId)->code, $byName['subjects'][0]['parent_code']);
 
         $byCode = $this->callTool('list_subjects', ['query' => '040013']);
         $this->assertSame('040013', $byCode['subjects'][0]['code']);
 
-        $children = $this->callTool('list_subjects', ['parent_id' => 6]);
+        $children = $this->callTool('list_subjects', ['parent_id' => Subject::where('code', '040')->firstOrFail()->id]);
         $this->assertSame(['040013'], collect($children['subjects'])->pluck('code')->all());
 
         $page = $this->callTool('list_subjects', ['limit' => 5, 'page' => 2]);
@@ -273,7 +275,7 @@ class McpBankAndLedgerToolsTest extends TestCase
     {
         $this->seedLedger();
 
-        $parent = $this->callTool('get_subject_ledger', ['subject_id' => 2]);
+        $parent = $this->callTool('get_subject_ledger', ['subject_id' => $this->cashParentId]);
         $this->assertSame(1, $parent['pagination']['total']);
         $this->assertSame('Cash in', $parent['entries'][0]['document_title']);
 
@@ -291,43 +293,125 @@ class McpBankAndLedgerToolsTest extends TestCase
         $this->callTool('get_subject_ledger', ['subject_id' => $this->bankSubject->id, 'fiscal_year_id' => $this->otherYear->id], expectError: true);
     }
 
-    #[TestWith(['list_bank_accounts', ['bank-accounts.index', 'subjects.index']])]
-    #[TestWith(['list_subjects', ['subjects.index']])]
-    #[TestWith(['get_subject_ledger', ['reports.ledger', 'transactions.index']])]
-    public function test_each_tool_is_denied_without_every_required_user_permission(string $tool, array $required): void
+    public static function permissionCases(): array
     {
-        $arguments = ['subject_id' => $this->bankSubject->id];
-
-        foreach ($required as $missing) {
-            $token = $this->tokenFor(array_merge(['api.access'], array_diff($required, [$missing])));
-            $this->assertNotContains($tool, $this->toolNames($token), "$tool listed without $missing");
-            $this->assertDenied($tool, $arguments, $token);
-        }
-
-        $token = $this->tokenFor(array_merge(['api.access'], $required));
-        $this->assertContains($tool, $this->toolNames($token));
+        return [
+            'banks: index+show' => ['list_bank_accounts', ['bank-accounts.index', 'bank-accounts.show'], true],
+            'banks: index only' => ['list_bank_accounts', ['bank-accounts.index'], false],
+            'banks: show only' => ['list_bank_accounts', ['bank-accounts.show'], false],
+            'banks: old subjects.index mapping' => ['list_bank_accounts', ['bank-accounts.index', 'subjects.index'], false],
+            'subjects: index+trial balance' => ['list_subjects', ['subjects.index', 'reports.trial-balance'], true],
+            'subjects: index only' => ['list_subjects', ['subjects.index'], false],
+            'subjects: trial balance only' => ['list_subjects', ['reports.trial-balance'], false],
+            'ledger: transactions.index alone' => ['get_subject_ledger', ['transactions.index'], true],
+            'ledger: reports ledger+result' => ['get_subject_ledger', ['reports.ledger', 'reports.result'], true],
+            'ledger: reports.ledger only' => ['get_subject_ledger', ['reports.ledger'], false],
+            'ledger: reports.result only' => ['get_subject_ledger', ['reports.result'], false],
+            'ledger: reports.ledger+subjects.index' => ['get_subject_ledger', ['reports.ledger', 'subjects.index'], false],
+        ];
     }
 
-    #[TestWith(['list_bank_accounts', ['bank-accounts.index', 'subjects.index']])]
-    #[TestWith(['list_subjects', ['subjects.index']])]
-    #[TestWith(['get_subject_ledger', ['reports.ledger', 'transactions.index']])]
-    public function test_each_tool_is_denied_when_the_token_lacks_an_ability(string $tool, array $required): void
+    #[DataProvider('permissionCases')]
+    public function test_tool_requires_the_same_user_permissions_as_the_app_pages(string $tool, array $held, bool $allowed): void
     {
-        $arguments = ['subject_id' => $this->bankSubject->id];
+        $arguments = $tool === 'get_subject_ledger' ? ['subject_id' => $this->bankSubject->id] : [];
+        $token = $this->tokenFor(array_merge(['api.access'], $held));
 
-        foreach ($required as $missing) {
-            $token = $this->tokenFor(array_merge(['api.access'], $required), array_values(array_diff($required, [$missing])));
-            $this->assertNotContains($tool, $this->toolNames($token));
+        $this->assertSame($allowed, in_array($tool, $this->toolNames($token), true));
+        if ($allowed) {
+            $this->callTool($tool, $arguments, $token);
+        } else {
+            $this->assertDenied($tool, $arguments, $token);
+        }
+    }
+
+    #[DataProvider('permissionCases')]
+    public function test_tool_requires_the_matching_token_abilities_even_when_the_user_may(string $tool, array $held, bool $allowed): void
+    {
+        $arguments = $tool === 'get_subject_ledger' ? ['subject_id' => $this->bankSubject->id] : [];
+        $token = $this->tokenFor(self::ALL, $held);
+
+        $this->assertSame($allowed, in_array($tool, $this->toolNames($token), true));
+        if ($allowed) {
+            $this->callTool($tool, $arguments, $token);
+        } else {
             $this->assertDenied($tool, $arguments, $token);
         }
 
-        // A token carrying only unrelated abilities cannot read it either.
-        $token = $this->tokenFor(array_merge(['api.access'], $required), ['invoices.index']);
-        $this->assertDenied($tool, $arguments, $token);
+        $unrelated = $this->tokenFor(self::ALL, ['invoices.index']);
+        $this->assertDenied($tool, $arguments, $unrelated);
+    }
 
-        // Full access tokens still never exceed the owner's permissions.
-        $limited = $this->tokenFor(['api.access', 'subjects.index'], ['*']);
-        $this->assertSame($tool === 'list_subjects', in_array($tool, $this->toolNames($limited), true));
+    public function test_full_access_token_never_exceeds_the_owners_permissions(): void
+    {
+        $token = $this->tokenFor(['api.access', 'subjects.index'], ['*']);
+        $this->assertSame([], array_values(array_intersect(['list_subjects', 'list_bank_accounts', 'get_subject_ledger'], $this->toolNames($token))));
+    }
+
+    public function test_new_abilities_are_grantable(): void
+    {
+        $abilities = app(ApiTokenAbilityService::class)->abilities();
+        foreach (['bank-accounts.index', 'bank-accounts.show', 'subjects.index', 'transactions.index', 'reports.trial-balance', 'reports.ledger', 'reports.result'] as $permission) {
+            $this->assertTrue($abilities->contains($permission), $permission);
+        }
+    }
+
+    public function test_closing_document_is_excluded_consistently_by_all_three_tools(): void
+    {
+        $this->seedLedger();
+        // The closing document moves every bank balance to a closing subject on the last day of the year.
+        $closing = $this->document('2027-03-20', 'Closing');
+        Transaction::create(['subject_id' => $this->bankSubject->id, 'document_id' => $closing->id, 'user_id' => $this->user->id, 'desc' => 'closing', 'value' => 1200]);
+        Transaction::create(['subject_id' => $this->expense->id, 'document_id' => $closing->id, 'user_id' => $this->user->id, 'desc' => 'closing', 'value' => -1200]);
+        DB::table('fiscal_years')->where('id', $this->year->id)->update(['closing_document_id' => $closing->id]);
+
+        $bank = collect($this->callTool('list_bank_accounts', ['type' => 'bank'])['accounts'])->first();
+        $subject = collect($this->callTool('list_subjects', ['query' => $this->bankSubject->code, 'limit' => 50])['subjects'])->firstWhere('id', $this->bankSubject->id);
+        $ledger = $this->callTool('get_subject_ledger', ['subject_id' => $this->bankSubject->id]);
+
+        foreach ([$bank['balance'], $subject['balance'], $ledger['closing_balance']['balance']] as $balance) {
+            $this->assertEquals(1200, $balance);
+        }
+        $this->assertSame(3, $ledger['pagination']['total']);
+        $this->assertEquals(1500, $ledger['total_debit']);
+        $this->assertEquals(300, $ledger['total_credit']);
+
+        // Opening balance of a range that starts after the closing document also ignores it.
+        $this->document('2027-03-21', 'Next year marker');
+        $late = $this->callTool('get_subject_ledger', ['subject_id' => $this->bankSubject->id, 'start_date' => '2027-03-20', 'end_date' => '2027-03-20']);
+        $this->assertSame(0, $late['pagination']['total']);
+        $this->assertEquals(1200, $late['opening_balance']['balance']);
+    }
+
+    public function test_bank_subjects_without_account_are_listed_and_accounts_without_subject_have_null_balance(): void
+    {
+        $this->seedLedger();
+        $orphanSubject = Subject::factory()->withParent(Subject::findOrFail($this->bankParentId))->create(['name' => 'Legacy bank subject', 'fiscal_year_id' => $this->year->id]);
+        $document = $this->document('2026-04-02', 'Legacy');
+        Transaction::create(['subject_id' => $orphanSubject->id, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'legacy', 'value' => 40]);
+
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $bank = Bank::firstOrFail();
+        $noSubject = BankAccount::factory()->withBank($bank)->create(['name' => 'No subject account', 'number' => '555', 'fiscal_year_id' => $this->year->id]);
+        config(['active-fiscal-year-id' => null]);
+
+        $accounts = collect($this->callTool('list_bank_accounts', ['type' => 'bank'])['accounts'])->keyBy('name');
+
+        $this->assertSame('bank_subject', $accounts['Legacy bank subject']['kind']);
+        $this->assertEquals(40, $accounts['Legacy bank subject']['balance']);
+        $this->assertSame('creditor', $accounts['Legacy bank subject']['balance_status_code']);
+        $this->assertNull($accounts['No subject account']['subject_id']);
+        $this->assertNull($accounts['No subject account']['balance']);
+        $this->assertNull($accounts['No subject account']['balance_status_code']);
+        $this->assertSame($noSubject->id, $accounts['No subject account']['id']);
+        $this->assertEquals(1200, $accounts['Main account']['balance']);
+        $this->assertNotContains('Foreign bank subject', $accounts->keys()->all());
+    }
+
+    public function test_ledger_rejects_both_subject_and_bank_account_ids(): void
+    {
+        $error = $this->callTool('get_subject_ledger', ['subject_id' => $this->bankSubject->id, 'bank_account_id' => $this->bankAccount->id], expectError: true)['error'];
+        $this->assertStringContainsString('subject_id', $error);
     }
 
     public function test_tools_are_read_only(): void

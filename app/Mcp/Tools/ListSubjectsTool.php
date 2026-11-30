@@ -13,9 +13,9 @@ class ListSubjectsTool extends AccountingTool
 {
     protected string $name = 'list_subjects';
 
-    protected string $description = 'Get the chart of accounts (subjects, سرفصل‌ها) of the selected authorized fiscal year with code, name, parent and current balance, searchable by name or code. The balance of a subject includes all its descendants. balance is always a positive amount; balance_status_code says debtor, creditor or settled. Use parent_id to browse one level of the tree. Pass a returned subject id to get_subject_ledger for its turnover. Read-only. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'Get the chart of accounts (subjects, سرفصل‌ها) of the selected authorized fiscal year with code, name, parent and current balance, searchable by name or code. The balance of a subject includes all its descendants. balance is always a positive amount; balance_status_code says debtor, creditor or settled. Use parent_id to browse one level of the tree. The closing document is excluded from balances. Requires chart of accounts and trial balance access. Pass a returned subject id to get_subject_ledger for its turnover. Read-only. Monetary values use the selected fiscal year company currency.';
 
-    protected array $permissionGroups = [['subjects.index']];
+    protected array $permissionGroups = [['subjects.index', 'reports.trial-balance']];
 
     public function schema(JsonSchema $schema): array
     {
@@ -67,6 +67,11 @@ class ListSubjectsTool extends AccountingTool
         $parents = Subject::query()->whereIn('id', collect($paginator->items())->pluck('parent_id')->filter()->all())->get()->keyBy('id');
         $withChildren = Subject::query()->whereIn('parent_id', collect($paginator->items())->pluck('id')->all())->pluck('parent_id')->flip();
 
+        $sums = SubjectService::sumSubjects(
+            collect($paginator->items())->pluck('id')->all(),
+            $fiscalYear->closing_document_id ? (int) $fiscalYear->closing_document_id : null,
+        );
+
         $subjects = collect($paginator->items())->map(fn (Subject $subject): array => [
             'id' => (int) $subject->id,
             'code' => (string) $subject->code,
@@ -76,7 +81,7 @@ class ListSubjectsTool extends AccountingTool
             'parent_code' => $parents->get($subject->parent_id)?->code,
             'type' => $subject->type?->valueName(),
             'has_children' => $withChildren->has($subject->id),
-        ] + BalanceFormatter::describe(SubjectService::sumSubject($subject)))->values()->all();
+        ] + BalanceFormatter::describe($sums[$subject->id] ?? 0))->values()->all();
 
         return $this->success([
             'fiscal_year_id' => (int) $fiscalYear->id,
