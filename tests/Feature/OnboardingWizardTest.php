@@ -106,11 +106,14 @@ class OnboardingWizardTest extends TestCase
             ->assertOk()
             ->assertSee('data-onboarding-wizard-link', false);
 
+        $this->postJson(route('home.onboarding.dismiss'))->assertOk();
+        $this->get($inventoryUrl)->assertOk();
+
         Product::factory()->create();
 
-        $this->get($inventoryUrl)
-            ->assertOk()
-            ->assertViewHas('percentage', 100);
+        $this->get($inventoryUrl)->assertRedirect(route('home'));
+        $this->get(route('onboarding.wizard'))->assertRedirect(route('home'));
+        $this->get(route('onboarding.wizard', ['step' => 'done']))->assertRedirect(route('home'));
         $this->assertNull(app(OnboardingService::class)->forUser($this->user));
 
         $this->withSession(['onboarding_wizard_prompt' => true])
@@ -181,6 +184,7 @@ class OnboardingWizardTest extends TestCase
         $this->assertSame(0, Document::query()->count());
 
         // Balanced opening document succeeds and creates balanced transactions summing to zero.
+        $this->user->syncPermissions(['home', 'documents.create', 'documents.approve', 'documents.show']);
         $balancedResponse = $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', $cookie)
             ->post(route('onboarding.opening-document.store'), [
@@ -200,6 +204,10 @@ class OnboardingWizardTest extends TestCase
         $this->assertSame($this->user->id, $document->approver_id);
         $this->assertCount(2, $document->transactions);
         $this->assertSame(0.0, (float) $document->transactions->sum('value'));
+
+        $this->get(route('onboarding.wizard', ['step' => 'done']))
+            ->assertRedirect(route('home'))
+            ->assertSessionHas('success', __('Opening document #:number created successfully.', ['number' => formatNumber($document->number)]));
 
         // Renaming the opening document must not allow creating a duplicate opening document.
         $document->update(['title' => 'Renamed Opening']);

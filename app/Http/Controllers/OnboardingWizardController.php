@@ -14,12 +14,19 @@ class OnboardingWizardController extends Controller
         private readonly OnboardingWizardService $wizardService,
     ) {}
 
-    public function show(Request $request): View
+    public function show(Request $request): View|RedirectResponse
     {
         $user = $request->user();
         abort_unless($this->wizardService->canAccessWizard($user), 403);
 
-        return view('onboarding.wizard', $this->wizardService->wizardData($user, $request->query('step')));
+        $wizard = $this->wizardService->wizardData($user, $request->query('step'));
+        if ($wizard['completedCount'] === $wizard['totalCount']) {
+            $request->session()->keep('success');
+
+            return redirect()->route('home');
+        }
+
+        return view('onboarding.wizard', $wizard);
     }
 
     public function storePartner(Request $request): RedirectResponse
