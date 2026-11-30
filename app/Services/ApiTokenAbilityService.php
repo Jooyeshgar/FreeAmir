@@ -33,6 +33,7 @@ class ApiTokenAbilityService
                 'products.edit', 'invoices.edit',
                 'bank-accounts.index', 'bank-accounts.show', 'subjects.index', 'transactions.index',
                 'subjects.store', 'subjects.create', 'documents.create',
+                'documents.index', 'documents.show',
             ])
             ->reject(fn (string $permission) => in_array($permission, [
                 'api.access',
