@@ -326,7 +326,11 @@ class FiscalYearTransferService
         $newInvoice->returned_invoice_id = $returnedInvoiceId;
 
         if ($postInTarget) {
-            $newInvoice->warehouse_id = self::_matchTargetWarehouse($invoice, $targetFiscalYearId);
+            // A void reverses its original sale, so it must restore stock to the warehouse the destination sale used.
+            $originalWarehouseId = $invoice->invoice_type === InvoiceType::VOID && $returnedInvoiceId
+                ? Invoice::withoutGlobalScope(FiscalYearScope::class)->whereKey($returnedInvoiceId)->value('warehouse_id')
+                : null;
+            $newInvoice->warehouse_id = $originalWarehouseId ?: self::_matchTargetWarehouse($invoice, $targetFiscalYearId);
         }
 
         if ($sentToMoadian) {

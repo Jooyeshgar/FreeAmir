@@ -1040,6 +1040,39 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(10, $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
     }
 
+    public function test_sent_void_restores_stock_to_the_destination_originals_warehouse(): void
+    {
+        [$original, $product, $warehouse, $otherStock] = $this->makeSentSaleForTransfer(number: 14.5);
+        $this->assertTrue(FiscalYearTransferService::transferInvoice($original, $this->target->id, $this->user)['success']);
+        $this->activate($this->target);
+        $destinationSale = Invoice::query()->sole();
+        $destinationSale->update(['warehouse_id' => $otherStock->warehouse_id]);
+        $this->activate($this->source);
+
+        $void = $this->makeInvoice($this->source, [
+            'number' => $original->number + 1,
+            'date' => '2023-06-02',
+            'invoice_type' => InvoiceType::VOID,
+            'customer_id' => $original->customer_id,
+            'warehouse_id' => $original->warehouse_id,
+            'returned_invoice_id' => $original->id,
+            'status' => InvoiceStatus::PENDING,
+        ]);
+        $this->addProductItem($void, $original->items->sole()->itemable);
+        $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS', 'referenceNumber' => 'ref-void']]);
+        $mainBefore = (float) $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity;
+        $otherBefore = (float) $otherStock->fresh()->quantity;
+
+        $result = FiscalYearTransferService::transferInvoice($void, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->activate($this->target);
+
+        $copy = Invoice::where('invoice_type', InvoiceType::VOID)->sole();
+        $this->assertSame($otherStock->warehouse_id, $copy->warehouse_id);
+        $this->assertEquals($mainBefore, (float) $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole()->quantity);
+        $this->assertGreaterThan($otherBefore, (float) $otherStock->fresh()->quantity);
+    }
+
     public static function sentAdjustmentTypes(): array
     {
         return [
