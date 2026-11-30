@@ -3829,5 +3829,17 @@
     "This invoice has been sent to Moadian. Are you sure you want to resolve its conflicts?": "این فاکتور به مودیان ارسال شده است. آیا از حل تعارض‌ها مطمئن هستید؟",
     "This invoice was sent to Moadian, so its status cannot be changed here. Reactivate it from the inactive invoices page.": "این فاکتور به مودیان ارسال شده است و وضعیت آن از اینجا قابل تغییر نیست. آن را از صفحه فاکتورهای غیرفعال دوباره فعال کنید.",
     "The status of invoices sent to Moadian cannot be changed here.": "وضعیت فاکتورهای ارسال‌شده به مودیان از اینجا قابل تغییر نیست.",
-    "Inactive invoices": "فاکتورهای غیرفعال"
+    "Inactive invoices": "فاکتورهای غیرفعال",
+    "The :attribute must be within the selected fiscal year (:from to :to).": "مقدار :attribute باید در سال مالی انتخاب‌شده (از :from تا :to) باشد.",
+    "Account not found in the selected fiscal year.": "حساب در سال مالی انتخاب‌شده یافت نشد.",
+    "No ledger entries found for :name between :from and :to.": "هیچ ردیف گردشی برای :name بین :from و :to یافت نشد.",
+    "Found :total ledger entries for :name (showing page :page of :last_page).": ":total ردیف گردش برای :name یافت شد (صفحه :page از :last_page).",
+    "No bank accounts or cash boxes found in fiscal year :year.": "در سال مالی :year هیچ حساب بانکی یا صندوقی یافت نشد.",
+    "Found :total bank accounts and cash boxes (showing page :page of :last_page).": ":total حساب بانکی و صندوق یافت شد (صفحه :page از :last_page).",
+    "No subjects found in fiscal year :year.": "در سال مالی :year هیچ سرفصلی یافت نشد.",
+    "Found :total matching subjects (showing page :page of :last_page).": ":total سرفصل مطابق یافت شد (صفحه :page از :last_page).",
+    "Warehouse assigned to the product successfully.": "انبار با موفقیت به کالا اختصاص یافت.",
+    "This product is already linked to a warehouse.": "این کالا قبلاً به یک انبار متصل است.",
+    "Assign warehouse": "اختصاص انبار",
+    "Select warehouse": "انتخاب انبار"
 }

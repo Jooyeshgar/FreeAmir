@@ -17,9 +17,12 @@ use App\Mcp\Tools\GetInvoiceTool;
 use App\Mcp\Tools\GetProductMovementsTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetProfitLossTool;
+use App\Mcp\Tools\GetSubjectLedgerTool;
+use App\Mcp\Tools\ListBankAccountsTool;
 use App\Mcp\Tools\ListCustomersTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
+use App\Mcp\Tools\ListSubjectsTool;
 use App\Mcp\Tools\UpdateInvoiceTool;
 use App\Mcp\Tools\UpdateProductTool;
 use Illuminate\Auth\AuthenticationException;
@@ -46,6 +49,9 @@ class AccountingServer extends Server
         ListProductsTool::class,
         GetProductTool::class,
         GetProductMovementsTool::class,
+        ListBankAccountsTool::class,
+        ListSubjectsTool::class,
+        GetSubjectLedgerTool::class,
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
