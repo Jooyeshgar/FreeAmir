@@ -505,4 +505,51 @@ class WarehouseTest extends TestCase
             'average_cost' => 150,
         ]);
     }
+
+    public function test_assign_warehouse_links_unlinked_product_with_zero_stock(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.assign-warehouse']));
+        $warehouse = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId]);
+
+        $this->post(route('products.assign-warehouse', $product), ['warehouse_id' => $warehouse->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('warehouse_product_stocks', [
+            'warehouse_id' => $warehouse->id,
+            'product_id' => $product->id,
+            'quantity' => 0,
+        ]);
+    }
+
+    public function test_assign_warehouse_rejects_other_fiscal_year_warehouse(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.assign-warehouse']));
+        $otherYear = FiscalYear::factory()->create();
+        $foreign = Warehouse::withoutGlobalScopes()->create([
+            'fiscal_year_id' => $otherYear->id,
+            'name' => 'Foreign',
+            'code' => 'FOREIGN',
+        ]);
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId]);
+
+        $this->post(route('products.assign-warehouse', $product), ['warehouse_id' => $foreign->id])
+            ->assertSessionHasErrors('warehouse_id');
+
+        $this->assertDatabaseMissing('warehouse_product_stocks', ['product_id' => $product->id]);
+    }
+
+    public function test_assign_warehouse_rejects_product_already_linked(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'products.assign-warehouse']));
+        $linked = $this->makeWarehouse();
+        $other = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        WarehouseProductStock::create(['warehouse_id' => $linked->id, 'product_id' => $product->id, 'quantity' => 5, 'average_cost' => 10]);
+
+        $this->post(route('products.assign-warehouse', $product), ['warehouse_id' => $other->id])
+            ->assertSessionHasErrors('warehouse_id');
+
+        $this->assertDatabaseCount('warehouse_product_stocks', 1);
+    }
 }
