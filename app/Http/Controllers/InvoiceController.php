@@ -58,7 +58,7 @@ class InvoiceController extends Controller
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
         $status = InvoiceStatus::tryFromName($request->status);
 
-        $builder = Invoice::with(['customer', 'document', 'voidInvoice', 'payments', 'fiscalYear'])
+        $builder = Invoice::with(['customer', 'document', 'voidInvoice', 'payments', 'fiscalYear', 'moadianHistories'])
             ->orderByDesc('date')
             ->orderByDesc('number');
 
@@ -577,6 +577,10 @@ class InvoiceController extends Controller
 
     public function destroy(Request $request, Invoice $invoice)
     {
+        if ($invoice->isSentToMoadian()) {
+            return redirect()->back()->with('error', __('Deleting is not allowed for invoices sent to Moadian.'));
+        }
+
         $isBeginningInventory = $invoice->invoice_type->isBeginningInventory();
         $indexType = $invoice->invoice_type->valueName();
 
@@ -801,10 +805,6 @@ class InvoiceController extends Controller
 
     public function changeStatus(Invoice $invoice, string $status)
     {
-        if ($invoice->isSentToMoadian()) {
-            return redirect()->back()->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
-        }
-
         $sellAllowedStatuses = ['approved', 'unapproved', 'ready_to_approve', 'rejected'];
         $defaultAllowedStatuses = ['approved', 'unapproved'];
         $allowedStatuses = $invoice->invoice_type === InvoiceType::SELL ? $sellAllowedStatuses : $defaultAllowedStatuses;
@@ -890,11 +890,11 @@ class InvoiceController extends Controller
             'products' => $productsConflicts,
         ];
 
-        $allowedToResolve = $conflicts['products']->every(fn ($product) => $product->oversell === 1);
-
         $sentToMoadian = $invoice->isSentToMoadian();
+        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice);
+        $allowedToResolve = ! $sentToMoadian && $sentDependents->isEmpty() && $conflicts['products']->every(fn ($product) => $product->oversell === 1);
 
-        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian'));
+        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian', 'sentDependents'));
     }
 
     public function showMoreConflictsByType(Invoice $invoice, string $type)
@@ -913,9 +913,15 @@ class InvoiceController extends Controller
 
     public function groupAction(Invoice $invoice)
     {
-        if ($invoice->isSentToMoadian() && ! request()->boolean('confirm_moadian')) {
+        if ($invoice->isSentToMoadian()) {
             return redirect()->route('invoices.conflicts', $invoice)
-                ->with('error', __('This invoice has been sent to Moadian. Confirm to resolve its conflicts.'));
+                ->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+        }
+
+        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice);
+        if ($sentDependents->isNotEmpty()) {
+            return redirect()->route('invoices.conflicts', $invoice)
+                ->with('error', __('Dependent invoices sent to Moadian cannot be deactivated: :numbers', ['numbers' => $sentDependents->pluck('number')->implode(', ')]));
         }
 
         $this->groupActionService->inactivateDependentInvoices($invoice);

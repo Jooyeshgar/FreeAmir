@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\AncillaryCostService;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
+use App\Services\MoadianService;
 use App\Services\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -120,32 +121,94 @@ class InvoiceActivationTest extends TestCase
         $this->get(route('invoices.edit', $invoice))->assertOk();
     }
 
-    public function test_conflict_resolution_requires_confirmation_for_invoices_sent_to_moadian(): void
+    public function test_conflict_resolution_cannot_deactivate_a_sent_invoice_even_with_confirmation(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
-        MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['status' => 'UNKNOWN']]);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN']]);
         $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
         $conflicts = route('invoices.conflicts', $invoice);
+        $action = route('invoices.group-action', $invoice);
 
-        $this->get($conflicts)->assertOk()->assertSee('confirm_moadian', false);
-        $this->post(route('invoices.group-action', $invoice))->assertRedirect($conflicts)->assertSessionHas('error');
-        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
-
-        $this->post(route('invoices.group-action', $invoice), ['confirm_moadian' => 1])->assertRedirect(route('invoices.show', $invoice));
-        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->fresh()->status);
+        $this->get($conflicts)->assertOk()->assertDontSee($action, false);
+        $before = $this->accountingAndInventoryState();
+        $this->post($action, ['confirm_moadian' => 1])->assertRedirect($conflicts)->assertSessionHas('error');
+        $this->assertSame($before, $this->accountingAndInventoryState());
     }
 
-    public function test_inactive_sent_invoice_shows_inactive_invoices_link_instead_of_status_buttons(): void
+    public function test_conflict_resolution_is_blocked_when_a_dependent_invoice_was_sent_to_moadian(): void
+    {
+        $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $dependent->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $conflicts = route('invoices.conflicts', $invoice);
+        $action = route('invoices.group-action', $invoice);
+
+        $this->get($conflicts)->assertOk()
+            ->assertDontSee($action, false)
+            ->assertSeeText('Dependent invoices sent to Moadian cannot be deactivated: '.$dependent->number);
+
+        $before = $this->accountingAndInventoryState();
+        $this->post($action)->assertRedirect($conflicts)->assertSessionHas('error');
+        $this->assertSame($before, $this->accountingAndInventoryState());
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+    }
+
+    public function test_resending_a_sent_invoice_to_moadian_is_rejected_with_a_message(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
-        MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['status' => 'SUCCESS']]);
-        $invoice->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
 
-        $this->get(route('invoices.show', $invoice))->assertOk()
-            ->assertSee(route('invoices.inactive'), false)
-            ->assertDontSee(route('invoices.change-status', [$invoice, 'approved']), false);
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('This invoice has already been sent to Moadian and cannot be sent again.');
+        app(MoadianService::class)->sendInvoice($invoice->fresh());
+    }
+
+    public function test_pending_sent_invoices_can_be_approved_without_unlocking_other_workflow_actions(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $this->user->givePermissionTo([Permission::findOrCreate('invoices.destroy'), Permission::findOrCreate('invoices.index')]);
+
+        foreach (['SUCCESS', 'UNKNOWN'] as $status) {
+            $invoice = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+            $invoice->update(['status' => InvoiceStatus::PRE_INVOICE, 'taxID' => 'tax-id']);
+            $invoice->moadianHistories()->create(['data' => ['status' => $status, 'referenceNumber' => 'reference-'.$status]]);
+            // A later status inquiry must not erase the earlier submission lock.
+            $invoice->moadianHistories()->create(['data' => ['status' => 'FAILED']]);
+
+            $approve = route('invoices.change-status', [$invoice, 'approved']);
+            $edit = route('invoices.edit', $invoice);
+            $issue = route('invoices.change-status', [$invoice, 'ready_to_approve']);
+            $reject = route('invoices.change-status', [$invoice, 'rejected']);
+            $delete = route('invoices.destroy', $invoice);
+            $detail = route('invoices.show', $invoice);
+            $list = route('invoices.index', ['invoice_type' => 'sell']);
+
+            foreach ([$detail, $list] as $page) {
+                $response = $this->get($page)->assertOk()->assertSee($approve, false)
+                    ->assertDontSee($edit, false)->assertDontSee($issue, false)->assertDontSee($reject, false);
+                if ($page === $list) {
+                    $response->assertDontSee('action="'.$delete.'"', false);
+                }
+            }
+
+            $this->from($detail)->delete($delete)->assertSessionHas('error');
+            $this->post($issue)->assertSessionHas('error');
+            $this->post($reject)->assertSessionHas('error');
+            $this->post($approve)->assertSessionHas('success');
+            $invoice->refresh();
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+            $this->assertNotNull($invoice->document?->approved_at);
+            $this->assertEquals(0, $invoice->document->transactions()->sum('value'));
+            $this->assertSame('tax-id', $invoice->taxID);
+            $this->assertSame('reference-'.$status, $invoice->moadianReferenceNumber());
+            $this->assertCount(2, $invoice->moadianHistories);
+        }
+
+        $this->assertEquals(8, $product->fresh()->quantity);
     }
 
     public function test_conflict_resolution_needs_no_confirmation_without_moadian_history(): void

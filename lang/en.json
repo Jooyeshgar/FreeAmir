@@ -1,4 +1,11 @@
 {
+    "Dependent invoices sent to Moadian cannot be deactivated: :numbers": "Dependent invoices sent to Moadian cannot be deactivated: :numbers",
+    "Deleting is not allowed for invoices sent to Moadian.": "Deleting is not allowed for invoices sent to Moadian.",
+    "This invoice has already been sent to Moadian and cannot be sent again.": "This invoice has already been sent to Moadian and cannot be sent again.",
+    "The original invoice must be approved in the target fiscal year.": "The original invoice must be approved in the target fiscal year.",
+    "Invoice number :number is already in use in the target fiscal year.": "Invoice number :number is already in use in the target fiscal year.",
+    "An invoice item could not be matched in the target fiscal year.": "An invoice item could not be matched in the target fiscal year.",
+    "Warehouse for invoice :number could not be uniquely matched in the target fiscal year.": "Warehouse for invoice :number could not be uniquely matched in the target fiscal year.",
     "MCP Server URL": "MCP Server URL",
     "A beginning inventory already exists for the selected warehouse.": "A beginning inventory already exists for the selected warehouse.",
     " with number ": " with number ",

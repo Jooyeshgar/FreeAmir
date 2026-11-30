@@ -1,4 +1,11 @@
 {
+    "Dependent invoices sent to Moadian cannot be deactivated: :numbers": "فاکتورهای وابسته ارسال‌شده به سامانه مودیان قابل غیرفعال‌سازی نیستند: :numbers",
+    "Deleting is not allowed for invoices sent to Moadian.": "حذف فاکتورهای ارسال‌شده به سامانه مودیان مجاز نیست.",
+    "This invoice has already been sent to Moadian and cannot be sent again.": "این فاکتور قبلاً به سامانه مودیان ارسال شده است و امکان ارسال مجدد آن وجود ندارد.",
+    "The original invoice must be approved in the target fiscal year.": "فاکتور اصلی باید در سال مالی مقصد تأیید شده باشد.",
+    "Invoice number :number is already in use in the target fiscal year.": "شماره فاکتور :number در سال مالی مقصد اشغال است.",
+    "An invoice item could not be matched in the target fiscal year.": "یکی از اقلام فاکتور در سال مالی مقصد یافت نشد.",
+    "Warehouse for invoice :number could not be uniquely matched in the target fiscal year.": "برای انبار فاکتور :number تطبیق یکتایی در سال مالی مقصد پیدا نشد.",
     "MCP Server URL": "نشانی سرور MCP",
     "A beginning inventory already exists for the selected warehouse.": "موجودی ابتدای دوره برای انبار انتخاب‌شده قبلاً ثبت شده است.",
     " with number ": "شماره",

@@ -133,7 +133,7 @@ class InvoiceService
             if ($approved) {
                 $invoice->unsetRelation('items');
                 $invoice->load('items');
-                (new self)->approveInvoice($invoice);
+                (new self)->approveInvoice($invoice, $user);
             }
 
             return $invoice->refresh();
@@ -183,6 +183,10 @@ class InvoiceService
 
         $invoice = Invoice::findOrFail($invoiceId);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+        if ($invoice->isSentToMoadian()) {
+            throw ValidationException::withMessages(['invoice' => __('Editing is not allowed for invoices sent to Moadian.')]);
+        }
+
         $requestedInvoiceType = InvoiceType::tryFromName($invoiceData['invoice_type'] ?? null);
 
         if ($requestedInvoiceType !== $invoice->invoice_type) {
@@ -387,7 +391,7 @@ class InvoiceService
             if ($approved) {
                 $invoice->unsetRelation('items');
                 $invoice->load('items');
-                (new self)->approveInvoice($invoice);
+                (new self)->approveInvoice($invoice, auth()->user() ?? User::findOrFail($invoice->creator_id));
             }
         });
 
@@ -446,7 +450,10 @@ class InvoiceService
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         DB::transaction(function () use ($invoiceId) {
-            $invoice = Invoice::withoutGlobalScopes()->findOrFail($invoiceId);
+            $invoice = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->lockForUpdate()->firstOrFail();
+            if ($invoice->isSentToMoadian()) {
+                throw ValidationException::withMessages(['invoice' => __('Deleting is not allowed for invoices sent to Moadian.')]);
+            }
 
             $chequeIds = $invoice->payments()->whereNotNull('cheque_id')->pluck('cheque_id')->unique();
             Cheque::whereIn('id', $chequeIds)->each(fn (Cheque $cheque) => app(ChequeService::class)->delete($cheque));
@@ -645,14 +652,14 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status): void
+    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null): void
     {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -687,7 +694,7 @@ class InvoiceService
             }
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-            if ($status === 'approved_inactive' || $reactivating) {
+            if ($status === 'approved_inactive' || $reactivating || $invoice->isSentToMoadian()) {
                 $decision = self::getChangeStatusDecision($invoice, $status);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages([
@@ -699,7 +706,7 @@ class InvoiceService
             match ($status) {
                 'ready_to_approve' => $invoice->update(['status' => InvoiceStatus::READY_TO_APPROVE]),
                 'rejected' => $invoice->update(['status' => InvoiceStatus::REJECTED]),
-                'approved' => $this->approveInvoice($invoice),
+                'approved' => $this->approveInvoice($invoice, $user ?? auth()->user()),
                 'approved_inactive' => $this->deactivateInvoice($invoice),
                 'unapproved' => $this->unapproveInvoice($invoice),
                 default => null,
@@ -716,7 +723,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice): void
+    private function approveInvoice(Invoice $invoice, User $user): void
     {
         self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
 
@@ -734,7 +741,7 @@ class InvoiceService
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
-        $createdDocument = self::createDocumentFromInvoiceItems(auth()->user(), $invoice);
+        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
         ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
@@ -1157,28 +1164,45 @@ class InvoiceService
 
         $originalInvoice = $invoice->getReturnedInvoice();
         if (! $originalInvoice) {
-            $decision->addMessage('warning', __('Returned invoice is not linked to any original invoice (:invoice)', [
+            $decision->addMessage($invoice->invoice_type->isVoid() && $nextStatus->isApproved() ? 'error' : 'warning', __('Returned invoice is not linked to any original invoice (:invoice)', [
                 'invoice' => $invoice->number,
             ]));
 
             return;
         }
 
-        $returnedInvoices = Invoice::where('returned_invoice_id', $invoice->id)->whereNot('id', $invoice->id)->with('items')->get();
-        $sumLastReturnedInvoiceItems = 0;
-        foreach ($originalInvoice->first()->items as $item) {
-            $returnedInvoiceItem = null;
-            foreach ($returnedInvoices as $returnedInvoice) {
-                $returnedInvoiceItem = $returnedInvoice->items()
-                    ->where('itemable_type', $item->itemable_type)
-                    ->where('itemable_id', $item->itemable_id)
-                    ->first();
-
-                $sumReturnedInvoiceItem += $returnedInvoiceItem?->quantity ?? 0;
-            }
-            if ($item->quantity < $returnedInvoiceItem?->quantity + $sumLastReturnedInvoiceItems) {
-                $decision->addMessage('error', __('The addition quantity for this item and its last returned invoice items cannot exceed the original invoice quantity of :quantity.', ['quantity' => $item->quantity]));
-                $decision->addConflict($originalInvoice);
+        if ($nextStatus->isApproved() && $invoice->isSentToMoadian()) {
+            // Sent adjustments post into a year with an independently created original; apply the normal eligibility rules.
+            if ($invoice->invoice_type->isVoid()) {
+                $otherVoid = Invoice::where('returned_invoice_id', $originalInvoice->id)
+                    ->where('invoice_type', InvoiceType::VOID)
+                    ->whereNot('id', $invoice->id)
+                    ->exists();
+                if ($otherVoid || $originalInvoice->getReturnInvoice()->isNotEmpty()) {
+                    $decision->addMessage('error', __('Invoice has voided already.'));
+                    $decision->addConflict($originalInvoice);
+                }
+            } else {
+                $postedReturns = Invoice::where('returned_invoice_id', $originalInvoice->id)
+                    ->whereNot('id', $invoice->id)
+                    ->whereNot('invoice_type', InvoiceType::VOID)
+                    ->whereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE])
+                    ->with('items')
+                    ->get();
+                if ($originalInvoice->voidInvoice()->exists()) {
+                    $decision->addMessage('error', __('Invoice has voided already.'));
+                    $decision->addConflict($originalInvoice);
+                }
+                $invoice->loadMissing('items');
+                foreach ($originalInvoice->items as $item) {
+                    $sameItem = fn ($line) => $line->itemable_type === $item->itemable_type && $line->itemable_id === $item->itemable_id;
+                    $returned = $invoice->items->filter($sameItem)->sum('quantity')
+                        + $postedReturns->flatMap->items->filter($sameItem)->sum('quantity');
+                    if ($returned > $item->quantity) {
+                        $decision->addMessage('error', __('The addition quantity for this item and its last returned invoice items cannot exceed the original invoice quantity of :quantity.', ['quantity' => $item->quantity]));
+                        $decision->addConflict($originalInvoice);
+                    }
+                }
             }
         }
 
@@ -1200,7 +1224,7 @@ class InvoiceService
             ]));
             $decision->addConflict($originalInvoice);
 
-            if (! $originalInvoice->status->isApprovedOrSettled()) {
+            if (! $originalInvoice->status->isApprovedOrSettled() || ($nextStatus->isApproved() && ! $originalInvoice->document)) {
                 $decision->addMessage('error', __('Voided invoice is not approved', [
                     'invoice' => $originalInvoice->number,
                 ]));
@@ -1221,8 +1245,15 @@ class InvoiceService
 
         $nextStatus = $nextStatus instanceof InvoiceStatus ? $nextStatus : InvoiceStatus::fromName($nextStatus);
 
+        if ($invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
+            $decision = new InvoiceStatusDecision;
+            $decision->addMessage('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+
+            return $decision;
+        }
+
         if ($nextStatus->isApprovedInactive()) {
-            if (! $invoice->status->isApproved() || $invoice->isSentToMoadian()) {
+            if (! $invoice->status->isApproved()) {
                 $decision = new InvoiceStatusDecision;
                 $decision->addMessage('error', __('Invalid status action.'));
 
@@ -1641,7 +1672,7 @@ class InvoiceService
                 ])->toArray()
             );
 
-            $this->approveInvoice($voidInvoice);
+            $this->approveInvoice($voidInvoice, $user);
         });
 
         return [
