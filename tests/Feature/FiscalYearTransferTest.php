@@ -1020,6 +1020,7 @@ class FiscalYearTransferTest extends TestCase
         $warehouse->stocks()->update(['quantity' => 1]);
 
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.show']));
+        $invoice->refresh();
         $warning = __('Invoice #:number was transferred as unapproved. :reason', [
             'number' => $invoice->number, 'reason' => __('insufficient_quantity_for_product'),
         ]);
