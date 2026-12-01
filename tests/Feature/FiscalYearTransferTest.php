@@ -1303,7 +1303,7 @@ class FiscalYearTransferTest extends TestCase
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
 
         $this->assertFalse($result['success']);
-        $this->assertStringContainsString('با ترتیب تاریخ فاکتورها هم‌خوان نیست', implode(' ', $result['errors']));
+        $this->assertStringContainsString('تداخل دارد', implode(' ', $result['errors']));
         $this->assertCount(1, $this->targetInvoices());
     }
 

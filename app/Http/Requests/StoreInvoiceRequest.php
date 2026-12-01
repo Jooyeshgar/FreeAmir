@@ -352,7 +352,8 @@ class StoreInvoiceRequest extends FormRequest
         if ($this->numberOrderWarning !== null) {
             throw new HttpResponseException(redirect($this->getRedirectUrl())
                 ->withInput($this->except($this->dontFlash))
-                ->with('number_order_warning', $this->numberOrderWarning));
+                ->with('number_order_warning', $this->numberOrderWarning)
+                ->with('number_order_approve', $this->has('approve')));
         }
     }
 

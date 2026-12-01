@@ -4,6 +4,9 @@
         <div class="modal-box">
             <h3 id="number-order-modal-title" class="text-lg font-bold">{{ __('Confirm invoice number') }}</h3>
             <p class="alert alert-warning mt-4" role="alert">{{ session('number_order_warning') }}</p>
+            @if (session('number_order_approve'))
+                <input type="hidden" name="approve" value="1">
+            @endif
             <div class="modal-action justify-end">
                 <button type="button" class="btn" onclick="this.closest('dialog').remove()">{{ __('cancel') }}</button>
                 <button type="submit" class="btn btn-warning" name="confirm_number_order" value="1">{{ __('Confirm and save invoice') }}</button>

@@ -315,6 +315,38 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertEquals(3, $invoice->items()->sole()->quantity);
     }
 
+    public function test_the_warning_keeps_the_save_and_approve_intent_for_the_confirmation(): void
+    {
+        app()->setLocale('fa');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+        $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
+        $payload = $this->servicePurchasePayload();
+
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload + ['approve' => '1'])
+            ->assertSessionHas('number_order_approve', true);
+
+        $this->post(route('invoices.store'), $payload)
+            ->assertSessionHas('number_order_approve', false);
+    }
+
+    public function test_invoice_validation_messages_have_persian_translations(): void
+    {
+        $fa = json_decode(file_get_contents(lang_path('fa.json')), true);
+        $missing = [];
+
+        foreach (['Http/Requests/StoreInvoiceRequest.php', 'Services/InvoiceNumberService.php', 'Services/InvoiceService.php', 'Http/Controllers/InvoiceController.php'] as $file) {
+            preg_match_all("/__\\('((?:[^'\\\\]|\\\\.)*)'/", file_get_contents(app_path($file)), $matches);
+            foreach (array_unique($matches[1]) as $key) {
+                $key = str_replace("\\'", "'", $key);
+                if (($fa[$key] ?? $key) === $key) {
+                    $missing[] = $key;
+                }
+            }
+        }
+
+        $this->assertSame([], $missing, 'Untranslated invoice messages in lang/fa.json');
+    }
+
     public function test_edit_keeps_the_existing_invoice_until_the_new_number_is_confirmed(): void
     {
         app()->setLocale('fa');

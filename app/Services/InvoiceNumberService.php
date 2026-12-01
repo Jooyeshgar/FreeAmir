@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 
 class InvoiceNumberService
 {
-    /** Return the blocking message for callers without an interactive confirmation. */
+    /** Return the conflict text as a hard error for callers without an interactive confirmation (void, fiscal-year transfer); the text is worded as a warning. */
     public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
     {
         return $this->orderConflict($type, $number, $date, $fiscalYearId, $exceptInvoiceId, $returnedInvoiceId)?->text;
