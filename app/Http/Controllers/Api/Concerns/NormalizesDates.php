@@ -78,6 +78,8 @@ trait NormalizesDates
             return $normalized;
         }
 
-        return jalali_to_gregorian_date(gregorian_to_jalali_date(sprintf('%04d-%02d-%02d', $year, $month, $day), '-', '-'), '-');
+        $jalali = gregorian_to_jalali_date(sprintf('%04d-%02d-%02d', $year, $month, $day), '/', '-');
+
+        return $jalali === '' ? null : $jalali;
     }
 }
