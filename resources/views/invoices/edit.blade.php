@@ -14,6 +14,7 @@
                     @endif
                 </h2>
                 <x-show-message-bags />
+                @include('invoices.partials.number-order-modal')
 
                 @php($extensionSlot = 'invoice.edit.fields')
                 @switch($invoice_type->valueName())

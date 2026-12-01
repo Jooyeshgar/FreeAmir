@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\DTO\DomainValidationMessage;
 use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
@@ -10,12 +11,18 @@ use Illuminate\Support\Facades\DB;
 
 class InvoiceNumberService
 {
+    /** Return the blocking message for callers without an interactive confirmation. */
+    public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
+    {
+        return $this->orderConflict($type, $number, $date, $fiscalYearId, $exceptInvoiceId, $returnedInvoiceId)?->text;
+    }
+
     /**
      * Check that giving an invoice this number and date keeps its sequence date-ordered: a higher number never has an earlier date.
      * Purchases (buy, return_buy) and sales (sell, return_sell) are separate sequences; a void belongs to the sequence of the invoice it references.
-     * Invoices sent to Moadian keep their numbers, so conflicts with them get a dedicated message. Returns an error message, or null when the save is allowed.
+     * Conflicts with invoices sent to Moadian are blocking; other conflicts can be confirmed in the invoice form.
      */
-    public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
+    public function orderConflict(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?DomainValidationMessage
     {
         $type = $type instanceof InvoiceType ? $type : InvoiceType::fromName($type);
         $referenceType = $type === InvoiceType::VOID ? Invoice::withoutGlobalScopes()->find($returnedInvoiceId)?->invoice_type : $type;
@@ -41,16 +48,16 @@ class InvoiceNumberService
 
         $sent = $conflicts->first(fn (Invoice $invoice) => $invoice->isSentToMoadian());
         if ($sent) {
-            return __('Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.', [
-                'number' => $number, 'other' => $sent->number, 'date' => $sent->date->format('Y-m-d'),
-            ]);
+            return new DomainValidationMessage('error', __('Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.', [
+                'number' => localizeNumber((string) (float) $number), 'other' => localizeNumber((string) (float) $sent->number), 'date' => formatDate($sent->date, 'Y/m/d'),
+            ]));
         }
 
         $other = $conflicts->first();
 
-        return __('Invoice number :number would break the date order of the numbering sequence: invoice :other is dated :date. A higher number cannot have an earlier date. If existing numbers are out of order, use the "Sort numbers" button on the invoices list.', [
-            'number' => $number, 'other' => $other->number, 'date' => $other->date->format('Y-m-d'),
-        ]);
+        return new DomainValidationMessage('warning', __('The invoice number you are saving or changing (:number) conflicts in order with invoice :other dated :date. A higher number should belong to a later date.', [
+            'number' => localizeNumber((string) (float) $number), 'other' => localizeNumber((string) (float) $other->number), 'date' => formatDate($other->date, 'Y/m/d'),
+        ]));
     }
 
     public function numberIsTaken(InvoiceType $type, float $number, int $fiscalYearId, ?int $returnedInvoiceId): bool

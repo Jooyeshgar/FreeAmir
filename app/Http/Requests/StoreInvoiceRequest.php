@@ -19,6 +19,8 @@ class StoreInvoiceRequest extends FormRequest
 
     private const DECIMAL_10_2_MAX = '99999999.99';
 
+    private ?string $numberOrderWarning = null;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -121,17 +123,20 @@ class StoreInvoiceRequest extends FormRequest
             $invoice = $this->route('invoice');
             $isApproved = $this->has('approve');
 
-            // Within a numbering sequence a higher number must never carry an earlier date.
             if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
-                $orderError = app(InvoiceNumberService::class)->orderViolation(
+                $conflict = app(InvoiceNumberService::class)->orderConflict(
                     $invoiceType,
                     (int) $this->input('invoice_number'),
                     (string) $inputDate,
                     getActiveFiscalYear(),
                     $invoice instanceof Invoice ? $invoice->id : null,
                 );
-                if ($orderError) {
-                    $validator->errors()->add('invoice_number', $orderError);
+                if ($conflict?->type === 'warning' && $this->canConfirmNumberOrder()) {
+                    if ($this->input('confirm_number_order') !== '1') {
+                        $this->numberOrderWarning = $conflict->text;
+                    }
+                } elseif ($conflict !== null) {
+                    $validator->errors()->add('invoice_number', $conflict->text);
                 }
             }
 
@@ -342,6 +347,20 @@ class StoreInvoiceRequest extends FormRequest
         return $validator;
     }
 
+    protected function passedValidation(): void
+    {
+        if ($this->numberOrderWarning !== null) {
+            throw new HttpResponseException(redirect($this->getRedirectUrl())
+                ->withInput($this->except($this->dontFlash))
+                ->with('number_order_warning', $this->numberOrderWarning));
+        }
+    }
+
+    private function canConfirmNumberOrder(): bool
+    {
+        return ! $this->expectsJson() && $this->routeIs('invoices.store', 'invoices.update');
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -432,7 +451,13 @@ class StoreInvoiceRequest extends FormRequest
 
     public function attributes(): array
     {
-        return $this->isPurchase() ? ['customer_id' => __('Supplier')] : [];
+        $attributes = ['transactions' => __('Invoice items')];
+
+        if ($this->isPurchase()) {
+            $attributes['customer_id'] = __('Supplier');
+        }
+
+        return $attributes;
     }
 
     private function isServicePurchase(): bool

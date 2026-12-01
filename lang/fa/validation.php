@@ -91,6 +91,7 @@ return [
         'end_time' => 'ساعت پایان',
         'entry_time' => 'ساعت ورود',
         'exit_time' => 'ساعت خروج',
+        'external_reference_id' => 'شناسه مرجع خارجی',
         'father_name' => 'نام پدر',
         'fax' => 'فکس',
         'field_of_study' => 'رشته تحصیلی',
@@ -103,6 +104,7 @@ return [
         'group' => 'گروه',
         'group_id' => 'گروه',
         'import_type' => 'نوع ایمپورت',
+        'include_last_years_invoices' => 'فاکتورهای سال‌های قبل',
         'income_to' => 'سقف درآمد',
         'insurance_number' => 'شماره بیمه',
         'insurance_type' => 'نوع بیمه',
@@ -196,6 +198,7 @@ return [
         'vatPercentage' => 'مالیات بر ارزش افزوده',
         'vatPrice' => 'مبلغ مالیات',
         'web_page' => 'وب‌سایت',
+        'warehouse_id' => 'انبار',
         'websites' => [
             '*' => [
                 'link' => 'لینک وب‌سایت',

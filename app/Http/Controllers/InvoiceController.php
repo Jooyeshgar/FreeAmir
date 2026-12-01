@@ -104,6 +104,24 @@ class InvoiceController extends Controller
         return view('invoices.index', ['invoices' => $invoices, 'statusCounts' => $statusCounts, 'service_buy' => $isServiceBuy, 'canCreateBeginningInventory' => $canCreateBeginningInventory]);
     }
 
+    /**
+     * List every invoice type together, ordered newest first by date then number, so numbering order problems are easy to spot.
+     */
+    public function all(Request $request)
+    {
+        $invoiceType = InvoiceType::tryFromName($request->invoice_type);
+
+        $builder = Invoice::with(['customer', 'document', 'fiscalYear'])
+            ->orderBy('date', $request->input('direction') === 'asc' ? 'asc' : 'desc')
+            ->orderBy('number', $request->input('direction') === 'asc' ? 'asc' : 'desc');
+
+        $this->applyInvoiceFilters($builder, $request, $invoiceType, false);
+
+        $invoices = $builder->paginate(50);
+
+        return view('invoices.all', ['invoices' => $invoices]);
+    }
+
     public function export(Request $request, ReportExportService $reportExportService): StreamedResponse
     {
         return $reportExportService->downloadResponse('invoices_csv', $request->all());
@@ -459,9 +477,10 @@ class InvoiceController extends Controller
         $serviceIdsForSelect = Service::orderBy('name')->limit(20)->pluck('id');
         $previousDocumentNumber = floor(Document::max('number') ?? 0);
 
-        $selectedProductIds = $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')->unique();
+        $transactions = InvoiceService::prepareTransactions($invoice, 'edit');
+        $selectedProductIds = $transactions->pluck('product_id')->filter();
 
-        $selectedServiceIds = $invoice->items->where('itemable_type', Service::class)->pluck('itemable_id')->unique();
+        $selectedServiceIds = $transactions->pluck('service_id')->filter();
 
         $products = Product::with(['inventorySubject', 'productGroup'])->whereIn('id', $productIdsForSelect->merge($selectedProductIds)->unique())
             ->orderBy('name')->get();
@@ -472,9 +491,6 @@ class InvoiceController extends Controller
         $customers = Customer::with('group')->whereIn('id', $customerIdsForSelect->push($invoice->customer_id)->unique())
             ->orderBy('name')->get();
         $warehouses = Warehouse::get();
-
-        // Prepare transactions from invoice items
-        $transactions = InvoiceService::prepareTransactions($invoice, 'edit');
 
         $total = $transactions->count();
 

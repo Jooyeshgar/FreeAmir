@@ -1290,6 +1290,7 @@ class FiscalYearTransferTest extends TestCase
 
     public function test_invoice_transfer_is_rejected_when_its_number_would_break_the_target_date_order(): void
     {
+        app()->setLocale('fa');
         $customer = $this->makeCustomer($this->source, 'ACME');
         $product = $this->makeProduct($this->source, 'Widget', 'P1');
         $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::SELL, 'amount' => 100, 'date' => '2023-06-01']);
@@ -1302,7 +1303,7 @@ class FiscalYearTransferTest extends TestCase
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
 
         $this->assertFalse($result['success']);
-        $this->assertStringContainsString('date order', implode(' ', $result['errors']));
+        $this->assertStringContainsString('با ترتیب تاریخ فاکتورها هم‌خوان نیست', implode(' ', $result['errors']));
         $this->assertCount(1, $this->targetInvoices());
     }
 
