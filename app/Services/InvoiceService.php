@@ -1237,8 +1237,16 @@ class InvoiceService
             return;
         }
 
-        if ($nextStatus->isApproved() && $invoice->isSentToMoadian()) {
-            // Sent adjustments post into a year with an independently created original; apply the normal eligibility rules.
+        if ($nextStatus->isApproved() && $invoice->transferred_from_invoice_id !== null
+            && (! $originalInvoice->status->isApprovedOrSettled() || ! $originalInvoice->document_id)) {
+            $decision->addMessage('error', __('The original invoice must be approved in the target fiscal year.'));
+            $decision->addConflict($originalInvoice);
+
+            return;
+        }
+
+        if ($nextStatus->isApproved() && ($invoice->transferred_from_invoice_id !== null || $invoice->isSentToMoadian())) {
+            // The destination may already have posted adjustments against the linked original.
             if ($invoice->invoice_type->isVoid()) {
                 $otherVoid = Invoice::where('returned_invoice_id', $originalInvoice->id)
                     ->where('invoice_type', InvoiceType::VOID)

@@ -1,4 +1,7 @@
 {
+    "Invoice #:number was transferred as unapproved. :reason": "فاکتور شماره :number به‌صورت تأییدنشده منتقل شد. :reason",
+    "Ancillary cost #:number was transferred as unapproved. :reason": "هزینه جانبی شماره :number به‌صورت تأییدنشده منتقل شد. :reason",
+    "Payment #:number was transferred without an accounting document. :reason": "پرداخت شماره :number بدون سند حسابداری منتقل شد. :reason",
     "All invoices": "همه فاکتورها",
     "All invoice types": "همه انواع فاکتور",
     "Oldest order": "به ترتیب قدیمی‌ترین",

@@ -40,6 +40,8 @@ class Invoice extends Model
         'taxID',
     ];
 
+    protected $hidden = ['transferred_from_invoice_id'];
+
     protected $casts = [
         'invoice_type' => InvoiceType::class,
         'status' => InvoiceStatus::class,

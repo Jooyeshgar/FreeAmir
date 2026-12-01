@@ -1,4 +1,7 @@
 {
+    "Invoice #:number was transferred as unapproved. :reason": "Invoice #:number was transferred as unapproved. :reason",
+    "Ancillary cost #:number was transferred as unapproved. :reason": "Ancillary cost #:number was transferred as unapproved. :reason",
+    "Payment #:number was transferred without an accounting document. :reason": "Payment #:number was transferred without an accounting document. :reason",
     "All invoices": "All invoices",
     "All invoice types": "All invoice types",
     "Oldest order": "Oldest order",
