@@ -13,6 +13,7 @@
                     @endif
                 </h2>
                 <x-show-message-bags />
+                @include('invoices.partials.number-order-modal')
 
             @php($invoice = $invoice ?? new \App\Models\Invoice())
             @php($extensionSlot = 'invoice.create.fields')

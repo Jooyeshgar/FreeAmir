@@ -9,7 +9,11 @@ use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\MoadianHistory;
+use App\Models\Product;
+use App\Models\Service;
+use App\Models\Subject;
 use App\Models\User;
+use App\Models\Warehouse;
 use App\Services\InvoiceNumberService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Validator;
@@ -212,6 +216,7 @@ class InvoiceNumberSortingTest extends TestCase
 
     public function test_conflict_with_a_moadian_sent_invoice_has_a_dedicated_message(): void
     {
+        app()->setLocale('en');
         $sent = $this->invoice(InvoiceType::SELL, 5, '2026-06-10');
         MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'SUCCESS']]);
         $plain = $this->invoice(InvoiceType::SELL, 6, '2026-06-10');
@@ -278,26 +283,179 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertOk()->assertSee("invoice_number: '".formatDocumentNumber(51)."'", false);
     }
 
-    public function test_the_order_error_points_to_the_sort_button(): void
+    public function test_the_order_message_names_the_conflicting_invoice(): void
     {
+        app()->setLocale('en');
         $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
 
-        $this->assertStringContainsString('Sort numbers', app(InvoiceNumberService::class)->orderViolation(InvoiceType::SELL, 10, '2026-06-05'));
+        $this->assertStringContainsString('conflicts in order with invoice', app(InvoiceNumberService::class)->orderViolation(InvoiceType::SELL, 10, '2026-06-05'));
     }
 
-    public function test_store_request_rejects_a_number_that_breaks_the_date_order(): void
+    public function test_create_shows_a_persian_warning_and_saves_the_entered_number_only_after_confirmation(): void
     {
+        app()->setLocale('fa');
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
-        $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
+        $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
+        $payload = $this->servicePurchasePayload();
 
-        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), [
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload)
+            ->assertRedirect('/back')
+            ->assertSessionHas('number_order_warning')
+            ->assertSessionHasNoErrors()
+            ->assertSessionHasInput('transactions.0.quantity', 3.0)
+            ->assertSessionHasInput('date', $payload['date']);
+        $this->assertStringContainsString('تداخل دارد', session('number_order_warning'));
+        $this->assertDatabaseMissing('invoices', ['number' => 10]);
+
+        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => 'stale'])
+            ->assertSessionHas('number_order_warning');
+        $this->assertDatabaseMissing('invoices', ['number' => 10]);
+
+        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => session('number_order_token')])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertSessionHasNoErrors();
+
+        $invoice = Invoice::where('number', 10)->firstOrFail();
+        $this->assertSame('2026-06-05', $invoice->date->toDateString());
+        $this->assertEquals(3, $invoice->items()->sole()->quantity);
+    }
+
+    public function test_the_warning_keeps_the_save_and_approve_intent_for_the_confirmation(): void
+    {
+        app()->setLocale('fa');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+        $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
+        $payload = $this->servicePurchasePayload();
+
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload + ['approve' => '1'])
+            ->assertSessionHas('number_order_approve', true);
+
+        $this->post(route('invoices.store'), $payload)
+            ->assertSessionHas('number_order_approve', false);
+    }
+
+    public function test_invoice_validation_messages_have_persian_translations(): void
+    {
+        $fa = json_decode(file_get_contents(lang_path('fa.json')), true);
+        $missing = [];
+
+        foreach (['Http/Requests/StoreInvoiceRequest.php', 'Services/InvoiceNumberService.php', 'Services/InvoiceService.php', 'Http/Controllers/InvoiceController.php'] as $file) {
+            preg_match_all("/__\\('((?:[^'\\\\]|\\\\.)*)'/", file_get_contents(app_path($file)), $matches);
+            foreach (array_unique($matches[1]) as $key) {
+                $key = str_replace("\\'", "'", $key);
+                if (($fa[$key] ?? $key) === $key) {
+                    $missing[] = $key;
+                }
+            }
+        }
+
+        $this->assertSame([], $missing, 'Untranslated invoice messages in lang/fa.json');
+    }
+
+    public function test_edit_keeps_the_existing_invoice_until_the_new_number_is_confirmed(): void
+    {
+        app()->setLocale('fa');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.update'));
+        $invoice = $this->invoice(InvoiceType::BUY, 8, '2026-06-05');
+        $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
+        $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
+
+        $this->actingAs($this->user)->from('/back')->put(route('invoices.update', $invoice), $payload)
+            ->assertRedirect('/back')
+            ->assertSessionHas('number_order_warning')
+            ->assertSessionHasInput('date', $payload['date']);
+        $this->assertEquals(8, $invoice->refresh()->number);
+
+        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => session('number_order_token')])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertSessionHasNoErrors();
+        $this->assertEquals(10, $invoice->refresh()->number);
+        $this->assertEquals(3, $invoice->items()->sole()->quantity);
+    }
+
+    public function test_moadian_conflict_is_a_persian_validation_error_even_when_confirmed(): void
+    {
+        app()->setLocale('fa');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+        $this->invoice(InvoiceType::SELL, 8, '2026-06-11');
+        $sent = $this->invoice(InvoiceType::SELL, 9, '2026-06-10');
+        MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'SUCCESS']]);
+        $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
+        $payload = array_replace($this->servicePurchasePayload(), [
             'invoice_type' => 'sell',
-            'invoice_number' => 10,
+            'warehouse_id' => $warehouse->id,
+            'confirm_number_order' => '1',
+        ]);
+
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload)
+            ->assertRedirect('/back')
+            ->assertSessionHasErrors('invoice_number');
+
+        $this->assertStringContainsString('به سامانه مودیان ارسال شده', session('errors')->first('invoice_number'));
+        $this->assertDatabaseMissing('invoices', ['number' => 10]);
+    }
+
+    public function test_edit_restores_the_submitted_product_and_quantity_after_validation_fails(): void
+    {
+        $this->withoutVite();
+        app()->setLocale('fa');
+        foreach (['invoices.edit', 'invoices.update'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $invoice = $this->invoice(InvoiceType::SELL, 8, '2026-06-05');
+        $product = Product::factory()->create();
+        $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
+        $editUrl = route('invoices.edit', $invoice);
+
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), [
+            'invoice_id' => $invoice->id,
+            'invoice_type' => 'sell',
+            'invoice_number' => 8,
+            'document_number' => 100,
             'date' => convertToJalali('2026-06-05', true),
             'customer_id' => $this->customer->id,
-        ])->assertSessionHasErrors('invoice_number');
+            'warehouse_id' => $warehouse->id,
+            'title' => 'x',
+            'transactions' => [[
+                'item_id' => 'product-'.$product->id,
+                'quantity' => '۷',
+                'unit' => 100,
+                'off' => 5,
+                'vat' => 0,
+                'total' => 695,
+            ]],
+        ])->assertRedirect($editUrl)->assertSessionHasErrors('title');
 
-        $this->assertStringContainsString('date order', session('errors')->first('invoice_number'));
+        $this->get($editUrl)->assertOk()->assertViewHas('transactions', function ($rows) use ($product) {
+            $row = $rows->sole();
+
+            return convertToInt($row['quantity']) === 7
+                && $row['product_id'] === $product->id
+                && $row['off'] == 5;
+        });
+    }
+
+    private function servicePurchasePayload(): array
+    {
+        $subject = Subject::factory()->create(['fiscal_year_id' => $this->year->id]);
+        $this->customer->update(['subject_id' => $subject->id]);
+        $service = Service::factory()->create();
+
+        return [
+            'title' => 'خرید خدمت',
+            'invoice_type' => 'buy',
+            'invoice_number' => 10,
+            'document_number' => 100,
+            'date' => convertToJalali('2026-06-05', true),
+            'customer_id' => $this->customer->id,
+            'transactions' => [[
+                'item_id' => 'service-'.$service->id,
+                'quantity' => 3,
+                'unit' => 100,
+                'vat' => 0,
+                'total' => 300,
+            ]],
+        ];
     }
 
     public function test_failed_sort_rolls_back_all_numbers(): void

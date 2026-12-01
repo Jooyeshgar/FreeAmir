@@ -271,7 +271,7 @@
     <script>
         document.addEventListener('alpine:init', () => {
             Alpine.data('transactionForm', () => ({
-                transactions: {!! json_encode($transactions, JSON_UNESCAPED_UNICODE) !!},
+                transactions: @js($transactions),
                 products: {!! json_encode($products, JSON_UNESCAPED_UNICODE) !!},
                 isEditing: {{ $invoice->exists ? 'true' : 'false' }},
                 addTransaction() {
@@ -322,13 +322,15 @@
                     return id ? `product-${id}` : '';
                 },
                 selectItem(transaction, type, id) {
+                    // Re-selecting the already selected item (restoring old input) must keep the loaded values.
+                    const unchanged = String(transaction.product_id ?? '') === String(id);
                     transaction.product_id = id;
                     transaction.item_type = type;
                     transaction.item_id = `${type}-${id}`;
                     transaction.inventory_subject_id = this.getProductInventorySubjectId(id);
                     const isEditable = !this.isEditing || transaction.unit == null || transaction.vat ==
                         null;
-                    if (isEditable) {
+                    if (isEditable && !unchanged) {
                         transaction.unit = this.getProductPrice(id);
                         transaction.quantity = 1;
                         transaction.off = 0;

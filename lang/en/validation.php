@@ -91,6 +91,7 @@ return [
         'end_time' => 'end time',
         'entry_time' => 'arrival time',
         'exit_time' => 'departure time',
+        'external_reference_id' => 'external reference id',
         'father_name' => 'father\'s name',
         'fax' => 'fax',
         'field_of_study' => 'field of study',
@@ -103,6 +104,7 @@ return [
         'group' => 'group',
         'group_id' => 'group',
         'import_type' => 'Import type',
+        'include_last_years_invoices' => 'include last years invoices',
         'income_to' => 'Income ceiling',
         'insurance_number' => 'Insurance number',
         'insurance_type' => 'Type of insurance',
@@ -196,6 +198,7 @@ return [
         'vatPercentage' => 'Value added tax',
         'vatPrice' => 'Tax amount',
         'web_page' => 'website',
+        'warehouse_id' => 'warehouse',
         'websites' => [
             '*' => [
                 'link' => 'Website link',

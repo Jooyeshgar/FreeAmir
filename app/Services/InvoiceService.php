@@ -1526,8 +1526,9 @@ class InvoiceService
      */
     public static function prepareTransactions(?Invoice $source = null, string $mode = 'create'): Collection
     {
-        if (old('transactions')) {
-            return self::prepareFromOldInput();
+        $oldTransactions = old('transactions');
+        if (is_array($oldTransactions) && $oldTransactions !== []) {
+            return self::prepareFromOldInput($oldTransactions);
         }
 
         if ($mode === 'edit' && $source instanceof Invoice) {
@@ -1540,25 +1541,37 @@ class InvoiceService
     /**
      * Restore transactions from old form input
      */
-    private static function prepareFromOldInput(): Collection
+    private static function prepareFromOldInput(array $transactions): Collection
     {
-        return collect(old('transactions'))->map(function ($transaction, $index) {
-            $transaction['id'] = $index + 1;
+        return collect($transactions)->filter(fn ($row) => is_array($row))->values()->map(function ($transaction, $index) {
+            $itemId = $transaction['item_id'] ?? '';
+            [$type, $id] = isset($transaction['item_type'])
+                ? [$transaction['item_type'], $itemId]
+                : array_pad(explode('-', is_scalar($itemId) ? (string) $itemId : '', 2), 2, null);
 
-            if (empty($transaction['item_type']) || empty($transaction['item_id'])) {
-                return $transaction;
+            $item = null;
+            if ((is_int($id) || is_string($id)) && ctype_digit((string) $id)) {
+                $item = match ($type) {
+                    'product', Product::class => Product::find($id),
+                    'service', Service::class => Service::find($id),
+                    default => null,
+                };
             }
 
-            $isProduct = $transaction['item_type'] === Product::class;
-            $model = $isProduct
-                ? Product::find($transaction['item_id'])
-                : Service::find($transaction['item_id']);
-
-            $transaction['subject'] = $model?->name;
-            $transaction[$isProduct ? 'product_id' : 'service_id'] = $model?->id;
-            $transaction['quantity'] ??= 1;
-
-            return $transaction;
+            return [
+                'id' => $index + 1,
+                'transaction_id' => $transaction['transaction_id'] ?? null,
+                'inventory_subject_id' => $item instanceof Product ? $item->inventory_subject_id : ($item?->subject_id ?? null),
+                'desc' => $transaction['desc'] ?? null,
+                'quantity' => $transaction['quantity'] ?? 1,
+                'unit' => $transaction['unit'] ?? null,
+                'off' => $transaction['off'] ?? $transaction['discount'] ?? null,
+                'vat' => $transaction['vat'] ?? null,
+                'total' => $transaction['total'] ?? null,
+                'subject' => $item?->name,
+                'product_id' => $item instanceof Product ? $item->id : null,
+                'service_id' => $item instanceof Service ? $item->id : null,
+            ];
         });
     }
 
