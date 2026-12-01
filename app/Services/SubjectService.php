@@ -125,6 +125,58 @@ class SubjectService
     }
 
     /**
+     * Net transaction value (credit positive, debit negative) of several subjects, each including all its descendants.
+     *
+     * Uses two queries regardless of the number of subjects: one for the active fiscal year's subject tree and one
+     * grouped sum of the transactions. The optional document (typically the fiscal year's closing document) is excluded.
+     *
+     * @param  array<int, int|string>  $subjectIds
+     * @return array<int, float> Sums keyed by subject id.
+     */
+    public static function sumSubjects(array $subjectIds, ?int $excludeDocumentId = null): array
+    {
+        $subjectIds = array_values(array_unique(array_map('intval', $subjectIds)));
+        if ($subjectIds === []) {
+            return [];
+        }
+
+        $childrenByParent = Subject::query()->get(['id', 'parent_id'])->groupBy('parent_id')->map(fn (Collection $children) => $children->pluck('id')->all());
+
+        $descendants = [];
+        $allIds = [];
+        foreach ($subjectIds as $subjectId) {
+            $visited = [];
+            $stack = [$subjectId];
+            while ($stack !== []) {
+                $current = array_pop($stack);
+                if (isset($visited[$current])) {
+                    continue;
+                }
+                $visited[$current] = true;
+                foreach ($childrenByParent->get($current, []) as $childId) {
+                    $stack[] = $childId;
+                }
+            }
+            $descendants[$subjectId] = array_keys($visited);
+            array_push($allIds, ...$descendants[$subjectId]);
+        }
+
+        $sums = Transaction::query()
+            ->whereIn('subject_id', array_unique($allIds))
+            ->when($excludeDocumentId, fn ($query) => $query->where('document_id', '!=', $excludeDocumentId))
+            ->groupBy('subject_id')
+            ->selectRaw('subject_id, SUM(value) as total')
+            ->pluck('total', 'subject_id');
+
+        $result = [];
+        foreach ($descendants as $subjectId => $ids) {
+            $result[$subjectId] = (float) collect($ids)->sum(fn (int $id) => (float) ($sums[$id] ?? 0));
+        }
+
+        return $result;
+    }
+
+    /**
      * Calculate the total sum of transactions for a subject with all its descendants recursively.
      */
     public static function sumSubject(string|int|Subject|null $code, bool $both = true, bool $debit = false, bool $approvedOnly = false): float

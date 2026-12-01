@@ -35,11 +35,19 @@ class ProductService
             $query->where('group', $groupId);
         }
 
+        $externalSku = isset($filters['external_sku']) && $filters['external_sku'] !== null
+            ? trim((string) $filters['external_sku'])
+            : '';
+        if ($externalSku !== '') {
+            $query->where('external_sku', $externalSku);
+        }
+
         if ($search !== '') {
             $escaped = addcslashes($search, '%_\\');
             $query->where(function ($q) use ($search, $escaped) {
                 $q->where('name', 'like', "%{$escaped}%")
-                    ->orWhere('code', 'like', "%{$escaped}%");
+                    ->orWhere('code', 'like', "%{$escaped}%")
+                    ->orWhere('external_sku', 'like', "%{$escaped}%");
 
                 if (ctype_digit($search) && (int) $search > 0) {
                     $q->orWhere('id', (int) $search);
@@ -56,6 +64,7 @@ class ProductService
             'id' => (int) $product->id,
             'name' => (string) $product->name,
             'code' => $product->code !== null ? (string) $product->code : null,
+            'external_sku' => $product->external_sku,
             'group_id' => $product->group !== null ? (int) $product->group : null,
             'group_name' => $product->productGroup?->name,
             'selling_price' => (float) ($product->selling_price ?? 0),
@@ -83,6 +92,35 @@ class ProductService
             'weight' => $product->weight !== null ? (float) $product->weight : null,
             'warehouse_stocks' => $warehouseStocks,
         ]);
+    }
+
+    /**
+     * Link a product that has no warehouse yet to a warehouse with a zero-quantity stock row.
+     * Opening quantity and cost are entered afterwards through a beginning-inventory invoice.
+     */
+    public function assignWarehouse(Product $product, int $warehouseId): WarehouseProductStock
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen($product->fiscal_year_id);
+
+        return DB::transaction(function () use ($product, $warehouseId): WarehouseProductStock {
+            Product::whereKey($product->id)->lockForUpdate()->first();
+
+            $warehouse = Warehouse::where('fiscal_year_id', $product->fiscal_year_id)->find($warehouseId);
+            if (! $warehouse) {
+                throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
+            }
+
+            if (WarehouseProductStock::where('product_id', $product->id)->exists()) {
+                throw ValidationException::withMessages(['warehouse_id' => __('This product is already linked to a warehouse.')]);
+            }
+
+            return WarehouseProductStock::create([
+                'warehouse_id' => $warehouse->id,
+                'product_id' => $product->id,
+                'quantity' => 0,
+                'average_cost' => 0,
+            ]);
+        });
     }
 
     public function create(array $data): Product
@@ -428,6 +466,39 @@ class ProductService
         return (float) $invoiceItem->quantity > 0
             ? ($baseCost + $ancillaryCost) / (float) $invoiceItem->quantity
             : 0;
+    }
+
+    /**
+     * Recalculate the stock of every product in the active fiscal year, one transaction per product.
+     *
+     * A closed-year error from the per-product guard stops the run; any other failure is isolated and reported by product name.
+     *
+     * @return array{processed: int, failed: list<string>}
+     */
+    public static function recalculateAllQuantities(): array
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen();
+
+        $processed = 0;
+        $failed = [];
+
+        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed): void {
+            try {
+                self::recalculateQuantity($product);
+                $processed++;
+            } catch (ValidationException $e) {
+                if ($e->validator->errors()->has('fiscal_year')) {
+                    throw $e;
+                }
+
+                $failed[] = $product->name;
+            } catch (\Throwable $e) {
+                report($e);
+                $failed[] = $product->name;
+            }
+        });
+
+        return ['processed' => $processed, 'failed' => $failed];
     }
 
     public static function recalculateQuantity(Product $product): float

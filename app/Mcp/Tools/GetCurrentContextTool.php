@@ -13,7 +13,7 @@ class GetCurrentContextTool extends AccountingTool
 
     protected string $description = 'Return the current Jalali and Gregorian calendar context, active authorized fiscal year, company currency, available fiscal years, customer and product groups, and warehouses. If fiscal-year selection is ambiguous, return an error with the available fiscal years for the user to choose from.';
 
-    protected array $permissionGroups = [['invoices.index'], ['invoices.show'], ['invoices.approve'], ['reports.cost-income'], ['reports.company-overview'], ['customers.index'], ['customers.show'], ['products.index'], ['products.show'], ['reports.ledger'], ['reports.trial-balance'], ['reports.result'], ['customers.store'], ['products.store'], ['invoices.store']];
+    protected array $permissionGroups = [['invoices.index'], ['invoices.show'], ['invoices.approve'], ['reports.cost-income'], ['reports.company-overview'], ['customers.index'], ['customers.show'], ['products.index'], ['products.show'], ['reports.ledger'], ['reports.trial-balance'], ['reports.result'], ['customers.store'], ['products.store'], ['invoices.store'], ['bank-accounts.index', 'bank-accounts.show'], ['transactions.index']];
 
     public function schema(JsonSchema $schema): array
     {
@@ -36,7 +36,7 @@ class GetCurrentContextTool extends AccountingTool
         $context = ContextResolver::getCurrentContext($fiscalYear);
 
         $availableList = array_map(function ($y) {
-            return $y['year'].($y['is_active'] ? ' ('.__('Active').')' : '');
+            return ($y['company_name'] ? $y['company_name'].' ' : '').$y['year'].($y['is_active'] ? ' ('.__('Active').')' : '');
         }, $context['available_fiscal_years'] ?? []);
 
         $humanSummary = __('Today is :jalali_date (:gregorian_date). Current month: :month (month :month_number). Fiscal year: :fiscal_year (from :start to :end), currency: :currency. Available fiscal years: :available_years.', [

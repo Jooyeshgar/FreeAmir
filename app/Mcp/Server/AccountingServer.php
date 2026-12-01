@@ -6,19 +6,29 @@ use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\CreateCustomerTool;
+use App\Mcp\Tools\CreateDocumentTool;
 use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
+use App\Mcp\Tools\CreateSubjectTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Mcp\Tools\GetCustomerBalanceTool;
 use App\Mcp\Tools\GetCustomerTool;
+use App\Mcp\Tools\GetDocumentTool;
 use App\Mcp\Tools\GetFinancialSummaryTool;
 use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\GetInvoiceTool;
+use App\Mcp\Tools\GetProductMovementsTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetProfitLossTool;
+use App\Mcp\Tools\GetSubjectLedgerTool;
+use App\Mcp\Tools\ListBankAccountsTool;
 use App\Mcp\Tools\ListCustomersTool;
+use App\Mcp\Tools\ListDocumentsTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
+use App\Mcp\Tools\ListSubjectsTool;
+use App\Mcp\Tools\UpdateInvoiceTool;
+use App\Mcp\Tools\UpdateProductTool;
 use Illuminate\Auth\AuthenticationException;
 use Laravel\Mcp\Server;
 
@@ -42,10 +52,20 @@ class AccountingServer extends Server
         GetCustomerTool::class,
         ListProductsTool::class,
         GetProductTool::class,
+        GetProductMovementsTool::class,
+        ListBankAccountsTool::class,
+        ListSubjectsTool::class,
+        GetSubjectLedgerTool::class,
+        ListDocumentsTool::class,
+        GetDocumentTool::class,
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
+        CreateSubjectTool::class,
+        CreateDocumentTool::class,
         ApproveInvoiceTool::class,
+        UpdateInvoiceTool::class,
+        UpdateProductTool::class,
     ];
 
     private ?string $token = null;

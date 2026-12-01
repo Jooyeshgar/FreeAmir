@@ -20,6 +20,14 @@
                     {{ __('Warehouse Report') }}
                 </button>
             @endcan
+            @can('products.recalculate-quantity')
+                <form method="POST" action="{{ route('products.recalculate-all-quantities') }}"
+                    onsubmit="return confirm('{{ __('Products stock will Recalculate from all fiscal years. are you sure?') }}')">
+                    @csrf
+                    <button type="submit" class="btn btn-outline btn-sm" @disabled($fiscalYearClosed)
+                        title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">{{ __('Recalculate stock of all products') }}</button>
+                </form>
+            @endcan
             <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('product-csv-modal').showModal()">{{ __('Receive Report') }}</button>
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" href="{{ route('products.import') }}" class="btn btn-outline btn-sm">{{ __('Import CSV') }}</x-closed-year-action-link>
         </div>

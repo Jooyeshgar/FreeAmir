@@ -362,13 +362,13 @@
                                 data-tip="{{ $invoice->status->isApprovedOrSettled() ? '' : __('Only approved invoices can be returned.') }}">
                                 @if ($invoice->invoice_type === App\Enums\InvoiceType::BUY)
                                     <a href="{{ route('invoices.create', ['invoice_type' => 'return_buy', 'returned_invoice_id' => $invoice->id, 'service_buy' => $isServiceBuy ? '1' : null]) }}"
-                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
+                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
                                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">
                                         {{ __('Create return buy invoice') }}
                                     </a>
                                 @elseif ($invoice->invoice_type === App\Enums\InvoiceType::SELL)
                                     <a href="{{ route('invoices.create', ['invoice_type' => 'return_sell', 'returned_invoice_id' => $invoice->id]) }}"
-                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
+                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
                                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">
                                         {{ __('Create return sell invoice') }}
                                     </a>
@@ -1255,22 +1255,17 @@
                     @php
                         $isSellWorkflow = $invoice->invoice_type === App\Enums\InvoiceType::SELL;
                         $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
+                        $isSentToMoadian = $invoice->isSentToMoadian();
                         $canApprove =
-                            ($isSellWorkflow ? false : $invoice->status->isPending()) ||
+                            ($isSentToMoadian && !$invoice->status->isApprovedOrSettled()) ||
+                            (!$isSellWorkflow && $invoice->status->isPending()) ||
                             $invoice->status->isReadyToApprove() ||
                             $invoice->status->isUnapproved();
                         // Settled invoices are shown as disabled in the list and cannot
                         // change status until their payments are removed.
-                        $canUnapprove = $invoice->status->isApproved();
-                        $canToggleActivation = $invoice->status->isApproved() || $invoice->status->isApprovedInactive();
+                        $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
+                        $canToggleActivation = !$isSentToMoadian && ($invoice->status->isApproved() || $invoice->status->isApprovedInactive());
                         $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
-
-                        $hasMoadianSuccess = $invoice->moadianHistories->contains(function ($history) {
-                            $data = $history->data;
-
-                            return strtoupper($data['status'] ?? '') === 'SUCCESS';
-                        });
-
                         $originalHasMoadianSuccess = !$invoice->invoice_type->isVoid() ||
                             ($invoice->voidedInvoice?->moadianHistories->contains(function ($history) {
                                 $data = $history->data;
@@ -1278,16 +1273,16 @@
                                 return strtoupper($data['status'] ?? '') === 'SUCCESS';
                             }) ?? false);
 
-                        $canChangeStatus = ($canApprove || $canUnapprove) && !$hasMoadianSuccess;
+                        $canChangeStatus = $canApprove || $canUnapprove;
                     @endphp
 
                     @can('invoices.send-moadian')
                         @if ($isMoadianSendable)
-                            @if ($hasMoadianSuccess)
+                            @if ($isSentToMoadian)
                                 <span class="tooltip"
-                                    data-tip="{{ __('This invoice has already been sent successfully to Moadian and cannot be sent again.') }}">
+                                    data-tip="{{ __('This invoice has already been sent to Moadian and cannot be sent again.') }}">
                                     <button class="btn btn-sm lg:btn-md btn-success btn-disabled cursor-not-allowed"
-                                        title="{{ __('This invoice has already been sent successfully to Moadian and cannot be sent again.') }}">{{ __('Send Moadian') }}</button>
+                                        title="{{ __('This invoice has already been sent to Moadian and cannot be sent again.') }}">{{ __('Send Moadian') }}</button>
                                 </span>
                             @elseif (!$invoice->status->isApprovedOrSettled())
                                 <span class="tooltip"
@@ -1359,7 +1354,7 @@
                         :desc="__('You can replace your email address to send this pdf to someone else. The email will identify you as the requester.')"/>
 
                     @can('invoices.approve')
-                        @if (!$fiscalYearClosed && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
+                        @if (!$fiscalYearClosed && !$isSentToMoadian && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
                             <form action="{{ route('invoices.change-status', [$invoice, 'ready_to_approve']) }}"
                                 method="POST" class="inline-block">
                                 @csrf
@@ -1367,7 +1362,7 @@
                             </form>
                         @endif
 
-                        @if (!$fiscalYearClosed && $isSellWorkflow && $invoice->status->isPreInvoice())
+                        @if (!$fiscalYearClosed && !$isSentToMoadian && $isSellWorkflow && $invoice->status->isPreInvoice())
                             <form action="{{ route('invoices.change-status', [$invoice, 'rejected']) }}" method="POST"
                                 class="inline-block">
                                 @csrf
@@ -1375,7 +1370,7 @@
                             </form>
                         @endif
 
-                        @if (($canChangeStatus || $canToggleActivation) && !$hasMoadianSuccess && !$fiscalYearClosed)
+                        @if (($canChangeStatus || $canToggleActivation) && !$fiscalYearClosed)
                             @if ($changeStatusValidation->hasErrors())
                                 <a data-tip="{{ $changeStatusValidation->toText() }}"
                                     href="{{ route('invoices.conflicts', $invoice) }}"
@@ -1425,7 +1420,7 @@
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$hasMoadianSuccess)
+                    @if (!$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$isSentToMoadian)
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">
@@ -1436,7 +1431,7 @@
                         </a>
                     @else
                         <span class="tooltip"
-                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($invoice->invoice_type->isVoid() ? __('Editing is not allowed for void invoices.') : __('Editing is not allowed for approved invoices.'))) }}">
+                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($isSentToMoadian ? __('Editing is not allowed for invoices sent to Moadian.') : ($invoice->invoice_type->isVoid() ? __('Editing is not allowed for void invoices.') : __('Editing is not allowed for approved invoices.'))) }}">
                             <button class="btn btn-sm lg:btn-md btn-primary gap-2 btn-disabled cursor-not-allowed">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                     viewBox="0 0 24 24" stroke="currentColor">

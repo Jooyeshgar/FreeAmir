@@ -15,7 +15,7 @@ class ListInvoicesTool extends AccountingTool
 {
     protected string $name = 'list_invoices';
 
-    protected string $description = 'Search and list invoices in the selected authorized fiscal year by invoice number, title, ID, type, status, customer, or date range. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'Search and list invoices in the selected authorized fiscal year by invoice number, title, ID, external reference ID, type, status, customer, or date range. Optionally include line items. Monetary values use the selected fiscal year company currency.';
 
     protected array $permissionGroups = [['invoices.index'], ['invoices.show']];
 
@@ -24,8 +24,10 @@ class ListInvoicesTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->description('Authorized fiscal year ID to query invoices from.'),
             'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
-            'query' => $schema->string()->max(255)->description('Optional search text matching invoice number, title, or exact numeric ID.'),
+            'query' => $schema->string()->max(255)->description('Optional search text matching invoice number, title, external reference ID, or exact numeric ID.'),
             'type' => $schema->string()->description('Optional invoice type filter: buy, sell, return_buy, return_sell, void, or beginning_inventory.')->enum(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'beginning_inventory']),
+            'external_reference_id' => $schema->string()->max(100)->description('Optional exact external reference ID filter (e.g. "fnirsi:FN-180625").'),
+            'include_items' => $schema->boolean()->description('Include line items for each invoice (default: false).'),
             'status' => $schema->string()->description('Optional invoice status filter (e.g. pending, pre_invoice, approved, rejected, partially_paid, paid; numeric status values are also accepted).'),
             'customer_id' => $schema->integer()->min(1)->description('Optional customer ID filter.'),
             'date_from' => $schema->string()->description('Optional Gregorian start date (YYYY-MM-DD).'),
@@ -42,6 +44,8 @@ class ListInvoicesTool extends AccountingTool
             'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
             'query' => ['sometimes', 'nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'string'],
+            'external_reference_id' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'include_items' => ['sometimes', 'nullable', 'boolean'],
             'status' => ['sometimes', 'string'],
             'customer_id' => ['sometimes', 'integer', 'min:1'],
             'date_from' => ['sometimes', 'date_format:Y-m-d'],
@@ -58,6 +62,8 @@ class ListInvoicesTool extends AccountingTool
         $page = isset($arguments['page']) ? max(1, (int) $arguments['page']) : 1;
 
         $canReadCustomers = ContextResolver::authContext()?->can('customers.index') ?? false;
+
+        $includeItems = (bool) ($arguments['include_items'] ?? false);
 
         $invoiceType = isset($arguments['type']) ? InvoiceType::tryFromName((string) $arguments['type']) : null;
         if (isset($arguments['type']) && $invoiceType === null) {
@@ -76,13 +82,23 @@ class ListInvoicesTool extends AccountingTool
             'customer_id' => $arguments['customer_id'] ?? null,
             'date_from' => $arguments['date_from'] ?? null,
             'date_to' => $arguments['date_to'] ?? null,
+            'external_reference_id' => $arguments['external_reference_id'] ?? null,
             'with_customer' => $canReadCustomers,
+            'with_items' => $includeItems,
         ])
             ->where('fiscal_year_id', $fiscalYear->id)
             ->paginate($limit, ['*'], 'page', $page);
 
         $invoices = collect($paginator->items())
-            ->map(fn (Invoice $invoice): array => InvoiceService::formatSummary($invoice, $currency, $canReadCustomers))
+            ->map(function (Invoice $invoice) use ($currency, $canReadCustomers, $includeItems): array {
+                $row = InvoiceService::formatSummary($invoice, $currency, $canReadCustomers);
+
+                if ($includeItems) {
+                    $row['items'] = InvoiceService::formatItems($invoice);
+                }
+
+                return $row;
+            })
             ->all();
 
         $humanSummary = $paginator->total() === 0

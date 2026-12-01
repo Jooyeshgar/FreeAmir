@@ -114,6 +114,10 @@ class ProductController extends Controller
     {
         $product->load('productGroup', 'productWebsites', 'warehouseStocks.warehouse');
 
+        $assignableWarehouses = $product->warehouseStocks->isEmpty()
+            ? Warehouse::where('fiscal_year_id', $product->fiscal_year_id)->orderBy('name')->get(['id', 'name'])
+            : collect();
+
         $product->lastCOG = $this->productService->lastApprovedBuyInvoiceItemCOG($product) ?? 0;
         $product->salesProfit = $this->productService->totalSell($product) + $this->productService->totalCOGS($product);
 
@@ -130,7 +134,16 @@ class ProductController extends Controller
             })
             ->paginate(20);
 
-        return view('products.show', compact('product', 'historyItems'))->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
+        return view('products.show', compact('product', 'historyItems', 'assignableWarehouses'))->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
+    }
+
+    public function assignWarehouse(Request $request, Product $product): RedirectResponse
+    {
+        $validated = $request->validate(['warehouse_id' => ['required', 'integer']]);
+
+        $this->productService->assignWarehouse($product, (int) $validated['warehouse_id']);
+
+        return redirect()->route('products.show', $product)->with('success', __('Warehouse assigned to the product successfully.'));
     }
 
     public function recalculateQuantity(Product $product): RedirectResponse
@@ -140,6 +153,21 @@ class ProductController extends Controller
         return redirect()->route('products.show', $product)->with('success', __('Product stock recalculated successfully: :quantity.', [
             'quantity' => formatNumber($quantity),
         ]));
+    }
+
+    public function recalculateAllQuantities(): RedirectResponse
+    {
+        $result = ProductService::recalculateAllQuantities();
+
+        $message = __('Stock recalculated for :count products.', ['count' => formatNumber($result['processed'])]);
+
+        if ($result['failed'] === []) {
+            return redirect()->route('products.index')->with('success', $message);
+        }
+
+        return redirect()->route('products.index')
+            ->with('success', $message)
+            ->withErrors(['recalculate' => __('Stock recalculation failed for these products: :products', ['products' => implode(', ', $result['failed'])])]);
     }
 
     public function destroy(Product $product)

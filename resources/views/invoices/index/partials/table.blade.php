@@ -63,18 +63,20 @@
                     $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
                     $fiscalYearClosed = $invoice->fiscalYear?->isClosed() ?? false;
                     $fiscalYearClosedMessage = __('This fiscal year is already closed.');
-                    $canApprove = ($isSellWorkflow ? false : $invoice->status->isPending())
+                    $isSentToMoadian = $invoice->isSentToMoadian();
+                    $canApprove = ($isSentToMoadian && !$invoice->status->isApprovedOrSettled())
+                        || (!$isSellWorkflow && $invoice->status->isPending())
                         || $invoice->status->isReadyToApprove()
                         || $invoice->status->isUnapproved()
                         || $invoice->status->isApprovedInactive();
-                    $canUnapprove = $invoice->status->isApproved();
+                    $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
                     $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
                     $canChangeStatus = ($canApprove || $canUnapprove) && !$fiscalYearClosed;
-                    $editDisabled = $fiscalYearClosed || $isVoidWorkflow || $invoice->status->isApprovedOrSettled() || $isVoided;
-                    $deleteDisabled = $fiscalYearClosed || $invoice->status->isApprovedOrSettled() || $isVoided;
+                    $editDisabled = $fiscalYearClosed || $isSentToMoadian || $isVoidWorkflow || $invoice->status->isApprovedOrSettled() || $isVoided;
+                    $deleteDisabled = $fiscalYearClosed || $isSentToMoadian || $invoice->status->isApprovedOrSettled() || $isVoided;
                     $settledTooltip = __('A paid or partially paid invoice cannot change its status until its payments (or their payment documents) are removed.');
-                    $editTooltip = $fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoidWorkflow ? __('Editing is not allowed for void invoices.') : ($isVoided ? __('Voided invoices cannot be edited') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to edit'))));
-                    $deleteTooltip = $fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoided ? __('Voided invoices cannot be deleted') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to delete')));
+                    $editTooltip = $isSentToMoadian ? __('Editing is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoidWorkflow ? __('Editing is not allowed for void invoices.') : ($isVoided ? __('Voided invoices cannot be edited') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to edit')))));
+                    $deleteTooltip = $isSentToMoadian ? __('Deleting is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoided ? __('Voided invoices cannot be deleted') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to delete'))));
                     $moadianStatus = $showMoadianColumn ? \App\Enums\MoadianStatus::fromData($invoice->latestMoadianHistory?->data['status'] ?? null) : null;
                 @endphp
                 <tr class="{{ $isVoided ? 'text-gray-500' : '' }}">
@@ -123,7 +125,7 @@
                         <a href="{{ route('invoices.show', $invoice) }}" target="_blank" rel="noopener" class="btn btn-sm btn-info">{{ __('Show') }}</a>
 
                         @can('invoices.approve')
-                            @if ($isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
+                            @if (!$isSentToMoadian && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
                                 @if ($fiscalYearClosed)
                                     <button class="btn btn-sm btn-success btn-disabled cursor-not-allowed" disabled title="{{ $fiscalYearClosedMessage }}">{{ __('Issue') }}</button>
                                 @else
@@ -133,7 +135,7 @@
                                 </form>
                                 @endif
                             @endif
-                            @if ($isSellWorkflow && $invoice->status->isPreInvoice())
+                            @if (!$isSentToMoadian && $isSellWorkflow && $invoice->status->isPreInvoice())
                                 @if ($fiscalYearClosed)
                                     <button class="btn btn-sm btn-error btn-disabled cursor-not-allowed" disabled title="{{ $fiscalYearClosedMessage }}">{{ __('Reject') }}</button>
                                 @else

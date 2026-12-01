@@ -109,7 +109,9 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('products/export', [Controllers\ProductController::class, 'export'])->name('products.export');
     Route::get('products/import', [Controllers\ProductController::class, 'importForm'])->name('products.import');
     Route::post('products/import', [Controllers\ProductController::class, 'import'])->name('products.import.store');
+    Route::post('products/recalculate-quantity', [Controllers\ProductController::class, 'recalculateAllQuantities'])->name('products.recalculate-all-quantities')->withoutMiddleware('check-permission')->middleware('check-permission:products.recalculate-quantity');
     Route::post('products/{product}/recalculate-quantity', [Controllers\ProductController::class, 'recalculateQuantity'])->name('products.recalculate-quantity');
+    Route::post('products/{product}/assign-warehouse', [Controllers\ProductController::class, 'assignWarehouse'])->name('products.assign-warehouse');
     Route::resource('products', Controllers\ProductController::class);
     Route::get('warehouses/transfer', [Controllers\WarehouseController::class, 'transferForm'])->name('warehouses.transfer');
     Route::get('warehouses/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('warehouses.search-products');
@@ -138,6 +140,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('cheques/{cheque}/transition/{action}', [Controllers\ChequeController::class, 'transition'])->name('cheques.transition');
     Route::resource('cheques', Controllers\ChequeController::class);
 
+    Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');
     Route::get('invoices/search/{invoice_type}', [Controllers\InvoiceController::class, 'search'])->name('invoices.search');
     Route::get('invoices/get-items/{invoice}', [Controllers\InvoiceController::class, 'getItems'])->name('invoices.get-items');

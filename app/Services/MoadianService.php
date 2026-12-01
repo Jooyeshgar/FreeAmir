@@ -53,6 +53,10 @@ class MoadianService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
+        if ($invoice->isSentToMoadian()) {
+            throw ValidationException::withMessages(['invoice' => __('This invoice has already been sent to Moadian and cannot be sent again.')]);
+        }
+
         $fiscalyear = FiscalYear::find(getActiveFiscalYear());
         $company = $fiscalyear->company;
 
@@ -85,6 +89,12 @@ class MoadianService
     public function validateSendMoadian(Invoice $invoice): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
+        if ($invoice->isSentToMoadian()) {
+            $decision->addMessage('error', __('This invoice has already been sent to Moadian and cannot be sent again.'));
+
+            return $decision;
+        }
+
         $customer = $invoice->customer;
 
         if ($customer?->type === CustomerType::LEGAL_ENTITY && blank($customer->ecnmcs_code)) {
@@ -106,16 +116,6 @@ class MoadianService
 
         if (! $company || ! $company->moadian_username || ! $company->tax_id || ! $company->decryptedPrivateKey() || ! $company->decryptedCertificate()) {
             $decision->addMessage('error', __('Moadian credentials are not fully configured. Please set the username, tax ID, certificate and private key in company settings.'));
-        }
-
-        $hasMoadianSuccess = $invoice->moadianHistories->contains(function ($history) {
-            $data = $history->data;
-
-            return strtoupper($data['status'] ?? '') === 'SUCCESS';
-        });
-
-        if ($hasMoadianSuccess) {
-            $decision->addMessage('error', __('Cannot send an invoice to moadian that already has successful status from moadian.'));
         }
 
         if ($invoice->invoice_type === InvoiceType::VOID) {

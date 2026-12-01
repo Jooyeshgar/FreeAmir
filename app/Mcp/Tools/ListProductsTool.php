@@ -21,7 +21,8 @@ class ListProductsTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->description('Authorized fiscal year ID to query products from.'),
             'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
-            'query' => $schema->string()->max(255)->description('Optional search text matching product name, product code, or exact numeric ID.'),
+            'query' => $schema->string()->max(255)->description('Optional search text matching product name, product code, external SKU, or exact numeric ID.'),
+            'external_sku' => $schema->string()->max(100)->description('Optional exact external SKU filter.'),
             'group_id' => $schema->integer()->min(1)->description('Optional product group ID filter.'),
             'page' => $schema->integer()->min(1)->description('Page number (default: 1).'),
             'limit' => $schema->integer()->min(1)->max(50)->description('Maximum number of products per page (default: 15, max: 50).'),
@@ -34,6 +35,7 @@ class ListProductsTool extends AccountingTool
             'fiscal_year_id' => ['sometimes', 'integer', 'min:1'],
             'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
             'query' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'external_sku' => ['sometimes', 'nullable', 'string', 'max:100'],
             'group_id' => ['sometimes', 'integer', 'min:1'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
@@ -49,6 +51,7 @@ class ListProductsTool extends AccountingTool
         $paginator = ProductService::searchQuery([
             'q' => $arguments['query'] ?? '',
             'group_id' => $arguments['group_id'] ?? null,
+            'external_sku' => $arguments['external_sku'] ?? null,
         ])
             ->where('fiscal_year_id', $fiscalYear->id)
             ->paginate($limit, ['*'], 'page', $page);
