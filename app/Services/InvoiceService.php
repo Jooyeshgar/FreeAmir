@@ -28,8 +28,9 @@ class InvoiceService
 {
     /**
      * Shared invoice search/filter used by both the REST API and the MCP read tools.
-     * Filter keys: q (number/title/id search), number (exact), invoice_type,
-     * status, customer_id, date_from, date_to (Gregorian Y-m-d).
+     * Filter keys: q (number/title/external reference/id search), number (exact),
+     * external_reference_id (exact), invoice_type, status, customer_id,
+     * date_from, date_to (Gregorian Y-m-d), with_customer, with_items.
      */
     public static function searchQuery(array $filters = []): Builder
     {
@@ -44,15 +45,27 @@ class InvoiceService
             $query->with('customer:id,name');
         }
 
+        if (! empty($filters['with_items'])) {
+            $query->with('items.itemable');
+        }
+
         if (! empty($filters['exact_number'])) {
             $query->where('number', $filters['exact_number']);
+        }
+
+        $externalReferenceId = isset($filters['external_reference_id']) && $filters['external_reference_id'] !== null
+            ? trim((string) $filters['external_reference_id'])
+            : '';
+        if ($externalReferenceId !== '') {
+            $query->where('external_reference_id', $externalReferenceId);
         }
 
         if ($search !== '') {
             $escaped = addcslashes($search, '%_\\');
             $query->where(function ($q) use ($search, $escaped) {
                 $q->where('number', 'like', "%{$escaped}%")
-                    ->orWhere('title', 'like', "%{$escaped}%");
+                    ->orWhere('title', 'like', "%{$escaped}%")
+                    ->orWhere('external_reference_id', 'like', "%{$escaped}%");
 
                 if (ctype_digit($search) && (int) $search > 0) {
                     $q->orWhere('id', (int) $search);
@@ -121,6 +134,31 @@ class InvoiceService
     public static function decimalAmount(string|int|float|null $amount): string
     {
         return (string) BigDecimal::of((string) ($amount ?? 0))->toScale(2, RoundingMode::HALF_UP);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public static function formatItems(Invoice $invoice): array
+    {
+        return $invoice->items->map(function ($item): array {
+            $itemable = $item->itemable;
+
+            return [
+                'id' => (int) $item->id,
+                'item_type' => $item->itemable_type ? strtolower(class_basename($item->itemable_type)) : null,
+                'item_id' => $item->itemable_id !== null ? (int) $item->itemable_id : null,
+                'item_code' => $itemable?->code ?? null,
+                'item_name' => $itemable?->name ?? null,
+                'item_external_sku' => $itemable?->external_sku ?? null,
+                'quantity' => (float) ($item->quantity ?? 0),
+                'unit_price' => self::decimalAmount($item->unit_price),
+                'discount' => self::decimalAmount($item->discount),
+                'vat' => self::decimalAmount($item->vat),
+                'amount' => self::decimalAmount($item->amount),
+                'description' => $item->description,
+            ];
+        })->values()->all();
     }
 
     /**
