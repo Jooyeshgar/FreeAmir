@@ -64,6 +64,7 @@ test:
       pull_policy: if-not-present
 
   variables:
+    COMPOSER_HOME: "$CI_PROJECT_DIR/.composer"
     MARIADB_DATABASE: testing_db
     MARIADB_USER: test_user
     MARIADB_PASSWORD: test_password
