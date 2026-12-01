@@ -1,7 +1,17 @@
 <?php
 
 use App\Http\Controllers;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
+
+// Commit SHA of a packaged release (written to REVISION by CI); used by deployment health checks.
+Route::get('/revision', function () {
+    $file = base_path('REVISION');
+
+    abort_unless(File::isFile($file), 404);
+
+    return response(trim(File::get($file)), 200, ['Content-Type' => 'text/plain']);
+})->name('revision');
 
 Route::get('/login', [Controllers\Auth\LoginController::class, 'showLoginForm'])->name('login');
 Route::post('/login', [Controllers\Auth\LoginController::class, 'login']);
