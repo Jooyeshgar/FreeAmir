@@ -113,12 +113,17 @@ class TrialBalanceTest extends TestCase
 
         [$start, $end] = $this->fiscalYear->range();
 
+        // Dates strictly inside the fiscal year prove the Gregorian filters
+        // are applied instead of falling back to the fiscal year boundaries.
+        $innerStart = $start->copy()->addDays(10)->toDateString();
+        $innerEnd = $end->copy()->subDays(10)->toDateString();
+
         $this->getJson(
-            $this->apiUrl('?start_date='.$start->toDateString().'&end_date='.$end->toDateString()),
+            $this->apiUrl('?start_date='.$innerStart.'&end_date='.$innerEnd),
             $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
         )->assertOk()
-            ->assertJsonPath('meta.filters.start_date', convertToJalali($start->toDateString(), true))
-            ->assertJsonPath('meta.filters.end_date', convertToJalali($end->toDateString(), true));
+            ->assertJsonPath('meta.filters.start_date', convertToJalali($innerStart, true))
+            ->assertJsonPath('meta.filters.end_date', convertToJalali($innerEnd, true));
     }
 
     public function test_trial_balance_rejects_start_date_after_end_date(): void
