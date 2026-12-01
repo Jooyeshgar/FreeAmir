@@ -23,6 +23,9 @@ class StoreInvoiceRequest extends FormRequest
 
     private ?string $numberOrderToken = null;
 
+    /** The date exactly as submitted (Jalali in Persian locale), so a warning redirect refills the form with it instead of the converted Gregorian value. */
+    private mixed $submittedDate = null;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -52,6 +55,8 @@ class StoreInvoiceRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $isBeginningInventory = $this->effectiveInvoiceType() === InvoiceType::BEGINNING_INVENTORY->valueName();
+
+        $this->submittedDate = $this->input('date');
 
         // Normalize top-level scalars
         $this->merge([
@@ -355,7 +360,7 @@ class StoreInvoiceRequest extends FormRequest
     {
         if ($this->numberOrderWarning !== null) {
             throw new HttpResponseException(redirect($this->getRedirectUrl())
-                ->withInput($this->except($this->dontFlash))
+                ->withInput(array_replace($this->except($this->dontFlash), ['date' => $this->submittedDate]))
                 ->with('number_order_warning', $this->numberOrderWarning)
                 ->with('number_order_token', $this->numberOrderToken)
                 ->with('number_order_approve', $this->has('approve')));

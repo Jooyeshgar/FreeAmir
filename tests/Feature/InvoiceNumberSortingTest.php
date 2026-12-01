@@ -302,7 +302,8 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertRedirect('/back')
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasNoErrors()
-            ->assertSessionHasInput('transactions.0.quantity', 3.0);
+            ->assertSessionHasInput('transactions.0.quantity', 3.0)
+            ->assertSessionHasInput('date', $payload['date']);
         $this->assertStringContainsString('تداخل دارد', session('number_order_warning'));
         $this->assertDatabaseMissing('invoices', ['number' => 10]);
 
@@ -361,10 +362,11 @@ class InvoiceNumberSortingTest extends TestCase
 
         $this->actingAs($this->user)->from('/back')->put(route('invoices.update', $invoice), $payload)
             ->assertRedirect('/back')
-            ->assertSessionHas('number_order_warning');
+            ->assertSessionHas('number_order_warning')
+            ->assertSessionHasInput('date', $payload['date']);
         $this->assertEquals(8, $invoice->refresh()->number);
 
-        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => '1'])
+        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => session('number_order_token')])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);
