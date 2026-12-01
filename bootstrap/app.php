@@ -32,9 +32,6 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
-        then: function () {
-            require base_path('routes/ai.php');
-        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->use([
