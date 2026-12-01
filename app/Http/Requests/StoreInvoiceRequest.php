@@ -21,6 +21,8 @@ class StoreInvoiceRequest extends FormRequest
 
     private ?string $numberOrderWarning = null;
 
+    private ?string $numberOrderToken = null;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -132,8 +134,10 @@ class StoreInvoiceRequest extends FormRequest
                     $invoice instanceof Invoice ? $invoice->id : null,
                 );
                 if ($conflict?->type === 'warning' && $this->canConfirmNumberOrder()) {
-                    if ($this->input('confirm_number_order') !== '1') {
+                    $token = $this->numberOrderToken((string) $invoiceType, (int) $this->input('invoice_number'), (string) $inputDate, $invoice instanceof Invoice ? $invoice->id : null);
+                    if (! hash_equals($token, (string) $this->input('confirm_number_order'))) {
                         $this->numberOrderWarning = $conflict->text;
+                        $this->numberOrderToken = $token;
                     }
                 } elseif ($conflict !== null) {
                     $validator->errors()->add('invoice_number', $conflict->text);
@@ -353,8 +357,15 @@ class StoreInvoiceRequest extends FormRequest
             throw new HttpResponseException(redirect($this->getRedirectUrl())
                 ->withInput($this->except($this->dontFlash))
                 ->with('number_order_warning', $this->numberOrderWarning)
+                ->with('number_order_token', $this->numberOrderToken)
                 ->with('number_order_approve', $this->has('approve')));
         }
+    }
+
+    /** Confirmation is valid only for the exact type, number, date and invoice that were warned about. */
+    private function numberOrderToken(string $type, int $number, string $date, ?int $invoiceId): string
+    {
+        return hash_hmac('sha256', implode('|', [$type, $number, $date, $invoiceId ?? '']), (string) config('app.key'));
     }
 
     private function canConfirmNumberOrder(): bool

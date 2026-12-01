@@ -11,6 +11,7 @@
     "Invoice number :number is already in use in the target fiscal year.": "Invoice number :number is already in use in the target fiscal year.",
     "Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.": "Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.",
     "The invoice number you are saving or changing (:number) conflicts in order with invoice :other dated :date. A higher number should belong to a later date.": "The invoice number you are saving or changing (:number) conflicts in order with invoice :other dated :date. A higher number should belong to a later date.",
+    "If existing numbers are out of order, use the \"Sort numbers\" button on the invoices list.": "If existing numbers are out of order, use the \"Sort numbers\" button on the invoices list.",
     "Confirm invoice number": "Confirm invoice number",
     "Confirm and save invoice": "Confirm and save invoice",
     "Invoice items": "Invoice items",

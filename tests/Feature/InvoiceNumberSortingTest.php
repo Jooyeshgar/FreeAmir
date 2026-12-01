@@ -306,7 +306,11 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertStringContainsString('تداخل دارد', session('number_order_warning'));
         $this->assertDatabaseMissing('invoices', ['number' => 10]);
 
-        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => '1'])
+        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => 'stale'])
+            ->assertSessionHas('number_order_warning');
+        $this->assertDatabaseMissing('invoices', ['number' => 10]);
+
+        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => session('number_order_token')])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
 

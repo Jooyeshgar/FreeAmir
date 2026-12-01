@@ -9,7 +9,7 @@
             @endif
             <div class="modal-action justify-end">
                 <button type="button" class="btn" onclick="this.closest('dialog').remove()">{{ __('cancel') }}</button>
-                <button type="submit" class="btn btn-warning" name="confirm_number_order" value="1">{{ __('Confirm and save invoice') }}</button>
+                <button type="submit" class="btn btn-warning" name="confirm_number_order" value="{{ session('number_order_token') }}">{{ __('Confirm and save invoice') }}</button>
             </div>
         </div>
         <div class="modal-backdrop" onclick="this.closest('dialog').remove()"></div>

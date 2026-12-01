@@ -111,11 +111,13 @@ class InvoiceController extends Controller
     {
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
 
+        $direction = $request->input('direction') === 'asc' ? 'asc' : 'desc';
         $builder = Invoice::with(['customer', 'document', 'fiscalYear'])
-            ->orderBy('date', $request->input('direction') === 'asc' ? 'asc' : 'desc')
-            ->orderBy('number', $request->input('direction') === 'asc' ? 'asc' : 'desc');
+            ->orderBy('date', $direction)
+            ->orderBy('number', $direction)
+            ->orderBy('id', $direction);
 
-        $this->applyInvoiceFilters($builder, $request, $invoiceType, false);
+        $this->applyInvoiceFilters($builder, $request, $invoiceType, false, false);
 
         $invoices = $builder->paginate(50);
 
@@ -132,7 +134,7 @@ class InvoiceController extends Controller
         return in_array($invoiceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true) && $request->boolean('service_buy');
     }
 
-    private function applyInvoiceFilters(Builder $builder, Request $request, ?InvoiceType $invoiceType, bool $isServiceBuy): void
+    private function applyInvoiceFilters(Builder $builder, Request $request, ?InvoiceType $invoiceType, bool $isServiceBuy, bool $splitBuyByItemType = true): void
     {
         $builder->when($request->boolean('bookmarked'), fn ($q) => $q->where('is_bookmarked', true));
 
@@ -166,7 +168,7 @@ class InvoiceController extends Controller
             $item->where('itemable_type', Service::class);
         }));
 
-        $builder->when(! $isServiceBuy && in_array($invoiceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true), fn ($q) => $q->whereHas('items', function ($item) {
+        $builder->when($splitBuyByItemType && ! $isServiceBuy && in_array($invoiceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true), fn ($q) => $q->whereHas('items', function ($item) {
             $item->where('itemable_type', Product::class);
         }));
 

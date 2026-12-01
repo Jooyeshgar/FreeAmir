@@ -1560,6 +1560,8 @@ class InvoiceService
 
             return [
                 'id' => $index + 1,
+                'transaction_id' => $transaction['transaction_id'] ?? null,
+                'inventory_subject_id' => $item instanceof Product ? $item->inventory_subject_id : ($item?->subject_id ?? null),
                 'desc' => $transaction['desc'] ?? null,
                 'quantity' => $transaction['quantity'] ?? 1,
                 'unit' => $transaction['unit'] ?? null,

@@ -14,7 +14,11 @@ class InvoiceNumberService
     /** Return the conflict text as a hard error for callers without an interactive confirmation (void, fiscal-year transfer); the text is worded as a warning. */
     public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
     {
-        return $this->orderConflict($type, $number, $date, $fiscalYearId, $exceptInvoiceId, $returnedInvoiceId)?->text;
+        $conflict = $this->orderConflict($type, $number, $date, $fiscalYearId, $exceptInvoiceId, $returnedInvoiceId);
+
+        return $conflict?->type === 'warning'
+            ? $conflict->text.' '.__('If existing numbers are out of order, use the "Sort numbers" button on the invoices list.')
+            : $conflict?->text;
     }
 
     /**
