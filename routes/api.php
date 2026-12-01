@@ -95,7 +95,7 @@ Route::prefix('companies/{fiscal_year}')->middleware(['auth:sanctum', 'api-fisca
         ->name('api.products.store');
 
     Route::get('fiscal-years', [FiscalYearController::class, 'index'])
-        ->middleware('check-permission:companies.index')
+        ->middleware('check-permission:fiscal-years.index')
         ->name('api.fiscal-years.index');
 
     Route::get('config', [ConfigController::class, 'index'])

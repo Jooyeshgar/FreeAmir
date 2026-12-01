@@ -11,6 +11,7 @@ use App\Models\ProductGroup;
 use App\Models\ServiceGroup;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\ApiTokenAbilityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
@@ -30,6 +31,7 @@ class ApiScopingTest extends TestCase
     private array $permissions = [
         'api.access',
         'companies.index',
+        'fiscal-years.index',
         'customers.index', 'customers.show', 'customers.store',
         'products.index', 'products.store',
         'services.index', 'services.store',
@@ -99,6 +101,24 @@ class ApiScopingTest extends TestCase
             ->assertJsonPath('data.0.company_id', $this->fiscalYear->company_id)
             ->assertJsonPath('meta.company_id', $this->fiscalYear->company_id)
             ->assertJsonPath('meta.current_fiscal_year_id', $this->fiscalYear->id);
+    }
+
+    public function test_fiscal_years_index_accepts_a_token_with_only_the_fiscal_years_index_ability(): void
+    {
+        $this->assertTrue(
+            app(ApiTokenAbilityService::class)->abilities()->contains('fiscal-years.index')
+        );
+
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'fiscal-years.index']));
+        app('auth')->forgetGuards();
+
+        $headers = [
+            'Authorization' => 'Bearer '.$this->user->createToken('fiscal-years', ['fiscal-years.index'])->plainTextToken,
+        ];
+
+        $this->getJson($this->apiUrl('/fiscal-years'), $headers)
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $this->fiscalYear->id);
     }
 
     public function test_customers_endpoints_respect_fiscal_year_scope(): void
