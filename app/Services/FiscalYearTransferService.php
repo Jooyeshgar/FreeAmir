@@ -208,7 +208,8 @@ class FiscalYearTransferService
         }
 
         $warehouseId = $source->invoice_type->isVoid() ? $original?->warehouse_id : null;
-        $warehouseId ??= self::_matchTargetWarehouse($source, $targetFiscalYearId, $transferDependencies);
+        $ambiguousWarehouse = false;
+        $warehouseId ??= self::_matchTargetWarehouse($source, $targetFiscalYearId, $transferDependencies, $ambiguousWarehouse);
         $target = self::_createInvoiceInTarget($source, $targetFiscalYearId, $user, $validation, $original?->id, $warehouseId, $postInTarget);
 
         if ($postInTarget) {
@@ -218,7 +219,9 @@ class FiscalYearTransferService
                 }
                 if ($source->items->contains('itemable_type', Product::class) && $warehouseId === null) {
                     throw ValidationException::withMessages([
-                        'warehouse_id' => __('Warehouse for invoice :number could not be uniquely matched in the target fiscal year.', ['number' => $source->number]),
+                        'warehouse_id' => $ambiguousWarehouse
+                            ? __('Warehouse for invoice :number could not be uniquely matched in the target fiscal year.', ['number' => $source->number])
+                            : __('Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.', ['number' => $source->number]),
                     ]);
                 }
                 self::_withPostingContext($targetFiscalYearId, fn () => self::_approveTransferredInvoice($target, $user));
@@ -298,7 +301,7 @@ class FiscalYearTransferService
 
             try {
                 if ($payment->cheque_id) {
-                    // The cheque lifecycle owns this voucher. Transfer its posted entries without copying the cheque.
+                    // Deliberate: the cheque lifecycle owns this voucher. Transfer its posted entries without copying the cheque.
                     DB::transaction(function () use ($payment, $targetFiscalYearId, $user, $newPayment) {
                         $newDocument = self::_transferDocumentOnly($payment->document, $targetFiscalYearId, $user, $newPayment->id, Payment::class);
                         DocumentService::changeDocumentStatus($newDocument, $user, 'approved');
@@ -459,7 +462,7 @@ class FiscalYearTransferService
         return $newInvoice;
     }
 
-    private static function _matchTargetWarehouse(Invoice $invoice, int $targetFiscalYearId, bool $transferDependencies): ?int
+    private static function _matchTargetWarehouse(Invoice $invoice, int $targetFiscalYearId, bool $transferDependencies, bool &$ambiguous = false): ?int
     {
         if (! $invoice->warehouse_id) {
             return null;
@@ -471,7 +474,6 @@ class FiscalYearTransferService
         }
 
         $target = Warehouse::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId);
-        $ambiguous = false;
         foreach (['code', 'name'] as $attribute) {
             if (filled($source->{$attribute})) {
                 $matches = (clone $target)->where($attribute, $source->{$attribute})->limit(2)->pluck('id');
@@ -482,7 +484,7 @@ class FiscalYearTransferService
             }
         }
 
-        if ($transferDependencies && ! $ambiguous) {
+        if ($transferDependencies && ! $ambiguous && $invoice->items->contains('itemable_type', Product::class)) {
             return Warehouse::create([
                 'fiscal_year_id' => $targetFiscalYearId,
                 ...$source->only(['name', 'code', 'description']),

@@ -1,4 +1,5 @@
 {
+    "Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.": "Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.",
     "Invoice #:number was transferred as unapproved. :reason": "Invoice #:number was transferred as unapproved. :reason",
     "Ancillary cost #:number was transferred as unapproved. :reason": "Ancillary cost #:number was transferred as unapproved. :reason",
     "Payment #:number was transferred without an accounting document. :reason": "Payment #:number was transferred without an accounting document. :reason",

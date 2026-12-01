@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Enums\AncillaryCostType;
+use App\Enums\ChequeType;
 use App\Enums\CustomerType;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
+use App\Models\Cheque;
 use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
@@ -964,7 +966,7 @@ class FiscalYearTransferTest extends TestCase
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
 
         $this->assertTrue($result['success'], json_encode($result));
-        $this->assertStringContainsString(__('Warehouse for invoice :number could not be uniquely matched in the target fiscal year.', [
+        $this->assertStringContainsString(__('Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.', [
             'number' => $invoice->number,
         ]), implode(' ', $result['warnings']));
         $copy = $this->targetInvoices()->sole();
@@ -975,6 +977,30 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(30, $product->fresh()->quantity);
         $this->activate($this->target);
         $this->assertEquals(2, Warehouse::count());
+    }
+
+    public function test_invoice_transfer_copies_posted_cheque_payment_vouchers_without_the_cheque(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 40);
+        $cheque = Cheque::create([
+            'fiscal_year_id' => $this->source->id, 'sayad_number' => '1234567890123456', 'customer_id' => $invoice->customer_id, 'amount' => 40, 'write_date' => $invoice->date, 'due_date' => $invoice->date,
+            'direction' => ChequeType::RECEIVABLE, 'purpose' => ChequeType::RECEIVABLE, 'status' => ChequeType::CLEARED,
+        ]);
+        $invoice->payments()->sole()->update(['cheque_id' => $cheque->id]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $payment = $copy->payments()->sole();
+        $this->assertNull($payment->cheque_id);
+        $this->assertNotNull($payment->document->approved_at);
+        $this->assertEquals(0, $payment->document->transactions()->sum('value'));
+        $this->assertSame(InvoiceStatus::PARTIALLY_PAID, $copy->status);
+        $this->assertSame(0, Cheque::count());
     }
 
     public function test_sale_transfer_posts_using_destination_cost_and_stock(): void
