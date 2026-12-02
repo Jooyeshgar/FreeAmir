@@ -750,6 +750,7 @@ class InvoiceService
         CostOfGoodsService::updateProductsAverageCost($invoice);
         ProductService::updateWarehouseAverageCosts($invoice);
         self::syncCOGAfterForInvoiceItems($invoice);
+        self::shiftLaterSellSnapshots($invoice, true);
     }
 
     /**
@@ -777,6 +778,7 @@ class InvoiceService
         ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
         CostOfGoodsService::updateProductsAverageCost($invoice);
         ProductService::updateWarehouseAverageCosts($invoice);
+        self::shiftLaterSellSnapshots($invoice, false);
     }
 
     private function deactivateInvoice(Invoice $invoice): void
@@ -1007,8 +1009,13 @@ class InvoiceService
             }
         }
 
-        // Check for subsequent approved invoices (BUY or SELL) (hard rule - error)
-        $subsequent = self::findConflictingInvoices($invoice, $productIds, $nextStatus);
+        // Check for subsequent approved invoices (hard rule - error).
+        // فاکتور فروش روی بهای تمام شده اثری ندارد؛ پس فروش‌های بعدی مانع تایید یا لغو تایید
+        // فروش قبلی نیستند. فقط فاکتورهایی که میانگین بهای تمام شده را تغییر می‌دهند مانع هستند.
+        $blockingTypes = $invoice->invoice_type === InvoiceType::SELL
+            ? self::averageCostChangingTypes()
+            : [];
+        $subsequent = self::findConflictingInvoices($invoice, $productIds, $nextStatus, $blockingTypes);
 
         if ($subsequent->isNotEmpty()) {
             $conflicts->push([
@@ -1018,6 +1025,65 @@ class InvoiceService
         }
 
         return $conflicts;
+    }
+
+    /**
+     * Invoice types whose approval recalculates product average cost from the stock before them,
+     * so an earlier SELL cannot be posted or reversed once one of them is approved after it.
+     *
+     * @return array<InvoiceType>
+     */
+    private static function averageCostChangingTypes(): array
+    {
+        return [
+            InvoiceType::BUY,
+            InvoiceType::RETURN_BUY,
+            InvoiceType::RETURN_SELL,
+            InvoiceType::VOID,
+            InvoiceType::BEGINNING_INVENTORY,
+        ];
+    }
+
+    /**
+     * Keep the stock snapshots (quantity_at) right when a SELL is approved or unapproved
+     * before later approved SELL invoices of the same products.
+     *
+     * syncInvoiceItems stores the current stock as quantity_at, which is the stock after the
+     * later sales. The approved SELL gets back the stock at its own date, and the later sales'
+     * snapshots move by this invoice's quantity.
+     */
+    private static function shiftLaterSellSnapshots(Invoice $invoice, bool $approving): void
+    {
+        if ($invoice->invoice_type !== InvoiceType::SELL) {
+            return;
+        }
+
+        $invoice->loadMissing('items');
+
+        foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
+            $laterItems = InvoiceItem::where('itemable_type', Product::class)
+                ->where('itemable_id', $item->itemable_id)
+                ->whereHas('invoice', fn ($q) => $q->whereKeyNot($invoice->id)
+                    ->where('invoice_type', InvoiceType::SELL)
+                    ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                    ->where(fn ($q) => $q->where('date', '>', $invoice->date)
+                        ->orWhere(fn ($sub) => $sub->where('date', $invoice->date)->where('id', '>', $invoice->id))))
+                ->get();
+
+            if ($laterItems->isEmpty()) {
+                continue;
+            }
+
+            $quantity = (float) $item->quantity;
+
+            if ($approving) {
+                $item->update(['quantity_at' => (float) $item->quantity_at + (float) $laterItems->sum('quantity')]);
+            }
+
+            foreach ($laterItems as $laterItem) {
+                $laterItem->update(['quantity_at' => (float) $laterItem->quantity_at + ($approving ? -$quantity : $quantity)]);
+            }
+        }
     }
 
     /**
