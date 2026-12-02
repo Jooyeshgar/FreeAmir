@@ -3838,5 +3838,14 @@
     "Provide exactly one of subject_id or subject_code for each row.": "Provide exactly one of subject_id or subject_code for each row.",
     "The selected subject is invalid.": "The selected subject is invalid.",
     "The name field is required.": "The name field is required.",
-    "A subject with this name already exists under the same parent; the existing subject is returned.": "A subject with this name already exists under the same parent; the existing subject is returned."
+    "A subject with this name already exists under the same parent; the existing subject is returned.": "A subject with this name already exists under the same parent; the existing subject is returned.",
+    "The minimum amount cannot be greater than the maximum amount.": "The minimum amount cannot be greater than the maximum amount.",
+    "No cheques matched the filters.": "No cheques matched the filters.",
+    "Found :total cheques (showing page :page of :last_page).": "Found :total cheques (showing page :page of :last_page).",
+    "Cheque not found in the selected fiscal year.": "Cheque not found in the selected fiscal year.",
+    "Cheque :number (ID :id): status :status, amount :amount, :documents linked documents, :history status changes.": "Cheque :number (ID :id): status :status, amount :amount, :documents linked documents, :history status changes.",
+    "document_number can only be combined with the Document model type.": "document_number can only be combined with the Document model type.",
+    "Unknown model type. Use a model class name such as Document, Invoice, Cheque or Subject, or document_row.": "Unknown model type. Use a model class name such as Document, Invoice, Cheque or Subject, or document_row.",
+    "No activity log entries matched the filters.": "No activity log entries matched the filters.",
+    "Found :total activity log entries (showing page :page of :last_page).": "Found :total activity log entries (showing page :page of :last_page)."
 }
