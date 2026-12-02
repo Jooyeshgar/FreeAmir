@@ -12,7 +12,6 @@ variables:
   DEPLOY_HOST: "ir7.jooyeshgar.net"
   DEPLOY_PORT: "2891"
   DEPLOY_USER: "freeamir"
-  DEPLOY_PORT: "2891"
   DEPLOY_PATH: "/home/freeamir/application"
   DEPLOY_PHP: "/usr/local/bin/ea-php83"
   DEPLOY_URL: "https://app.freeamir.com"
@@ -139,7 +138,7 @@ release:
       - release.tar.gz
     expire_in: 1 month
 
-# Every remote step runs over SSH from the runner; the server only stores releases/ and shared/ (.env and storage/).
+# Deploy and rollback manage releases on the server over SSH.
 .ssh_setup:
   tags:
     - docker-runner
@@ -174,14 +173,19 @@ deploy_develop:
     - if [ "$DEPLOY_KEEP_RELEASES" -lt 2 ]; then echo "DEPLOY_KEEP_RELEASES must be at least 2"; exit 1; fi
     - RELEASE="$(date -u +%Y%m%d%H%M%S)-$CI_COMMIT_SHORT_SHA"
     - RELEASE_DIR="$DEPLOY_PATH/releases/$RELEASE"
+    - SHARED_DIR="$DEPLOY_PATH/shared"
     - mkdir build && tar -xzf release.tar.gz -C build && rm -rf build/storage
-    # Checks the shared .env and storage exist and finds the live release to hard-link unchanged files from.
+    # Before the first deploy, populate shared/.env and shared/storage with the environment's configuration and data.
+    # Keep persistent paths referenced by retained releases valid for rollback.
     - |
       PREVIOUS="$($SSH_CMD "$REMOTE" bash -se <<EOF
       set -euo pipefail
-      test -f '$DEPLOY_PATH/shared/.env' || { echo "Missing $DEPLOY_PATH/shared/.env" >&2; exit 1; }
-      mkdir -p '$DEPLOY_PATH/releases' '$DEPLOY_PATH/shared/storage/app/public' '$DEPLOY_PATH/shared/storage/framework/cache/data' \
-        '$DEPLOY_PATH/shared/storage/framework/sessions' '$DEPLOY_PATH/shared/storage/framework/views' '$DEPLOY_PATH/shared/storage/logs'
+      test -f '$SHARED_DIR/.env' || { echo "Missing $SHARED_DIR/.env" >&2; exit 1; }
+      grep -Eq '^APP_KEY=base64:[A-Za-z0-9+/]' '$SHARED_DIR/.env' || { echo "APP_KEY is not set in $SHARED_DIR/.env" >&2; exit 1; }
+      test -d '$SHARED_DIR/storage' || { echo "Missing $SHARED_DIR/storage" >&2; exit 1; }
+      mkdir -p '$DEPLOY_PATH/releases' '$SHARED_DIR/storage/app/public' '$SHARED_DIR/storage/app/private' \
+        '$SHARED_DIR/storage/framework/cache/data' '$SHARED_DIR/storage/framework/sessions' \
+        '$SHARED_DIR/storage/framework/views' '$SHARED_DIR/storage/logs'
       if [ -L '$DEPLOY_PATH/current' ]; then readlink -f '$DEPLOY_PATH/current'; fi
       EOF
       )"
@@ -196,8 +200,8 @@ deploy_develop:
       set -euo pipefail
       trap "rm -rf '$RELEASE_DIR'" ERR
       cd '$RELEASE_DIR'
-      ln -s '$DEPLOY_PATH/shared/storage' storage
-      ln -s '$DEPLOY_PATH/shared/.env' .env
+      ln -s '$SHARED_DIR/storage' storage
+      ln -s '$SHARED_DIR/.env' .env
       $DEPLOY_PHP artisan package:discover --no-interaction </dev/null
       $DEPLOY_PHP artisan migrate --force --no-interaction </dev/null
       $DEPLOY_PHP artisan config:cache </dev/null
@@ -206,7 +210,7 @@ deploy_develop:
       ln -sfn '$RELEASE_DIR' '$DEPLOY_PATH/current.new'
       mv -T '$DEPLOY_PATH/current.new' '$DEPLOY_PATH/current'
       trap - ERR
-      touch '$RELEASE_DIR/public/index.php'
+      touch '$DEPLOY_PATH'/releases/*/public/index.php
       echo "Live release: $RELEASE"
       cd '$DEPLOY_PATH/releases'
       ls -1 | sort | head -n -$DEPLOY_KEEP_RELEASES | xargs -r rm -rf
@@ -243,17 +247,26 @@ rollback_develop:
       current="$(basename "$(readlink -f "$DEPLOY_PATH/current")")"
       previous="$(ls -1 | sort | awk -v c="$current" '$0 == c { print p; exit } { p = $0 }')"
       if [ -z "$previous" ]; then echo "No release before $current" >&2; exit 1; fi
+      target_revision=''
+      if [ -e "$previous/REVISION" ]; then
+        target_revision="$(cat "$previous/REVISION")"
+        test -n "$target_revision" || { echo "Empty REVISION file in release $previous" >&2; exit 1; }
+      else
+        echo "Release $previous has no REVISION file. Verifying rollback with /up only." >&2
+      fi
       ln -sfn "$DEPLOY_PATH/releases/$previous" "$DEPLOY_PATH/current.new"
       mv -T "$DEPLOY_PATH/current.new" "$DEPLOY_PATH/current"
-      touch "$DEPLOY_PATH/releases/$previous/public/index.php"
+      touch "$DEPLOY_PATH"/releases/*/public/index.php
       echo "Rolled back from $current to $previous" >&2
-      cat "$DEPLOY_PATH/releases/$previous/REVISION"
+      printf '%s\n' "$target_revision"
       EOF
       )"
     - |
       for attempt in $(seq 1 30); do
-        if curl -fsS -o /dev/null "$DEPLOY_URL/up" && [ "$(curl -fsS "$DEPLOY_URL/revision")" = "$TARGET_REVISION" ]; then
-          echo "Rollback OK: $TARGET_REVISION is live"; exit 0
+        if curl -fsS -o /dev/null "$DEPLOY_URL/up" &&
+            { [ -z "$TARGET_REVISION" ] || [ "$(curl -fsS "$DEPLOY_URL/revision")" = "$TARGET_REVISION" ]; }; then
+          echo "Rollback health check passed${TARGET_REVISION:+ for $TARGET_REVISION}"
+          exit 0
         fi
         $SSH_CMD "$REMOTE" "touch '$DEPLOY_PATH'/releases/*/public/index.php"
         sleep 6
