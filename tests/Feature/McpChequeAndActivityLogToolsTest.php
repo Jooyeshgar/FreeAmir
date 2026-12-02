@@ -311,7 +311,7 @@ class McpChequeAndActivityLogToolsTest extends TestCase
 
         $linked = collect($cheque['linked_documents'])->keyBy('id');
         $this->assertEqualsCanonicalizing([$issueDocument->id, $clearDocument->id, $paymentDocument->id, $linkedDocument->id], $linked->keys()->all());
-        $this->assertSame($issueDocument->number, $linked[$issueDocument->id]['number']);
+        $this->assertSame($issueDocument->fresh()->number, $linked[$issueDocument->id]['number']);
         $this->assertSame(['history'], $linked[$issueDocument->id]['linked_via']);
         $this->assertSame(['history'], $linked[$clearDocument->id]['linked_via']);
         $this->assertSame(['payment'], $linked[$paymentDocument->id]['linked_via']);
@@ -332,7 +332,7 @@ class McpChequeAndActivityLogToolsTest extends TestCase
         $this->assertSame('issued', $history[0]['to_status']);
         $this->assertSame(['id' => $this->user->id, 'name' => 'Accountant'], $history[0]['user']);
         $this->assertSame($issueDocument->id, $history[0]['document_id']);
-        $this->assertSame($issueDocument->number, $history[0]['document_number']);
+        $this->assertSame($issueDocument->fresh()->number, $history[0]['document_number']);
         $this->assertSame('issued', $history[1]['from_status']);
         $this->assertSame('cleared', $history[1]['to_status']);
         $this->assertSame($payment->id, $history[1]['payment_id']);
