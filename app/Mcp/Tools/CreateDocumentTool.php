@@ -4,9 +4,9 @@ namespace App\Mcp\Tools;
 
 use App\Http\Requests\StoreTransactionRequest;
 use App\Mcp\Support\ContextResolver;
+use App\Mcp\Tools\Concerns\ResolvesDocumentRows;
 use App\Models\CommercialLedgerExport;
 use App\Models\FiscalYear;
-use App\Models\Subject;
 use App\Services\DocumentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
@@ -14,6 +14,8 @@ use Laravel\Mcp\Response;
 
 class CreateDocumentTool extends AccountingTool
 {
+    use ResolvesDocumentRows;
+
     protected string $name = 'create_document';
 
     protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency.';
@@ -67,28 +69,7 @@ class CreateDocumentTool extends AccountingTool
             throw ValidationException::withMessages(['date' => __('Provide a document date within the selected fiscal year.')]);
         }
 
-        $rows = [];
-        $totalDebit = 0;
-        $totalCredit = 0;
-        foreach ($arguments['rows'] as $index => $row) {
-            $subject = $this->resolveSubject($row, $index);
-            // Compare in hundredths so float noise never decides balance.
-            $debit = (int) round(((float) ($row['debit'] ?? 0)) * 100);
-            $credit = (int) round(((float) ($row['credit'] ?? 0)) * 100);
-            if (($debit > 0) === ($credit > 0)) {
-                throw ValidationException::withMessages(["rows.$index" => __('Each row needs exactly one of debit or credit, greater than zero.')]);
-            }
-            $totalDebit += $debit;
-            $totalCredit += $credit;
-            $rows[] = ['subject' => $subject, 'desc' => (string) $row['description'], 'debit' => $debit / 100, 'credit' => $credit / 100];
-        }
-
-        if ($totalDebit !== $totalCredit) {
-            throw ValidationException::withMessages(['rows' => __('The document is not balanced: total debit :debit differs from total credit :credit.', [
-                'debit' => $totalDebit / 100,
-                'credit' => $totalCredit / 100,
-            ])]);
-        }
+        ['rows' => $rows, 'total_debit' => $totalDebit, 'total_credit' => $totalCredit] = $this->resolveRows($arguments['rows']);
 
         if (! ($arguments['ledger_confirmation'] ?? false)
             && CommercialLedgerExport::query()->where('from_date', '<=', $date)->where('to_date', '>=', $date)->exists()) {
@@ -146,22 +127,5 @@ class CreateDocumentTool extends AccountingTool
             ])->all(),
             'message' => __('Document created successfully as an unapproved draft.'),
         ]);
-    }
-
-    private function resolveSubject(array $row, int $index): Subject
-    {
-        $hasId = isset($row['subject_id']);
-        $code = isset($row['subject_code']) ? preg_replace('/[^0-9]/', '', (string) $row['subject_code']) : '';
-        if ($hasId === ($code !== '')) {
-            throw ValidationException::withMessages(["rows.$index.subject_id" => __('Provide exactly one of subject_id or subject_code for each row.')]);
-        }
-
-        // Subject is scoped to the selected fiscal year, so another company's subjects never resolve.
-        $subject = $hasId ? Subject::query()->find((int) $row['subject_id']) : Subject::query()->where('code', $code)->first();
-        if (! $subject) {
-            throw ValidationException::withMessages(["rows.$index.subject_id" => __('The selected subject is invalid.')]);
-        }
-
-        return $subject;
     }
 }

@@ -28,7 +28,7 @@ return [
                - Never guess IDs or pick an ambiguous customer, group, warehouse, or product.
                - Products start with zero stock. Product codes must be numeric digits only (or omitted to auto-generate).
                - create_invoice always creates an unapproved draft; NEVER call approve_invoice unless the user explicitly instructs you to approve or post the invoice.
-               - create_document always creates an unapproved, balanced draft document; never approve documents on your own. create_subject returns the existing subject when the name already exists under the same parent, so search with list_subjects first.
+               - create_document always creates an unapproved, balanced draft document; never approve documents on your own. update_document edits only an unapproved, unlinked document (rows sent replace all existing rows) and never approves it. create_subject returns the existing subject when the name already exists under the same parent, so search with list_subjects first.
                - Use list_documents to search documents and get_document to see every row of one document (document_id and document_number match get_subject_ledger and create_document).
                - Creation tools are not idempotent: never retry blindly after an uncertain network error; verify first.
 

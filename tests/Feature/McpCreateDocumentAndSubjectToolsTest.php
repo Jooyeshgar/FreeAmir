@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
@@ -21,7 +22,7 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
 {
     use RefreshDatabase, SeederHelper;
 
-    private const ALL = ['api.access', 'documents.store', 'documents.create', 'subjects.store', 'subjects.create', 'subjects.index'];
+    private const ALL = ['api.access', 'documents.store', 'documents.create', 'documents.update', 'documents.edit', 'subjects.store', 'subjects.create', 'subjects.index'];
 
     private User $user;
 
@@ -216,6 +217,156 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
 
         $this->assertStringContainsString('"fiscal_year"', $message);
         $this->assertSame(0, Document::withoutGlobalScopes()->count());
+    }
+
+    private function draft(array $attributes = []): Document
+    {
+        $data = $this->callTool('create_document', $this->documentArguments());
+
+        $document = Document::withoutGlobalScopes()->findOrFail($data['id']);
+        $document->forceFill($attributes)->save();
+
+        return $document;
+    }
+
+    public function test_update_document_edits_title_date_and_replaces_rows_without_approving(): void
+    {
+        $document = $this->draft();
+        $number = $document->number;
+        $other = $this->root($this->year, '040');
+
+        $data = $this->callTool('update_document', [
+            'document_id' => $document->id,
+            'title' => 'Corrected commission',
+            'date' => '2026-05-02',
+            'rows' => [
+                ['subject_id' => $other->id, 'description' => 'New debit', 'debit' => 700.5],
+                ['subject_code' => $this->bank->code, 'description' => 'New credit', 'credit' => 700.5],
+            ],
+        ]);
+
+        $this->assertFalse($data['approved']);
+        $this->assertSame('Corrected commission', $data['title']);
+        $this->assertSame('2026-05-02', $data['date']);
+        $this->assertEquals(700.5, $data['total_debit']);
+        $this->assertEquals(700.5, $data['total_credit']);
+        $this->assertSame($other->code, $data['rows'][0]['subject_code']);
+
+        $fresh = Document::withoutGlobalScopes()->findOrFail($document->id);
+        $this->assertNull($fresh->approved_at);
+        $this->assertNull($fresh->approver_id);
+        $this->assertEquals($number, $fresh->number);
+        $this->assertSame('Corrected commission', $fresh->title);
+        $this->assertSame('2026-05-02', $fresh->date->toDateString());
+        $values = Transaction::where('document_id', $document->id)->pluck('value', 'subject_id');
+        $this->assertCount(2, $values);
+        $this->assertEquals(-700.5, $values[$other->id]);
+        $this->assertEquals(700.5, $values[$this->bank->id]);
+    }
+
+    public function test_update_document_without_rows_keeps_existing_rows(): void
+    {
+        $document = $this->draft();
+        $before = Transaction::where('document_id', $document->id)->orderBy('id')->pluck('id')->all();
+
+        $data = $this->callTool('update_document', ['number' => $document->number, 'title' => 'Only the title']);
+
+        $this->assertSame('Only the title', $data['title']);
+        $this->assertCount(2, $data['rows']);
+        $this->assertSame($before, Transaction::where('document_id', $document->id)->orderBy('id')->pluck('id')->all());
+        $this->assertSame('2026-04-25', Document::withoutGlobalScopes()->findOrFail($document->id)->date->toDateString());
+    }
+
+    public function test_update_document_rejects_invalid_input_and_keeps_the_document_unchanged(): void
+    {
+        $document = $this->draft();
+        $unbalanced = [
+            ['subject_id' => $this->expense->id, 'description' => 'x', 'debit' => 10],
+            ['subject_id' => $this->bank->id, 'description' => 'y', 'credit' => 9],
+        ];
+
+        $this->callError('update_document', ['document_id' => $document->id, 'rows' => $unbalanced]);
+        $this->callError('update_document', ['document_id' => $document->id, 'rows' => [$unbalanced[0]]]);
+        $this->callError('update_document', ['document_id' => $document->id, 'date' => '2030-01-01']);
+        $this->callError('update_document', ['document_id' => $document->id]);
+        $this->callError('update_document', ['document_id' => 999999, 'title' => 'Missing']);
+
+        $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
+        $this->assertEquals(-1500, Transaction::where('document_id', $document->id)->where('subject_id', $this->expense->id)->value('value'));
+    }
+
+    public function test_update_document_rejects_a_subject_from_another_fiscal_year(): void
+    {
+        $document = $this->draft();
+        $foreign = $this->root($this->otherYear, '040013');
+
+        $message = $this->callError('update_document', ['document_id' => $document->id, 'rows' => [
+            ['subject_id' => $foreign->id, 'description' => 'x', 'debit' => 5],
+            ['subject_id' => $this->bank->id, 'description' => 'y', 'credit' => 5],
+        ]]);
+
+        $this->assertStringContainsString('rows.0.subject_id', $message);
+        $this->assertEquals(-1500, Transaction::where('document_id', $document->id)->where('subject_id', $this->expense->id)->value('value'));
+    }
+
+    public function test_update_document_rejects_approved_linked_and_closing_documents(): void
+    {
+        $approved = $this->draft(['approved_at' => now(), 'approver_id' => $this->user->id]);
+        $this->callError('update_document', ['document_id' => $approved->id, 'title' => 'Nope nope']);
+
+        $linked = $this->draft(['documentable_type' => Invoice::class, 'documentable_id' => 1]);
+        $this->callError('update_document', ['document_id' => $linked->id, 'title' => 'Nope nope']);
+
+        $closing = $this->draft();
+        $this->year->update(['closing_document_id' => $closing->id]);
+        $this->callError('update_document', ['document_id' => $closing->id, 'title' => 'Nope nope']);
+
+        foreach ([$approved, $linked, $closing] as $document) {
+            $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
+        }
+        $this->assertNotNull(Document::withoutGlobalScopes()->findOrFail($approved->id)->approved_at);
+    }
+
+    public function test_update_document_is_rejected_in_a_closed_fiscal_year(): void
+    {
+        $document = $this->draft();
+        DB::table('fiscal_years')->where('id', $this->year->id)->update(['closed_at' => now()]);
+
+        $message = $this->callError('update_document', ['document_id' => $document->id, 'title' => 'Closed year edit']);
+
+        $this->assertStringContainsString('"fiscal_year"', $message);
+        $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
+    }
+
+    public function test_update_document_needs_ledger_confirmation_on_an_exported_ledger_date(): void
+    {
+        $document = $this->draft();
+        DB::table('commercial_ledger_exports')->insert([
+            'fiscal_year_id' => $this->year->id, 'creator_id' => $this->user->id,
+            'from_date' => '2026-04-01', 'to_date' => '2026-04-30', 'format' => 'pdf',
+            'ledger_type' => 1, 'status' => 'ready', 'seal_tracking_code' => 'T-1', 'file_path' => 'ledger.pdf', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->callError('update_document', ['document_id' => $document->id, 'title' => 'Ledger edit']);
+        $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
+
+        $data = $this->callTool('update_document', ['document_id' => $document->id, 'title' => 'Ledger edit', 'ledger_confirmation' => true]);
+        $this->assertSame('Ledger edit', $data['title']);
+    }
+
+    public function test_update_document_requires_the_update_permissions(): void
+    {
+        $document = $this->draft();
+        $creator = $this->tokenFor(['api.access', 'documents.store', 'documents.create']);
+        $editor = $this->tokenFor(['api.access', 'documents.update', 'documents.edit']);
+
+        $this->assertNotContains('update_document', $this->toolNames($creator));
+        $this->assertContains('update_document', $this->toolNames($editor));
+        $this->withToken($creator)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'update_document', 'arguments' => ['fiscal_year_id' => $this->year->id, 'document_id' => $document->id, 'title' => 'No access']],
+        ])->assertStatus(400);
+        $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
     }
 
     public function test_create_document_numbering_is_scoped_to_the_selected_fiscal_year(): void

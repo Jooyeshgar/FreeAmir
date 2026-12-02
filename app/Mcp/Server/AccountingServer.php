@@ -30,6 +30,7 @@ use App\Mcp\Tools\ListDocumentsTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
 use App\Mcp\Tools\ListSubjectsTool;
+use App\Mcp\Tools\UpdateDocumentTool;
 use App\Mcp\Tools\UpdateInvoiceTool;
 use App\Mcp\Tools\UpdateProductTool;
 use App\Services\ActivityLogService;
@@ -70,6 +71,7 @@ class AccountingServer extends Server
         CreateInvoiceTool::class,
         CreateSubjectTool::class,
         CreateDocumentTool::class,
+        UpdateDocumentTool::class,
         ApproveInvoiceTool::class,
         UpdateInvoiceTool::class,
         UpdateProductTool::class,
