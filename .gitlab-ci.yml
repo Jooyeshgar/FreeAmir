@@ -1,6 +1,21 @@
 stages:
+  - build
   - test
-  - deploy_develop
+  - package
+  - deploy
+
+variables:
+  # Local Nexus proxies shared with other team projects.
+  NEXUS_COMPOSER_URL: "http://192.168.1.110:8081/repository/composer-proxy"
+  NPM_CONFIG_REGISTRY: "http://192.168.1.110:8081/repository/npm-proxy/"
+  # SSH_PRIVATE_KEY and SSH_KNOWN_HOSTS are protected File variables.
+  DEPLOY_HOST: "ir7.jooyeshgar.net"
+  DEPLOY_PORT: "2891"
+  DEPLOY_USER: "freeamir"
+  DEPLOY_PATH: "/home/freeamir/application"
+  DEPLOY_PHP: "/usr/local/bin/ea-php83"
+  DEPLOY_URL: "https://app.freeamir.com"
+  DEPLOY_KEEP_RELEASES: "5"
 
 cache:
   paths:
@@ -8,27 +23,52 @@ cache:
     - node_modules/
     - composer.phar
 
-test:
-  stage: test
+assets:
+  stage: build
   tags:
     - docker-runner
-  
+  image: node:24-bookworm-slim
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm-cache/
+  variables:
+    NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.npm-cache"
+  script:
+    - npm ci --no-audit --no-fund
+    - npm run build
+  artifacts:
+    paths:
+      - public/build/
+    expire_in: 1 day
+
+test:
+  stage: test
+  needs:
+    - job: assets
+      artifacts: true
+  tags:
+    - docker-runner
+
   image:
     name: ghcr.io/jooyeshgar/freeamir-app:latest
     pull_policy: if-not-present
-    entrypoint: [""] 
-  
+    entrypoint: [""]
+
   services:
     - name: mariadb:11
       alias: mariadb
       pull_policy: if-not-present
 
   variables:
+    COMPOSER_HOME: "$CI_PROJECT_DIR/.composer"
     MARIADB_DATABASE: testing_db
     MARIADB_USER: test_user
     MARIADB_PASSWORD: test_password
     MARIADB_ROOT_PASSWORD: root_password
-    
+
     DB_CONNECTION: mysql
     DB_HOST: mariadb
     DB_PORT: 3306
@@ -39,7 +79,7 @@ test:
   before_script:
     - cp .env.ci .env
     - mkdir -p .composer
-    
+
     - |
       if [ ! -f composer.phar ]; then
         echo "Downloading composer.phar directly..."
@@ -48,8 +88,10 @@ test:
         echo "Using cached composer.phar"
       fi
 
+    - php composer.phar config -g secure-http false
+    - php composer.phar config -g repos.packagist composer "$NEXUS_COMPOSER_URL"
     - php composer.phar install --no-scripts --ignore-platform-reqs --no-interaction
-    
+
     - |
       echo "Waiting for MariaDB..."
       for i in $(seq 1 30); do
@@ -61,33 +103,172 @@ test:
         sleep 2
       done
 
-    - mkdir -p public/build
-    - |
-      echo '{
-        "resources/css/app.css": {
-          "file": "app.css",
-          "src": "resources/css/app.css"
-        },
-        "resources/js/app.js": {
-          "file": "app.js",
-          "src": "resources/js/app.js"
-        }
-      }' > public/build/manifest.json
-
     - php artisan key:generate || true
     - php artisan migrate:fresh --seed
 
   script:
     - php artisan test --colors=never
 
+# Production package of the tested commit: no dev dependencies, built assets, no tooling files.
+release:
+  stage: package
+  tags:
+    - docker-runner
+  image: composer:2
+  rules:
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+  needs:
+    - job: assets
+      artifacts: true
+    - job: test
+  cache: []
+  before_script: []
+  script:
+    - composer config -g secure-http false
+    - composer config -g repos.packagist composer "$NEXUS_COMPOSER_URL"
+    - composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-dev --optimize-autoloader --ignore-platform-reqs
+    - echo "$CI_COMMIT_SHA" > REVISION
+    - >
+      tar -czf release.tar.gz
+      app artisan bootstrap composer.json composer.lock config database lang
+      public resources routes storage vendor REVISION
+  artifacts:
+    name: "release-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - release.tar.gz
+    expire_in: 1 month
+
+# Deploy and rollback manage releases on the server over SSH.
+.ssh_setup:
+  tags:
+    - docker-runner
+  image: alpine:3.20
+  resource_group: develop
+  variables:
+    GIT_STRATEGY: none
+  cache: []
+  before_script:
+    - apk add --no-cache openssh-client rsync curl tar
+    - eval "$(ssh-agent -s)"
+    - '{ cat "$SSH_PRIVATE_KEY"; echo; } | tr -d "\r" | ssh-add -'
+    - install -d -m 700 ~/.ssh
+    - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+    - export REMOTE="$DEPLOY_USER@$DEPLOY_HOST"
+    - export SSH_CMD="ssh -p $DEPLOY_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
+  after_script: []
 
 deploy_develop:
-  stage: deploy_develop
-  when: manual
-  only:
-    - main
-
-  before_script: []
-  after_script: []
+  extends: .ssh_setup
+  stage: deploy
+  rules:
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+      when: manual
+  needs:
+    - job: release
+      artifacts: true
+  environment:
+    name: develop
+    url: $DEPLOY_URL
   script:
-    - ./vendor/bin/envoy run deploy
+    - if [ "$DEPLOY_KEEP_RELEASES" -lt 2 ]; then echo "DEPLOY_KEEP_RELEASES must be at least 2"; exit 1; fi
+    - RELEASE="$(date -u +%Y%m%d%H%M%S)-$CI_COMMIT_SHORT_SHA"
+    - RELEASE_DIR="$DEPLOY_PATH/releases/$RELEASE"
+    - SHARED_DIR="$DEPLOY_PATH/shared"
+    - mkdir build && tar -xzf release.tar.gz -C build && rm -rf build/storage
+    # Before the first deploy, populate shared/.env and shared/storage with the environment's configuration and data.
+    # Keep persistent paths referenced by retained releases valid for rollback.
+    - |
+      PREVIOUS="$($SSH_CMD "$REMOTE" bash -se <<EOF
+      set -euo pipefail
+      test -f '$SHARED_DIR/.env' || { echo "Missing $SHARED_DIR/.env" >&2; exit 1; }
+      grep -Eq '^APP_KEY=base64:[A-Za-z0-9+/]' '$SHARED_DIR/.env' || { echo "APP_KEY is not set in $SHARED_DIR/.env" >&2; exit 1; }
+      test -d '$SHARED_DIR/storage' || { echo "Missing $SHARED_DIR/storage" >&2; exit 1; }
+      mkdir -p '$DEPLOY_PATH/releases' '$SHARED_DIR/storage/app/public' '$SHARED_DIR/storage/app/private' \
+        '$SHARED_DIR/storage/framework/cache/data' '$SHARED_DIR/storage/framework/sessions' \
+        '$SHARED_DIR/storage/framework/views' '$SHARED_DIR/storage/logs'
+      if [ -L '$DEPLOY_PATH/current' ]; then readlink -f '$DEPLOY_PATH/current'; fi
+      EOF
+      )"
+    - LINK_DEST=""; if [ -n "$PREVIOUS" ]; then LINK_DEST="--link-dest=$PREVIOUS"; fi
+    # vendor/ is reinstalled with fresh mtimes every pipeline, so compare by checksum.
+    - |
+      rsync -rlpcz $LINK_DEST -e "$SSH_CMD" build/ "$REMOTE:$RELEASE_DIR/" \
+        || { $SSH_CMD "$REMOTE" "rm -rf '$RELEASE_DIR'"; exit 1; }
+    # A failure before the swap removes the half-built release so it is never kept or rolled back to.
+    - |
+      $SSH_CMD "$REMOTE" bash -se <<EOF
+      set -euo pipefail
+      trap "rm -rf '$RELEASE_DIR'" ERR
+      cd '$RELEASE_DIR'
+      ln -s '$SHARED_DIR/storage' storage
+      ln -s '$SHARED_DIR/.env' .env
+      $DEPLOY_PHP artisan package:discover --no-interaction </dev/null
+      $DEPLOY_PHP artisan migrate --force --no-interaction </dev/null
+      $DEPLOY_PHP artisan config:cache </dev/null
+      $DEPLOY_PHP artisan route:cache </dev/null
+      $DEPLOY_PHP artisan view:cache </dev/null
+      ln -sfn '$RELEASE_DIR' '$DEPLOY_PATH/current.new'
+      mv -T '$DEPLOY_PATH/current.new' '$DEPLOY_PATH/current'
+      trap - ERR
+      touch '$DEPLOY_PATH'/releases/*/public/index.php
+      echo "Live release: $RELEASE"
+      cd '$DEPLOY_PATH/releases'
+      ls -1 | sort | head -n -$DEPLOY_KEEP_RELEASES | xargs -r rm -rf
+      EOF
+    # PHP-FPM's OPcache can keep serving the previous release, so index.php is touched until /revision matches.
+    - |
+      for attempt in $(seq 1 30); do
+        if curl -fsS -o /dev/null "$DEPLOY_URL/up" && [ "$(curl -fsS "$DEPLOY_URL/revision")" = "$CI_COMMIT_SHA" ]; then
+          echo "Health check OK: $CI_COMMIT_SHA is live"; exit 0
+        fi
+        $SSH_CMD "$REMOTE" "touch '$DEPLOY_PATH'/releases/*/public/index.php"
+        sleep 6
+      done
+      echo "Health check failed; run the rollback job if the site is broken"; exit 1
+
+# Points `current` back to the release before it. Database migrations are not reverted.
+rollback_develop:
+  extends: .ssh_setup
+  stage: deploy
+  rules:
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+      when: manual
+      allow_failure: true
+  needs: []
+  environment:
+    name: develop
+    url: $DEPLOY_URL
+    action: access
+  script:
+    - |
+      TARGET_REVISION="$($SSH_CMD "$REMOTE" "DEPLOY_PATH='$DEPLOY_PATH' bash -se" <<'EOF'
+      set -euo pipefail
+      cd "$DEPLOY_PATH/releases"
+      current="$(basename "$(readlink -f "$DEPLOY_PATH/current")")"
+      previous="$(ls -1 | sort | awk -v c="$current" '$0 == c { print p; exit } { p = $0 }')"
+      if [ -z "$previous" ]; then echo "No release before $current" >&2; exit 1; fi
+      target_revision=''
+      if [ -e "$previous/REVISION" ]; then
+        target_revision="$(cat "$previous/REVISION")"
+        test -n "$target_revision" || { echo "Empty REVISION file in release $previous" >&2; exit 1; }
+      else
+        echo "Release $previous has no REVISION file. Verifying rollback with /up only." >&2
+      fi
+      ln -sfn "$DEPLOY_PATH/releases/$previous" "$DEPLOY_PATH/current.new"
+      mv -T "$DEPLOY_PATH/current.new" "$DEPLOY_PATH/current"
+      touch "$DEPLOY_PATH"/releases/*/public/index.php
+      echo "Rolled back from $current to $previous" >&2
+      printf '%s\n' "$target_revision"
+      EOF
+      )"
+    - |
+      for attempt in $(seq 1 30); do
+        if curl -fsS -o /dev/null "$DEPLOY_URL/up" &&
+            { [ -z "$TARGET_REVISION" ] || [ "$(curl -fsS "$DEPLOY_URL/revision")" = "$TARGET_REVISION" ]; }; then
+          echo "Rollback health check passed${TARGET_REVISION:+ for $TARGET_REVISION}"
+          exit 0
+        fi
+        $SSH_CMD "$REMOTE" "touch '$DEPLOY_PATH'/releases/*/public/index.php"
+        sleep 6
+      done
+      echo "Rollback health check failed"; exit 1
