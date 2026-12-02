@@ -1033,7 +1033,7 @@ class InvoiceService
      *
      * @return array<InvoiceType>
      */
-    private static function averageCostChangingTypes(): array
+    public static function averageCostChangingTypes(): array
     {
         return [
             InvoiceType::BUY,
@@ -1063,7 +1063,9 @@ class InvoiceService
         foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
             $laterItems = InvoiceItem::where('itemable_type', Product::class)
                 ->where('itemable_id', $item->itemable_id)
-                ->whereHas('invoice', fn ($q) => $q->whereKeyNot($invoice->id)
+                ->whereHas('invoice', fn ($q) => $q->withoutGlobalScopes()
+                    ->where('fiscal_year_id', $invoice->fiscal_year_id)
+                    ->whereKeyNot($invoice->id)
                     ->where('invoice_type', InvoiceType::SELL)
                     ->whereIn('status', InvoiceStatus::approvedOrSettled())
                     ->where(fn ($q) => $q->where('date', '>', $invoice->date)

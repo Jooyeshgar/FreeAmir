@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InvoiceStatus;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\MoadianHistory;
 use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\User;
+use App\Services\GroupActionService;
 use App\Services\InvoiceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -103,6 +106,83 @@ class BackdatedSellApprovalTest extends TestCase
         $decision = InvoiceService::getChangeStatusValidation($this->findInvoice($earlierBuy->id));
 
         $this->assertFalse($decision->canProceed);
+    }
+
+    public function test_later_approved_sales_that_leave_too_little_stock_still_block_an_earlier_sale(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0, 'oversell' => false]);
+        $this->buy([$this->productItem($product, 10, 100)], date: '2026-10-01');
+        $earlier = $this->sell([$this->productItem($product, 3, 300)], approved: false, date: '2026-10-05')['invoice'];
+        $this->sell([$this->productItem($product, 8, 300)], date: '2026-10-10');
+
+        $decision = InvoiceService::getChangeStatusValidation($this->findInvoice($earlier->id));
+
+        $this->assertFalse($decision->canProceed);
+        $this->assertTrue($decision->messages->contains(fn ($m) => $m->text === __('insufficient_quantity_for_product')));
+        $this->assertFalse($decision->messages->contains(fn ($m) => $m->text === __('invoices.status_change.blocked_by_subsequent')));
+    }
+
+    public function test_same_day_sales_are_ordered_by_id_when_shifting_snapshots(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)], date: '2026-10-01');
+        $before = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-05')['invoice'];
+        $target = $this->sell([$this->productItem($product, 2, 300)], approved: false, date: '2026-10-05')['invoice'];
+        $after = $this->sell([$this->productItem($product, 3, 300)], date: '2026-10-05')['invoice'];
+
+        $this->assertSnapshots($before, $after, $product, 10, 9);
+
+        $this->approveInvoice($target);
+
+        // The same-day sale with a lower id comes first and keeps its snapshot; the higher id moves.
+        $this->assertSnapshots($before, $after, $product, 10, 7);
+        $this->assertEqualsWithDelta(9, $this->findInvoiceItem($this->findInvoice($target->id), $product)->quantity_at, 0.001);
+
+        $this->unapproveInvoice($target);
+
+        $this->assertSnapshots($before, $after, $product, 10, 9);
+    }
+
+    public function test_snapshots_shift_outside_the_active_fiscal_year_context(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)], date: '2026-10-01');
+        $earlier = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-05')['invoice'];
+        $later = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-10')['invoice'];
+        $latest = $this->sell([$this->productItem($product, 2, 300)], date: '2026-10-12')['invoice'];
+
+        $this->assertSnapshots($later, $latest, $product, 9, 8);
+
+        $otherYearId = FiscalYear::factory()->create(['year' => 1406])->id;
+        config(['active-fiscal-year-id' => $otherYearId]);
+
+        $shift = new \ReflectionMethod(InvoiceService::class, 'shiftLaterSellSnapshots');
+        $shift->invoke(null, Invoice::withoutGlobalScopes()->with('items')->findOrFail($earlier->id), false);
+
+        config(['active-fiscal-year-id' => $this->fiscalYearId]);
+        $this->assertSnapshots($later, $latest, $product, 10, 9);
+    }
+
+    public function test_intermediate_sale_is_not_a_dependent_of_an_earlier_sale(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 20, 100)], date: '2026-10-01');
+        $target = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-05')['invoice'];
+        $intermediate = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-08')['invoice'];
+        $laterBuy = $this->buy([$this->productItem($product, 5, 200)], date: '2026-10-10')['invoice'];
+        $saleAfterBuy = $this->sell([$this->productItem($product, 1, 300)], date: '2026-10-12')['invoice'];
+        MoadianHistory::create(['invoice_id' => $intermediate->id, 'data' => ['status' => 'success']]);
+
+        $service = app(GroupActionService::class);
+        $this->assertTrue($service->sentDependentInvoices($this->findInvoice($target->id))->isEmpty());
+
+        $service->inactivateDependentInvoices($this->findInvoice($target->id));
+
+        $this->assertSame(InvoiceStatus::APPROVED, $this->findInvoice($intermediate->id)->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $this->findInvoice($target->id)->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $this->findInvoice($laterBuy->id)->status);
+        // A sale after the later purchase still depends on it and is caught through it.
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $this->findInvoice($saleAfterBuy->id)->status);
     }
 
     private function assertSnapshots(Invoice $later, Invoice $latest, Product $product, float $laterAt, float $latestAt): void
