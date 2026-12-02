@@ -214,6 +214,9 @@ class GroupActionService
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
+            // Match InvoiceService status rules: a SELL depends only on later cost-changing invoices.
+            // Later sales after one of those are still found through it recursively.
+            ->when($invoice->invoice_type === InvoiceType::SELL, fn ($q) => $q->whereIn('invoice_type', InvoiceService::averageCostChangingTypes()))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {
