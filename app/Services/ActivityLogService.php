@@ -38,6 +38,9 @@ class ActivityLogService
 
     private ?User $requestAuthenticatedUser = null;
 
+    /** Entry point recorded with model events made outside the web UI (for example 'mcp'); null means the web application. */
+    private ?string $channel = null;
+
     /**
      * Update matching models without bypassing Eloquent model events.
      *
@@ -93,6 +96,21 @@ class ActivityLogService
         $this->actorAuthenticatedUserId = $authenticatedUserId;
 
         return $this->cachedActor;
+    }
+
+    /**
+     * Run a callback while model events are recorded as coming from the given channel.
+     */
+    public function withChannel(string $channel, callable $callback): mixed
+    {
+        $previous = $this->channel;
+        $this->channel = $channel;
+
+        try {
+            return $callback();
+        } finally {
+            $this->channel = $previous;
+        }
     }
 
     public function beginRequest(Request $request): void
@@ -186,6 +204,7 @@ class ActivityLogService
             'route' => $request->route()?->getName(),
             'method' => $request->method(),
             'ip_address' => $request->ip(),
+            'channel' => $this->channel,
             ...$this->impersonationProperties($actor, $authenticatedUser),
         ], fn (mixed $value) => $value !== null))->log($event);
     }
@@ -200,6 +219,31 @@ class ActivityLogService
     {
         $query = Activity::query()->selectRaw("activity_log.*, CASE WHEN source = 'request' THEN JSON_REMOVE(details, '$.models') ELSE details END AS details");
 
+        $this->applyFilters($query, $filters);
+
+        $activities = $this->paginateGroupedActivities($query);
+        $impersonatedUserIds = $activities->getCollection()
+            ->map(fn (Activity $activity) => $activity->details?->get('impersonated_user_id'))->filter()->unique();
+
+        return [
+            'activities' => $activities,
+            'metrics' => $this->metrics(),
+            'users' => User::query()->whereIn('id', Activity::query()->whereNotNull('user_id')->select('user_id'))->orderBy('name')->get(['id', 'name', 'email']),
+            'impersonatedUsers' => User::query()->whereIn('id', $impersonatedUserIds)->get(['id', 'name', 'email'])->keyBy('id'),
+            'fiscalYears' => FiscalYear::query()->with('company:id,name')->orderByDesc('year')->get(['id', 'company_id', 'year']),
+            'modelTypes' => $this->availableModelTypes(),
+            'filters' => $filters,
+        ];
+    }
+
+    /**
+     * Narrow an activity query with the platform audit-log filters.
+     *
+     * @param  Builder<Activity>  $query
+     * @param  array<string, mixed>  $filters
+     */
+    public function applyFilters(Builder $query, array $filters): void
+    {
         $query->when($filters['search'] ?? null, function ($query, string $search) {
             $query->where(function ($query) use ($search) {
                 $query->where('description', 'like', "%{$search}%")
@@ -236,20 +280,6 @@ class ActivityLogService
             }))
             ->when($filters['date_from'] ?? null, fn ($query, string $date) => $query->whereDate('created_at', '>=', $date))
             ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('created_at', '<=', $date));
-
-        $activities = $this->paginateGroupedActivities($query);
-        $impersonatedUserIds = $activities->getCollection()
-            ->map(fn (Activity $activity) => $activity->details?->get('impersonated_user_id'))->filter()->unique();
-
-        return [
-            'activities' => $activities,
-            'metrics' => $this->metrics(),
-            'users' => User::query()->whereIn('id', Activity::query()->whereNotNull('user_id')->select('user_id'))->orderBy('name')->get(['id', 'name', 'email']),
-            'impersonatedUsers' => User::query()->whereIn('id', $impersonatedUserIds)->get(['id', 'name', 'email'])->keyBy('id'),
-            'fiscalYears' => FiscalYear::query()->with('company:id,name')->orderByDesc('year')->get(['id', 'company_id', 'year']),
-            'modelTypes' => $this->availableModelTypes(),
-            'filters' => $filters,
-        ];
     }
 
     private function paginateGroupedActivities(Builder $query): LengthAwarePaginator

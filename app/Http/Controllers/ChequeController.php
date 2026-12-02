@@ -135,36 +135,17 @@ class ChequeController extends Controller
 
     private function filteredQuery(Request $request): Builder
     {
-        $query = Cheque::query();
-        $q = trim(toEnglish((string) $request->input('q')));
-        if ($q !== '') {
-            $query->where(function (Builder $builder) use ($q) {
-                $builder->where('cheque_number', 'like', "%{$q}%")
-                    ->orWhere('serial', 'like', "%{$q}%")
-                    ->orWhere('sayad_number', 'like', "%{$q}%")
-                    ->orWhereHas('customer', fn (Builder $customer) => $customer->where('name', 'like', "%{$q}%"));
-            });
-        }
-
-        foreach (['direction', 'purpose', 'status', 'customer_id'] as $field) {
-            if ($request->filled($field)) {
-                $query->where($field, $request->input($field));
-            }
-        }
-        if ($request->filled('amount_min')) {
-            $query->where('amount', '>=', convertToFloat($request->input('amount_min')));
-        }
-        if ($request->filled('amount_max')) {
-            $query->where('amount', '<=', convertToFloat($request->input('amount_max')));
-        }
-        if ($request->filled('due_from')) {
-            $query->whereDate('due_date', '>=', jalaliInputToGregorian($request->input('due_from'), 'due_from'));
-        }
-        if ($request->filled('due_to')) {
-            $query->whereDate('due_date', '<=', jalaliInputToGregorian($request->input('due_to'), 'due_to'));
-        }
-
-        return $query;
+        return $this->chequeService->filteredQuery([
+            'q' => trim(toEnglish((string) $request->input('q'))),
+            'direction' => $request->input('direction'),
+            'purpose' => $request->input('purpose'),
+            'status' => $request->input('status'),
+            'customer_id' => $request->input('customer_id'),
+            'amount_min' => $request->filled('amount_min') ? convertToFloat($request->input('amount_min')) : null,
+            'amount_max' => $request->filled('amount_max') ? convertToFloat($request->input('amount_max')) : null,
+            'due_from' => $request->filled('due_from') ? jalaliInputToGregorian($request->input('due_from'), 'due_from') : null,
+            'due_to' => $request->filled('due_to') ? jalaliInputToGregorian($request->input('due_to'), 'due_to') : null,
+        ]);
     }
 
     private function formData(?string $direction = null, ?Cheque $cheque = null, ?ChequeType $purpose = null): array

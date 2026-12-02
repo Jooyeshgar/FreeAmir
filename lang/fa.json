@@ -3831,5 +3831,14 @@
     "The selected subject is invalid.": "سرفصل انتخاب‌شده نامعتبر است.",
     "Parent subject not found in the given fiscal year.": "سرفصل پدر در سال مالی داده‌شده یافت نشد.",
     "The name field is required.": "فیلد نام الزامی است.",
-    "A subject with this name already exists under the same parent; the existing subject is returned.": "سرفصلی با همین نام زیر همین پدر وجود دارد؛ سرفصل موجود برگردانده شد."
+    "A subject with this name already exists under the same parent; the existing subject is returned.": "سرفصلی با همین نام زیر همین پدر وجود دارد؛ سرفصل موجود برگردانده شد.",
+    "The minimum amount cannot be greater than the maximum amount.": "مبلغ حداقل نمی‌تواند بیشتر از مبلغ حداکثر باشد.",
+    "No cheques matched the filters.": "چکی با این فیلترها پیدا نشد.",
+    "Found :total cheques (showing page :page of :last_page).": "تعداد :total چک پیدا شد (صفحه :page از :last_page).",
+    "Cheque not found in the selected fiscal year.": "چک در سال مالی انتخاب‌شده یافت نشد.",
+    "Cheque :number (ID :id): status :status, amount :amount, :documents linked documents, :history status changes.": "چک :number (شناسه :id): وضعیت :status، مبلغ :amount، :documents سند مرتبط، :history تغییر وضعیت.",
+    "document_number can only be combined with the Document model type.": "شماره سند فقط با نوع مدل سند قابل استفاده است.",
+    "Unknown model type. Use a model class name such as Document, Invoice, Cheque or Subject, or document_row.": "نوع مدل نامعتبر است. نام مدل مانند Document، Invoice، Cheque یا Subject، یا document_row را بدهید.",
+    "No activity log entries matched the filters.": "فعالیتی با این فیلترها پیدا نشد.",
+    "Found :total activity log entries (showing page :page of :last_page).": "تعداد :total فعالیت پیدا شد (صفحه :page از :last_page)."
 }

@@ -14,6 +14,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Subject;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,47 @@ class ChequeService
     private const DOCUMENTS_PAYABLE_CONFIG = 'cheque_documents_payable';
 
     public function __construct(private readonly PaymentService $paymentService) {}
+
+    /**
+     * Cheques of the active fiscal year narrowed by the shared list/report filters.
+     * Dates are Gregorian Y-m-d and amounts are plain numbers; callers normalise user input first.
+     *
+     * @param  array{q?: ?string, direction?: mixed, purpose?: mixed, status?: mixed, customer_id?: mixed, amount_min?: mixed, amount_max?: mixed, due_from?: ?string, due_to?: ?string}  $filters
+     * @return Builder<Cheque>
+     */
+    public function filteredQuery(array $filters): Builder
+    {
+        $query = Cheque::query();
+        $q = trim((string) ($filters['q'] ?? ''));
+        if ($q !== '') {
+            $query->where(function (Builder $builder) use ($q) {
+                $builder->where('cheque_number', 'like', "%{$q}%")
+                    ->orWhere('serial', 'like', "%{$q}%")
+                    ->orWhere('sayad_number', 'like', "%{$q}%")
+                    ->orWhereHas('customer', fn (Builder $customer) => $customer->where('name', 'like', "%{$q}%"));
+            });
+        }
+
+        foreach (['direction', 'purpose', 'status', 'customer_id'] as $field) {
+            if (filled($filters[$field] ?? null)) {
+                $query->where($field, $filters[$field]);
+            }
+        }
+        if (filled($filters['amount_min'] ?? null)) {
+            $query->where('amount', '>=', $filters['amount_min']);
+        }
+        if (filled($filters['amount_max'] ?? null)) {
+            $query->where('amount', '<=', $filters['amount_max']);
+        }
+        if (filled($filters['due_from'] ?? null)) {
+            $query->whereDate('due_date', '>=', $filters['due_from']);
+        }
+        if (filled($filters['due_to'] ?? null)) {
+            $query->whereDate('due_date', '<=', $filters['due_to']);
+        }
+
+        return $query;
+    }
 
     public function directionForInvoice(Invoice $invoice): ?ChequeType
     {
