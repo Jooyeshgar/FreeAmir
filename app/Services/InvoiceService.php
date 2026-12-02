@@ -1010,8 +1010,6 @@ class InvoiceService
         }
 
         // Check for subsequent approved invoices (hard rule - error).
-        // فاکتور فروش روی بهای تمام شده اثری ندارد؛ پس فروش‌های بعدی مانع تایید یا لغو تایید
-        // فروش قبلی نیستند. فقط فاکتورهایی که میانگین بهای تمام شده را تغییر می‌دهند مانع هستند.
         $blockingTypes = $invoice->invoice_type === InvoiceType::SELL
             ? self::averageCostChangingTypes()
             : [];
