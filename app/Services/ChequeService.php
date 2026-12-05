@@ -167,7 +167,7 @@ class ChequeService
                 'due_date' => $data['due_date'],
                 'serial' => filled($data['serial'] ?? null) ? $data['serial'] : null,
                 'cheque_number' => filled($data['cheque_number'] ?? null) ? $data['cheque_number'] : null,
-                'sayad_number' => $data['sayad_number'],
+                'sayad_number' => $data['sayad_number'] ?? null,
                 'direction' => $direction,
                 'purpose' => $purpose,
                 'status' => $status,
@@ -875,13 +875,14 @@ class ChequeService
         if ((float) ($data['amount'] ?? 0) <= 0) {
             throw ValidationException::withMessages(['amount' => __('Cheque amount must be greater than zero.')]);
         }
-        if (! preg_match('/^\d{16}$/', (string) ($data['sayad_number'] ?? ''))) {
+        $sayadNumber = $data['sayad_number'] ?? null;
+        if ($sayadNumber !== null && ! preg_match('/^\d{16}$/', (string) $sayadNumber)) {
             throw ValidationException::withMessages(['sayad_number' => __('validation.regex', ['attribute' => __('16-digit Sayad number')])]);
         }
         $fiscalYearId = $except?->fiscal_year_id ?? $data['fiscal_year_id'] ?? getActiveFiscalYear();
-        $duplicateSayad = Cheque::withoutGlobalScopes()
+        $duplicateSayad = $sayadNumber !== null && Cheque::withoutGlobalScopes()
             ->where('fiscal_year_id', $fiscalYearId)
-            ->where('sayad_number', $data['sayad_number'])
+            ->where('sayad_number', $sayadNumber)
             ->when($except, fn ($query) => $query->where('id', '!=', $except->id))
             ->exists();
         if ($duplicateSayad) {

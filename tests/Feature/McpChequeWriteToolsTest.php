@@ -369,6 +369,7 @@ class McpChequeWriteToolsTest extends TestCase
             'write_date' => '2026-04-05',
             'due_date' => '2026-07-05',
             'sayad_number' => $this->nextSayad(),
+            'cheque_number' => 'CHK-102',
             'title' => 'Vendor payment cheque',
             'description' => 'Issued settlement cheque',
         ];
@@ -416,7 +417,7 @@ class McpChequeWriteToolsTest extends TestCase
         $this->assertEquals(0, $created['cheque']['bank_service_fee']);
 
         $document = $this->assertUnapprovedBalancedDocument($created['document_id']);
-        $this->assertSame($created['document_number'], (int) $document->number);
+        $this->assertSame((string) $document->number, $created['document_number']);
         $this->assertEquals(-150000, Transaction::where('document_id', $document->id)->where('subject_id', $this->receivableSubject->id)->sum('value'));
         $this->assertEquals(150000, Transaction::where('document_id', $document->id)->where('subject_id', $this->customer->subject_id)->sum('value'));
 
@@ -497,7 +498,7 @@ class McpChequeWriteToolsTest extends TestCase
             'next_leaf' => 50,
         ]);
 
-        $first = $this->callTool('create_cheque', $this->issuedArguments(['chequebook_id' => $tightBook->id]), $token);
+        $first = $this->callTool('create_cheque', $this->issuedArguments(['chequebook_id' => $tightBook->id, 'cheque_number' => null]), $token);
         $second = $this->callTool('create_cheque', $this->issuedArguments(['chequebook_id' => $tightBook->id]), $token);
 
         $this->assertSame('50', $first['cheque']['cheque_number']);
@@ -547,15 +548,13 @@ class McpChequeWriteToolsTest extends TestCase
         $blankStrings = $this->callTool('create_cheque', $this->receivedArguments([
             'title' => '   ',
             'description' => '',
-            'cheque_number' => '   ',
             'serial' => '  ',
         ]), $token);
 
         $model = Cheque::withoutGlobalScopes()->findOrFail($blankStrings['id']);
-        $this->assertNull($model->cheque_number);
         $this->assertNull($model->serial);
         $this->assertNull($model->desc);
-        $this->assertSame(__('Cheque #'), $model->title);
+        $this->assertSame(__('Cheque #').$model->cheque_number, $model->title);
 
         // Literal "0" / "۰" values in cheque_number and serial must be preserved, not coerced to null.
         $zeroStrings = $this->callTool('create_cheque', $this->receivedArguments([
@@ -581,10 +580,47 @@ class McpChequeWriteToolsTest extends TestCase
             'write_date' => '2026-03-01',
             'due_date' => '2028-03-01',
             'sayad_number' => $this->nextSayad(),
+            'cheque_number' => 'CHK-OTHER',
         ], $token, withDefaultYear: false);
 
         $this->assertSame('Rial', $rial['currency']);
         $this->assertSame($this->otherYear->id, $rial['fiscal_year_id']);
+    }
+
+    public function test_cheques_without_sayad_numbers_can_be_registered_and_cleared(): void
+    {
+        $token = $this->tokenFor(self::ALL);
+        $received = $this->receivedArguments();
+        unset($received['sayad_number']);
+        $registered = $this->callTool('create_cheque', $received, $token);
+        $issued = $this->callTool('create_cheque', $this->issuedArguments(['sayad_number' => null]), $token);
+
+        foreach ([$registered, $issued] as $created) {
+            $this->assertNull(Cheque::withoutGlobalScopes()->findOrFail($created['id'])->sayad_number);
+            $this->assertNull($created['cheque']['sayad_number']);
+            $this->assertUnapprovedBalancedDocument($created['document_id']);
+        }
+
+        $cleared = $this->callTool('change_cheque_status', [
+            'cheque_id' => $issued['id'],
+            'action' => 'clear',
+            'date' => '2026-07-05',
+        ], $token);
+
+        $this->assertSame('cleared', $cleared['status']);
+        $this->assertNull(Payment::findOrFail($cleared['payment_id'])->reference_number);
+        $this->assertUnapprovedBalancedDocument($cleared['document_id']);
+    }
+
+    public function test_create_cheque_requires_a_number_when_no_chequebook_is_selected(): void
+    {
+        $token = $this->tokenFor(self::ALL);
+        $received = $this->receivedArguments();
+        unset($received['cheque_number']);
+
+        $this->assertStringContainsString('arguments.cheque_number', $this->callError('create_cheque', $received, $token));
+        $this->assertStringContainsString('arguments.cheque_number', $this->callError('create_cheque', $received + ['cheque_number' => '   '], $token));
+        $this->assertSame(0, Cheque::withoutGlobalScopes()->count());
     }
 
     public function test_create_cheque_validates_amounts_dates_and_sayad_uniqueness(): void
@@ -596,6 +632,7 @@ class McpChequeWriteToolsTest extends TestCase
         // Duplicate Sayad in same fiscal year, bad Sayad length, bad dates.
         $this->callError('create_cheque', $this->receivedArguments(['sayad_number' => $duplicateSayad]), $token);
         $this->callError('create_cheque', $this->receivedArguments(['sayad_number' => '123456789012345']), $token);
+        $this->callError('create_cheque', $this->receivedArguments(['sayad_number' => 'invalid']), $token);
         $this->callError('create_cheque', $this->receivedArguments(['write_date' => '2026-06-01', 'due_date' => '2026-05-01']), $token);
 
         // Amount & fee decimal:0,2 and < 1e12 (DECIMAL(14, 2)) validation.
@@ -642,6 +679,7 @@ class McpChequeWriteToolsTest extends TestCase
         $this->assertSame($this->account->id, $deposited['cheque']['bank_account']['id']);
 
         $depositDoc = $this->assertUnapprovedBalancedDocument($deposited['document_id']);
+        $this->assertSame((string) $depositDoc->number, $deposited['document_number']);
         $depositHistory = ChequeHistory::where('cheque_id', $created['id'])->latest('id')->firstOrFail();
         $this->assertSame($depositDoc->id, $depositHistory->document_id);
         $this->assertEquals(15.25, (float) $depositHistory->bank_service_fee);
@@ -1248,6 +1286,7 @@ class McpChequeWriteToolsTest extends TestCase
             $description = (string) $tools[$toolName]['description'];
             $this->assertStringContainsStringIgnoringCase('idempotent', $description, $toolName);
             $this->assertStringContainsString('list_cheques', $description, $toolName);
+            $this->assertFalse($tools[$toolName]['annotations']['idempotentHint']);
         }
     }
 }

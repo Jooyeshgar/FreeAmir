@@ -11,9 +11,12 @@ use App\Models\Subject;
 use App\Services\ChequeService;
 use App\Services\FiscalYearMutationGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
+#[IsIdempotent(false)]
 class ChangeChequeStatusTool extends AccountingTool
 {
     private const ACTIONS = ['deposit', 'clear', 'endorse', 'bounce', 'return', 'cancel', 'execute', 'fee'];
@@ -63,8 +66,16 @@ class ChangeChequeStatusTool extends AccountingTool
 
     protected function report(array $arguments, FiscalYear $fiscalYear): Response
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+        return DB::transaction(function () use ($arguments, $fiscalYear): Response {
+            $lockedYear = FiscalYear::query()->lockForUpdate()->findOrFail($fiscalYear->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($lockedYear);
 
+            return $this->transitionCheque($arguments, $lockedYear);
+        });
+    }
+
+    private function transitionCheque(array $arguments, FiscalYear $fiscalYear): Response
+    {
         $description = isset($arguments['description']) ? trim((string) $arguments['description']) : null;
         $description = $description === '' ? null : $description;
 
@@ -135,7 +146,7 @@ class ChangeChequeStatusTool extends AccountingTool
             'fiscal_year_id' => (int) $updated->fiscal_year_id,
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
             'document_id' => $document ? (int) $document->id : null,
-            'document_number' => $document?->number,
+            'document_number' => $document ? (string) $document->number : null,
             'document_approved' => $document ? $document->approved_at !== null : null,
             'payment_id' => $history?->payment_id !== null ? (int) $history->payment_id : null,
             'bank_service_fee' => round((float) ($history?->bank_service_fee ?? 0), 2),

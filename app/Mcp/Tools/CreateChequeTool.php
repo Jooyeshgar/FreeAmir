@@ -8,9 +8,12 @@ use App\Models\FiscalYear;
 use App\Services\ChequeService;
 use App\Services\FiscalYearMutationGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
+#[IsIdempotent(false)]
 class CreateChequeTool extends AccountingTool
 {
     protected string $name = 'create_cheque';
@@ -36,8 +39,8 @@ class CreateChequeTool extends AccountingTool
             'amount' => $schema->number()->min(0.01)->description('Cheque amount in the selected fiscal year company currency (greater than zero, up to 2 decimal places).')->required(),
             'write_date' => $schema->string()->description('Gregorian write/issue date in YYYY-MM-DD format.')->required(),
             'due_date' => $schema->string()->description('Gregorian due date in YYYY-MM-DD format, on or after write_date.')->required(),
-            'sayad_number' => $schema->string()->max(50)->description('16-digit Sayad identifier, unique within the selected fiscal year.')->required(),
-            'cheque_number' => $schema->string()->max(50)->description('Optional cheque number. Auto-assigned from chequebook next_leaf when chequebook_id is provided.'),
+            'sayad_number' => $schema->string()->max(50)->description('Optional 16-digit Sayad identifier, unique within the selected fiscal year.'),
+            'cheque_number' => $schema->string()->max(50)->description('Cheque number. Required unless a chequebook supplies the next leaf.'),
             'serial' => $schema->string()->max(50)->description('Optional cheque serial.'),
             'title' => $schema->string()->max(255)->description('Optional cheque title (at least 2 characters when provided; defaults to Cheque #<cheque_number>).'),
             'bank_account_id' => $schema->integer()->min(1)->description('Bank account ID in the selected fiscal year (from list_bank_accounts). Required for issued cheques; optional for received cheques.'),
@@ -57,8 +60,8 @@ class CreateChequeTool extends AccountingTool
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2', 'lt:1000000000000'],
             'write_date' => ['required', 'date_format:Y-m-d'],
             'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:arguments.write_date'],
-            'sayad_number' => ['required', 'string', 'max:50'],
-            'cheque_number' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'sayad_number' => ['nullable', 'string', 'max:50'],
+            'cheque_number' => ['required_without:arguments.chequebook_id', 'nullable', 'string', 'max:50'],
             'serial' => ['sometimes', 'nullable', 'string', 'max:50'],
             'title' => ['sometimes', 'nullable', 'string', 'max:255'],
             'bank_account_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
@@ -70,9 +73,17 @@ class CreateChequeTool extends AccountingTool
 
     protected function report(array $arguments, FiscalYear $fiscalYear): Response
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+        return DB::transaction(function () use ($arguments, $fiscalYear): Response {
+            $lockedYear = FiscalYear::query()->lockForUpdate()->findOrFail($fiscalYear->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($lockedYear);
 
-        $sayadNumber = preg_replace('/\D/', '', toEnglish((string) $arguments['sayad_number']));
+            return $this->registerCheque($arguments, $lockedYear);
+        });
+    }
+
+    private function registerCheque(array $arguments, FiscalYear $fiscalYear): Response
+    {
+        $sayadNumber = $this->normalizeOptionalString($arguments['sayad_number'] ?? null, true);
         $chequeNumber = $this->normalizeOptionalString($arguments['cheque_number'] ?? null, true);
         $serial = $this->normalizeOptionalString($arguments['serial'] ?? null, true);
         $title = $this->normalizeOptionalString($arguments['title'] ?? null);
@@ -97,7 +108,7 @@ class CreateChequeTool extends AccountingTool
                 'amount' => number_format((float) $arguments['amount'], 2, '.', ''),
                 'issue_date' => $arguments['write_date'],
                 'due_date' => $arguments['due_date'],
-                'sayad_number' => $sayadNumber,
+                'sayad_number' => $sayadNumber === null ? null : preg_replace('/\D/', '', $sayadNumber),
                 'cheque_number' => $chequeNumber,
                 'serial' => $serial,
                 'title' => $title,
@@ -119,7 +130,7 @@ class CreateChequeTool extends AccountingTool
             'fiscal_year_id' => (int) $cheque->fiscal_year_id,
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
             'document_id' => $document ? (int) $document->id : null,
-            'document_number' => $document?->number,
+            'document_number' => $document ? (string) $document->number : null,
             'document_approved' => $document ? $document->approved_at !== null : null,
             'cheque' => ListChequesTool::summary($cheque) + [
                 'description' => $cheque->desc,
