@@ -1169,7 +1169,7 @@ class InvoiceService
      * Decide upon the invoice status change by aggregating rules and messages
      * Returns an InvoiceStatusDecision DTO with messages and conflicts
      */
-    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, array $reversedConflictInvoiceIds = []): InvoiceStatusDecision
+    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
@@ -1211,17 +1211,22 @@ class InvoiceService
         return $decision;
     }
 
-    private static function checkReturnInvoiceRelationForStatusChange(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, array $reversedConflictInvoiceIds): void
+    private static function checkReturnInvoiceRelationForStatusChange(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, ?array $reversedConflictInvoiceIds): void
     {
         if (in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::SELL], true) && $nextStatus->isUnapproved()) {
             $returnInvoices = $invoice->getReturnInvoice();
             foreach ($returnInvoices as $returnInvoice) {
-                if (! in_array($returnInvoice->id, $reversedConflictInvoiceIds, true)) {
-                    $decision->addMessage('error', __('invoices.status_change.blocked_by_return_invoice', [
-                        'invoice' => $returnInvoice->number,
-                    ]));
-                    $decision->addConflict($returnInvoice);
+                if ($reversedConflictInvoiceIds !== null) {
+                    $hasPosting = $returnInvoice->status->isApprovedOrSettled() || $returnInvoice->document_id !== null;
+                    if (! $hasPosting || in_array($returnInvoice->id, $reversedConflictInvoiceIds, true)) {
+                        continue;
+                    }
                 }
+
+                $decision->addMessage('error', __('invoices.status_change.blocked_by_return_invoice', [
+                    'invoice' => $returnInvoice->number,
+                ]));
+                $decision->addConflict($returnInvoice);
             }
 
             $voidInvoice = $invoice->voidInvoice;
@@ -1354,7 +1359,7 @@ class InvoiceService
             $nextStatus = InvoiceStatus::UNAPPROVED;
         }
 
-        return self::decideInvoiceStatusChange($invoice, $productIds, $nextStatus, $reversedConflictInvoiceIds ?? []);
+        return self::decideInvoiceStatusChange($invoice, $productIds, $nextStatus, $reversedConflictInvoiceIds);
     }
 
     public static function notAllowedInvoiceForAncillaryCosts(Invoice $invoice, array $productIds): array

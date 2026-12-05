@@ -175,6 +175,24 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
     }
 
+    public function test_conflict_resolution_leaves_a_linked_pending_return_untouched(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $return = $this->returnSell([$this->productItem($product, 1, 150)], $dependent->id, approved: false)['invoice'];
+
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent]);
+
+        $return->refresh();
+        $this->assertSame(InvoiceStatus::PENDING, $return->status);
+        $this->assertSame($dependent->id, $return->returned_invoice_id);
+        $this->assertNull($return->document_id);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
     public function test_conflict_resolution_rolls_back_when_a_sent_dependent_has_a_linked_service_return(): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
