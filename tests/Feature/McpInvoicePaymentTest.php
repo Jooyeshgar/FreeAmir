@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Models\Bank;
+use App\Models\BankAccount;
 use App\Models\Config;
 use App\Models\Customer;
 use App\Models\FiscalYear;
@@ -12,6 +14,7 @@ use App\Models\Payment;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\ApiTokenAbilityService;
+use App\Services\SubjectService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Permission;
@@ -47,6 +50,8 @@ class McpInvoicePaymentTest extends TestCase
 
         $parent = Subject::factory()->create(['is_permanent' => true]);
         $this->settlement = Subject::factory()->withParent($parent)->create();
+        $bank = Bank::create(['name' => 'بانک نمونه', 'fiscal_year_id' => $this->year->id]);
+        BankAccount::factory()->withBank($bank)->create(['subject_id' => $this->settlement->id]);
         $customerSubject = Subject::factory()->withParent($parent)->create();
         $this->customer = Customer::factory()->create(['subject_id' => $customerSubject->id]);
     }
@@ -78,6 +83,12 @@ class McpInvoicePaymentTest extends TestCase
         $this->assertCount(4, $payment->document->transactions);
         $this->assertEqualsWithDelta(0, $payment->document->transactions->sum('value'), 0.001);
         $this->assertEqualsWithDelta(-2.50, $payment->document->transactions->firstWhere('subject_id', $feeSubject->id)->value, 0.001);
+        $this->assertEqualsWithDelta(-37.75, SubjectService::sumSubject($this->settlement->id, approvedOnly: true), 0.001);
+
+        $invoiceLookup = ['fiscal_year_id' => $this->year->id, 'invoice_id' => $invoice->id];
+        $detail = $this->payload($this->callTool('get_invoice', $invoiceLookup));
+        $this->assertCount(1, $detail['invoice']['payments']);
+        $this->assertSame($payment->document_id, $detail['invoice']['payments'][0]['document_id']);
 
         $full = $this->payload($this->callTool('create_invoice_payment', [
             ...$this->paymentArguments($invoice),
@@ -88,9 +99,7 @@ class McpInvoicePaymentTest extends TestCase
         $this->callTool('create_invoice_payment', $this->paymentArguments($invoice))->assertOk()
             ->assertJsonPath('result.isError', true);
 
-        $detail = $this->payload($this->callTool('get_invoice', [
-            'fiscal_year_id' => $this->year->id, 'invoice_id' => $invoice->id,
-        ]));
+        $detail = $this->payload($this->callTool('get_invoice', $invoiceLookup));
         $payments = $detail['invoice']['payments'];
         $this->assertCount(2, $payments);
         $this->assertSame([
@@ -108,9 +117,7 @@ class McpInvoicePaymentTest extends TestCase
         $this->assertSame('0.00', $payments[1]['bank_service_fee']);
 
         $payment->update(['settlement_subject_id' => null]);
-        $legacy = $this->payload($this->callTool('get_invoice', [
-            'fiscal_year_id' => $this->year->id, 'invoice_id' => $invoice->id,
-        ]));
+        $legacy = $this->payload($this->callTool('get_invoice', $invoiceLookup));
         $this->assertSame($this->settlement->id, $legacy['invoice']['payments'][0]['subject_id']);
     }
 
@@ -149,6 +156,42 @@ class McpInvoicePaymentTest extends TestCase
         $this->assertDatabaseCount('documents', 0);
     }
 
+    public function test_mcp_rejects_a_customer_receivables_account_without_posting_a_payment(): void
+    {
+        $invoice = $this->invoice();
+
+        $this->callTool('create_invoice_payment', [
+            ...$this->paymentArguments($invoice), 'subject_id' => $this->customer->subject_id,
+        ])->assertOk()
+            ->assertJsonPath('result.isError', true)
+            ->assertJsonPath('result.content.0.text', __('The selected settlement account is invalid.'));
+
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('documents', 0);
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
+    public function test_mcp_accepts_configured_cash_and_bank_subjects_without_bank_account_records(): void
+    {
+        foreach (['cash_book' => 'صندوق', 'bank' => 'بانک'] as $key => $name) {
+            $parent = Subject::factory()->create(['is_permanent' => true, 'name' => $name]);
+            Config::create([
+                'key' => $key, 'value' => (string) $parent->id,
+                'desc' => $name, 'type' => 3, 'category' => 1, 'fiscal_year_id' => $this->year->id,
+            ]);
+            $settlement = Subject::factory()->withParent($parent)->create();
+            $invoice = $this->invoice();
+
+            $payment = $this->payload($this->callTool('create_invoice_payment', [
+                ...$this->paymentArguments($invoice), 'subject_id' => $settlement->id,
+            ]));
+
+            $this->assertSame('paid', $payment['status']);
+            $this->assertSame($settlement->id, $invoice->payments()->sole()->settlement_subject_id);
+        }
+    }
+
     public function test_mcp_payment_requires_the_web_permission_and_token_ability(): void
     {
         $invoice = $this->invoice();
@@ -166,6 +209,7 @@ class McpInvoicePaymentTest extends TestCase
         $tool = collect($tools)->firstWhere('name', 'create_invoice_payment');
         $this->assertFalse($tool['annotations']['readOnlyHint']);
         $this->assertFalse($tool['annotations']['idempotentHint']);
+        $this->assertStringContainsString('invoices.show', $tool['description']);
 
         $this->payload($this->callTool('create_invoice_payment', $this->paymentArguments($invoice)));
         $this->assertSame(1, Payment::count());
