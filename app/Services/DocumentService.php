@@ -196,7 +196,7 @@ class DocumentService
         });
     }
 
-    private static function normalizeDecimal(string|int $value): string
+    private static function normalizeDecimal(string|int|float $value): string
     {
         $value = (string) $value;
 
