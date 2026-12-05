@@ -128,10 +128,20 @@ release:
     - composer config -g repos.packagist composer "$NEXUS_COMPOSER_URL"
     - composer install --no-interaction --no-progress --prefer-dist --no-scripts --no-dev --optimize-autoloader --ignore-platform-reqs
     - echo "$CI_COMMIT_SHA" > REVISION
+    - |
+      # Use hard links so tar stores identical backgrounds once and includes every path.
+      for built_background in public/build/assets/bg-*.jpeg; do
+        for background in public/images/bg.jpeg resources/images/bg.jpeg; do
+          if [ ! "$built_background" -ef "$background" ] && cmp -s "$built_background" "$background"; then
+            ln -f "$built_background" "$background"
+          fi
+        done
+      done
     - >
       tar -czf release.tar.gz
       app artisan bootstrap composer.json composer.lock config database lang
       public resources routes storage vendor REVISION
+    - du -h release.tar.gz
   artifacts:
     name: "release-$CI_COMMIT_SHORT_SHA"
     paths:
