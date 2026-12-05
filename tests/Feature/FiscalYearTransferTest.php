@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Enums\AncillaryCostType;
+use App\Enums\ChequeType;
 use App\Enums\CustomerType;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
+use App\Models\Cheque;
 use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
@@ -93,7 +95,7 @@ class FiscalYearTransferTest extends TestCase
 
     private function makeCustomer(FiscalYear $fiscalYear, string $name): Customer
     {
-        return Customer::create(['name' => $name, 'fiscal_year_id' => $fiscalYear->id]);
+        return Customer::create(['name' => $name, 'fiscal_year_id' => $fiscalYear->id, 'type' => CustomerType::INDIVIDUAL]);
     }
 
     private function makeProduct(FiscalYear $fiscalYear, string $name, string $code): Product
@@ -522,8 +524,9 @@ class FiscalYearTransferTest extends TestCase
         ]);
         $product = $this->makeProduct($this->source, 'Widget', 'P1');
         $subject = $this->makeSubject($this->source, '201', 'Purchases');
+        [$sourceWarehouse, $targetWarehouse] = $this->makeTransferWarehouses();
 
-        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'amount' => 100]);
+        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'warehouse_id' => $sourceWarehouse->id, 'amount' => 100]);
         $this->addProductItem($invoice, $product);
         $document = $this->makeDocument($this->source, [[$subject, 100]], documentable: $invoice);
         $invoice->document_id = $document->id;
@@ -535,7 +538,10 @@ class FiscalYearTransferTest extends TestCase
             'ecnmcs_code' => 'target-economic',
             'postal_code' => 'target-postal',
         ]);
+        $this->setTransferCustomerSubject($targetCustomer);
         $targetProduct = $this->makeProduct($this->target, 'Widget', 'P1');
+        $inventorySubject = $this->makeSubject($this->target, 'target-inventory', 'Target inventory');
+        $targetProduct->update(['inventory_subject_id' => $inventorySubject->id]);
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
 
@@ -564,6 +570,10 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($this->target->id, (int) $newDoc->fiscal_year_id);
         $this->assertSame(Invoice::class, $newDoc->documentable_type);
         $this->assertSame($newInvoice->id, $newDoc->documentable_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $newInvoice->status);
+        $this->assertEquals(-100, $newDoc->transactions()->where('subject_id', $inventorySubject->id)->sole()->value);
+        $this->assertEquals(0, $newDoc->transactions()->sum('value'));
+        $this->assertEquals(2, $targetProduct->warehouseStocks()->where('warehouse_id', $targetWarehouse->id)->sole()->quantity);
 
         $this->assertSame($this->source->id, (int) $invoice->fresh()->fiscal_year_id);
     }
@@ -725,41 +735,50 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($targetService->id, $newItem->itemable_id);
     }
 
-    public function test_invoice_transfer_carries_recorded_payments_and_bank_fee_subject_config(): void
+    #[DataProvider('settlementPayments')]
+    public function test_invoice_transfer_posts_payments_and_derives_destination_status(int $amount, InvoiceStatus $status): void
     {
-        $root = $this->makeSubject($this->source, '700', 'Receivables');
-        $customerSubject = $this->makeSubject($this->source, '700001', 'ACME', $root);
-        $customer = $this->makeCustomer($this->source, 'ACME');
-        $customer->subject_id = $customerSubject->id;
-        $customer->saveQuietly();
-        $customerSubject->subjectable()->associate($customer);
-        $customerSubject->save();
-        $cashRoot = $this->makeSubject($this->source, '100', 'Cash');
-        $cash = $this->makeSubject($this->source, '100001', 'Cash account', $cashRoot);
-        $feeRoot = $this->makeSubject($this->source, '600', 'Expenses');
-        $fee = $this->makeSubject($this->source, '600001', 'Bank fees', $feeRoot);
-        Config::create(['key' => 'bank_service_fee', 'value' => (string) $fee->id, 'fiscal_year_id' => $this->source->id, 'type' => 3, 'category' => 1]);
-
-        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::SELL, 'amount' => 100]);
-        $this->activate($this->source);
-        app(PaymentService::class)->createPayment($this->user, $invoice, [
-            'amount' => 60, 'subject_id' => $cash->id, 'bank_service_fee' => 2,
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, $amount, fee: 2);
+        Payment::create([
+            'invoice_id' => $invoice->id, 'date' => $invoice->date,
+            'amount' => 10, 'creator_id' => $this->user->id,
         ]);
 
-        $this->makeCustomer($this->target, 'ACME');
         $result = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
 
         $this->assertTrue($result['success'], json_encode($result));
-        $targetInvoice = $this->targetInvoices()->first();
-        $targetPayment = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->first();
-        $this->assertNotNull($targetPayment);
-        $this->assertEqualsWithDelta(60, (float) $targetPayment->amount, 0.01);
-        $this->assertEqualsWithDelta(2, (float) $targetPayment->bank_service_fee, 0.01);
-        $this->assertNotNull($targetPayment->document_id);
-        $targetConfig = Config::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->where('key', 'bank_service_fee')->first();
-        $this->assertNotNull($targetConfig);
-        $this->assertDatabaseHas('subjects', ['id' => $targetConfig->value, 'fiscal_year_id' => $this->target->id, 'name' => 'Bank fees']);
-        $this->assertDatabaseHas('subjects', ['id' => $targetPayment->settlement_subject_id, 'fiscal_year_id' => $this->target->id, 'name' => 'Cash account']);
+        $this->assertEmpty($result['warnings']);
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $this->assertSame($status, $copy->status);
+        $this->assertEquals($amount, app(PaymentService::class)->paidAmount($copy));
+        $this->assertEquals(10, $copy->payments()->whereNull('document_id')->sole()->amount);
+        $payment = $copy->payments()->whereNotNull('document_id')->sole();
+        $this->assertEquals(2, $payment->bank_service_fee);
+        $this->assertNotNull($payment->document->approved_at);
+        $this->assertEquals(0, $payment->document->transactions()->sum('value'));
+        $this->assertEquals(1, $payment->document->transactions()->where('subject_id', $copy->customer->subject->id)->count());
+        $this->assertSame('Cash account', $payment->settlementSubject()->name);
+        $targetConfig = Config::where('key', 'bank_service_fee')->sole();
+        $this->assertSame('Bank fees', Subject::findOrFail($targetConfig->value)->name);
+    }
+
+    private function recordTransferPayment(Invoice $invoice, int $amount, int $fee = 0): void
+    {
+        $this->setTransferCustomerSubject($invoice->customer);
+        $cashRoot = $this->makeSubject($this->source, '100', 'Cash');
+        $cash = $this->makeSubject($this->source, '100001', 'Cash account', $cashRoot);
+        if ($fee) {
+            $feeSubject = $this->makeSubject($this->source, '600001', 'Bank fees');
+            Config::create(['key' => 'bank_service_fee', 'value' => (string) $feeSubject->id, 'fiscal_year_id' => $this->source->id, 'type' => 3, 'category' => 1]);
+            config(['amir.bank_service_fee' => $feeSubject->id]);
+        }
+
+        $decision = app(PaymentService::class)->createPayment($this->user, $invoice, [
+            'amount' => $amount, 'subject_id' => $cash->id, 'bank_service_fee' => $fee,
+        ]);
+        $this->assertFalse($decision->hasErrors(), $decision->toText());
     }
 
     public function test_invoice_transfer_can_create_missing_dependencies_and_recreate_their_subject_trees(): void
@@ -874,40 +893,197 @@ class FiscalYearTransferTest extends TestCase
         $this->assertCount(0, $this->targetInvoices());
     }
 
-    public function test_invoice_transfer_carries_its_ancillary_costs_and_their_documents(): void
+    public function test_invoice_transfer_posts_ancillary_costs_against_destination_inventory(): void
     {
         $customer = $this->makeCustomer($this->source, 'ACME');
         $product = $this->makeProduct($this->source, 'Widget', 'P1');
-        $subject = $this->makeSubject($this->source, '301', 'Shipping costs');
-        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'amount' => 100]);
+        [$sourceWarehouse, $targetWarehouse] = $this->makeTransferWarehouses();
+        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'warehouse_id' => $sourceWarehouse->id, 'amount' => 100]);
         $this->addProductItem($invoice, $product);
-        $ac = $this->makeAncillaryCost($this->source, $invoice, $product);
+        $cost = $this->makeAncillaryCost($this->source, $invoice, $product);
 
-        $acDocument = $this->makeDocument($this->source, [[$subject, 500]], documentable: $ac);
-        $ac->document_id = $acDocument->id;
-        $ac->save();
-
-        $this->makeCustomer($this->target, 'ACME');
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $this->setTransferCustomerSubject($targetCustomer);
         $targetProduct = $this->makeProduct($this->target, 'Widget', 'P1');
+        $inventory = $this->makeSubject($this->target, 'target-inventory', 'Target inventory');
+        $targetProduct->update(['inventory_subject_id' => $inventory->id]);
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
         $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
 
-        $targetAcs = $this->targetAncillaryCosts();
-        $this->assertCount(1, $targetAcs);
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $newCost = $copy->ancillaryCosts()->sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $newCost->status);
+        $this->assertEquals($cost->number, $newCost->number);
+        $this->assertSame($targetProduct->id, $newCost->items()->sole()->product_id);
+        $this->assertNotNull($newCost->document->approved_at);
+        $this->assertSame($newCost->id, $newCost->document->documentable_id);
+        $this->assertEquals(-500, $newCost->document->transactions()->where('subject_id', $inventory->id)->sole()->value);
+        $this->assertEquals(0, $newCost->document->transactions()->sum('value'));
+        $this->assertEquals(300, $targetProduct->fresh()->average_cost);
+        $this->assertEquals(300, $copy->items()->sole()->cog_after);
+        $this->assertEquals(300, $targetProduct->warehouseStocks()->where('warehouse_id', $targetWarehouse->id)->sole()->average_cost);
+    }
 
-        $newAc = $targetAcs->first();
-        $this->assertSame($this->target->id, (int) $newAc->fiscal_year_id);
-        $this->assertEquals($ac->number, $newAc->number);
-        $this->assertSame($this->targetInvoices()->first()->id, $newAc->invoice_id);
+    public function test_invoice_transfer_creates_missing_warehouse_and_starts_new_product_at_zero_stock_and_cost(): void
+    {
+        $warehouse = Warehouse::create(['fiscal_year_id' => $this->source->id, 'name' => 'Purchasing', 'code' => 'BUY', 'description' => 'Purchase warehouse']);
+        $customer = $this->makeCustomer($this->source, 'Supplier');
+        $this->setTransferCustomerSubject($customer);
+        $product = $this->makeProduct($this->source, 'Widget', 'P1');
+        $product->update([
+            'quantity' => 40, 'average_cost' => 150,
+            'inventory_subject_id' => $this->makeSubject($this->source, 'inventory', 'Inventory')->id,
+        ]);
+        $invoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'warehouse_id' => $warehouse->id, 'amount' => 100]);
+        $this->addProductItem($invoice, $product);
 
-        $newAcItem = AncillaryCostItem::where('ancillary_cost_id', $newAc->id)->first();
-        $this->assertSame($targetProduct->id, $newAcItem->product_id);
-        $newAcDoc = Document::withoutGlobalScopes()->find($newAc->document_id);
-        $this->assertNotNull($newAcDoc);
-        $this->assertSame($this->target->id, (int) $newAcDoc->fiscal_year_id);
-        $this->assertSame(AncillaryCost::class, $newAcDoc->documentable_type);
-        $this->assertSame($newAc->id, $newAcDoc->documentable_id);
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user, true);
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
+
+        $this->activate($this->target);
+        $targetWarehouse = Warehouse::sole();
+        $this->assertSame($warehouse->only(['name', 'code', 'description']), $targetWarehouse->only(['name', 'code', 'description']));
+        $copy = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertSame($targetWarehouse->id, $copy->warehouse_id);
+        $stock = $targetWarehouse->stocks()->sole();
+        $this->assertEquals(2, $stock->quantity);
+        $this->assertEquals(50, $stock->average_cost);
+        $this->assertEquals(2, $stock->product->quantity);
+        $this->assertEquals(50, $stock->product->average_cost);
+        $this->assertEquals(40, $product->quantity);
+    }
+
+    public function test_invoice_transfer_does_not_create_a_missing_warehouse_without_dependencies_enabled(): void
+    {
+        [$invoice, $product, $warehouse] = $this->makeSaleForTransfer();
+        $warehouse->update(['name' => 'Unmatched warehouse', 'code' => 'OTHER']);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertStringContainsString(__('Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.', [
+            'number' => $invoice->number,
+        ]), implode(' ', $result['warnings']));
+        $copy = $this->targetInvoices()->sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $copy->status);
+        $this->assertNull($copy->warehouse_id);
+        $this->assertNull($copy->document_id);
+        $this->assertEquals(10, $warehouse->stocks()->sole()->quantity);
+        $this->assertEquals(30, $product->fresh()->quantity);
+        $this->activate($this->target);
+        $this->assertEquals(2, Warehouse::count());
+    }
+
+    public function test_invoice_transfer_copies_posted_cheque_payment_vouchers_without_the_cheque(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 40);
+        $cheque = Cheque::create([
+            'fiscal_year_id' => $this->source->id, 'sayad_number' => '1234567890123456', 'customer_id' => $invoice->customer_id, 'amount' => 40, 'write_date' => $invoice->date, 'due_date' => $invoice->date,
+            'direction' => ChequeType::RECEIVABLE, 'purpose' => ChequeType::RECEIVABLE, 'status' => ChequeType::CLEARED,
+        ]);
+        $invoice->payments()->sole()->update(['cheque_id' => $cheque->id]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $payment = $copy->payments()->sole();
+        $this->assertNull($payment->cheque_id);
+        $this->assertNotNull($payment->document->approved_at);
+        $this->assertEquals(0, $payment->document->transactions()->sum('value'));
+        $this->assertSame(InvoiceStatus::PARTIALLY_PAID, $copy->status);
+        $this->assertSame(0, Cheque::count());
+    }
+
+    public function test_sale_transfer_posts_using_destination_cost_and_stock(): void
+    {
+        [$invoice, $product, $warehouse, $otherStock] = $this->makeSaleForTransfer();
+        $sourceProduct = $invoice->items()->sole()->itemable;
+        $sourceProduct->update(['average_cost' => 100, 'quantity' => 10]);
+        $product->update(['average_cost' => 130]);
+        $product->warehouseStocks()->update(['average_cost' => 130]);
+        $sourceDocument = $this->makeDocument($this->source, [
+            [$this->makeSubject($this->source, 'source-cogs', 'Source cost'), -200],
+            [$this->makeSubject($this->source, 'source-stock', 'Source inventory'), 200],
+        ], documentable: $invoice);
+        $invoice->update(['document_id' => $sourceDocument->id]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
+        $this->assertSame($this->source->id, getActiveFiscalYear());
+
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertSame($warehouse->id, $copy->warehouse_id);
+        $this->assertNotNull($copy->document->approved_at);
+        $this->assertEquals(-260, $copy->document->transactions()->where('subject_id', $product->cogs_subject_id)->sole()->value);
+        $this->assertEquals(0, $copy->document->transactions()->sum('value'));
+        $this->assertEquals(8, $warehouse->stocks()->sole()->quantity);
+        $this->assertEquals(28, $product->fresh()->quantity);
+        $this->assertEquals(20, $otherStock->fresh()->quantity);
+        $this->assertEquals(130, $copy->items()->sole()->cog_after);
+        $this->assertEquals(10, $sourceProduct->quantity);
+    }
+
+    public function test_sale_transfer_shows_stock_failure_and_keeps_invoice_and_related_records_unposted(): void
+    {
+        [$invoice, $product, $warehouse] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 60);
+        $sourceProduct = $invoice->items()->sole()->itemable;
+        $cost = $this->makeAncillaryCost($this->source, $invoice, $sourceProduct);
+        $sourceDocument = $this->makeDocument($this->source, [[$this->makeSubject($this->source, 'source-cost', 'Source cost'), 500]], documentable: $cost);
+        $cost->update(['document_id' => $sourceDocument->id]);
+        $warehouse->stocks()->update(['quantity' => 1]);
+
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.show']));
+        $invoice->refresh();
+        $warning = __('Invoice #:number was transferred as unapproved. :reason', [
+            'number' => $invoice->number, 'reason' => __('insufficient_quantity_for_product'),
+        ]);
+        $response = $this->post(route('invoices.transfer', $invoice), ['target_fiscal_year_id' => $this->target->id]);
+        $response->assertSessionHas('success')->assertSessionHas('warning', [$warning]);
+        $this->get(route('invoices.show', $invoice))->assertOk()->assertSeeText($warning);
+
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $copy->status);
+        $this->assertNull($copy->document_id);
+        $this->assertEquals(0, Document::count());
+        $this->assertEquals(30, $product->fresh()->quantity);
+        $this->assertEquals(1, $warehouse->stocks()->sole()->quantity);
+        $this->assertEquals(35, $warehouse->stocks()->sole()->average_cost);
+        $this->assertEquals(35, $product->fresh()->average_cost);
+        $this->assertEquals(0, $copy->items()->sole()->cog_after);
+        $this->assertEquals(0, app(PaymentService::class)->paidAmount($copy));
+        $this->assertEquals(60, $copy->payments()->sole()->amount);
+        $this->assertNull($copy->payments()->sole()->document_id);
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $copy->ancillaryCosts()->sole()->status);
+        $this->assertNull($copy->ancillaryCosts()->sole()->document_id);
+    }
+
+    private function makeTransferWarehouses(): array
+    {
+        return [
+            Warehouse::create(['fiscal_year_id' => $this->source->id, 'name' => 'Source warehouse', 'code' => 'MAIN']),
+            Warehouse::create(['fiscal_year_id' => $this->target->id, 'name' => 'Target warehouse', 'code' => 'MAIN']),
+        ];
+    }
+
+    private function setTransferCustomerSubject(Customer $customer): void
+    {
+        $subject = $this->makeSubject(FiscalYear::findOrFail($customer->fiscal_year_id), 'customer-'.$customer->id, 'Customer account');
+        $customer->subject()->save($subject);
+        $customer->updateQuietly(['subject_id' => $subject->id]);
     }
 
     public function test_sent_sale_keeps_its_number_and_history_and_posts_using_destination_inventory(): void
@@ -1005,7 +1181,7 @@ class FiscalYearTransferTest extends TestCase
     public static function settlementPayments(): array
     {
         return [
-            'partially paid' => [40, InvoiceStatus::PARTIALLY_PAID],
+            'partially paid' => [60, InvoiceStatus::PARTIALLY_PAID],
             'paid' => [100, InvoiceStatus::PAID],
         ];
     }
@@ -1229,6 +1405,17 @@ class FiscalYearTransferTest extends TestCase
 
     private function makeSentSaleForTransfer(float $number = 12.5, string $suffix = ''): array
     {
+        $sale = $this->makeSaleForTransfer($number, $suffix);
+        $invoice = $sale[0];
+        $invoice->update(['status' => InvoiceStatus::PENDING, 'taxID' => 'tax-id-'.($suffix ?: (string) $number)]);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN', 'referenceNumber' => 'moadian-ref']]);
+        $invoice->moadianHistories()->create(['data' => ['status' => 'FAILED']]);
+
+        return $sale;
+    }
+
+    private function makeSaleForTransfer(float $number = 12.5, string $suffix = ''): array
+    {
         $suffix = $suffix ?: (string) $number;
         $sourceWarehouse = Warehouse::create(['fiscal_year_id' => $this->source->id, 'code' => 'MAIN-'.$suffix, 'name' => 'Source '.$suffix]);
         $warehouse = Warehouse::create(['fiscal_year_id' => $this->target->id, 'code' => 'MAIN-'.$suffix, 'name' => 'Target '.$suffix]);
@@ -1256,15 +1443,73 @@ class FiscalYearTransferTest extends TestCase
             'invoice_type' => InvoiceType::SELL,
             'customer_id' => $customer->id,
             'warehouse_id' => $sourceWarehouse->id,
-            'status' => InvoiceStatus::PENDING,
             'amount' => 100,
-            'taxID' => 'tax-id-'.$suffix,
         ]);
         $this->addProductItem($invoice, $sourceProduct);
-        $invoice->moadianHistories()->create(['data' => ['status' => 'UNKNOWN', 'referenceNumber' => 'moadian-ref']]);
-        $invoice->moadianHistories()->create(['data' => ['status' => 'FAILED']]);
 
         return [$invoice, $product, $warehouse, $otherStock];
+    }
+
+    public function test_return_posts_the_missing_original_first_and_reuses_it_after_renumbering(): void
+    {
+        [$source, $product, $warehouse] = $this->makeSaleForTransfer();
+        $firstReturn = $this->makeReturnForTransfer($source, '2023-06-02');
+
+        $firstResult = FiscalYearTransferService::transferInvoice($firstReturn, $this->target->id, $this->user);
+        $this->assertTrue($firstResult['success'], json_encode($firstResult));
+        $original = $this->targetInvoices()->firstWhere('invoice_type', InvoiceType::SELL);
+        $this->assertNotEquals($source->number, $original->number);
+        $this->assertSame(InvoiceStatus::APPROVED, $original->status);
+        $first = $this->targetInvoices()->firstWhere('invoice_type', InvoiceType::RETURN_SELL);
+        $this->assertSame($original->id, $first->returned_invoice_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $first->status);
+        $this->assertEquals(9, $warehouse->stocks()->sole()->quantity);
+
+        $secondReturn = $this->makeReturnForTransfer($source, '2023-06-03');
+        $result = FiscalYearTransferService::transferInvoice($secondReturn, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings']);
+
+        $this->activate($this->target);
+        $this->assertSame(1, Invoice::where('invoice_type', InvoiceType::SELL)->count());
+        $this->assertSame(2, Invoice::where('returned_invoice_id', $original->id)->whereNotNull('document_id')->count());
+        $this->assertEquals(10, $warehouse->stocks()->sole()->quantity);
+        $this->assertEquals(30, $product->fresh()->quantity);
+    }
+
+    public function test_return_and_new_original_are_unapproved_when_original_posting_is_blocked(): void
+    {
+        [$source, $product, $warehouse] = $this->makeSaleForTransfer();
+        $warehouse->stocks()->update(['quantity' => 1]);
+        $return = $this->makeReturnForTransfer($source, '2023-06-02');
+
+        $result = FiscalYearTransferService::transferInvoice($return, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertStringContainsString(__('insufficient_quantity_for_product'), implode(' ', $result['warnings']));
+        $this->assertStringContainsString(__('The original invoice must be approved in the target fiscal year.'), implode(' ', $result['warnings']));
+        $this->activate($this->target);
+        $original = Invoice::where('invoice_type', InvoiceType::SELL)->sole();
+        $copy = Invoice::where('invoice_type', InvoiceType::RETURN_SELL)->sole();
+        $this->assertSame($original->id, $copy->returned_invoice_id);
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $original->status);
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $copy->status);
+        $this->assertTrue(InvoiceService::getChangeStatusDecision($copy, InvoiceStatus::APPROVED)->hasErrors());
+        $this->assertEquals(0, Document::count());
+        $this->assertEquals(30, $product->fresh()->quantity);
+        $this->assertEquals(1, $warehouse->stocks()->sole()->quantity);
+    }
+
+    private function makeReturnForTransfer(Invoice $original, string $date): Invoice
+    {
+        $return = $this->makeInvoice($this->source, [
+            'date' => $date, 'invoice_type' => InvoiceType::RETURN_SELL, 'amount' => 50,
+            'customer_id' => $original->customer_id, 'warehouse_id' => $original->warehouse_id,
+            'returned_invoice_id' => $original->id,
+        ]);
+        $this->addProductItem($return, $original->items()->sole()->itemable, qty: 1);
+
+        return $return;
     }
 
     public function test_return_chain_transfer_numbers_both_invoices_in_date_order(): void
@@ -1344,7 +1589,7 @@ class FiscalYearTransferTest extends TestCase
         $original = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::SELL, 'number' => 7000, 'amount' => 100]);
         $this->addProductItem($original, $product);
 
-        $returnInvoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::RETURN_SELL, 'amount' => 100, 'returned_invoice_id' => $original->id]);
+        $returnInvoice = $this->makeInvoice($this->source, ['customer_id' => $customer->id, 'invoice_type' => InvoiceType::RETURN_SELL, 'status' => InvoiceStatus::UNAPPROVED, 'amount' => 100, 'returned_invoice_id' => $original->id]);
         $this->addProductItem($returnInvoice, $product);
 
         $this->makeCustomer($this->target, 'ACME');

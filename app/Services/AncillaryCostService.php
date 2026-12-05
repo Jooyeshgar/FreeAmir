@@ -305,25 +305,25 @@ class AncillaryCostService
         }
     }
 
-    public function changeAncillaryCostStatus(AncillaryCost $ancillaryCost, string $status): void
+    public function changeAncillaryCostStatus(AncillaryCost $ancillaryCost, string $status, ?User $user = null): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost, $status) {
+        DB::transaction(function () use ($ancillaryCost, $status, $user) {
             match ($status) {
-                'approve' => $this->toggleInvoiceApproval($ancillaryCost, true),
+                'approve' => $this->toggleInvoiceApproval($ancillaryCost, true, $user ?? auth()->user()),
                 'unapprove' => $this->toggleInvoiceApproval($ancillaryCost, false),
                 default => null,
             };
         });
     }
 
-    private function toggleInvoiceApproval(AncillaryCost $ancillaryCost, bool $approve): void
+    private function toggleInvoiceApproval(AncillaryCost $ancillaryCost, bool $approve, ?User $user = null): void
     {
         if ($approve) {
             $ancillaryCost->status = InvoiceStatus::APPROVED;
 
-            $createdDocument = self::createDocumentFromAncillaryCostItems(auth()->user(), $ancillaryCost);
+            $createdDocument = self::createDocumentFromAncillaryCostItems($user, $ancillaryCost);
             $ancillaryCost->document_id = $createdDocument->id;
             $ancillaryCost->update();
             self::syncAncillaryCostItems($ancillaryCost, self::itemsFormatterForSyncingAncillaryCostItems($ancillaryCost));
