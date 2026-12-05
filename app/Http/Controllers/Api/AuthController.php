@@ -8,10 +8,13 @@ use App\Services\ApiTokenAbilityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private const MAX_LOGIN_ATTEMPTS = 5;
+
     public function login(Request $request, ApiTokenAbilityService $apiTokenAbilityService): JsonResponse
     {
         $credentials = $request->validate([
@@ -24,9 +27,23 @@ class AuthController extends Controller
 
         $credentials['email'] = strtolower(trim($credentials['email']));
 
+        $throttleKey = 'api-login:'.sha1($credentials['email'].'|'.$request->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, self::MAX_LOGIN_ATTEMPTS)) {
+            $retryAfter = RateLimiter::availableIn($throttleKey);
+
+            return response()->json([
+                'message' => __('Too many failed login attempts. Please try again in :seconds seconds.', [
+                    'seconds' => $retryAfter,
+                ]),
+            ], 429, ['Retry-After' => $retryAfter]);
+        }
+
         $user = User::query()->where('email', $credentials['email'])->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+            RateLimiter::hit($throttleKey, 60);
+
             throw ValidationException::withMessages([
                 'email' => __('The provided credentials do not match our records.'),
             ]);
@@ -63,6 +80,8 @@ class AuthController extends Controller
         }
 
         $deviceName = $credentials['device_name'] ?? 'api-login';
+
+        RateLimiter::clear($throttleKey);
 
         $token = $user->createToken($deviceName, $tokenAbilities);
 

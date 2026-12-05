@@ -21,15 +21,11 @@ class ApiAuthTest extends TestCase
     {
         parent::setUp();
 
-        // The throttle middleware stores counters under md5('<limiter><key>')
-        // (no separator), so clear those exact keys to keep runs independent
-        // of the configured cache driver.
-        foreach ([
-            'ip:127.0.0.1',
-            'email:'.sha1('api-auth@example.com'),
-            'email:'.sha1('no-access@example.com'),
-        ] as $key) {
-            RateLimiter::clear(md5('api-login'.$key));
+        // Failed-attempt counters are keyed by 'api-login:' + sha1(email|ip),
+        // so clear those exact keys to keep runs independent of the
+        // configured cache driver.
+        foreach (['api-auth@example.com', 'no-access@example.com'] as $email) {
+            RateLimiter::clear('api-login:'.sha1($email.'|127.0.0.1'));
         }
 
         $this->fiscalYear = FiscalYear::factory()->create();
@@ -140,8 +136,36 @@ class ApiAuthTest extends TestCase
             ->assertJsonValidationErrors(['permissions']);
     }
 
-    public function test_login_is_rate_limited_per_email(): void
+    public function test_login_is_rate_limited_after_five_failed_attempts(): void
     {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->postJson('/api/login', [
+                'email' => 'api-auth@example.com',
+                'password' => 'wrong-password',
+            ])->assertStatus(422);
+        }
+
+        $this->postJson('/api/login', [
+            'email' => 'api-auth@example.com',
+            'password' => 'secret-password',
+        ])->assertStatus(429);
+    }
+
+    public function test_login_rate_limit_counts_only_failed_attempts(): void
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $this->postJson('/api/login', [
+                'email' => 'api-auth@example.com',
+                'password' => 'wrong-password',
+            ])->assertStatus(422);
+        }
+
+        // A successful login resets the counter instead of adding to it.
+        $this->postJson('/api/login', [
+            'email' => 'api-auth@example.com',
+            'password' => 'secret-password',
+        ])->assertOk();
+
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $this->postJson('/api/login', [
                 'email' => 'api-auth@example.com',
