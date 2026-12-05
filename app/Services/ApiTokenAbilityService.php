@@ -24,7 +24,7 @@ class ApiTokenAbilityService
                 ->filter(fn (string $middleware) => str_starts_with($middleware, 'check-permission:'))
                 ->map(fn (string $middleware) => substr($middleware, strlen('check-permission:'))))
             ->concat([
-                'invoices.index', 'invoices.show', 'invoices.approve',
+                'invoices.index', 'invoices.show', 'invoices.approve', 'invoices.payments.store',
                 'reports.cost-income', 'reports.result',
                 'reports.company-overview', 'reports.trial-balance', 'reports.ledger',
                 'customers.index', 'customers.show',
@@ -34,6 +34,8 @@ class ApiTokenAbilityService
                 'bank-accounts.index', 'bank-accounts.show', 'subjects.index', 'transactions.index',
                 'subjects.store', 'subjects.create', 'documents.create',
                 'documents.index', 'documents.show',
+                'cheques.index', 'cheques.show', 'cheques.store', 'cheques.transition', 'chequebooks.index',
+                'activity-logs.index', 'activity-logs.details',
             ])
             ->reject(fn (string $permission) => in_array($permission, [
                 'api.access',
@@ -49,7 +51,7 @@ class ApiTokenAbilityService
     public function userAbilities($user): Collection
     {
         return $this->abilities()
-            ->filter(fn (string $ability) => $user->can($ability))
+            ->filter(fn (string $ability) => $user->can($ability) || ($ability === 'invoices.payments.store' && $user->can('invoices.payments.*')))
             ->values();
     }
 

@@ -554,7 +554,8 @@ class InvoiceActivationTest extends TestCase
     {
         $product = $this->createProduct(['quantity' => 10, 'average_cost' => 100]);
         $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
-        $dependent = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+        // A later sale does not depend on an earlier sale's cost; a later purchase does.
+        $dependent = $this->buy([$this->productItem($product, 1, 150)])['invoice'];
 
         $documentId = $invoice->document_id;
         $this->post(route('invoices.approve', $invoice))->assertSessionHas('error');
@@ -562,7 +563,7 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $dependent->fresh()->status);
         $this->assertSame($documentId, $invoice->fresh()->document_id);
-        $this->assertSame(7.0, (float) $product->fresh()->quantity);
+        $this->assertSame(9.0, (float) $product->fresh()->quantity);
     }
 
     public function test_resolve_conflicts_option_deactivates_selected_invoice_and_dependencies(): void
