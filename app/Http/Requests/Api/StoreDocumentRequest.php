@@ -2,11 +2,14 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Http\Controllers\Api\Concerns\NormalizesDates;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreDocumentRequest extends FormRequest
 {
+    use NormalizesDates;
+
     public function authorize(): bool
     {
         return true;
@@ -16,8 +19,12 @@ class StoreDocumentRequest extends FormRequest
     {
         $date = trim((string) $this->input('date'));
 
-        if (preg_match('/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/', $date, $matches) && (int) $matches[1] < 1700) {
-            $this->merge(['date' => str_replace('/', '-', convertToGregorian(str_replace('-', '/', $date)))]);
+        if ($date !== '') {
+            $gregorian = $this->normalizeApiDate($date);
+
+            if ($gregorian !== null) {
+                $this->merge(['date' => $gregorian]);
+            }
         }
 
         parent::prepareForValidation();
