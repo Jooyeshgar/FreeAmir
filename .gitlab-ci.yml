@@ -4,19 +4,6 @@ stages:
   - package
   - deploy
 
-variables:
-  # Local Nexus proxies shared with other team projects.
-  NEXUS_COMPOSER_URL: "http://192.168.1.110:8081/repository/composer-proxy"
-  NPM_CONFIG_REGISTRY: "http://192.168.1.110:8081/repository/npm-proxy/"
-  # SSH_PRIVATE_KEY and SSH_KNOWN_HOSTS are protected File variables.
-  DEPLOY_HOST: "ir7.jooyeshgar.net"
-  DEPLOY_PORT: "2891"
-  DEPLOY_USER: "freeamir"
-  DEPLOY_PATH: "/home/freeamir/application"
-  DEPLOY_PHP: "/usr/local/bin/ea-php83"
-  DEPLOY_URL: "https://app.freeamir.ir"
-  DEPLOY_KEEP_RELEASES: "5"
-
 cache:
   paths:
     - vendor/
@@ -202,7 +189,7 @@ deploy_develop:
     - LINK_DEST=""; if [ -n "$PREVIOUS" ]; then LINK_DEST="--link-dest=$PREVIOUS"; fi
     # vendor/ is reinstalled with fresh mtimes every pipeline, so compare by checksum.
     - |
-      rsync -rlpcz $LINK_DEST -e "$SSH_CMD" build/ "$REMOTE:$RELEASE_DIR/" \
+      rsync -rlpcz --chmod=go-w $LINK_DEST -e "$SSH_CMD" build/ "$REMOTE:$RELEASE_DIR/" \
         || { $SSH_CMD "$REMOTE" "rm -rf '$RELEASE_DIR'"; exit 1; }
     # A failure before the swap removes the half-built release so it is never kept or rolled back to.
     - |
