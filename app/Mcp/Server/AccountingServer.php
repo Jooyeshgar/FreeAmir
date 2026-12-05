@@ -7,6 +7,7 @@ use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\CreateCustomerTool;
 use App\Mcp\Tools\CreateDocumentTool;
+use App\Mcp\Tools\CreateInvoicePaymentTool;
 use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
 use App\Mcp\Tools\CreateSubjectTool;
@@ -69,6 +70,7 @@ class AccountingServer extends Server
         CreateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
+        CreateInvoicePaymentTool::class,
         CreateSubjectTool::class,
         CreateDocumentTool::class,
         UpdateDocumentTool::class,
