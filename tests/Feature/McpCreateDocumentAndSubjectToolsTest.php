@@ -295,6 +295,64 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertSame('Corrected draft', $second->refresh()->title);
     }
 
+    public function test_update_document_selects_the_exact_fractional_number(): void
+    {
+        $first = $this->draft(['number' => '1234567890123.40', 'title' => 'First draft']);
+        $second = $this->draft(['number' => '1234567890123.45', 'title' => 'Second draft']);
+
+        $result = $this->callTool('update_document', ['number' => 1234567890123.45, 'title' => 'Corrected second']);
+
+        $this->assertSame($second->id, $result['id']);
+        $this->assertSame('First draft', $first->refresh()->title);
+        $this->assertSame('Corrected second', $second->refresh()->title);
+
+        $result = $this->callTool('update_document', ['number' => '1234567890123.40', 'title' => 'Corrected first']);
+
+        $this->assertSame($first->id, $result['id']);
+        $this->assertSame('Corrected first', $first->refresh()->title);
+        $this->assertSame('Corrected second', $second->refresh()->title);
+    }
+
+    public function test_update_document_rejects_numbers_with_more_than_two_decimal_places(): void
+    {
+        $document = $this->draft(['number' => '42.01']);
+
+        foreach (['42.011', 42.011] as $number) {
+            $message = $this->callError('update_document', ['number' => $number, 'title' => 'Incorrect match']);
+            $this->assertArrayHasKey('number', json_decode($message, true)['errors']);
+        }
+
+        $this->assertSame('Marketplace commission', $document->refresh()->title);
+    }
+
+    public function test_update_document_handles_numbers_above_float_precision(): void
+    {
+        $first = $this->draft(['title' => 'First draft']);
+        $second = $this->draft(['title' => 'Second draft']);
+        $first->update(['number' => '99999999999999.98']);
+        $second->update(['number' => '99999999999999.99']);
+
+        $message = $this->callError('update_document', ['number' => 99999999999999.98, 'title' => 'Incorrect match']);
+        $this->assertStringContainsString('document_id', $message);
+        $this->assertSame('First draft', $first->refresh()->title);
+        $this->assertSame('Second draft', $second->refresh()->title);
+
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $message = $this->callError('update_document', ['number' => '99999999999999.99', 'title' => 'Incorrect match']);
+            $this->assertStringContainsString('document_id', $message);
+            $this->assertSame('Second draft', $second->refresh()->title);
+            $selector = ['document_id' => $second->id];
+        } else {
+            $selector = ['number' => '99999999999999.99'];
+        }
+
+        $result = $this->callTool('update_document', $selector + ['title' => 'Corrected second']);
+
+        $this->assertSame($second->id, $result['id']);
+        $this->assertSame('First draft', $first->refresh()->title);
+        $this->assertSame('Corrected second', $second->refresh()->title);
+    }
+
     public function test_update_document_replaces_rows_without_changing_omitted_legacy_metadata(): void
     {
         $document = $this->draft(['date' => null, 'title' => '—']);

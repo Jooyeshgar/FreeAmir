@@ -16,6 +16,9 @@ class UpdateDocumentTool extends AccountingTool
 {
     use ResolvesDocumentRows;
 
+    // At 2^46, adjacent floating-point values are more than one cent apart.
+    private const FLOAT_NUMBER_LIMIT = 70_368_744_177_664;
+
     protected string $name = 'update_document';
 
     protected string $description = 'Edit an UNAPPROVED accounting document (سند حسابداری) of the selected authorized open fiscal year, found by document_id or exact number. Send any of title, date, rows to change; fields you omit stay as they are. A rows list REPLACES all existing rows and follows the create_document rules: at least two rows, each with a subject (subject_id or subject_code), a description and exactly one of debit or credit, total debit equal to total credit, subjects from the selected fiscal year. The date must be inside the fiscal year. The document number never changes and the document is never approved or unapproved by this tool. Rejected: approved documents (unapprove in the app first), documents linked to an invoice, cheque or other record, the fiscal year closing document, and closed fiscal years. Not idempotent for rows: check the document with get_document before retrying after an uncertain error. Amounts use the selected fiscal year company currency.';
@@ -37,7 +40,7 @@ class UpdateDocumentTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->required(),
             'document_id' => $schema->integer()->min(1)->description('Document ID. Provide document_id or number.'),
-            'number' => $schema->number()->description('Exact document number. Provide document_id if multiple documents share this number in the selected fiscal year.'),
+            'number' => $schema->union(['string', 'number'])->description('Exact document number with up to 14 digits before the decimal point and two after it. Use a decimal string to preserve precision for large numbers. If precision or duplicate numbers prevent an exact match, use document_id.'),
             'date' => $schema->string()->description('New Gregorian document date in YYYY-MM-DD format, within the selected fiscal year.'),
             'title' => $schema->string()->min(3)->max(255)->description('New document title.'),
             'ledger_confirmation' => $schema->boolean()->description('Set true to confirm the edit if the current or new document date is covered by an exported commercial ledger.'),
@@ -78,7 +81,7 @@ class UpdateDocumentTool extends AccountingTool
         $query = Document::query()->where('fiscal_year_id', $fiscalYear->id);
         isset($arguments['document_id'])
             ? $query->where('id', (int) $arguments['document_id'])
-            : $query->where('number', (float) $arguments['number']);
+            : $query->whereRaw('number = CAST(? AS DECIMAL(16, 2))', [$this->exactDocumentNumber($arguments['number'])]);
         $matches = $query->lockForUpdate()->limit(2)->get();
         if ($matches->count() > 1) {
             return $this->error(__('Multiple documents have this number in the selected fiscal year. Provide document_id to select one.'));
@@ -162,6 +165,25 @@ class UpdateDocumentTool extends AccountingTool
             'rows' => $rows,
             'message' => __('Document updated successfully. It remains an unapproved draft.'),
         ]);
+    }
+
+    private function exactDocumentNumber(string|int|float $value): string
+    {
+        if (is_float($value) && abs($value) >= self::FLOAT_NUMBER_LIMIT) {
+            throw ValidationException::withMessages(['number' => __('Provide this document number as a decimal string or use document_id.')]);
+        }
+
+        $number = is_float($value) ? sprintf('%.2F', $value) : (string) $value;
+        if (! preg_match('/\A[+-]?[0-9]{1,14}(?:\.[0-9]{1,2})?\z/', $number) || (is_float($value) && (float) $number !== $value)) {
+            throw ValidationException::withMessages(['number' => __('Provide a document number with at most 14 digits before the decimal point and two decimal places.')]);
+        }
+
+        // SQLite can store different decimal numbers as the same floating-point value.
+        if (DB::connection()->getDriverName() === 'sqlite' && abs((float) $number) >= self::FLOAT_NUMBER_LIMIT) {
+            throw ValidationException::withMessages(['number' => __('This document number cannot be matched precisely. Use document_id.')]);
+        }
+
+        return $number;
     }
 
     protected function unexpectedErrorMessage(): string
