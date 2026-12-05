@@ -277,6 +277,24 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertSame('2026-04-25', Document::withoutGlobalScopes()->findOrFail($document->id)->date->toDateString());
     }
 
+    public function test_update_document_replaces_rows_without_changing_omitted_legacy_metadata(): void
+    {
+        $document = $this->draft(['date' => null, 'title' => '—']);
+        $before = $document->transactions()->pluck('id')->all();
+        $rows = $this->documentArguments()['rows'];
+        $rows[0]['debit'] = $rows[1]['credit'] = 250.75;
+
+        $data = $this->callTool('update_document', ['document_id' => $document->id, 'rows' => $rows]);
+
+        $this->assertNull($data['date']);
+        $this->assertSame('—', $data['title']);
+        $this->assertEquals(250.75, $data['total_debit']);
+        $this->assertEquals(250.75, $data['total_credit']);
+        $this->assertNull($document->refresh()->date);
+        $this->assertSame('—', $document->title);
+        $this->assertFalse($document->transactions()->whereIn('id', $before)->exists());
+    }
+
     public function test_update_document_rejects_invalid_input_and_keeps_the_document_unchanged(): void
     {
         $document = $this->draft();
@@ -352,6 +370,16 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
 
         $data = $this->callTool('update_document', ['document_id' => $document->id, 'title' => 'Ledger edit', 'ledger_confirmation' => true]);
         $this->assertSame('Ledger edit', $data['title']);
+
+        $move = ['document_id' => $document->id, 'date' => '2026-05-02'];
+        $this->assertStringContainsString('ledger_confirmation', $this->callError('update_document', $move));
+        $this->assertSame('2026-04-25', $document->refresh()->date->toDateString());
+        $this->assertSame('2026-05-02', $this->callTool('update_document', $move + ['ledger_confirmation' => true])['date']);
+
+        $moveBack = ['document_id' => $document->id, 'date' => '2026-04-25'];
+        $this->assertStringContainsString('ledger_confirmation', $this->callError('update_document', $moveBack));
+        $this->assertSame('2026-05-02', $document->refresh()->date->toDateString());
+        $this->assertSame('2026-04-25', $this->callTool('update_document', $moveBack + ['ledger_confirmation' => true])['date']);
     }
 
     public function test_update_document_requires_the_update_permissions(): void
@@ -359,14 +387,26 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $document = $this->draft();
         $creator = $this->tokenFor(['api.access', 'documents.store', 'documents.create']);
         $editor = $this->tokenFor(['api.access', 'documents.update', 'documents.edit']);
+        $restrictedEditor = $this->tokenFor(['api.access', 'documents.update', 'documents.edit'], ['documents.edit']);
+        $nonEditor = $this->tokenFor(['api.access', 'documents.edit'], ['documents.update', 'documents.edit']);
 
         $this->assertNotContains('update_document', $this->toolNames($creator));
+        $this->assertNotContains('update_document', $this->toolNames($restrictedEditor));
+        $this->assertNotContains('update_document', $this->toolNames($nonEditor));
         $this->assertContains('update_document', $this->toolNames($editor));
         $this->withToken($creator)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
             'params' => ['name' => 'update_document', 'arguments' => ['fiscal_year_id' => $this->year->id, 'document_id' => $document->id, 'title' => 'No access']],
         ])->assertStatus(400);
         $this->assertSame('Marketplace commission', Document::withoutGlobalScopes()->findOrFail($document->id)->title);
+
+        $rows = $this->documentArguments()['rows'];
+        $rows[0]['debit'] = $rows[1]['credit'] = 81.25;
+        $data = $this->callTool('update_document', ['document_id' => $document->id, 'rows' => $rows], $editor);
+
+        $this->assertEquals(81.25, $data['total_debit']);
+        $this->assertEquals(81.25, $data['total_credit']);
+        $this->assertEquals(-81.25, $document->transactions()->where('subject_id', $this->expense->id)->value('value'));
     }
 
     public function test_create_document_numbering_is_scoped_to_the_selected_fiscal_year(): void

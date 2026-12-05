@@ -2,7 +2,6 @@
 
 namespace App\Mcp\Tools;
 
-use App\Http\Requests\StoreTransactionRequest;
 use App\Mcp\Tools\Concerns\ResolvesDocumentRows;
 use App\Models\CommercialLedgerExport;
 use App\Models\Document;
@@ -41,7 +40,7 @@ class UpdateDocumentTool extends AccountingTool
             'number' => $schema->number()->description('Exact document number. Provide document_id or number.'),
             'date' => $schema->string()->description('New Gregorian document date in YYYY-MM-DD format, within the selected fiscal year.'),
             'title' => $schema->string()->min(3)->max(255)->description('New document title.'),
-            'ledger_confirmation' => $schema->boolean()->description('Set true to confirm editing a document on a date already covered by an exported commercial ledger (the app asks for the same confirmation).'),
+            'ledger_confirmation' => $schema->boolean()->description('Set true to confirm the edit if the current or new document date is covered by an exported commercial ledger.'),
             'rows' => $schema->array()->min(2)->max(200)->items($row)->description('Complete new list of rows; replaces all existing rows. Omit to keep the current rows.'),
         ];
     }
@@ -67,18 +66,20 @@ class UpdateDocumentTool extends AccountingTool
 
     protected function report(array $arguments, FiscalYear $fiscalYear): Response
     {
-        $hasDate = isset($arguments['date']);
-        $hasTitle = isset($arguments['title']);
-        $hasRows = isset($arguments['rows']);
-        if (! $hasDate && ! $hasTitle && ! $hasRows) {
+        if (! isset($arguments['date']) && ! isset($arguments['title']) && ! isset($arguments['rows'])) {
             throw ValidationException::withMessages(['arguments' => __('Provide at least one of title, date or rows to change.')]);
         }
 
+        return DB::transaction(fn () => $this->update($arguments, $fiscalYear));
+    }
+
+    private function update(array $arguments, FiscalYear $fiscalYear): Response
+    {
         $query = Document::query()->where('fiscal_year_id', $fiscalYear->id);
         isset($arguments['document_id'])
             ? $query->where('id', (int) $arguments['document_id'])
             : $query->where('number', (float) $arguments['number']);
-        $document = $query->first();
+        $document = $query->lockForUpdate()->first();
         if (! $document) {
             return $this->error(__('Document not found in the selected fiscal year.'));
         }
@@ -95,63 +96,41 @@ class UpdateDocumentTool extends AccountingTool
             return $this->error(__('Cannot edit this document because it is linked to').' '.__($type).'.');
         }
 
-        $date = $arguments['date'] ?? $document->date?->toDateString();
-        if ($hasDate) {
+        $date = $arguments['date'] ?? null;
+        if ($date !== null) {
             [$start, $end] = $fiscalYear->range();
             if ($date < $start->toDateString() || $date > $end->toDateString()) {
                 throw ValidationException::withMessages(['date' => __('Provide a document date within the selected fiscal year.')]);
             }
         }
 
-        $resolved = $hasRows ? $this->resolveRows($arguments['rows']) : null;
-
-        if ($date !== null && ! ($arguments['ledger_confirmation'] ?? false)
-            && CommercialLedgerExport::query()->where('from_date', '<=', $date)->where('to_date', '>=', $date)->exists()) {
-            throw ValidationException::withMessages(['date' => __('A commercial ledger already exists for this date. Set ledger_confirmation to true to continue.')]);
+        if (! ($arguments['ledger_confirmation'] ?? false)) {
+            $affectedDates = array_unique(array_filter([$document->date?->toDateString(), $date]));
+            foreach ($affectedDates as $affectedDate) {
+                if (CommercialLedgerExport::query()->where('from_date', '<=', $affectedDate)->where('to_date', '>=', $affectedDate)->exists()) {
+                    throw ValidationException::withMessages(['date' => __('A commercial ledger already exists for this date. Set ledger_confirmation to true to continue.')]);
+                }
+            }
         }
 
-        $data = [];
+        $data = array_intersect_key($arguments, ['title' => true, 'date' => true]);
         $transactions = null;
-        if ($hasRows) {
-            // Same normalization and checks as the web form; the stored date and title are reused when not sent.
-            $request = $this->validateFormRequest(StoreTransactionRequest::class, [
-                'title' => $arguments['title'] ?? $document->title,
-                'number' => null,
-                'date' => convertToJalali($date, true),
-                'transactions' => array_map(fn (array $row) => [
-                    'subject_id' => $row['subject']->id,
-                    'debit' => $row['debit'],
-                    'credit' => $row['credit'],
-                    'desc' => $row['desc'],
-                    'transaction_id' => 0,
-                ], $resolved['rows']),
-            ]);
-            $data = ['title' => $request->validated('title'), 'date' => $request->validated('date')];
-            // A null transaction_id makes the service create every row new and delete the old ones (full replacement).
-            $transactions = collect($request->validated('transactions'))->map(fn (array $row) => [
-                'transaction_id' => null,
-                'subject_id' => $row['subject_id'],
+        if (isset($arguments['rows'])) {
+            $resolved = $this->resolveRows($arguments['rows']);
+            // Without transaction IDs the service creates the replacement rows and deletes the old ones.
+            $transactions = array_map(fn (array $row) => [
+                'subject_id' => $row['subject']->id,
                 'value' => $row['credit'] - $row['debit'],
                 'desc' => $row['desc'],
-            ])->all();
-        } else {
-            if ($hasTitle) {
-                $data['title'] = $arguments['title'];
-            }
-            if ($hasDate) {
-                $data['date'] = $date;
-            }
+            ], $resolved['rows']);
         }
 
-        // Never touches approved_at/approver_id or the number.
-        DB::transaction(function () use ($document, $data, $transactions) {
-            DocumentService::updateDocument($document, $data);
-            if ($transactions !== null) {
-                DocumentService::updateDocumentTransactions($document->id, $transactions);
-            }
-        });
+        DocumentService::updateDocument($document, $data);
+        if ($transactions !== null) {
+            DocumentService::updateDocumentTransactions($document->id, $transactions);
+        }
 
-        $document = $document->fresh(['transactions' => fn ($q) => $q->orderBy('id'), 'transactions.subject:id,code,name']);
+        $document->load(['transactions' => fn ($q) => $q->orderBy('id'), 'transactions.subject:id,code,name']);
         $rows = $document->transactions->map(function ($transaction): array {
             $value = (float) $transaction->value;
 
