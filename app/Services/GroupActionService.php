@@ -107,6 +107,8 @@ class GroupActionService
             ])->values()->all();
 
         DB::transaction(function () use ($invoice, $sortedInvoices) {
+            $reversedInvoiceIds = [];
+
             foreach ($sortedInvoices as $conflictInvoice) {
                 // First, unapprove all ancillary costs for this invoice
                 foreach ($conflictInvoice->ancillaryCosts as $ancillaryCost) {
@@ -130,10 +132,11 @@ class GroupActionService
                 if ($conflictInvoice->is($invoice)) {
                     $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
                 } else {
-                    $this->invoiceService->unapproveConflictDependent($conflictInvoice);
+                    $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
                 }
                 $conflictInvoice->status = InvoiceStatus::APPROVED_INACTIVE;
                 $conflictInvoice->save();
+                $reversedInvoiceIds[] = $conflictInvoice->id;
             }
         });
     }

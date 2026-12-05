@@ -162,6 +162,19 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
     }
 
+    public function test_conflict_resolution_reverses_a_linked_product_return_before_its_sent_sale(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $return = $this->returnSell([$this->productItem($product, 1, 150)], $dependent->id)['invoice'];
+
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent, $return]);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
     public function test_conflict_resolution_rolls_back_when_a_sent_dependent_has_a_linked_service_return(): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);

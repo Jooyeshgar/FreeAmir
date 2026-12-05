@@ -657,19 +657,20 @@ class InvoiceService
         $this->applyInvoiceStatusChange($invoice, $status, $user);
     }
 
-    public function unapproveConflictDependent(Invoice $invoice): void
+    /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
+    public function unapproveConflictDependent(Invoice $invoice, array $reversedConflictInvoiceIds): void
     {
-        $this->applyInvoiceStatusChange($invoice, 'unapproved', null, reversingConflictDependent: true);
+        $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, bool $reversingConflictDependent = false): void
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null): void
     {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversingConflictDependent) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -705,7 +706,7 @@ class InvoiceService
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
             if ($status === 'approved_inactive' || $reactivating || $invoice->isSentToMoadian()) {
-                $decision = self::evaluateStatusChange($invoice, $status, $reversingConflictDependent);
+                $decision = self::evaluateStatusChange($invoice, $status, $reversedConflictInvoiceIds);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages([
                         'invoice' => $decision->messages->where('type', 'error')->pluck('text')->all(),
@@ -1168,7 +1169,7 @@ class InvoiceService
      * Decide upon the invoice status change by aggregating rules and messages
      * Returns an InvoiceStatusDecision DTO with messages and conflicts
      */
-    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus): InvoiceStatusDecision
+    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, array $reversedConflictInvoiceIds = []): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
@@ -1178,7 +1179,7 @@ class InvoiceService
             return $decision;
         }
 
-        self::checkReturnInvoiceRelationForStatusChange($invoice, $nextStatus, $decision);
+        self::checkReturnInvoiceRelationForStatusChange($invoice, $nextStatus, $decision, $reversedConflictInvoiceIds);
 
         if (in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true) && $nextStatus->isApproved()) {
             self::checkProductsQuantityForStatusChange($invoice, $productIds, $decision);
@@ -1210,12 +1211,12 @@ class InvoiceService
         return $decision;
     }
 
-    private static function checkReturnInvoiceRelationForStatusChange(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision): void
+    private static function checkReturnInvoiceRelationForStatusChange(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, array $reversedConflictInvoiceIds): void
     {
         if (in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::SELL], true) && $nextStatus->isUnapproved()) {
             $returnInvoices = $invoice->getReturnInvoice();
             foreach ($returnInvoices as $returnInvoice) {
-                if ($returnInvoice) {
+                if (! in_array($returnInvoice->id, $reversedConflictInvoiceIds, true)) {
                     $decision->addMessage('error', __('invoices.status_change.blocked_by_return_invoice', [
                         'invoice' => $returnInvoice->number,
                     ]));
@@ -1325,16 +1326,16 @@ class InvoiceService
 
     public static function getChangeStatusDecision(Invoice $invoice, $nextStatus): InvoiceStatusDecision
     {
-        return self::evaluateStatusChange($invoice, $nextStatus, false);
+        return self::evaluateStatusChange($invoice, $nextStatus);
     }
 
-    private static function evaluateStatusChange(Invoice $invoice, InvoiceStatus|string $nextStatus, bool $reversingConflictDependent): InvoiceStatusDecision
+    private static function evaluateStatusChange(Invoice $invoice, InvoiceStatus|string $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
     {
         $productIds = self::getProductIdsFromInvoice($invoice);
 
         $nextStatus = $nextStatus instanceof InvoiceStatus ? $nextStatus : InvoiceStatus::fromName($nextStatus);
 
-        if (! $reversingConflictDependent && $invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
+        if ($reversedConflictInvoiceIds === null && $invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
             $decision = new InvoiceStatusDecision;
             $decision->addMessage('error', __('The status of invoices sent to Moadian cannot be changed here.'));
 
@@ -1353,7 +1354,7 @@ class InvoiceService
             $nextStatus = InvoiceStatus::UNAPPROVED;
         }
 
-        return self::decideInvoiceStatusChange($invoice, $productIds, $nextStatus);
+        return self::decideInvoiceStatusChange($invoice, $productIds, $nextStatus, $reversedConflictInvoiceIds ?? []);
     }
 
     public static function notAllowedInvoiceForAncillaryCosts(Invoice $invoice, array $productIds): array
