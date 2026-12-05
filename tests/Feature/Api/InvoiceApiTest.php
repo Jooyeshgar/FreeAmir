@@ -173,6 +173,36 @@ class InvoiceApiTest extends TestCase
         )->assertNotFound();
     }
 
+    public function test_show_invoice_returns_item_discount(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.show'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+
+        $payload = $this->invoicePayload([
+            'invoice_number' => 1002,
+            'document_number' => 1002,
+            'items' => [
+                [
+                    'item_type' => 'product',
+                    'item_id' => $this->product->id,
+                    'quantity' => 2,
+                    'unit_price' => 500,
+                    'unit_discount' => 75,
+                    'vat' => 0,
+                ],
+            ],
+        ]);
+
+        $invoiceId = $this->postJson($this->apiUrl('/invoices'), $payload, $headers)
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->getJson($this->apiUrl("/invoices/{$invoiceId}"), $headers)
+            ->assertOk()
+            ->assertJsonPath('data.items.0.discount', 75);
+    }
+
     public function test_invoices_from_other_fiscal_years_are_not_accessible(): void
     {
         $permissions = ['api.access', 'invoices.store', 'invoices.show', 'invoices.index'];

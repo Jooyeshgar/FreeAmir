@@ -20,7 +20,7 @@ class InvoiceController extends Controller
 {
     use NormalizesDates;
 
-    public function show(int $company, int $id): JsonResponse
+    public function show(int $id): JsonResponse
     {
         $invoice = Invoice::query()
             ->with([
@@ -39,7 +39,7 @@ class InvoiceController extends Controller
                 'id' => $item->id,
                 'quantity' => $item->quantity,
                 'unit_price' => $item->unit_price,
-                'unit_discount' => $item->unit_discount,
+                'discount' => $item->discount,
                 'vat' => $item->vat,
                 'quantity_at' => $item->quantity_at,
                 'cog_after' => $item->cog_after,
@@ -222,12 +222,12 @@ class InvoiceController extends Controller
         ], 201);
     }
 
-    public function approve(Request $request, int $company, int $invoice): JsonResponse
+    public function approve(Request $request, int $invoice): JsonResponse
     {
         return $this->applyStatusChange($request, $invoice, 'approved');
     }
 
-    public function unapprove(Request $request, int $company, int $invoice): JsonResponse
+    public function unapprove(Request $request, int $invoice): JsonResponse
     {
         return $this->applyStatusChange($request, $invoice, 'unapproved');
     }
