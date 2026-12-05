@@ -278,6 +278,24 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertSame('2026-04-25', Document::withoutGlobalScopes()->findOrFail($document->id)->date->toDateString());
     }
 
+    public function test_update_document_totals_are_exact_for_rows_in_different_orders(): void
+    {
+        $document = $this->draft();
+        $amounts = array_merge(array_fill(0, 94, 900000000000.01), array_fill(0, 6, 0.01));
+        $rows = array_merge(
+            array_map(fn ($amount) => ['subject_id' => $this->expense->id, 'description' => 'Commission', 'debit' => $amount], $amounts),
+            array_map(fn ($amount) => ['subject_id' => $this->bank->id, 'description' => 'Settlement', 'credit' => $amount], array_reverse($amounts)),
+        );
+
+        foreach ([['rows' => $rows], ['title' => 'Updated commission'], ['date' => '2026-04-26']] as $changes) {
+            $data = $this->callTool('update_document', ['document_id' => $document->id] + $changes);
+
+            $this->assertCount(200, $data['rows']);
+            $this->assertEquals(84_600_000_000_001, $data['total_debit']);
+            $this->assertEquals(84_600_000_000_001, $data['total_credit']);
+        }
+    }
+
     public function test_update_document_rolls_back_metadata_and_rows_when_a_row_write_fails(): void
     {
         $document = $this->draft();

@@ -7,6 +7,7 @@ use App\Models\CommercialLedgerExport;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Services\DocumentService;
+use App\Services\FiscalYearMutationGuard;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -78,6 +79,10 @@ class UpdateDocumentTool extends AccountingTool
 
     private function update(array $arguments, FiscalYear $fiscalYear): Response
     {
+        // Take the same first lock as the closing service and recheck the selected year.
+        $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($fiscalYear->id);
+        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+
         $query = Document::query()->where('fiscal_year_id', $fiscalYear->id);
         isset($arguments['document_id'])
             ? $query->where('id', (int) $arguments['document_id'])
@@ -139,18 +144,26 @@ class UpdateDocumentTool extends AccountingTool
         }
 
         $document->load(['transactions' => fn ($q) => $q->orderBy('id'), 'transactions.subject:id,code,name']);
-        $rows = $document->transactions->map(function ($transaction): array {
-            $value = (float) $transaction->value;
+        $totalDebit = 0;
+        $totalCredit = 0;
+        $rows = [];
+        foreach ($document->transactions as $transaction) {
+            // Each stored amount fits in integer hundredths before it is added to the total.
+            $value = (int) round((float) $transaction->value * 100);
+            $debit = max(-$value, 0);
+            $credit = max($value, 0);
+            $totalDebit += $debit;
+            $totalCredit += $credit;
 
-            return [
+            $rows[] = [
                 'subject_id' => (int) $transaction->subject_id,
                 'subject_code' => (string) $transaction->subject?->code,
                 'subject_name' => (string) $transaction->subject?->name,
                 'description' => $transaction->desc,
-                'debit' => $value < 0 ? round(-$value, 2) : 0.0,
-                'credit' => $value > 0 ? round($value, 2) : 0.0,
+                'debit' => $debit / 100,
+                'credit' => $credit / 100,
             ];
-        })->values()->all();
+        }
 
         return $this->success([
             'id' => $document->id,
@@ -160,8 +173,8 @@ class UpdateDocumentTool extends AccountingTool
             'title' => $document->title,
             'approved' => false,
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
-            'total_debit' => round(array_sum(array_column($rows, 'debit')), 2),
-            'total_credit' => round(array_sum(array_column($rows, 'credit')), 2),
+            'total_debit' => $totalDebit / 100,
+            'total_credit' => $totalCredit / 100,
             'rows' => $rows,
             'message' => __('Document updated successfully. It remains an unapproved draft.'),
         ]);
