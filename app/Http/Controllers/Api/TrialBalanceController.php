@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Services\TrialBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 
 class TrialBalanceController extends Controller
 {
@@ -19,22 +18,16 @@ class TrialBalanceController extends Controller
 
     public function __invoke(Request $request, int $company): JsonResponse
     {
+        $request->validate([
+            'start_date' => ['filled', 'string', $this->apiDateFilterRule()],
+            'end_date' => ['filled', 'string', $this->apiDateFilterRule()],
+        ]);
+
         // The shared service normalizes Jalali-first inputs, so Gregorian
         // filters (year >= 1700) are converted to Jalali in the API layer.
         foreach (['start_date', 'end_date'] as $field) {
             if ($request->filled($field)) {
-                $jalali = $this->apiDateToJalaliInput($request->input($field));
-
-                if ($jalali === null) {
-                    throw ValidationException::withMessages([
-                        $field => [__('validation.date_format', [
-                            'attribute' => str_replace('_', ' ', $field),
-                            'format' => 'Y/m/d',
-                        ])],
-                    ]);
-                }
-
-                $request->merge([$field => $jalali]);
+                $request->merge([$field => $this->apiDateToJalaliInput($request->input($field))]);
             }
         }
 

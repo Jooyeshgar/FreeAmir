@@ -144,6 +144,21 @@ class TrialBalanceTest extends TestCase
             ->assertJsonValidationErrors('start_date');
     }
 
+    public function test_trial_balance_rejects_an_empty_date_filter(): void
+    {
+        $this->getJson(
+            $this->apiUrl('?start_date='),
+            $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
+        )->assertUnprocessable()
+            ->assertJsonValidationErrors('start_date');
+
+        $this->getJson(
+            $this->apiUrl('?end_date='),
+            $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
+        )->assertUnprocessable()
+            ->assertJsonValidationErrors('end_date');
+    }
+
     public function test_trial_balance_excludes_subjects_from_other_fiscal_years(): void
     {
         $subject = Subject::create([
