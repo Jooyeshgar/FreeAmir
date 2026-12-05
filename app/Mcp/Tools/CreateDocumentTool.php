@@ -30,8 +30,8 @@ class CreateDocumentTool extends AccountingTool
             'subject_id' => $schema->integer()->min(1)->description('Subject ID in the selected fiscal year. Provide either subject_id or subject_code.'),
             'subject_code' => $schema->string()->max(30)->description('Full subject code (digits, with or without / separators). Provide either subject_id or subject_code.'),
             'description' => $schema->string()->min(1)->max(500)->required(),
-            'debit' => $schema->number()->min(0)->description('Debit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
-            'credit' => $schema->number()->min(0)->description('Credit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
+            'debit' => $schema->number()->min(0)->max(self::MAX_ROW_AMOUNT)->description('Debit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
+            'credit' => $schema->number()->min(0)->max(self::MAX_ROW_AMOUNT)->description('Credit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
         ])->withoutAdditionalProperties();
 
         return [
@@ -55,8 +55,8 @@ class CreateDocumentTool extends AccountingTool
             'rows.*.subject_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'rows.*.subject_code' => ['sometimes', 'nullable', 'string', 'max:30'],
             'rows.*.description' => ['required', 'string', 'min:1', 'max:500'],
-            'rows.*.debit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            'rows.*.credit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'rows.*.debit' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_ROW_AMOUNT],
+            'rows.*.credit' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_ROW_AMOUNT],
         ];
     }
 

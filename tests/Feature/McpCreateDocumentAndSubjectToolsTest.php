@@ -13,6 +13,7 @@ use App\Services\ApiTokenAbilityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\SeederHelper;
@@ -275,6 +276,67 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertCount(2, $data['rows']);
         $this->assertSame($before, Transaction::where('document_id', $document->id)->orderBy('id')->pluck('id')->all());
         $this->assertSame('2026-04-25', Document::withoutGlobalScopes()->findOrFail($document->id)->date->toDateString());
+    }
+
+    public function test_update_document_rolls_back_metadata_and_rows_when_a_row_write_fails(): void
+    {
+        $document = $this->draft();
+        $originalRows = $document->transactions()->orderBy('id')->get()->toArray();
+        $transactionLevel = DB::transactionLevel();
+        $firstRowWasWritten = false;
+        Transaction::creating(function (Transaction $transaction) use ($document, &$firstRowWasWritten): void {
+            if ($transaction->document_id === $document->id && $transaction->desc === 'Fail this replacement') {
+                $firstRowWasWritten = $document->transactions()->where('desc', 'Replacement debit')->exists();
+
+                throw new RuntimeException('Simulated transaction write failure');
+            }
+        });
+
+        try {
+            $this->callError('update_document', [
+                'document_id' => $document->id,
+                'title' => 'Title before failed insert',
+                'date' => '2026-05-02',
+                'rows' => [
+                    ['subject_id' => $this->expense->id, 'description' => 'Replacement debit', 'debit' => 100],
+                    ['subject_id' => $this->bank->id, 'description' => 'Fail this replacement', 'credit' => 100],
+                ],
+            ]);
+
+            $this->assertTrue($firstRowWasWritten);
+            $this->assertSame('Marketplace commission', $document->refresh()->title);
+            $this->assertSame('2026-04-25', $document->date->toDateString());
+            $this->assertSame($originalRows, $document->transactions()->orderBy('id')->get()->toArray());
+            $this->assertSame($transactionLevel, DB::transactionLevel());
+
+            $this->callTool('update_document', ['document_id' => $document->id, 'title' => 'Follow-up edit']);
+            $this->assertSame('Follow-up edit', $document->refresh()->title);
+            $this->assertSame($transactionLevel, DB::transactionLevel());
+        } finally {
+            if (DB::transactionLevel() > $transactionLevel) {
+                DB::rollBack($transactionLevel);
+            }
+        }
+    }
+
+    public function test_update_document_rejects_row_amounts_outside_the_transaction_column_range(): void
+    {
+        $document = $this->draft();
+        $rows = [
+            ['subject_id' => $this->expense->id, 'description' => 'Debit', 'debit' => 1_000_000_000_000],
+            ['subject_id' => $this->bank->id, 'description' => 'Credit', 'credit' => 1_000_000_000_000],
+        ];
+
+        $message = $this->callError('update_document', [
+            'document_id' => $document->id,
+            'title' => 'Out-of-range replacement',
+            'rows' => $rows,
+        ]);
+
+        $this->assertStringContainsString('arguments.rows.0.debit', $message);
+        $this->assertStringContainsString('arguments.rows.1.credit', $message);
+        $this->assertSame('Marketplace commission', $document->refresh()->title);
+        $this->assertEquals(-1500, $document->transactions()->where('subject_id', $this->expense->id)->value('value'));
     }
 
     public function test_update_document_requires_an_id_when_drafts_share_a_number(): void

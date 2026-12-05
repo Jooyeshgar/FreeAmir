@@ -176,26 +176,24 @@ class DocumentService
         $document = Document::findOrFail($documentId);
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
 
-        DB::beginTransaction();
-
-        $existingTransactionIds = [];
-        foreach ($transactionsData as $transactionData) {
-            $transaction = Transaction::updateOrCreate(
-                ['id' => $transactionData['transaction_id'] ?? null],
-                [
-                    'document_id' => $documentId,
-                    'subject_id' => $transactionData['subject_id'],
-                    'desc' => $transactionData['desc'],
-                    'value' => floatval($transactionData['value']),
-                ]
+        DB::transaction(function () use ($documentId, $transactionsData) {
+            $existingTransactionIds = [];
+            foreach ($transactionsData as $transactionData) {
+                $transaction = Transaction::updateOrCreate(
+                    ['id' => $transactionData['transaction_id'] ?? null],
+                    [
+                        'document_id' => $documentId,
+                        'subject_id' => $transactionData['subject_id'],
+                        'desc' => $transactionData['desc'],
+                        'value' => floatval($transactionData['value']),
+                    ]
+                );
+                $existingTransactionIds[] = $transaction->id;
+            }
+            app(ActivityLogService::class)->deleteModels(
+                Transaction::where('document_id', $documentId)->whereNotIn('id', $existingTransactionIds)
             );
-            $existingTransactionIds[] = $transaction->id;
-        }
-        app(ActivityLogService::class)->deleteModels(
-            Transaction::where('document_id', $documentId)->whereNotIn('id', $existingTransactionIds)
-        );
-
-        DB::commit();
+        });
     }
 
     public static function deleteDocument(int $documentId): void

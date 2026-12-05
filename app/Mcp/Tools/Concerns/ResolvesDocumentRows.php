@@ -7,6 +7,9 @@ use Illuminate\Validation\ValidationException;
 
 trait ResolvesDocumentRows
 {
+    // transactions.value is DECIMAL(14, 2).
+    private const MAX_ROW_AMOUNT = 999_999_999_999.99;
+
     /**
      * Resolve subjects and check each row and the balance, in hundredths so float noise never decides balance.
      *
