@@ -18,7 +18,7 @@ class CreateDocumentTool extends AccountingTool
 
     protected string $name = 'create_document';
 
-    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency.';
+    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency. Monetary fields are numbers; corresponding *_exact fields are decimal strings that preserve cents.';
 
     protected array $permissionGroups = [['documents.store', 'documents.create']];
 
@@ -117,6 +117,8 @@ class CreateDocumentTool extends AccountingTool
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
             'total_debit' => $totalDebit / 100,
             'total_credit' => $totalCredit / 100,
+            'total_debit_exact' => $this->minorUnitsToDecimal($totalDebit),
+            'total_credit_exact' => $this->minorUnitsToDecimal($totalCredit),
             'rows' => collect($rows)->map(fn (array $row) => [
                 'subject_id' => (int) $row['subject']->id,
                 'subject_code' => (string) $row['subject']->code,
@@ -124,6 +126,8 @@ class CreateDocumentTool extends AccountingTool
                 'description' => $row['desc'],
                 'debit' => $row['debit'],
                 'credit' => $row['credit'],
+                'debit_exact' => $this->minorUnitsToDecimal($row['debit_minor_units']),
+                'credit_exact' => $this->minorUnitsToDecimal($row['credit_minor_units']),
             ])->all(),
             'message' => __('Document created successfully as an unapproved draft.'),
         ]);

@@ -280,20 +280,49 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
 
     public function test_update_document_totals_are_exact_for_rows_in_different_orders(): void
     {
-        $document = $this->draft();
-        $amounts = array_merge(array_fill(0, 94, 900000000000.01), array_fill(0, 6, 0.01));
+        $amounts = array_merge(array_fill(0, 94, 900000000000.01), array_fill(0, 5, 0.01), [0.02]);
         $rows = array_merge(
             array_map(fn ($amount) => ['subject_id' => $this->expense->id, 'description' => 'Commission', 'debit' => $amount], $amounts),
             array_map(fn ($amount) => ['subject_id' => $this->bank->id, 'description' => 'Settlement', 'credit' => $amount], array_reverse($amounts)),
         );
+        $created = $this->callTool('create_document', $this->documentArguments(['rows' => $rows]));
+
+        $this->assertSame('84600000000001.01', $created['total_debit_exact']);
+        $this->assertSame('84600000000001.01', $created['total_credit_exact']);
+        $this->assertSame('900000000000.01', $created['rows'][0]['debit_exact']);
+        $this->assertSame('0.02', $created['rows'][100]['credit_exact']);
 
         foreach ([['rows' => $rows], ['title' => 'Updated commission'], ['date' => '2026-04-26']] as $changes) {
-            $data = $this->callTool('update_document', ['document_id' => $document->id] + $changes);
+            $data = $this->callTool('update_document', ['document_id' => $created['id']] + $changes);
 
             $this->assertCount(200, $data['rows']);
-            $this->assertEquals(84_600_000_000_001, $data['total_debit']);
-            $this->assertEquals(84_600_000_000_001, $data['total_credit']);
+            $this->assertSame(array_keys($created), array_keys($data));
+            $this->assertSame(array_keys($created['rows'][0]), array_keys($data['rows'][0]));
+            $this->assertSame('84600000000001.01', $data['total_debit_exact']);
+            $this->assertSame('84600000000001.01', $data['total_credit_exact']);
+            $this->assertSame('900000000000.01', $data['rows'][0]['debit_exact']);
+            $this->assertSame('0.02', $data['rows'][100]['credit_exact']);
+
+            foreach ([$created, $data] as $response) {
+                foreach (['total_debit', 'total_credit'] as $field) {
+                    $this->assertTrue(is_int($response[$field]) || is_float($response[$field]), "$field must remain a JSON number");
+                }
+                foreach ([0, 100] as $index) {
+                    foreach (['debit', 'credit'] as $field) {
+                        $this->assertTrue(is_int($response['rows'][$index][$field]) || is_float($response['rows'][$index][$field]), "rows.$index.$field must remain a JSON number");
+                    }
+                }
+            }
         }
+    }
+
+    public function test_update_document_advertises_row_replacement_as_destructive(): void
+    {
+        $tools = collect($this->withToken($this->tokenFor(self::ALL))->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
+        ])->assertOk()->json('result.tools'))->keyBy('name');
+
+        $this->assertTrue($tools['update_document']['annotations']['destructiveHint']);
     }
 
     public function test_update_document_rolls_back_metadata_and_rows_when_a_row_write_fails(): void

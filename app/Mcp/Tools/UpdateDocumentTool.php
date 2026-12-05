@@ -22,11 +22,13 @@ class UpdateDocumentTool extends AccountingTool
 
     protected string $name = 'update_document';
 
-    protected string $description = 'Edit an UNAPPROVED accounting document (سند حسابداری) of the selected authorized open fiscal year, found by document_id or exact number. Send any of title, date, rows to change; fields you omit stay as they are. A rows list REPLACES all existing rows and follows the create_document rules: at least two rows, each with a subject (subject_id or subject_code), a description and exactly one of debit or credit, total debit equal to total credit, subjects from the selected fiscal year. The date must be inside the fiscal year. The document number never changes and the document is never approved or unapproved by this tool. Rejected: approved documents (unapprove in the app first), documents linked to an invoice, cheque or other record, the fiscal year closing document, and closed fiscal years. Not idempotent for rows: check the document with get_document before retrying after an uncertain error. Amounts use the selected fiscal year company currency.';
+    protected string $description = 'Edit an UNAPPROVED accounting document (سند حسابداری) of the selected authorized open fiscal year, found by document_id or exact number. Send any of title, date, rows to change; fields you omit stay as they are. A rows list REPLACES all existing rows and follows the create_document rules: at least two rows, each with a subject (subject_id or subject_code), a description and exactly one of debit or credit, total debit equal to total credit, subjects from the selected fiscal year. The date must be inside the fiscal year. The document number never changes and the document is never approved or unapproved by this tool. Rejected: approved documents (unapprove in the app first), documents linked to an invoice, cheque or other record, the fiscal year closing document, and closed fiscal years. Not idempotent for rows: check the document with get_document before retrying after an uncertain error. Amounts use the selected fiscal year company currency. Monetary fields are numbers; corresponding *_exact fields are decimal strings that preserve cents.';
 
     protected array $permissionGroups = [['documents.update', 'documents.edit']];
 
     protected bool $readOnlyHint = false;
+
+    protected bool $destructiveHint = true;
 
     public function schema(JsonSchema $schema): array
     {
@@ -132,8 +134,8 @@ class UpdateDocumentTool extends AccountingTool
             $resolved = $this->resolveRows($arguments['rows']);
 
             $transactions = array_map(function (array $row) {
-                $credit = $this->decimalToMinorUnits((string) $row['credit']);
-                $debit = $this->decimalToMinorUnits((string) $row['debit']);
+                $credit = $row['credit_minor_units'];
+                $debit = $row['debit_minor_units'];
 
                 return [
                     'subject_id' => $row['subject']->id,
@@ -169,8 +171,10 @@ class UpdateDocumentTool extends AccountingTool
                 'subject_code' => (string) $transaction->subject?->code,
                 'subject_name' => (string) $transaction->subject?->name,
                 'description' => $transaction->desc,
-                'debit' => $this->minorUnitsToDecimal($debit),
-                'credit' => $this->minorUnitsToDecimal($credit),
+                'debit' => $debit / 100,
+                'credit' => $credit / 100,
+                'debit_exact' => $this->minorUnitsToDecimal($debit),
+                'credit_exact' => $this->minorUnitsToDecimal($credit),
             ];
         }
 
@@ -182,8 +186,10 @@ class UpdateDocumentTool extends AccountingTool
             'title' => $document->title,
             'approved' => false,
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
-            'total_debit' => $this->minorUnitsToDecimal($totalDebit),
-            'total_credit' => $this->minorUnitsToDecimal($totalCredit),
+            'total_debit' => $totalDebit / 100,
+            'total_credit' => $totalCredit / 100,
+            'total_debit_exact' => $this->minorUnitsToDecimal($totalDebit),
+            'total_credit_exact' => $this->minorUnitsToDecimal($totalCredit),
             'rows' => $rows,
             'message' => __('Document updated successfully. It remains an unapproved draft.'),
         ]);
@@ -206,14 +212,6 @@ class UpdateDocumentTool extends AccountingTool
         $amount = ($whole * 100) + $fraction;
 
         return ($matches[1] ?? '') === '-' ? -$amount : $amount;
-    }
-
-    private function minorUnitsToDecimal(int $amount): string
-    {
-        $sign = $amount < 0 ? '-' : '';
-        $amount = abs($amount);
-
-        return $sign.intdiv($amount, 100).'.'.str_pad((string) ($amount % 100), 2, '0', STR_PAD_LEFT);
     }
 
     private function exactDocumentNumber(string|int|float $value): string

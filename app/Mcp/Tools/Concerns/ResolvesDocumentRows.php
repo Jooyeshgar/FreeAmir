@@ -13,7 +13,7 @@ trait ResolvesDocumentRows
     /**
      * Resolve subjects and check each row and the balance, in hundredths so float noise never decides balance.
      *
-     * @return array{rows: array<int, array{subject: Subject, desc: string, debit: float|int, credit: float|int}>, total_debit: int, total_credit: int}
+     * @return array{rows: array<int, array{subject: Subject, desc: string, debit: float|int, credit: float|int, debit_minor_units: int, credit_minor_units: int}>, total_debit: int, total_credit: int}
      */
     protected function resolveRows(array $inputRows): array
     {
@@ -30,7 +30,14 @@ trait ResolvesDocumentRows
             }
             $totalDebit += $debit;
             $totalCredit += $credit;
-            $rows[] = ['subject' => $subject, 'desc' => (string) $row['description'], 'debit' => $debit / 100, 'credit' => $credit / 100];
+            $rows[] = [
+                'subject' => $subject,
+                'desc' => (string) $row['description'],
+                'debit' => $debit / 100,
+                'credit' => $credit / 100,
+                'debit_minor_units' => $debit,
+                'credit_minor_units' => $credit,
+            ];
         }
 
         if ($totalDebit !== $totalCredit) {
@@ -41,6 +48,14 @@ trait ResolvesDocumentRows
         }
 
         return ['rows' => $rows, 'total_debit' => $totalDebit, 'total_credit' => $totalCredit];
+    }
+
+    protected function minorUnitsToDecimal(int $amount): string
+    {
+        $sign = $amount < 0 ? '-' : '';
+        $amount = abs($amount);
+
+        return $sign.intdiv($amount, 100).'.'.str_pad((string) ($amount % 100), 2, '0', STR_PAD_LEFT);
     }
 
     protected function resolveSubject(array $row, int $index): Subject
