@@ -114,7 +114,7 @@
                 <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     @foreach ([
         ['label' => __('Cheque serial'), 'value' => localizeNumber($cheque->serial ?? $cheque->chequebook?->serial_prefix), 'url' => null],
-        ['label' => __('Sayad number'), 'value' => localizeNumber($cheque->sayad_number), 'url' => null],
+        ['label' => __('Sayad number'), 'value' => localizeNumber($cheque->sayad_number ?? ''), 'url' => null],
         ['label' => __('Issue date'), 'value' => formatDate($cheque->write_date), 'url' => null],
         ['label' => __('Due date'), 'value' => formatDate($cheque->due_date), 'url' => null],
                         ['label' => __('Bank'), 'value' => $cheque->bankAccount?->bank?->name, 'url' => null],

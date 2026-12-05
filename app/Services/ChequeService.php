@@ -140,11 +140,11 @@ class ChequeService
         ];
     }
 
-    public function register(User $user, array $data): Cheque
+    public function register(User $user, array $data, bool $approveDocuments = true): Cheque
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($data['fiscal_year_id'] ?? getActiveFiscalYear());
 
-        return DB::transaction(function () use ($user, $data) {
+        return DB::transaction(function () use ($user, $data, $approveDocuments) {
             $direction = ChequeType::from((int) $data['direction']);
             $purpose = ChequeType::from((int) $data['purpose']);
             $this->validateRegistrationData($data, $direction);
@@ -160,14 +160,14 @@ class ChequeService
             $status = $this->initialStatus($direction, $purpose);
 
             $cheque = Cheque::create([
-                'fiscal_year_id' => getActiveFiscalYear(),
+                'fiscal_year_id' => $data['fiscal_year_id'] ?? getActiveFiscalYear(),
                 'title' => filled($data['title'] ?? null) ? trim($data['title']) : __('Cheque #').($data['cheque_number'] ?? ''),
                 'amount' => $data['amount'],
                 'write_date' => $data['issue_date'],
                 'due_date' => $data['due_date'],
-                'serial' => ($data['serial'] ?? null) ?: null,
-                'cheque_number' => ($data['cheque_number'] ?? null) ?: null,
-                'sayad_number' => $data['sayad_number'],
+                'serial' => filled($data['serial'] ?? null) ? $data['serial'] : null,
+                'cheque_number' => filled($data['cheque_number'] ?? null) ? $data['cheque_number'] : null,
+                'sayad_number' => $data['sayad_number'] ?? null,
                 'direction' => $direction,
                 'purpose' => $purpose,
                 'status' => $status,
@@ -178,12 +178,12 @@ class ChequeService
             ]);
 
             $fee = $this->validateBankServiceFee($data);
-            $document = $this->postInitialDocument($user, $cheque);
+            $document = $this->postInitialDocument($user, $cheque, $approveDocuments);
             $paymentSubject = $direction === ChequeType::RECEIVABLE ? self::DOCUMENTS_RECEIVABLE_CONFIG : self::DOCUMENTS_PAYABLE_CONFIG;
             $payment = $invoice ? $this->paymentService->saveChequePayment($user, $invoice, $cheque, $document, $this->subject($paymentSubject), fee: $fee) : null;
 
             $history = $this->history($cheque, $user, null, $status, $document, $payment, $data['description'] ?? null);
-            $this->recordBankServiceFee($cheque, $user, $history, $data, $data['issue_date']);
+            $this->recordBankServiceFee($cheque, $user, $history, $data, $data['issue_date'], $approveDocuments);
 
             return $cheque->fresh();
         });
@@ -244,8 +244,8 @@ class ChequeService
                 'amount' => $data['amount'],
                 'write_date' => $data['issue_date'],
                 'due_date' => $data['due_date'],
-                'serial' => ($data['serial'] ?? null) ?: null,
-                'cheque_number' => ($data['cheque_number'] ?? null) ?: null,
+                'serial' => filled($data['serial'] ?? null) ? $data['serial'] : null,
+                'cheque_number' => filled($data['cheque_number'] ?? null) ? $data['cheque_number'] : null,
                 'sayad_number' => $data['sayad_number'],
                 'direction' => $direction,
                 'purpose' => $purpose,
@@ -645,11 +645,11 @@ class ChequeService
         });
     }
 
-    public function transition(Cheque $cheque, User $user, string $action, array $data = []): Cheque
+    public function transition(Cheque $cheque, User $user, string $action, array $data = [], bool $approveDocuments = true): Cheque
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($cheque);
 
-        return DB::transaction(function () use ($cheque, $user, $action, $data) {
+        return DB::transaction(function () use ($cheque, $user, $action, $data, $approveDocuments) {
             $lockedCheque = Cheque::query()->lockForUpdate()->findOrFail($cheque->id);
 
             if ($action === 'fee') {
@@ -657,7 +657,7 @@ class ChequeService
                     throw ValidationException::withMessages(['bank_service_fee' => __('Enter a bank service fee greater than zero.')]);
                 }
                 $history = $this->history($lockedCheque, $user, $lockedCheque->status, $lockedCheque->status, null, null, $data['description'] ?? null);
-                $this->recordBankServiceFee($lockedCheque, $user, $history, $data, $data['date'] ?? now()->toDateString());
+                $this->recordBankServiceFee($lockedCheque, $user, $history, $data, $data['date'] ?? now()->toDateString(), $approveDocuments);
 
                 return $lockedCheque->fresh();
             }
@@ -668,35 +668,38 @@ class ChequeService
 
             $this->validateBankServiceFee($data);
             $result = match ($action) {
-                'deposit' => $this->deposit($lockedCheque, $user, $data),
-                'clear' => $this->clear($lockedCheque, $user, $data),
-                'endorse' => $this->endorse($lockedCheque, $user, $data),
-                'bounce' => $this->bounce($lockedCheque, $user, $data),
-                'return' => $this->returnToCustomer($lockedCheque, $user, $data),
-                'cancel' => $this->cancel($lockedCheque, $user, $data),
-                'execute' => $this->executeGuarantee($lockedCheque, $user, $data),
+                'deposit' => $this->deposit($lockedCheque, $user, $data, $approveDocuments),
+                'clear' => $this->clear($lockedCheque, $user, $data, $approveDocuments),
+                'endorse' => $this->endorse($lockedCheque, $user, $data, $approveDocuments),
+                'bounce' => $this->bounce($lockedCheque, $user, $data, $approveDocuments),
+                'return' => $this->returnToCustomer($lockedCheque, $user, $data, $approveDocuments),
+                'cancel' => $this->cancel($lockedCheque, $user, $data, $approveDocuments),
+                'execute' => $this->executeGuarantee($lockedCheque, $user, $data, $approveDocuments),
                 default => throw ValidationException::withMessages(['action' => __('This action is not allowed in the current status.')]),
             };
             $history = $result->histories()->latest('id')->firstOrFail();
-            $this->recordBankServiceFee($result, $user, $history, $data, $data['date'] ?? now()->toDateString());
+            $this->recordBankServiceFee($result, $user, $history, $data, $data['date'] ?? now()->toDateString(), $approveDocuments);
 
             return $result->fresh();
         });
     }
 
-    private function deposit(Cheque $cheque, User $user, array $data): Cheque
+    private function deposit(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         if (empty($data['bank_account_id'])) {
             throw ValidationException::withMessages(['bank_account_id' => __('A bank account is required.')]);
         }
-        $account = BankAccount::findOrFail($data['bank_account_id']);
+        $account = BankAccount::where('fiscal_year_id', $cheque->fiscal_year_id)->find($data['bank_account_id']);
+        if (! $account) {
+            throw ValidationException::withMessages(['bank_account_id' => __('validation.exists', ['attribute' => __('Bank account')])]);
+        }
 
         $from = $cheque->status;
         $amount = (float) $cheque->amount;
         $document = $this->post($user, $cheque, 'deposit', [
             [$this->subject(self::DOCUMENTS_IN_COLLECTION_CONFIG), -$amount],
             [$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), $amount],
-        ], $data['date'] ?? null);
+        ], $data['date'] ?? null, $approveDocument);
 
         $cheque->update(['status' => ChequeType::DEPOSITED, 'bank_account_id' => $account->id]);
         $this->history($cheque, $user, $from, ChequeType::DEPOSITED, $document, null, $data['description'] ?? null);
@@ -704,11 +707,14 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function clear(Cheque $cheque, User $user, array $data): Cheque
+    private function clear(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         $account = $cheque->bankAccount;
         if (! $account && ! empty($data['bank_account_id'])) {
-            $account = BankAccount::findOrFail($data['bank_account_id']);
+            $account = BankAccount::where('fiscal_year_id', $cheque->fiscal_year_id)->find($data['bank_account_id']);
+            if (! $account) {
+                throw ValidationException::withMessages(['bank_account_id' => __('validation.exists', ['attribute' => __('Bank account')])]);
+            }
         }
 
         if (! $account) {
@@ -726,7 +732,7 @@ class ChequeService
             ? [[$bankSubject, -$amount], [$this->subject(self::DOCUMENTS_IN_COLLECTION_CONFIG), $amount]]
             : [[$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), -$amount], [$bankSubject, $amount]];
 
-        $document = $this->post($user, $cheque, 'clear', $entries, $data['date'] ?? null);
+        $document = $this->post($user, $cheque, 'clear', $entries, $data['date'] ?? null, $approveDocument);
         $payment = $this->payment($user, $cheque, $document, $bankSubject, $data, 'clear');
         DocumentService::syncDocumentable($document, $payment);
 
@@ -736,7 +742,7 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function endorse(Cheque $cheque, User $user, array $data): Cheque
+    private function endorse(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         if (! empty($data['subject_id'])) {
             $subject = Subject::where('fiscal_year_id', $cheque->fiscal_year_id)->find($data['subject_id']);
@@ -746,7 +752,10 @@ class ChequeService
             $vendorSubject = (int) $subject->id;
             $vendor = Customer::where('fiscal_year_id', $cheque->fiscal_year_id)->where('subject_id', $vendorSubject)->first();
         } elseif (! empty($data['customer_id'])) {
-            $vendor = Customer::findOrFail($data['customer_id']);
+            $vendor = Customer::where('fiscal_year_id', $cheque->fiscal_year_id)->find($data['customer_id']);
+            if (! $vendor) {
+                throw ValidationException::withMessages(['customer_id' => __('The selected customer is invalid.')]);
+            }
             $vendorSubject = $this->customerSubject($vendor, $cheque);
         } else {
             throw ValidationException::withMessages(['subject_id' => __('Select a subject')]);
@@ -757,7 +766,7 @@ class ChequeService
         $document = $this->post($user, $cheque, 'endorse', [
             [$vendorSubject, -$amount],
             [$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), $amount],
-        ], $data['date'] ?? null);
+        ], $data['date'] ?? null, $approveDocument);
         $payment = $this->payment($user, $cheque, $document, $vendorSubject, $data, 'endorse', $vendor?->id);
         DocumentService::syncDocumentable($document, $payment);
 
@@ -767,14 +776,14 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function bounce(Cheque $cheque, User $user, array $data): Cheque
+    private function bounce(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         $from = $cheque->status;
         $amount = (float) $cheque->amount;
         $entries = $cheque->direction === ChequeType::RECEIVABLE
             ? [[$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), -$amount], [$this->subject(self::DOCUMENTS_IN_COLLECTION_CONFIG), $amount]]
             : [[$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), -$amount], [$this->accountSideSubject($cheque), $amount]];
-        $document = $this->post($user, $cheque, 'bounce', $entries, $data['date'] ?? null);
+        $document = $this->post($user, $cheque, 'bounce', $entries, $data['date'] ?? null, $approveDocument);
 
         $cheque->update(['status' => ChequeType::BOUNCED]);
         $this->history($cheque, $user, $from, ChequeType::BOUNCED, $document, null, $data['description'] ?? null);
@@ -782,14 +791,14 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function returnToCustomer(Cheque $cheque, User $user, array $data): Cheque
+    private function returnToCustomer(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         $from = $cheque->status;
         $amount = (float) $cheque->amount;
         $document = $this->post($user, $cheque, 'return', [
             [$this->accountSideSubject($cheque), -$amount],
             [$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), $amount],
-        ], $data['date'] ?? null);
+        ], $data['date'] ?? null, $approveDocument);
 
         $cheque->update(['status' => ChequeType::RETURNED]);
         $this->history($cheque, $user, $from, ChequeType::RETURNED, $document, null, $data['description'] ?? null);
@@ -797,7 +806,7 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function cancel(Cheque $cheque, User $user, array $data): Cheque
+    private function cancel(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         $from = $cheque->status;
         $document = null;
@@ -806,7 +815,7 @@ class ChequeService
             $document = $this->post($user, $cheque, 'cancel', [
                 [$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), -$amount],
                 [$this->accountSideSubject($cheque), $amount],
-            ], $data['date'] ?? null);
+            ], $data['date'] ?? null, $approveDocument);
         }
 
         $cheque->update(['status' => ChequeType::CANCELLED]);
@@ -815,7 +824,7 @@ class ChequeService
         return $cheque->fresh();
     }
 
-    private function executeGuarantee(Cheque $cheque, User $user, array $data): Cheque
+    private function executeGuarantee(Cheque $cheque, User $user, array $data, bool $approveDocument = true): Cheque
     {
         $from = $cheque->status;
         $to = $cheque->direction === ChequeType::RECEIVABLE ? ChequeType::REGISTERED : ChequeType::ISSUED;
@@ -823,7 +832,7 @@ class ChequeService
         $entries = $cheque->direction === ChequeType::RECEIVABLE
             ? [[$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), -$amount], [$this->accountSideSubject($cheque), $amount]]
             : [[$this->accountSideSubject($cheque), -$amount], [$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), $amount]];
-        $document = $this->post($user, $cheque, 'execute', $entries, $data['date'] ?? null);
+        $document = $this->post($user, $cheque, 'execute', $entries, $data['date'] ?? null, $approveDocument);
 
         $cheque->update(['purpose' => ChequeType::SETTLEMENT, 'status' => $to]);
         $this->history($cheque, $user, $from, $to, $document, null, $data['description'] ?? null);
@@ -841,7 +850,7 @@ class ChequeService
         };
     }
 
-    private function postInitialDocument(User $user, Cheque $cheque): ?Document
+    private function postInitialDocument(User $user, Cheque $cheque, bool $approveDocument = true): ?Document
     {
         if ($cheque->purpose === ChequeType::GUARANTEE) {
             return null;
@@ -854,11 +863,11 @@ class ChequeService
             ? $this->post($user, $cheque, 'register', [
                 [$this->subject(self::DOCUMENTS_RECEIVABLE_CONFIG), -$amount],
                 [$this->accountSideSubject($cheque), $amount],
-            ], $writeDate)
+            ], $writeDate, $approveDocument)
             : $this->post($user, $cheque, 'issue', [
                 [$this->accountSideSubject($cheque), -$amount],
                 [$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), $amount],
-            ], $writeDate);
+            ], $writeDate, $approveDocument);
     }
 
     private function validateRegistrationData(array $data, ChequeType $direction, ?Cheque $except = null): void
@@ -866,27 +875,35 @@ class ChequeService
         if ((float) ($data['amount'] ?? 0) <= 0) {
             throw ValidationException::withMessages(['amount' => __('Cheque amount must be greater than zero.')]);
         }
-        if (! preg_match('/^\d{16}$/', (string) ($data['sayad_number'] ?? ''))) {
+        $sayadNumber = $data['sayad_number'] ?? null;
+        if ($sayadNumber !== null && ! preg_match('/^\d{16}$/', (string) $sayadNumber)) {
             throw ValidationException::withMessages(['sayad_number' => __('validation.regex', ['attribute' => __('16-digit Sayad number')])]);
         }
-        $fiscalYearId = $except?->fiscal_year_id ?? getActiveFiscalYear();
-        $duplicateSayad = Cheque::withoutGlobalScopes()
+        $fiscalYearId = $except?->fiscal_year_id ?? $data['fiscal_year_id'] ?? getActiveFiscalYear();
+        $duplicateSayad = $sayadNumber !== null && Cheque::withoutGlobalScopes()
             ->where('fiscal_year_id', $fiscalYearId)
-            ->where('sayad_number', $data['sayad_number'])
+            ->where('sayad_number', $sayadNumber)
             ->when($except, fn ($query) => $query->where('id', '!=', $except->id))
             ->exists();
         if ($duplicateSayad) {
             throw ValidationException::withMessages(['sayad_number' => __('validation.unique', ['attribute' => __('16-digit Sayad number')])]);
         }
-        if (! Customer::whereKey($data['customer_id'] ?? null)->exists()) {
+        if (! Customer::where('fiscal_year_id', $fiscalYearId)->whereKey($data['customer_id'] ?? null)->exists()) {
             throw ValidationException::withMessages(['customer_id' => __('validation.exists', ['attribute' => __('Account side')])]);
         }
-        $account = ! empty($data['bank_account_id']) ? BankAccount::find($data['bank_account_id']) : null;
+        $account = ! empty($data['bank_account_id'])
+            ? BankAccount::where('fiscal_year_id', $fiscalYearId)->find($data['bank_account_id'])
+            : null;
+        if (! empty($data['bank_account_id']) && ! $account) {
+            throw ValidationException::withMessages(['bank_account_id' => __('validation.exists', ['attribute' => __('Bank account')])]);
+        }
         if ($direction === ChequeType::PAYABLE && ! $account) {
             throw ValidationException::withMessages(['bank_account_id' => __('A bank account is required.')]);
         }
 
-        $chequebook = ! empty($data['chequebook_id']) ? Chequebook::find($data['chequebook_id']) : null;
+        $chequebook = ! empty($data['chequebook_id'])
+            ? Chequebook::where('fiscal_year_id', $fiscalYearId)->find($data['chequebook_id'])
+            : null;
         if (! empty($data['chequebook_id']) && ! $chequebook) {
             throw ValidationException::withMessages(['chequebook_id' => __('The selected chequebook is invalid.')]);
         }
@@ -938,13 +955,13 @@ class ChequeService
         return (string) $leaf;
     }
 
-    private function post(User $user, Cheque $cheque, string $event, array $entries, ?string $date = null): Document
+    private function post(User $user, Cheque $cheque, string $event, array $entries, ?string $date = null, bool $approveDocument = true): Document
     {
         $title = $cheque->title ?? $this->accountingDescription($event, $cheque);
         $description = $cheque->desc ?? $this->accountingDescription($event, $cheque);
         $transactions = array_map(fn (array $entry) => [
             'subject_id' => $entry[0],
-            'value' => $entry[1],
+            'value' => number_format((float) $entry[1], 2, '.', ''),
             'desc' => $description,
         ], $entries);
 
@@ -952,9 +969,12 @@ class ChequeService
             'date' => $date ?? now()->toDateString(),
             'title' => $title,
             'number' => null,
+            'fiscal_year_id' => $cheque->fiscal_year_id,
             'documentable' => $cheque,
         ], $transactions);
-        DocumentService::changeDocumentStatus($document, $user, 'approved');
+        if ($approveDocument) {
+            DocumentService::changeDocumentStatus($document, $user, 'approved');
+        }
 
         return $document;
     }
@@ -990,15 +1010,20 @@ class ChequeService
         return round((float) $fee, 2);
     }
 
-    private function recordBankServiceFee(Cheque $cheque, User $user, ChequeHistory $history, array $data, string $date): void
+    private function recordBankServiceFee(Cheque $cheque, User $user, ChequeHistory $history, array $data, string $date, bool $approveDocument = true): void
     {
         $fee = $this->validateBankServiceFee($data);
         if ($fee > 0) {
             $customerSubjectId = $this->accountSideSubject($cheque);
-            $transactions = $this->paymentService->bankServiceFeeTransactions($fee, $customerSubjectId);
+            $transactions = array_map(fn (array $transaction): array => [
+                ...$transaction,
+                'value' => number_format((float) $transaction['value'], 2, '.', ''),
+            ], $this->paymentService->bankServiceFeeTransactions($fee, $customerSubjectId));
             $document = $history->document;
             if ($document) {
-                DocumentService::changeDocumentStatus($document, $user, 'unapproved');
+                if ($document->approved_at !== null) {
+                    DocumentService::changeDocumentStatus($document, $user, 'unapproved');
+                }
                 foreach ($transactions as $transaction) {
                     DocumentService::createTransaction($document, $transaction);
                 }
@@ -1007,11 +1032,14 @@ class ChequeService
                     'date' => $date,
                     'title' => __('Bank service fee').' - '.$cheque->title,
                     'number' => null,
+                    'fiscal_year_id' => $cheque->fiscal_year_id,
                     'documentable' => $cheque,
                 ], $transactions);
                 $history->document()->associate($document);
             }
-            DocumentService::changeDocumentStatus($document, $user, 'approved');
+            if ($approveDocument) {
+                DocumentService::changeDocumentStatus($document, $user, 'approved');
+            }
         }
         $history->bank_service_fee = $fee;
         $history->save();
@@ -1045,7 +1073,7 @@ class ChequeService
             default => throw new InvalidArgumentException("Unknown cheque event [{$event}]."),
         };
 
-        return __($key, ['serial' => $cheque->serial ?: $cheque->cheque_number ?: $cheque->sayad_number]);
+        return __($key, ['serial' => filled($cheque->serial) ? $cheque->serial : (filled($cheque->cheque_number) ? $cheque->cheque_number : $cheque->sayad_number)]);
     }
 
     private function subject(string $configKey): int
