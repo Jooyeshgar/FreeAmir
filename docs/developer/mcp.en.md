@@ -41,6 +41,8 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 3. **Operation Hints:** Reports use `readOnlyHint: true`. Creation tools use `readOnlyHint: false`, `destructiveHint: false` and require explicit access to an open fiscal year.
 4. **Fiscal-Year Scoping:** Tool calls temporarily activate the requested fiscal year and company context, safely restoring the previous state in a `finally` block. If accessible fiscal years span multiple companies, reports require an explicit `fiscal_year_id` or a `year` that identifies a single company. For a single company, omission uses its active authorized fiscal year or the latest assigned year. On a fiscal-year selection error, `get_current_context` returns `isError: true` and JSON text containing `message` and `available_fiscal_years`; no report or active fiscal year is selected. Use the returned company and fiscal-year IDs to ask the user which one they intended.
 
+For a restricted payment token, select both `invoices.payments.store` and `invoices.show` on the API Tokens creation form. The token owner needs the corresponding permissions. If a payment call times out or its outcome is uncertain, check the invoice's recorded payments with `get_invoice` before retrying. Repeating `create_invoice_payment` can record a duplicate payment.
+
 ### Required Permissions per Tool:
 
 | Tool Name | Description | Required Permissions / Abilities |
@@ -50,7 +52,8 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 | `get_financial_summary` | Overall financial totals and top income/expense subjects | `reports.trial-balance`, `reports.ledger`, or (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `list_invoices` | Search and paginate invoices by number, title, type, status, customer, or date | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
-| `get_invoice` | Full details and line items for one invoice by ID or number | `invoices.show` (`customers.index` needed to expose customer names) |
+| `get_invoice` | Full details, line items, and payments for one invoice by ID or number | `invoices.show` (`customers.index` needed to expose customer names) |
+| `create_invoice_payment` | Record a bank or cash payment and post its approved payment document | `invoices.payments.store` |
 | `get_customer_balance` | Customer balance, debtor/creditor status, and contact details | `customers.show` |
 | `list_customers` | Search and paginate customers by name, phone, mobile, code, ID, or group | `customers.index` or `customers.show` |
 | `get_customer` | Full profile details and ledger balance for one customer by ID | `customers.show` |

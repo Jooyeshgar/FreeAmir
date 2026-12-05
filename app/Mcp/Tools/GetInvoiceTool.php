@@ -6,6 +6,7 @@ use App\Enums\InvoiceType;
 use App\Mcp\Support\ContextResolver;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\Payment;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Response;
 
@@ -13,7 +14,7 @@ class GetInvoiceTool extends AccountingTool
 {
     protected string $name = 'get_invoice';
 
-    protected string $description = 'Retrieve full details for a single invoice by invoice ID or exact invoice number (optionally an exact external reference ID) within the selected authorized fiscal year, including line items, warehouse, and accounting document reference. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'Retrieve full details for a single invoice by invoice ID or exact invoice number (optionally an exact external reference ID) within the selected authorized fiscal year, including line items, warehouse, accounting document reference, and recorded payments. Monetary values use the selected fiscal year company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
@@ -102,6 +103,8 @@ class GetInvoiceTool extends AccountingTool
         }
 
         $invoice = $matches->first();
+        $invoice->load(['payments' => fn ($query) => $query->orderBy('id'), 'payments.settlementSubjectRelation', 'payments.document:id,number']);
+        $invoice->payments->whereNull('settlement_subject_id')->loadMissing(['document.transactions.subject', 'payer.subject']);
 
         $items = ListInvoicesTool::formatItems($invoice);
 
@@ -124,6 +127,22 @@ class GetInvoiceTool extends AccountingTool
                 'tax_id' => $invoice->taxID,
                 'description' => $invoice->description,
                 'items' => $items,
+                'payments' => $invoice->payments->map(function (Payment $payment): array {
+                    $subject = $payment->settlementSubject();
+
+                    return [
+                        'id' => $payment->id,
+                        'amount' => $payment->amount,
+                        'bank_service_fee' => $payment->bank_service_fee,
+                        'subject_id' => $subject?->id,
+                        'subject_name' => $subject?->name,
+                        'date' => $payment->date?->toDateString(),
+                        'description' => $payment->description,
+                        'reference_number' => $payment->cheque_id === null ? $payment->reference_number : null,
+                        'document_id' => $payment->document?->id,
+                        'document_number' => $payment->document?->number,
+                    ];
+                })->all(),
             ]),
             'human_summary' => __('Invoice :number (ID :id, :type): total :amount with :count items.', [
                 'number' => $invoice->number ?: '-',
