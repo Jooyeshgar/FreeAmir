@@ -37,7 +37,7 @@ class UpdateDocumentTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->required(),
             'document_id' => $schema->integer()->min(1)->description('Document ID. Provide document_id or number.'),
-            'number' => $schema->number()->description('Exact document number. Provide document_id or number.'),
+            'number' => $schema->number()->description('Exact document number. Provide document_id if multiple documents share this number in the selected fiscal year.'),
             'date' => $schema->string()->description('New Gregorian document date in YYYY-MM-DD format, within the selected fiscal year.'),
             'title' => $schema->string()->min(3)->max(255)->description('New document title.'),
             'ledger_confirmation' => $schema->boolean()->description('Set true to confirm the edit if the current or new document date is covered by an exported commercial ledger.'),
@@ -79,7 +79,12 @@ class UpdateDocumentTool extends AccountingTool
         isset($arguments['document_id'])
             ? $query->where('id', (int) $arguments['document_id'])
             : $query->where('number', (float) $arguments['number']);
-        $document = $query->lockForUpdate()->first();
+        $matches = $query->lockForUpdate()->limit(2)->get();
+        if ($matches->count() > 1) {
+            return $this->error(__('Multiple documents have this number in the selected fiscal year. Provide document_id to select one.'));
+        }
+
+        $document = $matches->first();
         if (! $document) {
             return $this->error(__('Document not found in the selected fiscal year.'));
         }

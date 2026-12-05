@@ -277,6 +277,24 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertSame('2026-04-25', Document::withoutGlobalScopes()->findOrFail($document->id)->date->toDateString());
     }
 
+    public function test_update_document_requires_an_id_when_drafts_share_a_number(): void
+    {
+        $first = $this->draft(['number' => 42, 'title' => 'First draft']);
+        $second = $this->draft(['number' => 42, 'title' => 'Second draft', 'date' => '2026-05-02']);
+
+        $message = $this->callError('update_document', ['number' => 42, 'title' => 'Corrected draft']);
+
+        $this->assertStringContainsString('document_id', $message);
+        $this->assertSame('First draft', $first->refresh()->title);
+        $this->assertSame('Second draft', $second->refresh()->title);
+
+        $result = $this->callTool('update_document', ['document_id' => $second->id, 'title' => 'Corrected draft']);
+
+        $this->assertSame($second->id, $result['id']);
+        $this->assertSame('First draft', $first->refresh()->title);
+        $this->assertSame('Corrected draft', $second->refresh()->title);
+    }
+
     public function test_update_document_replaces_rows_without_changing_omitted_legacy_metadata(): void
     {
         $document = $this->draft(['date' => null, 'title' => '—']);
