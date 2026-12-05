@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Enums\CommercialLedgerType;
 use App\Models\CommercialLedgerExport;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
@@ -319,6 +320,59 @@ class ApiScopingTest extends TestCase
             'code' => 'S-FORBIDDEN',
             'group' => 999999,
         ], $this->headers())->assertStatus(422)->assertJsonValidationErrors(['group']);
+    }
+
+    public function test_document_store_accepts_a_jalali_date(): void
+    {
+        $expectedDate = jalali_to_gregorian_date('1404/08/15', '-');
+
+        $document = $this->postJson($this->apiUrl('/documents'), [
+            'title' => 'سند با تاریخ شمسی',
+            'date' => '1404/08/15',
+            'transactions' => [
+                ['subject_id' => 1, 'desc' => 'بدهکار', 'value' => -1000],
+                ['subject_id' => 2, 'desc' => 'بستانکار', 'value' => 1000],
+            ],
+        ], $this->headers())->assertCreated();
+
+        $row = DB::table('documents')->find($document->json('data.id'));
+
+        $this->assertSame($expectedDate, substr((string) $row->date, 0, 10));
+    }
+
+    public function test_config_typed_value_is_cast_by_config_type(): void
+    {
+        Config::create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'key' => 'test_numeric_flag',
+            'value' => '1',
+            'type' => 1,
+            'category' => 'api-test',
+        ]);
+
+        Config::create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'key' => 'test_account_mapping',
+            'value' => '010',
+            'type' => 2,
+            'category' => 'api-test',
+        ]);
+
+        $rows = collect(
+            $this->getJson($this->apiUrl('/config?include_global=0'), $this->headers())
+                ->assertOk()
+                ->json('data')
+        );
+
+        $numeric = $rows->firstWhere('key', 'test_numeric_flag');
+
+        $this->assertNotNull($numeric);
+        $this->assertSame(1, $numeric['typed_value']);
+
+        $mapping = $rows->firstWhere('key', 'test_account_mapping');
+
+        $this->assertNotNull($mapping);
+        $this->assertSame('010', $mapping['typed_value']);
     }
 
     public function test_document_store_requires_ledger_confirmation_when_commercial_ledger_covers_the_date(): void
