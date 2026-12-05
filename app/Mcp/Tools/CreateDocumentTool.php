@@ -4,9 +4,9 @@ namespace App\Mcp\Tools;
 
 use App\Http\Requests\StoreTransactionRequest;
 use App\Mcp\Support\ContextResolver;
+use App\Mcp\Tools\Concerns\ResolvesDocumentRows;
 use App\Models\CommercialLedgerExport;
 use App\Models\FiscalYear;
-use App\Models\Subject;
 use App\Services\DocumentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
@@ -14,9 +14,11 @@ use Laravel\Mcp\Response;
 
 class CreateDocumentTool extends AccountingTool
 {
+    use ResolvesDocumentRows;
+
     protected string $name = 'create_document';
 
-    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency.';
+    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency. Monetary fields are numbers; corresponding *_exact fields are decimal strings that preserve cents.';
 
     protected array $permissionGroups = [['documents.store', 'documents.create']];
 
@@ -28,8 +30,8 @@ class CreateDocumentTool extends AccountingTool
             'subject_id' => $schema->integer()->min(1)->description('Subject ID in the selected fiscal year. Provide either subject_id or subject_code.'),
             'subject_code' => $schema->string()->max(30)->description('Full subject code (digits, with or without / separators). Provide either subject_id or subject_code.'),
             'description' => $schema->string()->min(1)->max(500)->required(),
-            'debit' => $schema->number()->min(0)->description('Debit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
-            'credit' => $schema->number()->min(0)->description('Credit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
+            'debit' => $schema->number()->min(0)->max(self::MAX_ROW_AMOUNT)->description('Debit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
+            'credit' => $schema->number()->min(0)->max(self::MAX_ROW_AMOUNT)->description('Credit amount in the company currency. Provide exactly one of debit or credit, greater than zero.'),
         ])->withoutAdditionalProperties();
 
         return [
@@ -53,8 +55,8 @@ class CreateDocumentTool extends AccountingTool
             'rows.*.subject_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'rows.*.subject_code' => ['sometimes', 'nullable', 'string', 'max:30'],
             'rows.*.description' => ['required', 'string', 'min:1', 'max:500'],
-            'rows.*.debit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            'rows.*.credit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'rows.*.debit' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_ROW_AMOUNT],
+            'rows.*.credit' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_ROW_AMOUNT],
         ];
     }
 
@@ -67,28 +69,7 @@ class CreateDocumentTool extends AccountingTool
             throw ValidationException::withMessages(['date' => __('Provide a document date within the selected fiscal year.')]);
         }
 
-        $rows = [];
-        $totalDebit = 0;
-        $totalCredit = 0;
-        foreach ($arguments['rows'] as $index => $row) {
-            $subject = $this->resolveSubject($row, $index);
-            // Compare in hundredths so float noise never decides balance.
-            $debit = (int) round(((float) ($row['debit'] ?? 0)) * 100);
-            $credit = (int) round(((float) ($row['credit'] ?? 0)) * 100);
-            if (($debit > 0) === ($credit > 0)) {
-                throw ValidationException::withMessages(["rows.$index" => __('Each row needs exactly one of debit or credit, greater than zero.')]);
-            }
-            $totalDebit += $debit;
-            $totalCredit += $credit;
-            $rows[] = ['subject' => $subject, 'desc' => (string) $row['description'], 'debit' => $debit / 100, 'credit' => $credit / 100];
-        }
-
-        if ($totalDebit !== $totalCredit) {
-            throw ValidationException::withMessages(['rows' => __('The document is not balanced: total debit :debit differs from total credit :credit.', [
-                'debit' => $totalDebit / 100,
-                'credit' => $totalCredit / 100,
-            ])]);
-        }
+        ['rows' => $rows, 'total_debit' => $totalDebit, 'total_credit' => $totalCredit] = $this->resolveRows($arguments['rows']);
 
         if (! ($arguments['ledger_confirmation'] ?? false)
             && CommercialLedgerExport::query()->where('from_date', '<=', $date)->where('to_date', '>=', $date)->exists()) {
@@ -136,6 +117,8 @@ class CreateDocumentTool extends AccountingTool
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
             'total_debit' => $totalDebit / 100,
             'total_credit' => $totalCredit / 100,
+            'total_debit_exact' => $this->minorUnitsToDecimal($totalDebit),
+            'total_credit_exact' => $this->minorUnitsToDecimal($totalCredit),
             'rows' => collect($rows)->map(fn (array $row) => [
                 'subject_id' => (int) $row['subject']->id,
                 'subject_code' => (string) $row['subject']->code,
@@ -143,25 +126,10 @@ class CreateDocumentTool extends AccountingTool
                 'description' => $row['desc'],
                 'debit' => $row['debit'],
                 'credit' => $row['credit'],
+                'debit_exact' => $this->minorUnitsToDecimal($row['debit_minor_units']),
+                'credit_exact' => $this->minorUnitsToDecimal($row['credit_minor_units']),
             ])->all(),
             'message' => __('Document created successfully as an unapproved draft.'),
         ]);
-    }
-
-    private function resolveSubject(array $row, int $index): Subject
-    {
-        $hasId = isset($row['subject_id']);
-        $code = isset($row['subject_code']) ? preg_replace('/[^0-9]/', '', (string) $row['subject_code']) : '';
-        if ($hasId === ($code !== '')) {
-            throw ValidationException::withMessages(["rows.$index.subject_id" => __('Provide exactly one of subject_id or subject_code for each row.')]);
-        }
-
-        // Subject is scoped to the selected fiscal year, so another company's subjects never resolve.
-        $subject = $hasId ? Subject::query()->find((int) $row['subject_id']) : Subject::query()->where('code', $code)->first();
-        if (! $subject) {
-            throw ValidationException::withMessages(["rows.$index.subject_id" => __('The selected subject is invalid.')]);
-        }
-
-        return $subject;
     }
 }

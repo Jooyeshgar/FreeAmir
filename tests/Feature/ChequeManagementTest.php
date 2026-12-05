@@ -559,6 +559,27 @@ class ChequeManagementTest extends TestCase
         $this->assertArrayHasKey('A bank account is required.', $faTranslations);
     }
 
+    public function test_updating_cheque_preserves_fractional_amount_and_fee_in_rebuilt_document(): void
+    {
+        $expenseSubjectId = $this->feeSubject();
+        $data = [...$this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer), 'bank_service_fee' => 2.25];
+        $cheque = $this->service->register($this->user, $data);
+        $data['sayad_number'] = $cheque->sayad_number;
+        $data['amount'] = 1234.56;
+        $data['bank_service_fee'] = 45.67;
+
+        $updated = $this->service->update($cheque, $this->user, $data);
+        $history = $updated->histories()->with('document.transactions')->firstOrFail();
+
+        $this->assertSame('1234.56', $updated->fresh()->amount);
+        $this->assertSame('45.67', $history->bank_service_fee);
+
+        $this->assertEqualsWithDelta(-1234.56, $history->document->transactions->where('subject_id', 44)->sum('value'), 0.001);
+        $this->assertEqualsWithDelta(-45.67, $history->document->transactions->where('subject_id', $expenseSubjectId)->sum('value'), 0.001);
+
+        $this->assertBalanced($history->document);
+    }
+
     public function test_untransacted_cheque_can_be_updated_and_its_accounting_document_is_rebuilt(): void
     {
         $cheque = $this->receivedCheque();
