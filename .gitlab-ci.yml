@@ -14,7 +14,7 @@ variables:
   DEPLOY_USER: "freeamir"
   DEPLOY_PATH: "/home/freeamir/application"
   DEPLOY_PHP: "/usr/local/bin/ea-php83"
-  DEPLOY_URL: "https://app.freeamir.com"
+  DEPLOY_URL: "https://app.freeamir.ir"
   DEPLOY_KEEP_RELEASES: "5"
 
 cache:
