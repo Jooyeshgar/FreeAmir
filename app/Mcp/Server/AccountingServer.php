@@ -5,6 +5,8 @@ namespace App\Mcp\Server;
 use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\ApproveInvoiceTool;
+use App\Mcp\Tools\ChangeChequeStatusTool;
+use App\Mcp\Tools\CreateChequeTool;
 use App\Mcp\Tools\CreateCustomerTool;
 use App\Mcp\Tools\CreateDocumentTool;
 use App\Mcp\Tools\CreateInvoicePaymentTool;
@@ -25,6 +27,7 @@ use App\Mcp\Tools\GetProfitLossTool;
 use App\Mcp\Tools\GetSubjectLedgerTool;
 use App\Mcp\Tools\ListActivityLogsTool;
 use App\Mcp\Tools\ListBankAccountsTool;
+use App\Mcp\Tools\ListChequebooksTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListCustomersTool;
 use App\Mcp\Tools\ListDocumentsTool;
@@ -66,6 +69,7 @@ class AccountingServer extends Server
         GetDocumentTool::class,
         ListChequesTool::class,
         GetChequeTool::class,
+        ListChequebooksTool::class,
         ListActivityLogsTool::class,
         CreateCustomerTool::class,
         CreateProductTool::class,
@@ -73,6 +77,8 @@ class AccountingServer extends Server
         CreateInvoicePaymentTool::class,
         CreateSubjectTool::class,
         CreateDocumentTool::class,
+        CreateChequeTool::class,
+        ChangeChequeStatusTool::class,
         UpdateDocumentTool::class,
         ApproveInvoiceTool::class,
         UpdateInvoiceTool::class,
