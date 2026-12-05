@@ -130,12 +130,17 @@ class UpdateDocumentTool extends AccountingTool
         $transactions = null;
         if (isset($arguments['rows'])) {
             $resolved = $this->resolveRows($arguments['rows']);
-            // Without transaction IDs the service creates the replacement rows and deletes the old ones.
-            $transactions = array_map(fn (array $row) => [
-                'subject_id' => $row['subject']->id,
-                'value' => $row['credit'] - $row['debit'],
-                'desc' => $row['desc'],
-            ], $resolved['rows']);
+
+            $transactions = array_map(function (array $row) {
+                $credit = $this->decimalToMinorUnits((string) $row['credit']);
+                $debit = $this->decimalToMinorUnits((string) $row['debit']);
+
+                return [
+                    'subject_id' => $row['subject']->id,
+                    'value' => $this->minorUnitsToDecimal($credit - $debit),
+                    'desc' => $row['desc'],
+                ];
+            }, $resolved['rows']);
         }
 
         DocumentService::updateDocument($document, $data);
@@ -143,13 +148,17 @@ class UpdateDocumentTool extends AccountingTool
             DocumentService::updateDocumentTransactions($document->id, $transactions);
         }
 
-        $document->load(['transactions' => fn ($q) => $q->orderBy('id'), 'transactions.subject:id,code,name']);
+        $document->load([
+            'transactions' => fn ($q) => $q->orderBy('id'),
+            'transactions.subject:id,code,name',
+        ]);
+
         $totalDebit = 0;
         $totalCredit = 0;
         $rows = [];
         foreach ($document->transactions as $transaction) {
-            // Each stored amount fits in integer hundredths before it is added to the total.
-            $value = (int) round((float) $transaction->value * 100);
+            $value = $this->decimalToMinorUnits((string) $transaction->value);
+
             $debit = max(-$value, 0);
             $credit = max($value, 0);
             $totalDebit += $debit;
@@ -160,8 +169,8 @@ class UpdateDocumentTool extends AccountingTool
                 'subject_code' => (string) $transaction->subject?->code,
                 'subject_name' => (string) $transaction->subject?->name,
                 'description' => $transaction->desc,
-                'debit' => $debit / 100,
-                'credit' => $credit / 100,
+                'debit' => $this->minorUnitsToDecimal($debit),
+                'credit' => $this->minorUnitsToDecimal($credit),
             ];
         }
 
@@ -173,11 +182,38 @@ class UpdateDocumentTool extends AccountingTool
             'title' => $document->title,
             'approved' => false,
             'currency' => (string) ($fiscalYear->company?->currency ?: 'Rial'),
-            'total_debit' => $totalDebit / 100,
-            'total_credit' => $totalCredit / 100,
+            'total_debit' => $this->minorUnitsToDecimal($totalDebit),
+            'total_credit' => $this->minorUnitsToDecimal($totalCredit),
             'rows' => $rows,
             'message' => __('Document updated successfully. It remains an unapproved draft.'),
         ]);
+    }
+
+    private function decimalToMinorUnits(string $value): int
+    {
+        if (! preg_match('/^(-?)(\d+)(?:\.(\d{1,2}))?$/', $value, $matches)) {
+            throw ValidationException::withMessages(['value' => __("Invalid monetary value: {$value}")]);
+        }
+
+        $whole = (int) $matches[2];
+
+        if ($whole > intdiv(PHP_INT_MAX - 99, 100)) {
+            throw ValidationException::withMessages(['value' => __('Monetary value exceeds integer capacity.')]);
+        }
+
+        $fraction = (int) str_pad($matches[3] ?? '', 2, '0');
+
+        $amount = ($whole * 100) + $fraction;
+
+        return ($matches[1] ?? '') === '-' ? -$amount : $amount;
+    }
+
+    private function minorUnitsToDecimal(int $amount): string
+    {
+        $sign = $amount < 0 ? '-' : '';
+        $amount = abs($amount);
+
+        return $sign.intdiv($amount, 100).'.'.str_pad((string) ($amount % 100), 2, '0', STR_PAD_LEFT);
     }
 
     private function exactDocumentNumber(string|int|float $value): string

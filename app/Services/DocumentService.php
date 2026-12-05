@@ -185,7 +185,7 @@ class DocumentService
                         'document_id' => $documentId,
                         'subject_id' => $transactionData['subject_id'],
                         'desc' => $transactionData['desc'],
-                        'value' => floatval($transactionData['value']),
+                        'value' => self::normalizeDecimal($transactionData['value']),
                     ]
                 );
                 $existingTransactionIds[] = $transaction->id;
@@ -194,6 +194,20 @@ class DocumentService
                 Transaction::where('document_id', $documentId)->whereNotIn('id', $existingTransactionIds)
             );
         });
+    }
+
+    private static function normalizeDecimal(string|int $value): string
+    {
+        $value = (string) $value;
+
+        if (! preg_match('/^(-?)(\d+)(?:\.(\d{1,2}))?$/', $value, $matches)) {
+            throw ValidationException::withMessages(['amount' => __('Invalid transaction amount.')]);
+        }
+
+        $whole = $matches[2];
+        $fraction = str_pad($matches[3] ?? '', 2, '0');
+
+        return ($matches[1] ?? '').$whole.'.'.$fraction;
     }
 
     public static function deleteDocument(int $documentId): void
