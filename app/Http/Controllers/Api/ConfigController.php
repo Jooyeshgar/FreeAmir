@@ -95,7 +95,7 @@ class ConfigController extends Controller
                 'id' => $config->id,
                 'key' => $config->key,
                 'value' => $value,
-                'typed_value' => $this->castValue($value, $isAccountMapping),
+                'typed_value' => $this->castValue($value, $config->type),
                 'desc' => $config->desc ?: ($titleMap[$config->key] ?? null),
                 'label' => $titleMap[$config->key] ?? $config->desc,
                 'type' => $config->type,
@@ -151,23 +151,16 @@ class ConfigController extends Controller
         ]);
     }
 
-    private function castValue(mixed $value, bool $isAccountMapping): mixed
+    private function castValue(mixed $value, int|string|null $type): mixed
     {
         if ($value === null || $value === '') {
             return null;
         }
 
-        // Account mapping values keep their raw form so codes like '010' are preserved.
-        if ($isAccountMapping) {
+        // Subject/account mapping configs (types 2 and 3) keep their raw form
+        // so codes like '010' are preserved.
+        if (in_array((string) $type, ['2', '3'], true)) {
             return (string) $value;
-        }
-
-        $lower = strtolower((string) $value);
-        if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
-            return true;
-        }
-        if (in_array($lower, ['0', 'false', 'no', 'off'], true)) {
-            return false;
         }
 
         if (is_numeric($value) && ! str_contains((string) $value, '.')) {
