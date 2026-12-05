@@ -11,6 +11,7 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\MoadianHistory;
 use App\Models\ProductGroup;
+use App\Models\Service;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AncillaryCostService;
@@ -159,6 +160,38 @@ class InvoiceActivationTest extends TestCase
         $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'UNKNOWN', [$invoice, $laterPurchase, $dependent]);
         $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
+    public function test_conflict_resolution_rolls_back_when_a_sent_dependent_has_a_linked_service_return(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $service = Service::factory()->withGroup()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $serviceItem = [
+            'itemable_type' => 'service',
+            'itemable_id' => $service->id,
+            'quantity' => 1,
+            'unit' => 150,
+            'discount' => 0,
+            'vat' => 0,
+        ];
+        $invoice = $this->buy([$this->productItem($product, 10, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150), $serviceItem])['invoice'];
+        $return = $this->returnSell([$serviceItem], $dependent->id)['invoice'];
+        // The group processes this sale before reaching the blocked dependent.
+        $this->sell([$this->productItem($product, 1, 150)]);
+        $history = $dependent->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
+        $conflicts = route('invoices.conflicts', $invoice);
+        $message = __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $return->number]);
+        $before = $this->accountingAndInventoryState();
+
+        $this->from($conflicts)->post(route('invoices.group-action', $invoice))
+            ->assertRedirect($conflicts)
+            ->assertSessionHasErrors(['invoice' => $message]);
+        $this->get($conflicts)->assertOk()->assertSeeText($message);
+
+        $this->assertSame($before, $this->accountingAndInventoryState());
+        $this->assertSame($history->data, $dependent->moadianHistories()->sole()->data);
     }
 
     private function assertCanResolveConflictsWithMoadianSubmission(Invoice $invoice, Invoice $dependent, string $status, array $affected): void

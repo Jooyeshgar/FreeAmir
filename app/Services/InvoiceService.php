@@ -704,8 +704,8 @@ class InvoiceService
             }
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-            if ($status === 'approved_inactive' || $reactivating || (! $reversingConflictDependent && $invoice->isSentToMoadian())) {
-                $decision = self::getChangeStatusDecision($invoice, $status);
+            if ($status === 'approved_inactive' || $reactivating || $invoice->isSentToMoadian()) {
+                $decision = self::evaluateStatusChange($invoice, $status, $reversingConflictDependent);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages([
                         'invoice' => $decision->messages->where('type', 'error')->pluck('text')->all(),
@@ -1325,11 +1325,16 @@ class InvoiceService
 
     public static function getChangeStatusDecision(Invoice $invoice, $nextStatus): InvoiceStatusDecision
     {
+        return self::evaluateStatusChange($invoice, $nextStatus, false);
+    }
+
+    private static function evaluateStatusChange(Invoice $invoice, InvoiceStatus|string $nextStatus, bool $reversingConflictDependent): InvoiceStatusDecision
+    {
         $productIds = self::getProductIdsFromInvoice($invoice);
 
         $nextStatus = $nextStatus instanceof InvoiceStatus ? $nextStatus : InvoiceStatus::fromName($nextStatus);
 
-        if ($invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
+        if (! $reversingConflictDependent && $invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
             $decision = new InvoiceStatusDecision;
             $decision->addMessage('error', __('The status of invoices sent to Moadian cannot be changed here.'));
 
