@@ -55,6 +55,7 @@ class ProductController extends Controller
         if ($result['reused']) {
             return response()->json([
                 'data' => ProductService::formatSummary($result['product']->loadMissing('productGroup')),
+                'message' => __('An existing product with the same code, name and SST ID was returned; its stored group, price and VAT were kept and the submitted values were ignored.'),
                 'reused' => true,
             ], 200);
         }

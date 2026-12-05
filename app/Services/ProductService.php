@@ -146,8 +146,9 @@ class ProductService
     /**
      * Create a product from the API payload, reusing an existing product with
      * the same identity (code/name/sstid) and refusing conflicting code reuse.
-     * Runs inside a transaction with row locks so concurrent requests cannot
-     * create duplicate products.
+     * When a product is reused, its stored group, price and VAT win and the
+     * submitted values are ignored. The transaction does not fully prevent
+     * concurrent duplicates; a unique constraint is still needed for that.
      *
      * @return array{product: Product, reused: bool}|array{conflict: string}
      */

@@ -57,8 +57,9 @@ class ServiceService
     /**
      * Create a service from the API payload, reusing an existing service with
      * the same identity (code/name/sstid) and refusing conflicting code reuse.
-     * Runs inside a transaction with row locks so concurrent requests cannot
-     * create duplicate services.
+     * When a service is reused, its stored group and price win and the
+     * submitted values are ignored. The transaction does not fully prevent
+     * concurrent duplicates; a unique constraint is still needed for that.
      *
      * @return array{service: Service, reused: bool}|array{conflict: string}
      */
