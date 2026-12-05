@@ -1230,7 +1230,7 @@ class InvoiceService
             }
 
             $voidInvoice = $invoice->voidInvoice;
-            if ($voidInvoice) {
+            if ($voidInvoice && ! in_array($voidInvoice->id, $reversedConflictInvoiceIds ?? [], true)) {
                 $decision->addMessage('error', __('invoices.status_change.blocked_by_return_invoice', [
                     'invoice' => $voidInvoice->number,
                 ]));
