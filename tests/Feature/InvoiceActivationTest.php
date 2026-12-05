@@ -136,24 +136,56 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame($before, $this->accountingAndInventoryState());
     }
 
-    public function test_conflict_resolution_is_blocked_when_a_dependent_invoice_was_sent_to_moadian(): void
+    public function test_purchase_conflict_resolution_deactivates_a_dependent_sent_to_moadian(): void
     {
-        $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
         $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
         $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
-        $dependent->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent]);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
+    public function test_sale_conflict_resolution_deactivates_a_transitive_dependent_sent_to_moadian(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+        $laterPurchase = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'UNKNOWN', [$invoice, $laterPurchase, $dependent]);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
+    private function assertCanResolveConflictsWithMoadianSubmission(Invoice $invoice, Invoice $dependent, string $status, array $affected): void
+    {
+        $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
+        $dependent->update(['taxID' => 'sent-tax-id']);
+        $history = $dependent->moadianHistories()->create(['data' => ['status' => $status, 'referenceNumber' => 'sent-reference']]);
         $conflicts = route('invoices.conflicts', $invoice);
         $action = route('invoices.group-action', $invoice);
 
         $this->get($conflicts)->assertOk()
-            ->assertDontSee($action, false)
-            ->assertSeeText('Dependent invoices sent to Moadian cannot be deactivated: '.$dependent->number);
+            ->assertSee('action="'.$action.'"', false)
+            ->assertSeeText('Dependent invoices sent to Moadian: '.$dependent->number)
+            ->assertSeeText('Their submissions remain registered in Moadian after resolving conflicts in Amir.');
 
-        $before = $this->accountingAndInventoryState();
-        $this->post($action)->assertRedirect($conflicts)->assertSessionHas('error');
-        $this->assertSame($before, $this->accountingAndInventoryState());
-        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->post($action)->assertRedirect(route('invoices.show', $invoice));
+
+        foreach ($affected as $affectedInvoice) {
+            $this->assertNotNull($affectedInvoice->document_id);
+            $this->assertDatabaseMissing('documents', ['id' => $affectedInvoice->document_id]);
+            $this->assertDatabaseMissing('transactions', ['document_id' => $affectedInvoice->document_id]);
+            $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $affectedInvoice->fresh()->status);
+            $this->assertNull($affectedInvoice->fresh()->document_id);
+        }
+        $dependent->refresh();
+        $this->assertSame('sent-tax-id', $dependent->taxID);
+        $this->assertSame($history->data, $dependent->moadianHistories()->sole()->data);
     }
 
     public function test_resending_a_sent_invoice_to_moadian_is_rejected_with_a_message(): void

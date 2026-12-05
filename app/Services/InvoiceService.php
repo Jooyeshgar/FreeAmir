@@ -654,12 +654,22 @@ class InvoiceService
 
     public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null): void
     {
+        $this->applyInvoiceStatusChange($invoice, $status, $user);
+    }
+
+    public function unapproveConflictDependent(Invoice $invoice): void
+    {
+        $this->applyInvoiceStatusChange($invoice, 'unapproved', null, reversingConflictDependent: true);
+    }
+
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, bool $reversingConflictDependent = false): void
+    {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversingConflictDependent) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -694,7 +704,7 @@ class InvoiceService
             }
 
             $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-            if ($status === 'approved_inactive' || $reactivating || $invoice->isSentToMoadian()) {
+            if ($status === 'approved_inactive' || $reactivating || (! $reversingConflictDependent && $invoice->isSentToMoadian())) {
                 $decision = self::getChangeStatusDecision($invoice, $status);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages([

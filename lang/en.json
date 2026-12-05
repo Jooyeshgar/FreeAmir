@@ -8,7 +8,7 @@
     "Oldest order": "Oldest order",
     "Newest order": "Newest order",
     "No invoices found.": "No invoices found.",
-    "Dependent invoices sent to Moadian cannot be deactivated: :numbers": "Dependent invoices sent to Moadian cannot be deactivated: :numbers",
+    "Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.": "Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.",
     "Deleting is not allowed for invoices sent to Moadian.": "Deleting is not allowed for invoices sent to Moadian.",
     "This invoice has already been sent to Moadian and cannot be sent again.": "This invoice has already been sent to Moadian and cannot be sent again.",
     "The original invoice must be approved in the target fiscal year.": "The original invoice must be approved in the target fiscal year.",
