@@ -111,6 +111,26 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertInventoryAndMoadianHistoryAfterResolution();
     }
 
+    public function test_void_posting_requires_the_approved_sale_to_have_a_document(): void
+    {
+        $this->sale->update(['document_id' => null]);
+        $before = [Invoice::count(), Document::count(), Transaction::count()];
+
+        $this->assertThrows(
+            fn () => app(InvoiceService::class)->voidInvoice(
+                $this->sale,
+                $this->user,
+                $this->sale->date->addDay()->toDateString(),
+                ++$this->nextInvoiceNumber,
+            ),
+            ValidationException::class,
+            'Invoice must be approved before voiding.',
+        );
+
+        $this->assertSame($before, [Invoice::count(), Document::count(), Transaction::count()]);
+        $this->assertEqualsWithDelta(28, $this->product->fresh()->quantity, 0.001);
+    }
+
     public function test_void_posting_holds_the_sale_lock_until_conflict_resolution_can_see_the_void(): void
     {
         DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');

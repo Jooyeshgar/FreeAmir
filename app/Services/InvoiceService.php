@@ -1750,7 +1750,7 @@ class InvoiceService
             $decision->addMessage('error', __('Invoice has voided already.'));
         }
 
-        if (! $invoice->status->isApprovedOrSettled() || ! $invoice->document()->exists()) {
+        if (! $invoice->status->isApprovedOrSettled()) {
             $decision->addMessage('error', __('Invoice must be approved before voiding.'));
         }
 
@@ -1781,6 +1781,9 @@ class InvoiceService
             // Conflict resolution locks the sale before removing its document.
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
             $decision = $this->validateVoidingInvoice($invoice, $date);
+            if (! $decision->hasErrors() && ! $invoice->document()->exists()) {
+                $decision->addMessage('error', __('Invoice must be approved before voiding.'));
+            }
             if ($decision->hasErrors()) {
                 throw ValidationException::withMessages([
                     'invoice' => $decision->messages->where('type', 'error')->pluck('text')->all(),
