@@ -15,7 +15,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
-use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
@@ -84,7 +84,7 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->customer = Customer::factory()->withGroup($group)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
 
         $this->product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
-        $this->buy([$this->productItem($this->product, 10, 100)]);
+        $this->buy([$this->productItem($this->product, 50, 100)]);
         $this->purchase = $this->buy([$this->productItem($this->product, 20, 100)])['invoice'];
         $this->sale = $this->sell([$this->productItem($this->product, 2, 150)])['invoice'];
         $this->sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
@@ -128,7 +128,7 @@ class InvoiceVoidConflictLockTest extends TestCase
         );
 
         $this->assertSame($before, [Invoice::count(), Document::count(), Transaction::count()]);
-        $this->assertEqualsWithDelta(28, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(68, $this->product->fresh()->quantity, 0.001);
     }
 
     public function test_void_posting_holds_the_sale_lock_until_conflict_resolution_can_see_the_void(): void
@@ -141,9 +141,8 @@ class InvoiceVoidConflictLockTest extends TestCase
                     $purchase = Invoice::findOrFail($this->purchase->id);
                     app(GroupActionService::class)->inactivateDependentInvoices($purchase);
                 });
-            } catch (DeadlockException $exception) {
-                // Laravel wraps lock timeouts from the nested status-change transaction.
-                $lockError = $exception->getPrevious()->errorInfo[1] ?? null;
+            } catch (QueryException $exception) {
+                $lockError = $exception->errorInfo[1] ?? null;
             }
         });
 
@@ -158,10 +157,37 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertSame(InvoiceStatus::APPROVED, $this->sale->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $void->status);
         $this->assertNotNull($void->document_id);
-        $this->assertEqualsWithDelta(30, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(70, $this->product->fresh()->quantity, 0.001);
 
         $this->resolveConflicts();
         $this->assertReversed($this->purchase, $this->sale, $void);
+        $this->assertInventoryAndMoadianHistoryAfterResolution();
+    }
+
+    public function test_overlapping_conflict_resolutions_reverse_inventory_only_once(): void
+    {
+        $firstConnection = DB::connection();
+        $secondConnection = DB::connection('conflicts');
+        $this->assertNotSame($firstConnection->getPdo(), $secondConnection->getPdo());
+        $firstResolutionFinished = false;
+        $secondConnection->beforeStartingTransaction(function () use ($firstConnection, &$firstResolutionFinished): void {
+            if ($firstResolutionFinished) {
+                return;
+            }
+
+            // The second request has collected the conflicts. Let the first commit before it can process them.
+            DB::usingConnection($firstConnection->getName(), function (): void {
+                app(GroupActionService::class)->inactivateDependentInvoices($this->purchase->fresh());
+                $this->assertReversed($this->purchase, $this->sale);
+                $this->assertInventoryAndMoadianHistoryAfterResolution();
+            });
+            $firstResolutionFinished = true;
+        });
+
+        $this->resolveConflicts();
+
+        $this->assertTrue($firstResolutionFinished);
+        $this->assertReversed($this->purchase, $this->sale);
         $this->assertInventoryAndMoadianHistoryAfterResolution();
     }
 
@@ -183,8 +209,8 @@ class InvoiceVoidConflictLockTest extends TestCase
 
     private function assertInventoryAndMoadianHistoryAfterResolution(): void
     {
-        $this->assertEqualsWithDelta(10, $this->product->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(10, $this->product->warehouseStocks()->sole()->quantity, 0.001);
+        $this->assertEqualsWithDelta(50, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(50, $this->product->warehouseStocks()->sole()->quantity, 0.001);
         $this->assertSame(['status' => 'SUCCESS'], $this->sale->moadianHistories()->sole()->data);
     }
 }

@@ -109,7 +109,17 @@ class GroupActionService
         DB::transaction(function () use ($invoice, $sortedInvoices) {
             $reversedInvoiceIds = [];
 
-            foreach ($sortedInvoices as $conflictInvoice) {
+            foreach ($sortedInvoices as $candidate) {
+                // Match the status change's fiscal-year-before-invoice lock order for external references.
+                if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
+                    InvoiceService::lockExternalReferenceScope((int) $candidate->fiscal_year_id);
+                }
+
+                $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
+                if (! $conflictInvoice->status->isApprovedOrSettled()) {
+                    continue;
+                }
+
                 // First, unapprove all ancillary costs for this invoice
                 foreach ($conflictInvoice->ancillaryCosts as $ancillaryCost) {
                     if ($ancillaryCost->status->isApproved()) {
