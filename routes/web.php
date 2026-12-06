@@ -43,6 +43,8 @@ Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-featur
     Route::get('/settings', [Controllers\AboutController::class, 'index'])->name('management.settings');
     Route::get('/ai-settings', [Controllers\Management\AiSettingsController::class, 'index'])->name('management.ai-settings.index');
     Route::put('/ai-settings', [Controllers\Management\AiSettingsController::class, 'update'])->name('management.ai-settings.update');
+    Route::get('/ai-usage', [Controllers\Management\AiUsageController::class, 'index'])->name('management.ai-usage.index');
+    Route::get('/ai-usage/conversations/{conversation}', [Controllers\Management\AiUsageController::class, 'show'])->whereUuid('conversation')->name('management.ai-usage.show');
     Route::post('/ai-settings/test', [Controllers\Management\AiSettingsController::class, 'testConnection'])->name('management.ai-settings.test');
     Route::post('/ai-settings/rate-limits', [Controllers\Management\AiSettingsController::class, 'storeRateLimit'])->name('management.ai-settings.rate-limits.store');
     Route::delete('/ai-settings/rate-limits/{aiRateLimit}', [Controllers\Management\AiSettingsController::class, 'destroyRateLimit'])->name('management.ai-settings.rate-limits.destroy');

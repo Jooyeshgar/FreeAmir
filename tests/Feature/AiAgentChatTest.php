@@ -7,6 +7,7 @@ use App\Ai\Tools\McpAccountingToolAdapter;
 use App\Mcp\Tools\CreateDocumentTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListInvoicesTool;
+use App\Models\AiChatMessage;
 use App\Models\AiRateLimit;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
@@ -120,6 +121,25 @@ class AiAgentChatTest extends TestCase
         ]);
 
         AccountingAssistantAgent::assertPrompted('فاکتورهای پیش‌نویس را نشان بده');
+
+        $messages = AiChatMessage::orderBy('id')->get();
+        $this->assertCount(2, $messages);
+        $this->assertSame(['user', 'assistant'], $messages->pluck('role')->all());
+        $this->assertSame('فاکتورهای پیش‌نویس را نشان بده', $messages[0]->content);
+        $this->assertSame(1, $messages->pluck('conversation_id')->unique()->count());
+        $this->assertSame(165, $messages[1]->prompt_tokens + $messages[1]->completion_tokens);
+    }
+
+    public function test_reset_starts_a_new_stored_conversation(): void
+    {
+        $this->enableAiConfig();
+        AccountingAssistantAgent::fake(['پاسخ اول', 'پاسخ دوم']);
+
+        $this->actingAs($this->user)->post(route('ai.chat.stream'), ['message' => 'یک'])->streamedContent();
+        $this->actingAs($this->user)->postJson(route('ai.chat.reset'))->assertOk();
+        $this->actingAs($this->user)->post(route('ai.chat.stream'), ['message' => 'دو'])->streamedContent();
+
+        $this->assertSame(2, AiChatMessage::distinct()->count('conversation_id'));
     }
 
     public function test_agent_exposes_and_runs_only_tools_permitted_for_web_user_without_api_access(): void

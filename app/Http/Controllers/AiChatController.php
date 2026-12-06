@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Ai\Agents\AccountingAssistantAgent;
 use App\Http\Requests\AiChatStreamRequest;
 use App\Models\FiscalYear;
+use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +26,7 @@ class AiChatController extends Controller
     public function __construct(
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $rateLimitService,
+        private readonly AiChatLogService $chatLogService,
     ) {}
 
     public function stream(AiChatStreamRequest $request): StreamedResponse|JsonResponse
@@ -66,6 +68,12 @@ class AiChatController extends Controller
 
         $message = trim((string) $request->validated('message'));
         $historyKey = $this->historySessionKey($activeFiscalYear->id);
+        $conversationKey = $this->conversationSessionKey($activeFiscalYear->id);
+        $conversationId = (string) $request->session()->get($conversationKey);
+        if ($conversationId === '') {
+            $conversationId = $this->chatLogService->newConversationId();
+            $request->session()->put($conversationKey, $conversationId);
+        }
         $history = array_slice((array) $request->session()->get($historyKey, []), -self::MAX_HISTORY_MESSAGES);
 
         $agent = new AccountingAssistantAgent(
@@ -74,7 +82,7 @@ class AiChatController extends Controller
             history: $history,
         );
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $request, $historyKey, $history): void {
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $request, $historyKey, $history, $conversationId): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -84,6 +92,7 @@ class AiChatController extends Controller
             $assistantText = '';
             $promptTokens = 0;
             $completionTokens = 0;
+            $toolNames = [];
 
             try {
                 $stream = $agent->stream(
@@ -100,6 +109,7 @@ class AiChatController extends Controller
                             'delta' => $event->delta,
                         ]);
                     } elseif ($event instanceof ToolCall) {
+                        $toolNames[] = $event->toolCall->name;
                         $this->emitSseEvent([
                             'type' => 'tool_call',
                             'tool_name' => $event->toolCall->name,
@@ -135,6 +145,12 @@ class AiChatController extends Controller
                     model: $runtime['model'],
                     promptTokens: $promptTokens,
                     completionTokens: $completionTokens,
+                );
+
+                $this->chatLogService->logExchange(
+                    $conversationId, $user, $companyId, $activeFiscalYear->id,
+                    $message, $assistantText, $toolNames,
+                    $usageRecord->prompt_tokens, $usageRecord->completion_tokens,
                 );
 
                 if ($assistantText !== '') {
@@ -180,6 +196,16 @@ class AiChatController extends Controller
                     report($usageException);
                 }
 
+                try {
+                    $this->chatLogService->logExchange(
+                        $conversationId, $user, $companyId, $activeFiscalYear->id,
+                        $message, $assistantText, $toolNames,
+                        $promptTokens, $completionTokens, failed: true,
+                    );
+                } catch (Throwable $logException) {
+                    report($logException);
+                }
+
                 $this->emitSseEvent([
                     'type' => 'error',
                     'message' => __('AI assistant failed to respond. Please try again.'),
@@ -200,10 +226,15 @@ class AiChatController extends Controller
     {
         $fiscalYearId = (int) config('active-fiscal-year-id', 0);
         if ($fiscalYearId > 0) {
-            $request->session()->forget($this->historySessionKey($fiscalYearId));
+            $request->session()->forget([$this->historySessionKey($fiscalYearId), $this->conversationSessionKey($fiscalYearId)]);
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    private function conversationSessionKey(int $fiscalYearId): string
+    {
+        return "ai_chat_conversation.{$fiscalYearId}";
     }
 
     private function historySessionKey(int $fiscalYearId): string
