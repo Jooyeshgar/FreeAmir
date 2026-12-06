@@ -21,36 +21,12 @@
     ])->filter(fn (array $link) => auth()->user()->can($link['permission']))->values();
 
     $quickLinks = $availableQuickLinks->take(12);
-    $standaloneLinks = collect([
-        'create-product-link',
-        'warehouse-dashboard',
-        'create-service-link',
-        'ancillary-costs',
-        'create-customer-link',
-        'crm-dashboard',
-    ])->map(fn (string $area) => $availableQuickLinks->firstWhere('area', $area))->filter();
-
-    $businessGridClass = match (true) {
-        $canSales && $standaloneLinks->isNotEmpty() => 'lg:grid-cols-2 xl:grid-cols-5',
-        $canSales => 'lg:grid-cols-2 xl:grid-cols-4',
-        $standaloneLinks->isNotEmpty() => 'xl:grid-cols-3',
-        default => 'lg:max-w-2xl',
-    };
-    $businessCardClass = 'xl:col-span-2';
 @endphp
 
 @if (! $canFinancial && $quickLinks->isNotEmpty())
     <nav aria-label="{{ __('Quick Access') }}">
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
             @foreach ($quickLinks as $link)
-                @include('home._quick-access-link', compact('link'))
-            @endforeach
-        </div>
-    </nav>
-@elseif ($standaloneLinks->isNotEmpty())
-    <nav aria-label="{{ __('Quick Access') }}">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            @foreach ($standaloneLinks as $link)
                 @include('home._quick-access-link', compact('link'))
             @endforeach
         </div>
