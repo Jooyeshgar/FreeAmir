@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Ai\Agents\AccountingAssistantAgent;
 use App\Ai\Tools\McpAccountingToolAdapter;
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
 use App\Mcp\Tools\CreateDocumentTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListInvoicesTool;
@@ -11,12 +13,15 @@ use App\Models\AiChatMessage;
 use App\Models\AiRateLimit;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
+use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
@@ -245,6 +250,36 @@ class AiAgentChatTest extends TestCase
         $this->assertStringContainsString('active_fiscal_year', $instructions);
         $this->assertStringContainsString('"currency":"Toman"', $instructions);
         $this->assertStringContainsString('do not call that tool just to read this', $instructions);
+    }
+
+    public function test_list_invoices_tool_finds_unapproved_invoices_via_alias_and_multiple_statuses(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.index']));
+        $customer = Customer::factory()->withGroup()->withSubject()->create();
+
+        foreach ([InvoiceStatus::UNAPPROVED, InvoiceStatus::PENDING, InvoiceStatus::APPROVED] as $i => $status) {
+            Invoice::create([
+                'number' => 9000 + $i,
+                'date' => jalali_to_gregorian(1405, 2, 1 + $i, '-'),
+                'invoice_type' => InvoiceType::SELL,
+                'status' => $status,
+                'customer_id' => $customer->id,
+                'creator_id' => $this->user->id,
+                'subtraction' => 0,
+                'vat' => 0,
+                'amount' => 100,
+                'title' => 'test',
+            ]);
+        }
+
+        $adapter = new McpAccountingToolAdapter(app(ListInvoicesTool::class), $this->user, $this->fiscalYear->id);
+        $total = fn (string $status) => json_decode($adapter->handle(new AiToolRequest(['status' => $status])), true)['pagination']['total'] ?? null;
+
+        $this->assertSame(2, $total('awaiting_approval'));
+        $this->assertSame(1, $total('unapproved'));
+        $this->assertSame(2, $total('unapproved, approved'));
+        $this->assertStringContainsString('unapproved', $adapter->description().json_encode($adapter->schema(new JsonSchemaTypeFactory)['status']->toArray()));
+        $this->assertStringContainsString('awaiting_approval', $adapter->handle(new AiToolRequest(['status' => 'bogus'])));
     }
 
     public function test_per_user_daily_token_limit_blocks_when_exceeded(): void
