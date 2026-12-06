@@ -216,7 +216,29 @@ class ActivityLogService
     public function index(array $filters): array
     {
         $query = Activity::query();
+        $this->applyFilters($query, $filters);
 
+        $activities = $this->paginateGroupedActivities($query);
+        $impersonatedUserIds = $activities->getCollection()
+            ->map(fn (Activity $activity) => $activity->details?->get('impersonated_user_id'))->filter()->unique();
+
+        return [
+            'activities' => $activities,
+            'metrics' => $this->metrics(),
+            'users' => User::query()->whereIn('id', Activity::query()->whereNotNull('user_id')->select('user_id'))->orderBy('name')->get(['id', 'name', 'email']),
+            'impersonatedUsers' => User::query()->whereIn('id', $impersonatedUserIds)->get(['id', 'name', 'email'])->keyBy('id'),
+            'fiscalYears' => FiscalYear::query()->with('company:id,name')->orderByDesc('year')->get(['id', 'company_id', 'year']),
+            'modelTypes' => $this->availableModelTypes(),
+            'filters' => $filters,
+        ];
+    }
+
+    /**
+     * @param  Builder<Activity>  $query
+     * @param  array<string, mixed>  $filters
+     */
+    public function applyFilters(Builder $query, array $filters): void
+    {
         $query->when($filters['search'] ?? null, function ($query, string $search) {
             $query->where(function ($query) use ($search) {
                 $query->where('description', 'like', "%{$search}%")
@@ -253,20 +275,6 @@ class ActivityLogService
             }))
             ->when($filters['date_from'] ?? null, fn ($query, string $date) => $query->whereDate('created_at', '>=', $date))
             ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('created_at', '<=', $date));
-
-        $activities = $this->paginateGroupedActivities($query);
-        $impersonatedUserIds = $activities->getCollection()
-            ->map(fn (Activity $activity) => $activity->details?->get('impersonated_user_id'))->filter()->unique();
-
-        return [
-            'activities' => $activities,
-            'metrics' => $this->metrics(),
-            'users' => User::query()->whereIn('id', Activity::query()->whereNotNull('user_id')->select('user_id'))->orderBy('name')->get(['id', 'name', 'email']),
-            'impersonatedUsers' => User::query()->whereIn('id', $impersonatedUserIds)->get(['id', 'name', 'email'])->keyBy('id'),
-            'fiscalYears' => FiscalYear::query()->with('company:id,name')->orderByDesc('year')->get(['id', 'company_id', 'year']),
-            'modelTypes' => $this->availableModelTypes(),
-            'filters' => $filters,
-        ];
     }
 
     private function paginateGroupedActivities(Builder $query): LengthAwarePaginator

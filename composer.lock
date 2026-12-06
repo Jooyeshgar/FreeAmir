@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "249638f0eb557ae4cf2cbf593972665b",
+    "content-hash": "7def252cb81a237a9f20f8f5feaafa64",
     "packages": [
         {
             "name": "barryvdh/laravel-debugbar",
