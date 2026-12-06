@@ -371,6 +371,109 @@ class InvoiceApiTest extends TestCase
         $this->assertNotNull($invoice->document_id);
     }
 
+    public function test_invoice_endpoints_target_the_requested_invoice_id_not_the_fiscal_year_id(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.show', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+
+        $firstId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload(), $headers)
+            ->assertCreated()
+            ->json('data.id');
+
+        $secondId = $this->postJson(
+            $this->apiUrl('/invoices'),
+            $this->invoicePayload(['invoice_number' => 1002, 'document_number' => 1002]),
+            $headers
+        )->assertCreated()->json('data.id');
+
+        $this->assertNotSame($this->fiscalYear->id, $secondId);
+
+        $this->getJson($this->apiUrl("/invoices/{$secondId}"), $headers)
+            ->assertOk()
+            ->assertJsonPath('data.id', $secondId)
+            ->assertJsonPath('data.number', 1002);
+
+        $this->postJson($this->apiUrl("/invoices/{$secondId}/approve"), ['confirm' => true], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.id', $secondId);
+
+        $this->assertSame(
+            InvoiceStatus::APPROVED->value,
+            (int) DB::table('invoices')->find($secondId)->status
+        );
+        $this->assertSame(
+            InvoiceStatus::PENDING->value,
+            (int) DB::table('invoices')->find($firstId)->status
+        );
+    }
+
+    public function test_approve_needs_confirmation_for_oversell_and_proceeds_after_confirm(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+
+        $this->product->update(['oversell' => true]);
+
+        $sellInvoiceId = $this->postJson(
+            $this->apiUrl('/invoices'),
+            $this->invoicePayload([
+                'invoice_type' => 'sell',
+                'invoice_number' => 4001,
+                'document_number' => 4001,
+            ]),
+            $headers
+        )->assertCreated()->json('data.id');
+
+        $this->assertDatabaseCount('documents', 0);
+
+        $this->postJson($this->apiUrl("/invoices/{$sellInvoiceId}/approve"), [], $headers)
+            ->assertStatus(409)
+            ->assertJsonPath('needs_confirmation', true)
+            ->assertJsonPath('conflicts.0.type', 'product')
+            ->assertJsonPath('conflicts.0.id', $this->product->id);
+
+        $this->assertDatabaseCount('documents', 0);
+
+        $this->postJson(
+            $this->apiUrl("/invoices/{$sellInvoiceId}/approve"),
+            ['confirm' => true],
+            $headers
+        )->assertOk()
+            ->assertJsonPath('data.status', 'approved');
+
+        $this->assertDatabaseHas('documents', [
+            'id' => DB::table('invoices')->find($sellInvoiceId)->document_id,
+        ]);
+    }
+
+    public function test_store_invoice_rejects_an_item_without_quantity(): void
+    {
+        $permissions = ['api.access', 'invoices.store'];
+        $this->grant($this->user, $permissions);
+
+        $payload = $this->invoicePayload([
+            'items' => [
+                [
+                    'item_type' => 'product',
+                    'item_id' => $this->product->id,
+                    'unit_price' => 500,
+                    'vat' => 0,
+                ],
+            ],
+        ]);
+
+        $this->postJson(
+            $this->apiUrl('/invoices'),
+            $payload,
+            $this->apiHeaders($this->user, $permissions)
+        )->assertStatus(422)
+            ->assertJsonValidationErrors('items.0.quantity');
+
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
     public function test_unapprove_reverts_invoice_and_clears_approver(): void
     {
         $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
