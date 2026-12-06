@@ -4,6 +4,7 @@ namespace App\Http\Requests\Api;
 
 use App\Http\Requests\StoreInvoiceRequest as SharedStoreInvoiceRequest;
 use App\Models\Customer;
+use Illuminate\Validation\Rule;
 
 class StoreInvoiceRequest extends SharedStoreInvoiceRequest
 {
@@ -23,13 +24,13 @@ class StoreInvoiceRequest extends SharedStoreInvoiceRequest
         if (is_array($this->input('items'))) {
             $this->merge([
                 'transactions' => collect($this->input('items'))->map(fn (array $item) => [
-                    'item_id' => $item['item_type'].'-'.$item['item_id'],
-                    'quantity' => $item['quantity'],
-                    'unit' => $item['unit_price'],
+                    'item_id' => ($item['item_type'] ?? '').'-'.($item['item_id'] ?? ''),
+                    'quantity' => $item['quantity'] ?? null,
+                    'unit' => $item['unit_price'] ?? null,
                     'discount' => $item['unit_discount'] ?? 0,
-                    'vat' => $item['vat'],
+                    'vat' => $item['vat'] ?? null,
                     'desc' => $item['description'] ?? null,
-                    'total' => (float) $item['quantity'] * (float) $item['unit_price'],
+                    'total' => (float) ($item['quantity'] ?? 0) * (float) ($item['unit_price'] ?? 0),
                 ])->all(),
             ]);
         }
@@ -39,6 +40,24 @@ class StoreInvoiceRequest extends SharedStoreInvoiceRequest
         }
 
         parent::prepareForValidation();
+    }
+
+    /**
+     * Validate the API item fields on the original payload, before the
+     * prepareForValidation transformation maps them onto the shared
+     * transactions format.
+     */
+    public function rules(): array
+    {
+        return array_merge(parent::rules(), [
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.item_type' => ['required', 'string', Rule::in(['product', 'service'])],
+            'items.*.item_id' => ['required', 'integer'],
+            'items.*.quantity' => ['required', 'numeric', 'min:0'],
+            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'items.*.unit_discount' => ['nullable', 'numeric', 'min:0'],
+            'items.*.vat' => ['required', 'numeric', 'min:0'],
+        ]);
     }
 
     public function withValidator($validator)
