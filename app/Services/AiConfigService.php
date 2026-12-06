@@ -282,9 +282,13 @@ class AiConfigService
             report($exception);
             $latencyMs = (int) round((hrtime(true) - $startedAt) / 1_000_000);
 
+            $error = $exception instanceof \TypeError
+                ? __('The provider returned a non-JSON response. Check the Base URL (for Anthropic it must end with /v1, e.g. https://api.anthropic.com/v1).')
+                : $exception->getMessage();
+
             return [
                 'ok' => false,
-                'message' => __('AI connection failed: :error', ['error' => $exception->getMessage()]),
+                'message' => __('AI connection failed: :error', ['error' => $error]),
                 'latency_ms' => $latencyMs,
                 'provider' => $runtime['provider'],
                 'model' => $runtime['model'],

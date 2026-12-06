@@ -3904,6 +3904,7 @@
     "Default model is required.": "وارد کردن مدل پیش‌فرض الزامی است.",
     "API token is required for the selected provider.": "وارد کردن توکن API برای سرویس‌دهنده انتخاب‌شده الزامی است.",
     "Base URL is required for the selected provider.": "وارد کردن آدرس پایه برای سرویس‌دهنده انتخاب‌شده الزامی است.",
+    "The provider returned a non-JSON response. Check the Base URL (for Anthropic it must end with /v1, e.g. https://api.anthropic.com/v1).": "سرویس‌دهنده پاسخ غیر JSON برگرداند. آدرس پایه را بررسی کنید (برای Anthropic باید به /v1 ختم شود، مثلاً https://api.anthropic.com/v1).",
     "AI connection succeeded (:model).": "اتصال به هوش مصنوعی با موفقیت برقرار شد (:model).",
     "AI connection failed: :error": "اتصال به هوش مصنوعی ناموفق بود: :error",
     "AI assistant access is disabled for your user or company.": "دسترسی به دستیار هوش مصنوعی برای کاربر یا شرکت شما غیرفعال است.",
