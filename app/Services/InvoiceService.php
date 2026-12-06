@@ -8,6 +8,7 @@ use App\Enums\InvoiceType;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\AncillaryCost;
 use App\Models\Cheque;
+use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -673,7 +674,7 @@ class InvoiceService
 
         DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
-            if ($enforcesExternalReferenceUniqueness && $invoice->external_reference_id !== null) {
+            if ($enforcesExternalReferenceUniqueness && ! $invoice->invoice_type->isVoid() && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             }
 
@@ -737,6 +738,8 @@ class InvoiceService
      */
     private function approveInvoice(Invoice $invoice, User $user): void
     {
+        // Conflict resolution locks the sale before acquiring the fiscal-year lock.
+        $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
         self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
 
         if ($invoice->invoice_type === InvoiceType::BEGINNING_INVENTORY) {
@@ -753,7 +756,7 @@ class InvoiceService
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
-        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice);
+        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
         ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
@@ -853,7 +856,18 @@ class InvoiceService
         }
     }
 
-    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice)
+    private static function lockVoidedSaleDocument(Invoice $invoice): Document
+    {
+        $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
+        $document = $sale?->status->isApprovedOrSettled() ? $sale->document()->lockForUpdate()->first() : null;
+        if ($document === null) {
+            throw ValidationException::withMessages(['invoice' => __('Voided invoice is not approved')]);
+        }
+
+        return $document;
+    }
+
+    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice, ?Document $voidedDocument = null)
     {
         self::assertOriginalSaleIsActive($invoice);
 
@@ -870,11 +884,8 @@ class InvoiceService
         ];
 
         if ($invoice->invoice_type->isVoid()) {
-            $voidedInvoice = $invoice->relationLoaded('voidedInvoice') ?
-                $invoice->voidedInvoice :
-                $invoice->voidedInvoice()->with('document.transactions')->first();
-
-            $buildResult['transactions'] = $voidedInvoice->document->transactions->map(fn ($transaction) => [
+            $voidedDocument ??= self::lockVoidedSaleDocument($invoice);
+            $buildResult['transactions'] = $voidedDocument->transactions()->lockForUpdate()->get()->map(fn ($transaction) => [
                 'subject_id' => $transaction->subject_id,
                 'desc' => __('For Void').' '.($transaction->desc ?? ''),
                 'value' => -1 * $transaction->value,

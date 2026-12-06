@@ -274,6 +274,40 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(9, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
     }
 
+    public function test_pending_void_approval_rechecks_the_sale_after_conflict_resolution(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $purchase = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $sale = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $void = $this->returnSell([$this->productItem($product, 2, 150)], $sale->id, approved: false)['invoice'];
+        $void->update(['invoice_type' => InvoiceType::VOID]);
+
+        $groupAction = app(GroupActionService::class);
+        $afterResolution = null;
+        // Run conflict resolution after the controller's validation and before posting starts.
+        $this->partialMock(InvoiceService::class)
+            ->shouldReceive('changeInvoiceStatus')->once()
+            ->withArgs(fn (Invoice $invoice, string $status) => $invoice->is($void) && $status === 'approved')
+            ->andReturnUsing(function (Invoice $invoice, string $status) use ($groupAction, $purchase, &$afterResolution): void {
+                $groupAction->inactivateDependentInvoices($purchase);
+                $afterResolution = $this->accountingAndInventoryState();
+                (new InvoiceService)->changeInvoiceStatus($invoice, $status);
+            });
+
+        $url = route('invoices.show', $void);
+        $this->from($url)->post(route('invoices.change-status', [$void, 'approved']), ['confirm' => 1])
+            ->assertRedirect($url)
+            ->assertSessionHasErrors(['invoice' => 'Voided invoice is not approved']);
+
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sale->fresh()->status);
+        $this->assertDatabaseMissing('documents', ['id' => $sale->document_id]);
+        $this->assertSame(InvoiceStatus::PENDING, $void->fresh()->status);
+        $this->assertNull($void->fresh()->document_id);
+        $this->assertSame($afterResolution, $this->accountingAndInventoryState());
+    }
+
     public function test_conflict_resolution_rolls_back_when_a_sent_dependent_has_a_linked_service_return(): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
