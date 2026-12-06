@@ -385,6 +385,9 @@ class AiAgentChatTest extends TestCase
 
     public function test_user_can_list_and_resume_only_their_own_previous_conversations(): void
     {
+        // The web middleware never sets active-company-id; the company must come from the fiscal year.
+        config(['active-company-id' => null]);
+
         $service = app(AiChatLogService::class);
         $mine = $service->newConversationId();
         $service->logExchange($mine, $this->user, $this->company->id, $this->fiscalYear->id, 'my old chat', 'my old answer', [], 1, 1);

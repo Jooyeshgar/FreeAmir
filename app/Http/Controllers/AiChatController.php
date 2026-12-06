@@ -236,7 +236,7 @@ class AiChatController extends Controller
 
     public function conversations(Request $request): JsonResponse
     {
-        $companyId = (int) config('active-company-id', 0);
+        $companyId = $this->activeCompanyId();
 
         return response()->json([
             'conversations' => $this->chatLogService->recentConversations($request->user(), $companyId)
@@ -252,7 +252,7 @@ class AiChatController extends Controller
     public function resume(Request $request, string $conversation): JsonResponse
     {
         $user = $request->user();
-        $companyId = (int) config('active-company-id', 0);
+        $companyId = $this->activeCompanyId();
         $fiscalYearId = (int) config('active-fiscal-year-id', 0);
 
         abort_unless($fiscalYearId > 0 && $this->chatLogService->userOwnsConversation($conversation, $user, $companyId), 404);
@@ -260,6 +260,16 @@ class AiChatController extends Controller
         $request->session()->put($this->chatLogService->sessionKey($fiscalYearId), $conversation);
 
         return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id)]);
+    }
+
+    /**
+     * The web middleware only sets the active fiscal year, so the company comes from it.
+     */
+    private function activeCompanyId(): int
+    {
+        $fiscalYearId = (int) config('active-fiscal-year-id', 0);
+
+        return $fiscalYearId > 0 ? (int) FiscalYear::query()->whereKey($fiscalYearId)->value('company_id') : 0;
     }
 
     private function summarizeToolResult(mixed $result, ?string $error): string
