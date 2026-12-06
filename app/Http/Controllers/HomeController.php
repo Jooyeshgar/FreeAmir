@@ -79,7 +79,7 @@ class HomeController extends Controller
             ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
             : null;
         $companyId = (int) ($activeFiscalYear?->company_id ?? config('active-company-id', 0));
-        $agent = new AccountingAssistantAgent(user: $user, activeFiscalYear: $activeFiscalYear);
+        $canUseAi = $user->can('ai.use');
 
         $data = [
             'hasBusinessPerms' => $hasBusinessPerms,
@@ -89,9 +89,9 @@ class HomeController extends Controller
             'canInventory' => $canInventory,
             'homeVariant' => $homeVariant,
             'operationalSummary' => $this->service->operationalSummary($user),
-            'aiConfigured' => $this->aiConfigService->isConfigured(),
-            'aiQuota' => $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
-            'aiToolCount' => count($agent->authorizedToolNames()),
+            'aiConfigured' => $canUseAi && $this->aiConfigService->isConfigured(),
+            'aiQuota' => $canUseAi && $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
+            'aiToolCount' => $canUseAi ? count((new AccountingAssistantAgent(user: $user, activeFiscalYear: $activeFiscalYear))->authorizedToolNames()) : 0,
             'activeFiscalYear' => $activeFiscalYear,
         ];
 

@@ -649,7 +649,7 @@ class HomeServiceChartTest extends TestCase
         $user = User::factory()->create();
         FiscalYear::find($this->fiscalYearId)->users()->attach($user);
 
-        $permissionModels = collect(['home', ...$permissions])->unique()->map(fn (string $name) => Permission::firstOrCreate(['name' => $name]));
+        $permissionModels = collect(['home', 'ai.use', ...$permissions])->unique()->map(fn (string $name) => Permission::firstOrCreate(['name' => $name]));
 
         $user->givePermissionTo($permissionModels);
         $this->actingAs($user);

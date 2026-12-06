@@ -6,7 +6,9 @@
 
         @include('home._operational-summary')
 
-        @include('home._ai-assistant')
+        @can('ai.use')
+            @include('home._ai-assistant')
+        @endcan
 
         @include('home._access-sections')
     </main>

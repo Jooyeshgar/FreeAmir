@@ -100,6 +100,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'home',
             'access-super-admin-panel',
             'api.*',
+            'ai.use',
             'change-company',
             'update-global-configs',
             'report',

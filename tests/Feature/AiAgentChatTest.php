@@ -47,6 +47,7 @@ class AiAgentChatTest extends TestCase
         $this->fiscalYear = FiscalYear::factory()->for($this->company)->create(['year' => 1405]);
         $this->user = User::factory()->create();
         $this->user->fiscalYears()->sync([$this->fiscalYear->id]);
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'ai.use']));
 
         $this->withCookies(['active-fiscal-year-id' => (string) $this->fiscalYear->id]);
         $_COOKIE['active-fiscal-year-id'] = (string) $this->fiscalYear->id;
@@ -198,6 +199,22 @@ class AiAgentChatTest extends TestCase
 
         $this->assertArrayNotHasKey('ai_api_token', (array) config('amir'));
         $this->assertStringNotContainsString('sk-test-token-1234', json_encode(config('amir')));
+    }
+
+    public function test_user_without_ai_use_permission_cannot_chat_and_does_not_see_widget(): void
+    {
+        $this->enableAiConfig();
+        $this->user->revokePermissionTo('ai.use');
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'سلام'])
+            ->assertForbidden();
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.reset'))
+            ->assertForbidden();
+
+        $this->assertDatabaseCount('ai_token_usages', 0);
     }
 
     public function test_per_user_daily_token_limit_blocks_when_exceeded(): void

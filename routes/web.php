@@ -83,7 +83,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('change-company/{company}', [Controllers\CompanyController::class, 'setActiveCompany'])->name('change-company');
 });
 
-Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->group(function () {
+Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->group(function () {
     Route::post('/ai/chat/stream', [Controllers\AiChatController::class, 'stream'])->name('ai.chat.stream');
     Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
 });
