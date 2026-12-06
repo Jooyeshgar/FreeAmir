@@ -2,6 +2,14 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Tools\Employee\CancelPersonnelRequestTool;
+use App\Ai\Tools\Employee\CreatePersonnelRequestTool;
+use App\Ai\Tools\Employee\EmployeeTool;
+use App\Ai\Tools\Employee\GetMyProfileTool;
+use App\Ai\Tools\Employee\ListMyAttendanceLogsTool;
+use App\Ai\Tools\Employee\ListMyMonthlyAttendancesTool;
+use App\Ai\Tools\Employee\ListMyPayrollsTool;
+use App\Ai\Tools\Employee\ListMyPersonnelRequestsTool;
 use App\Ai\Tools\McpAccountingToolAdapter;
 use App\Mcp\Auth\AuthContext;
 use App\Mcp\Server\AccountingServer;
@@ -13,6 +21,7 @@ use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
+use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Messages\Message;
 use Laravel\Ai\Promptable;
 
@@ -44,6 +53,7 @@ class AccountingAssistantAgent implements Agent, Conversational, HasTools
 
         $baseRules = (string) config('mcp-server.instructions', '');
         $contextJson = $this->currentContextJson();
+        $employeeRules = $this->employeeTools() === [] ? '' : $this->employeeInstructions();
         $defaultLanguage = app()->isLocale('fa') ? 'Persian (فارسی)' : 'English';
 
         return trim($baseRules)."\n\n".<<<TEXT
@@ -57,6 +67,18 @@ Web Session Context:
 - Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this, only to refresh or switch fiscal years):
 {$contextJson}
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
+TEXT.$employeeRules;
+    }
+
+    private function employeeInstructions(): string
+    {
+        return <<<'TEXT'
+
+
+Employee self-service rules:
+- You also act as a personal assistant for this user's own employee record (attendance, leave balance, payslip list, personnel requests). Only the user's own data is reachable; never try to access another employee.
+- Payslip amounts and details are not available: list_my_payrolls returns only period and status. If asked for salary figures, say they are not shown in chat and point to the payslip page in the employee portal.
+- Requests are created as pending and a manager decides. Before create_my_personnel_request or cancel_my_personnel_request, summarize type, date and times and wait for the user's explicit yes. Times are 24-hour HH:MM inside the work shift. Dates may be Jalali.
 TEXT;
     }
 
@@ -95,13 +117,13 @@ TEXT;
     }
 
     /**
-     * @return list<McpAccountingToolAdapter>
+     * @return list<Tool>
      */
     public function tools(): iterable
     {
         $activeFiscalYearId = $this->activeFiscalYear?->id;
 
-        return ContextResolver::withAuthContext(
+        $accountingTools = ContextResolver::withAuthContext(
             AuthContext::forWebUser($this->user),
             function () use ($activeFiscalYearId): array {
                 $adapters = [];
@@ -117,6 +139,29 @@ TEXT;
                 return $adapters;
             },
         );
+
+        return [...$accountingTools, ...$this->employeeTools()];
+    }
+
+    /**
+     * Self-service tools limited to the logged-in employee's own data.
+     *
+     * @return list<EmployeeTool>
+     */
+    private function employeeTools(): array
+    {
+        return array_values(array_filter(
+            array_map(fn (string $class) => new $class($this->user), [
+                GetMyProfileTool::class,
+                ListMyAttendanceLogsTool::class,
+                ListMyMonthlyAttendancesTool::class,
+                ListMyPayrollsTool::class,
+                ListMyPersonnelRequestsTool::class,
+                CreatePersonnelRequestTool::class,
+                CancelPersonnelRequestTool::class,
+            ]),
+            fn (EmployeeTool $tool) => $tool->isAvailable(),
+        ));
     }
 
     /**
@@ -125,7 +170,7 @@ TEXT;
     public function authorizedToolNames(): array
     {
         return array_map(
-            fn (McpAccountingToolAdapter $tool) => $tool->name(),
+            fn (Tool $tool) => $tool->name(),
             $this->tools(),
         );
     }

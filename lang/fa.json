@@ -3985,5 +3985,13 @@
     "Result": "نتیجه",
     "Chat history": "تاریخچه گفتگو",
     "No previous chats yet.": "هنوز گفتگوی قبلی وجود ندارد.",
-    "Loading...": "در حال بارگذاری..."
+    "Loading...": "در حال بارگذاری...",
+    "My leave balance": "مانده مرخصی من",
+    "How much paid leave do I have left?": "چقدر مرخصی استحقاقی برایم مانده است؟",
+    "My payslips": "فیش‌های حقوقی من",
+    "List my payslips.": "فهرست فیش‌های حقوقی من را نشان بده.",
+    "My requests": "درخواست‌های من",
+    "Show my personnel requests and their status.": "درخواست‌های پرسنلی من و وضعیتشان را نشان بده.",
+    "Request leave": "درخواست مرخصی",
+    "I want to submit a leave request.": "می‌خواهم یک درخواست مرخصی ثبت کنم."
 }

@@ -5,6 +5,10 @@
         ['perm' => 'documents.show', 'label' => __('Unapproved documents'), 'prompt' => __('Show the unapproved accounting documents.')],
         ['perm' => 'products.index', 'label' => __('Low stock products'), 'prompt' => __('Which products have reached or fallen below their warning stock level?')],
         ['perm' => 'customers.create', 'label' => __('Create customer'), 'prompt' => __('Help me create a new customer.')],
+        ['perm' => 'employee-portal.employee.show', 'label' => __('My leave balance'), 'prompt' => __('How much paid leave do I have left?')],
+        ['perm' => 'employee-portal.payrolls', 'label' => __('My payslips'), 'prompt' => __('List my payslips.')],
+        ['perm' => 'employee-portal.personnel-requests.index', 'label' => __('My requests'), 'prompt' => __('Show my personnel requests and their status.')],
+        ['perm' => 'employee-portal.personnel-requests.store', 'label' => __('Request leave'), 'prompt' => __('I want to submit a leave request.')],
     ])->filter(fn (array $item) => auth()->user()->can($item['perm']))->values();
 @endphp
 

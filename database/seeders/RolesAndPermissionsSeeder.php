@@ -176,6 +176,7 @@ class RolesAndPermissionsSeeder extends Seeder
             (clone $permissions)
                 ->where(fn ($query) => $query
                     ->where('name', 'LIKE', 'employee-portal.%')
+                    ->orWhere('name', '=', 'ai.use')
                     ->orWhere('name', '=', 'change-company')
                     ->orWhereIn('name', ['home', 'home.*'])
                     ->orWhere('name', '=', 'attendance.attendance-logs.*'))
