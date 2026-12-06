@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Ai\Agents\AccountingAssistantAgent;
+use App\Models\FiscalYear;
+use App\Services\AiConfigService;
+use App\Services\AiRateLimitService;
 use App\Services\HomeService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +29,11 @@ class HomeController extends Controller
         'reports.ledger',
     ];
 
-    public function __construct(private readonly HomeService $service) {}
+    public function __construct(
+        private readonly HomeService $service,
+        private readonly AiConfigService $aiConfigService,
+        private readonly AiRateLimitService $aiRateLimitService,
+    ) {}
 
     public function managementDashboard(Request $request): View
     {
@@ -67,6 +75,12 @@ class HomeController extends Controller
             abort(403);
         }
 
+        $activeFiscalYear = config('active-fiscal-year-id')
+            ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
+            : null;
+        $companyId = (int) ($activeFiscalYear?->company_id ?? config('active-company-id', 0));
+        $agent = new AccountingAssistantAgent(user: $user, activeFiscalYear: $activeFiscalYear);
+
         $data = [
             'hasBusinessPerms' => $hasBusinessPerms,
             'canSeePersonalPortal' => $canSeePersonalPortal,
@@ -74,6 +88,11 @@ class HomeController extends Controller
             'canSales' => $canSales,
             'canInventory' => $canInventory,
             'homeVariant' => $homeVariant,
+            'operationalSummary' => $this->service->operationalSummary($user),
+            'aiConfigured' => $this->aiConfigService->isConfigured(),
+            'aiQuota' => $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
+            'aiToolCount' => count($agent->authorizedToolNames()),
+            'activeFiscalYear' => $activeFiscalYear,
         ];
 
         if ($canFinancial) {

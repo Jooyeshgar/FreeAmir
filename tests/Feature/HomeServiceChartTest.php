@@ -235,10 +235,10 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="crm-dashboard"', false)
             ->assertSee('data-home-area="ancillary-costs"', false)
             ->assertSee(route('invoices.index', ['invoice_type' => 'buy']), false)
-            ->assertSee('data-private-metric="sales"', false)
-            ->assertSee('data-private-metric="purchases"', false)
-            ->assertSee('data-private-metric="average_sales"', false)
-            ->assertSee('data-private-metric="average_purchases"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="draft-invoices"', false)
+            ->assertDontSee('data-operational-card="low-stock-products"', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="accounting"', false)
             ->assertDontSee('data-home-area="sales"', false)
             ->assertDontSee('data-home-area="inventory"', false)
@@ -262,13 +262,12 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="inventory-report"', false)
             ->assertSee('data-home-area="import-products-link"', false)
             ->assertSee('data-home-area="export-products-link"', false)
-            ->assertSee('data-private-metric="inventory"', false)
-            ->assertSee('data-private-metric="inventory_retail"', false)
-            ->assertSee('data-private-metric="inventory_average_cost"', false)
-            ->assertSee('data-private-metric="inventory_average_price"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="low-stock-products"', false)
+            ->assertDontSee('data-operational-card="draft-invoices"', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="inventory"', false)
-            ->assertDontSee('data-home-area="sales"', false)
-            ->assertDontSee('data-private-metric="sales"', false);
+            ->assertDontSee('data-home-area="sales"', false);
     }
 
     public function test_services_only_user_receives_service_quick_links(): void
@@ -402,11 +401,11 @@ class HomeServiceChartTest extends TestCase
             ->assertDontSee('data-home-area="inventory"', false)
             ->assertDontSee('data-home-area="services"', false)
             ->assertDontSee('data-home-area="crm"', false)
-            ->assertSee('data-private-metric="profit"', false)
-            ->assertSee('data-private-metric="expenses"', false)
-            ->assertSee('data-private-metric="sales"', false)
-            ->assertSee('data-private-metric="purchases"', false)
-            ->assertSee('data-private-metric="inventory"', false);
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="unapproved-documents"', false)
+            ->assertSee('data-operational-card="draft-invoices"', false)
+            ->assertSee('data-operational-card="low-stock-products"', false)
+            ->assertDontSee('data-private-metric=', false);
     }
 
     public function test_mixed_business_permissions_are_combined_but_personal_portal_is_hidden(): void
@@ -470,10 +469,8 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="employee-monthly-attendance"', false)
             ->assertSee('data-home-area="employee-payroll"', false)
             ->assertSee('data-home-area="employee-requests"', false)
-            ->assertSee('data-private-metric="employee_net_payment"', false)
-            ->assertSee('data-private-metric="employee_earnings"', false)
-            ->assertSee('data-private-metric="employee_deductions"', false)
-            ->assertSee('data-private-metric="employee_tax"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="employee"', false);
     }
 
@@ -483,7 +480,11 @@ class HomeServiceChartTest extends TestCase
         $privateAmount = 987654321;
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::SELL, amount: $privateAmount);
 
-        $this->get(route('home'))->assertOk()->assertSee('••••••', false)->assertDontSee(formatNumber($privateAmount), false);
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertDontSee('data-private-metric=', false)
+            ->assertDontSee(formatNumber($privateAmount), false);
     }
 
     public function test_each_private_summary_metric_is_fetched_independently(): void

@@ -49,7 +49,7 @@ class AccountingServer extends Server
 
     protected array $capabilities = [self::CAPABILITY_TOOLS => ['listChanged' => false]];
 
-    protected array $tools = [
+    private const TOOL_CLASSES = [
         GetCurrentContextTool::class,
         GetProfitLossTool::class,
         GetFinancialSummaryTool::class,
@@ -84,6 +84,16 @@ class AccountingServer extends Server
         UpdateInvoiceTool::class,
         UpdateProductTool::class,
     ];
+
+    protected array $tools = self::TOOL_CLASSES;
+
+    /**
+     * @return list<class-string>
+     */
+    public static function toolClasses(): array
+    {
+        return self::TOOL_CLASSES;
+    }
 
     private ?string $token = null;
 

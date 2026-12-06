@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ChequeType;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\PersonnelRequestStatus;
@@ -461,5 +462,59 @@ class HomeService
             'total_deductions' => (float) ($payroll?->total_deductions ?? 0),
             'income_tax_amount' => (float) ($payroll?->income_tax_amount ?? 0),
         ] : $emptySummary;
+    }
+
+    /**
+     * Return count-only operational indicators scoped to the user's permissions (no financial totals).
+     *
+     * @return array{
+     *     draft_invoices_count: ?int,
+     *     upcoming_cheques_count: ?int,
+     *     unapproved_documents_count: ?int,
+     *     low_stock_products_count: ?int,
+     * }
+     */
+    public function operationalSummary(User $user): array
+    {
+        $draftInvoicesCount = $user->can('invoices.index')
+            ? Invoice::query()
+                ->whereIn('status', [
+                    InvoiceStatus::PENDING,
+                    InvoiceStatus::PRE_INVOICE,
+                    InvoiceStatus::READY_TO_APPROVE,
+                    InvoiceStatus::UNAPPROVED,
+                ])
+                ->count()
+            : null;
+
+        $upcomingChequesCount = $user->can('cheques.index')
+            ? Cheque::query()
+                ->whereNotIn('status', [
+                    ChequeType::CLEARED,
+                    ChequeType::CANCELLED,
+                    ChequeType::RETURNED,
+                ])
+                ->whereBetween('due_date', [today()->toDateString(), today()->addDays(7)->toDateString()])
+                ->count()
+            : null;
+
+        $unapprovedDocumentsCount = $user->can('documents.show')
+            ? Document::query()->whereNull('approved_at')->count()
+            : null;
+
+        $lowStockProductsCount = $user->can('products.index')
+            ? Product::query()
+                ->whereNotNull('quantity_warning')
+                ->where('quantity_warning', '>', 0)
+                ->whereColumn('quantity', '<=', 'quantity_warning')
+                ->count()
+            : null;
+
+        return [
+            'draft_invoices_count' => $draftInvoicesCount,
+            'upcoming_cheques_count' => $upcomingChequesCount,
+            'unapproved_documents_count' => $unapprovedDocumentsCount,
+            'low_stock_products_count' => $lowStockProductsCount,
+        ];
     }
 }

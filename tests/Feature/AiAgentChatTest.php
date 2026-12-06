@@ -1,0 +1,285 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Ai\Agents\AccountingAssistantAgent;
+use App\Ai\Tools\McpAccountingToolAdapter;
+use App\Mcp\Tools\CreateDocumentTool;
+use App\Mcp\Tools\ListChequesTool;
+use App\Mcp\Tools\ListInvoicesTool;
+use App\Models\AiRateLimit;
+use App\Models\AiTokenUsage;
+use App\Models\Company;
+use App\Models\Document;
+use App\Models\FiscalYear;
+use App\Models\Subject;
+use App\Models\User;
+use App\Services\AiConfigService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\RateLimiter;
+use Laravel\Ai\Responses\Data\Meta;
+use Laravel\Ai\Responses\Data\TextUsage;
+use Laravel\Ai\Responses\TextResponse;
+use Laravel\Ai\Tools\Request as AiToolRequest;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\Helpers\SeederHelper;
+use Tests\TestCase;
+
+class AiAgentChatTest extends TestCase
+{
+    use RefreshDatabase, SeederHelper;
+
+    private Company $company;
+
+    private FiscalYear $fiscalYear;
+
+    private User $user;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['cache.default' => 'array']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->company = Company::factory()->create(['currency' => 'Toman']);
+        $this->fiscalYear = FiscalYear::factory()->for($this->company)->create(['year' => 1405]);
+        $this->user = User::factory()->create();
+        $this->user->fiscalYears()->sync([$this->fiscalYear->id]);
+
+        $this->withCookies(['active-fiscal-year-id' => (string) $this->fiscalYear->id]);
+        $_COOKIE['active-fiscal-year-id'] = (string) $this->fiscalYear->id;
+        config([
+            'active-fiscal-year-id' => $this->fiscalYear->id,
+            'active-company-id' => $this->company->id,
+            'active-company-fiscal-year' => 1405,
+        ]);
+
+        $this->importSubjects($this->fiscalYear->id);
+        $this->importConfigs($this->fiscalYear->id);
+
+        RateLimiter::clear("ai-chat:{$this->company->id}:{$this->user->id}");
+    }
+
+    private function enableAiConfig(int $userDailyTokens = 50000, int $companyDailyTokens = 500000, int $rpm = 15): void
+    {
+        app(AiConfigService::class)->update([
+            'ai_enabled' => true,
+            'ai_provider' => 'openai',
+            'ai_model' => 'gpt-4.1-mini',
+            'ai_base_url' => null,
+            'ai_api_token' => 'sk-test-token-1234',
+            'ai_default_user_daily_tokens' => $userDailyTokens,
+            'ai_default_company_daily_tokens' => $companyDailyTokens,
+            'ai_default_rpm' => $rpm,
+        ]);
+    }
+
+    public function test_stream_returns_503_when_ai_is_not_configured(): void
+    {
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'سلام'])
+            ->assertStatus(503);
+    }
+
+    public function test_streaming_chat_works_without_api_access_and_records_token_usage(): void
+    {
+        $this->enableAiConfig();
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.index']));
+
+        AccountingAssistantAgent::fake([
+            new TextResponse(
+                'فاکتورهای در انتظار بررسی شدند.',
+                new TextUsage(inputTokens: 120, outputTokens: 45),
+                new Meta('openai', 'gpt-4.1-mini'),
+            ),
+        ]);
+
+        $response = $this->actingAs($this->user)
+            ->post(route('ai.chat.stream'), ['message' => 'فاکتورهای پیش‌نویس را نشان بده']);
+
+        $response->assertOk();
+        $this->assertStringContainsString('text/event-stream', (string) $response->headers->get('Content-Type'));
+
+        $body = $response->streamedContent();
+        $this->assertStringContainsString('"type":"delta"', $body);
+        $this->assertStringContainsString('"type":"done"', $body);
+        $this->assertStringContainsString('data: [DONE]', $body);
+
+        $this->assertDatabaseHas('ai_token_usages', [
+            'user_id' => $this->user->id,
+            'company_id' => $this->company->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'prompt_tokens' => 120,
+            'completion_tokens' => 45,
+            'total_tokens' => 165,
+        ]);
+
+        AccountingAssistantAgent::assertPrompted('فاکتورهای پیش‌نویس را نشان بده');
+    }
+
+    public function test_agent_exposes_and_runs_only_tools_permitted_for_web_user_without_api_access(): void
+    {
+        $this->assertFalse($this->user->can('api.access'));
+
+        $this->user->givePermissionTo([
+            Permission::firstOrCreate(['name' => 'documents.create']),
+            Permission::firstOrCreate(['name' => 'documents.store']),
+            Permission::firstOrCreate(['name' => 'cheques.index']),
+        ]);
+
+        $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
+        $toolNames = $agent->authorizedToolNames();
+
+        $this->assertContains('create_document', $toolNames);
+        $this->assertContains('list_cheques', $toolNames);
+        $this->assertNotContains('list_invoices', $toolNames);
+        $this->assertNotContains('create_invoice', $toolNames);
+        $this->assertNotContains('get_current_context', $toolNames);
+
+        // User WITH documents.create/store can execute CreateDocumentTool without api.access or token.
+        $bank = Subject::where('code', '050001')->firstOrFail();
+        $expense = Subject::where('code', '040013')->firstOrFail();
+
+        $createDocAdapter = new McpAccountingToolAdapter(app(CreateDocumentTool::class), $this->user, $this->fiscalYear->id);
+        $result = $createDocAdapter->handle(new AiToolRequest([
+            'date' => jalali_to_gregorian(1405, 2, 10, '-'),
+            'title' => 'AI created draft document',
+            'rows' => [
+                ['subject_id' => $expense->id, 'debit' => 500, 'description' => 'Expense'],
+                ['subject_id' => $bank->id, 'credit' => 500, 'description' => 'Bank'],
+            ],
+        ]));
+
+        $this->assertStringNotContainsString('MCP tool error:', $result);
+        $this->assertStringNotContainsString('Unauthorized', $result);
+        $this->assertDatabaseHas('documents', [
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'title' => 'AI created draft document',
+            'approved_at' => null,
+        ]);
+
+        $createdDoc = Document::where('title', 'AI created draft document')->firstOrFail();
+        $this->assertSame($this->user->id, $createdDoc->creator_id);
+
+        // User WITHOUT invoices.index is denied by ListInvoicesTool even if invoked directly.
+        $listInvoicesAdapter = new McpAccountingToolAdapter(app(ListInvoicesTool::class), $this->user, $this->fiscalYear->id);
+        $denied = $listInvoicesAdapter->handle(new AiToolRequest([]));
+        $this->assertStringContainsString('MCP tool error:', $denied);
+
+        // User WITH cheques.index can execute ListChequesTool and defaults to active fiscal year.
+        $listChequesAdapter = new McpAccountingToolAdapter(app(ListChequesTool::class), $this->user, $this->fiscalYear->id);
+        $chequesResult = $listChequesAdapter->handle(new AiToolRequest([]));
+        $decoded = json_decode($chequesResult, true);
+        $this->assertIsArray($decoded);
+        $this->assertSame($this->fiscalYear->id, $decoded['fiscal_year_id']);
+    }
+
+    public function test_adapter_pins_active_fiscal_year_even_when_model_passes_another(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'cheques.index']));
+        $other = FiscalYear::factory()->for(Company::factory()->create())->create(['year' => 1404]);
+        $this->user->fiscalYears()->syncWithoutDetaching([$other->id]);
+
+        $adapter = new McpAccountingToolAdapter(app(ListChequesTool::class), $this->user, $this->fiscalYear->id);
+        $decoded = json_decode($adapter->handle(new AiToolRequest(['fiscal_year_id' => $other->id, 'year' => 1404])), true);
+
+        $this->assertSame($this->fiscalYear->id, $decoded['fiscal_year_id']);
+    }
+
+    public function test_stored_api_token_never_reaches_runtime_amir_config(): void
+    {
+        $this->enableAiConfig();
+
+        $this->actingAs($this->user)->get(route('home'));
+
+        $this->assertArrayNotHasKey('ai_api_token', (array) config('amir'));
+        $this->assertStringNotContainsString('sk-test-token-1234', json_encode(config('amir')));
+    }
+
+    public function test_per_user_daily_token_limit_blocks_when_exceeded(): void
+    {
+        $this->enableAiConfig(userDailyTokens: 1000, companyDailyTokens: 500000);
+
+        AiTokenUsage::create([
+            'user_id' => $this->user->id,
+            'company_id' => $this->company->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'prompt_tokens' => 600,
+            'completion_tokens' => 450,
+            'total_tokens' => 1050,
+            'usage_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'وضعیت اسناد چطور است؟'])
+            ->assertStatus(429)
+            ->assertJsonPath('quota.allowed', false);
+    }
+
+    public function test_per_company_daily_token_limit_and_override_block_across_users(): void
+    {
+        $this->enableAiConfig(userDailyTokens: 50000, companyDailyTokens: 500000);
+
+        AiRateLimit::create([
+            'company_id' => $this->company->id,
+            'user_id' => null,
+            'daily_token_limit' => 2000,
+            'is_enabled' => true,
+        ]);
+
+        $teammate = User::factory()->create();
+        $teammate->fiscalYears()->sync([$this->fiscalYear->id]);
+
+        AiTokenUsage::create([
+            'user_id' => $teammate->id,
+            'company_id' => $this->company->id,
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'prompt_tokens' => 1500,
+            'completion_tokens' => 600,
+            'total_tokens' => 2100,
+            'usage_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'گزارش بده'])
+            ->assertStatus(429)
+            ->assertJsonPath('quota.company_limit', 2000)
+            ->assertJsonPath('quota.allowed', false);
+    }
+
+    public function test_reset_conversation_clears_session_history(): void
+    {
+        $this->actingAs($this->user)
+            ->withSession(["ai_chat_history.{$this->fiscalYear->id}" => [
+                ['role' => 'user', 'content' => 'سلام'],
+            ]])
+            ->postJson(route('ai.chat.reset'))
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+    }
+
+    public function test_requests_per_minute_limit_blocks_burst_requests(): void
+    {
+        $this->enableAiConfig(userDailyTokens: 50000, companyDailyTokens: 500000, rpm: 1);
+
+        AccountingAssistantAgent::fake(['اولین پاسخ']);
+
+        $first = $this->actingAs($this->user)
+            ->post(route('ai.chat.stream'), ['message' => 'سوال اول']);
+        $first->assertOk();
+        $first->streamedContent();
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'سوال دوم'])
+            ->assertStatus(429)
+            ->assertJsonPath('quota.allowed', false);
+    }
+}

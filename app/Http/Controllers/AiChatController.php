@@ -1,0 +1,234 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Ai\Agents\AccountingAssistantAgent;
+use App\Http\Requests\AiChatStreamRequest;
+use App\Models\FiscalYear;
+use App\Services\AiConfigService;
+use App\Services\AiRateLimitService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Laravel\Ai\Responses\Data\TextUsage;
+use Laravel\Ai\Streaming\Events\Error as AiStreamError;
+use Laravel\Ai\Streaming\Events\StreamEnd;
+use Laravel\Ai\Streaming\Events\TextDelta;
+use Laravel\Ai\Streaming\Events\ToolCall;
+use Laravel\Ai\Streaming\Events\ToolResult;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
+
+class AiChatController extends Controller
+{
+    private const MAX_HISTORY_MESSAGES = 20;
+
+    public function __construct(
+        private readonly AiConfigService $aiConfigService,
+        private readonly AiRateLimitService $rateLimitService,
+    ) {}
+
+    public function stream(AiChatStreamRequest $request): StreamedResponse|JsonResponse
+    {
+        if (! $this->aiConfigService->isConfigured()) {
+            return response()->json([
+                'message' => __('AI assistant is not configured by the administrator yet.'),
+            ], 503);
+        }
+
+        $user = $request->user();
+        $activeFiscalYear = config('active-fiscal-year-id')
+            ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
+            : null;
+        $companyId = (int) ($activeFiscalYear?->company_id ?? config('active-company-id', 0));
+
+        if (! $activeFiscalYear || $companyId <= 0) {
+            return response()->json([
+                'message' => __('Please select an active company and fiscal year first.'),
+            ], 422);
+        }
+
+        if (! $user->fiscalYears()->where('fiscal_years.id', $activeFiscalYear->id)->exists()) {
+            return response()->json([
+                'message' => __('Access to the selected fiscal year is not permitted.'),
+            ], 403);
+        }
+
+        $quota = $this->rateLimitService->checkQuota($user, $companyId);
+        if (! $quota['allowed']) {
+            return response()->json([
+                'message' => $quota['reason'],
+                'quota' => $quota,
+            ], $quota['status']);
+        }
+
+        $this->rateLimitService->hitRateLimit($user, $companyId);
+        $runtime = $this->aiConfigService->applyRuntimeConfig();
+
+        $message = trim((string) $request->validated('message'));
+        $historyKey = $this->historySessionKey($activeFiscalYear->id);
+        $history = array_slice((array) $request->session()->get($historyKey, []), -self::MAX_HISTORY_MESSAGES);
+
+        $agent = new AccountingAssistantAgent(
+            user: $user,
+            activeFiscalYear: $activeFiscalYear,
+            history: $history,
+        );
+
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $request, $historyKey, $history): void {
+            if (! app()->runningUnitTests()) {
+                @set_time_limit(120);
+            }
+
+            ignore_user_abort(true);
+
+            $assistantText = '';
+            $promptTokens = 0;
+            $completionTokens = 0;
+
+            try {
+                $stream = $agent->stream(
+                    $message,
+                    provider: $runtime['provider'],
+                    model: $runtime['model'],
+                );
+
+                foreach ($stream as $event) {
+                    if ($event instanceof TextDelta) {
+                        $assistantText .= $event->delta;
+                        $this->emitSseEvent([
+                            'type' => 'delta',
+                            'delta' => $event->delta,
+                        ]);
+                    } elseif ($event instanceof ToolCall) {
+                        $this->emitSseEvent([
+                            'type' => 'tool_call',
+                            'tool_name' => $event->toolCall->name,
+                        ]);
+                    } elseif ($event instanceof ToolResult) {
+                        $this->emitSseEvent([
+                            'type' => 'tool_result',
+                            'tool_name' => $event->toolResult->name,
+                            'successful' => $event->successful,
+                        ]);
+                    } elseif ($event instanceof AiStreamError) {
+                        report(new \RuntimeException('AI stream error: '.$event->message));
+                        $this->emitSseEvent([
+                            'type' => 'error',
+                            'message' => __('AI assistant failed to respond. Please try again.'),
+                        ]);
+                    } elseif ($event instanceof StreamEnd && $event->usage instanceof TextUsage) {
+                        $promptTokens += $event->usage->inputTokens;
+                        $completionTokens += $event->usage->outputTokens;
+                    }
+                }
+
+                if ($promptTokens + $completionTokens === 0) {
+                    $promptTokens = max(1, (int) ceil(mb_strlen($message) / 4));
+                    $completionTokens = max(1, (int) ceil(mb_strlen($assistantText) / 4));
+                }
+
+                $usageRecord = $this->rateLimitService->recordUsage(
+                    user: $user,
+                    companyId: $companyId,
+                    fiscalYearId: $activeFiscalYear->id,
+                    provider: $runtime['provider'],
+                    model: $runtime['model'],
+                    promptTokens: $promptTokens,
+                    completionTokens: $completionTokens,
+                );
+
+                if ($assistantText !== '') {
+                    $updatedHistory = array_slice([
+                        ...$history,
+                        ['role' => 'user', 'content' => $message],
+                        ['role' => 'assistant', 'content' => $assistantText],
+                    ], -self::MAX_HISTORY_MESSAGES);
+                    $request->session()->put($historyKey, $updatedHistory);
+                    $request->session()->save();
+                }
+
+                $updatedQuota = $this->rateLimitService->checkQuota($user, $companyId);
+
+                $this->emitSseEvent([
+                    'type' => 'done',
+                    'usage' => [
+                        'prompt_tokens' => $usageRecord->prompt_tokens,
+                        'completion_tokens' => $usageRecord->completion_tokens,
+                        'total_tokens' => $usageRecord->total_tokens,
+                    ],
+                    'quota' => $updatedQuota,
+                ]);
+            } catch (Throwable $exception) {
+                report($exception);
+
+                // Tokens may already have been spent upstream: count what we saw (or an estimate).
+                if ($promptTokens + $completionTokens === 0) {
+                    $promptTokens = max(1, (int) ceil(mb_strlen($message) / 4));
+                    $completionTokens = (int) ceil(mb_strlen($assistantText) / 4);
+                }
+                try {
+                    $this->rateLimitService->recordUsage(
+                        user: $user,
+                        companyId: $companyId,
+                        fiscalYearId: $activeFiscalYear->id,
+                        provider: $runtime['provider'],
+                        model: $runtime['model'],
+                        promptTokens: $promptTokens,
+                        completionTokens: $completionTokens,
+                    );
+                } catch (Throwable $usageException) {
+                    report($usageException);
+                }
+
+                $this->emitSseEvent([
+                    'type' => 'error',
+                    'message' => __('AI assistant failed to respond. Please try again.'),
+                ]);
+            }
+
+            echo "data: [DONE]\n\n";
+            $this->flushOutput();
+        }, 200, [
+            'Content-Type' => 'text/event-stream',
+            'Cache-Control' => 'no-cache, no-transform',
+            'Connection' => 'keep-alive',
+            'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
+    public function reset(Request $request): JsonResponse
+    {
+        $fiscalYearId = (int) config('active-fiscal-year-id', 0);
+        if ($fiscalYearId > 0) {
+            $request->session()->forget($this->historySessionKey($fiscalYearId));
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
+    private function historySessionKey(int $fiscalYearId): string
+    {
+        return "ai_chat_history.{$fiscalYearId}";
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function emitSseEvent(array $payload): void
+    {
+        echo 'data: '.json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n\n";
+        $this->flushOutput();
+    }
+
+    private function flushOutput(): void
+    {
+        if (app()->runningUnitTests()) {
+            return;
+        }
+
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+        flush();
+    }
+}

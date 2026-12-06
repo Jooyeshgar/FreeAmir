@@ -1,0 +1,120 @@
+@php
+    $suggestedPrompts = collect([
+        ['perm' => 'invoices.index', 'label' => __('Pending invoices'), 'prompt' => __('List the pending or draft invoices that need review.')],
+        ['perm' => 'cheques.index', 'label' => __('Upcoming cheques'), 'prompt' => __('Which cheques are due within the next 7 days?')],
+        ['perm' => 'documents.show', 'label' => __('Unapproved documents'), 'prompt' => __('Show the unapproved accounting documents.')],
+        ['perm' => 'products.index', 'label' => __('Low stock products'), 'prompt' => __('Which products have reached or fallen below their warning stock level?')],
+        ['perm' => 'customers.create', 'label' => __('Create customer'), 'prompt' => __('Help me create a new customer.')],
+    ])->filter(fn (array $item) => auth()->user()->can($item['perm']))->values();
+@endphp
+
+<section aria-labelledby="ai-assistant-title"
+    data-home-ai-assistant
+    x-data="homeAiAssistant(@js([
+        'streamUrl' => route('ai.chat.stream'),
+        'resetUrl' => route('ai.chat.reset'),
+        'configured' => $aiConfigured,
+        'quota' => $aiQuota,
+        'isRtl' => app()->isLocale('fa'),
+    ]))"
+    @ai-assistant-prompt.window="sendPrompt($event.detail)"
+    class="overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-sm">
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 px-4 py-3 sm:px-5">
+        <div class="flex items-center gap-3 min-w-0">
+            <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <svg xmlns="http://www.w3.org/2000/svg" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z" />
+                </svg>
+            </span>
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 id="ai-assistant-title" class="text-sm font-bold text-base-content sm:text-base">{{ __('Accounting AI Assistant') }}</h2>
+                    <span class="badge badge-sm badge-success badge-outline">{{ __('Streaming') }}</span>
+                    <span class="badge badge-sm badge-ghost">{{ __(':count authorized tools', ['count' => localizeNumber($aiToolCount)]) }}</span>
+                </div>
+                <p class="mt-0.5 text-xs text-base-content/60">
+                    {{ __('Uses your active permissions and company fiscal year context.') }}
+                </p>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <template x-if="quota">
+                <div class="rounded-xl border border-base-300 bg-base-200/50 px-3 py-1.5 text-xs">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-base-content/60">{{ __('Daily token quota') }}</span>
+                        <span class="font-mono font-semibold tabular-nums" dir="ltr" x-text="formatQuota()"></span>
+                    </div>
+                    <div class="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-base-300">
+                        <div class="h-full rounded-full bg-primary transition-all duration-300" :style="'width: ' + quotaPercent() + '%'"></div>
+                    </div>
+                </div>
+            </template>
+            <button type="button" @click="resetConversation()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm">
+                {{ __('New chat') }}
+            </button>
+        </div>
+    </header>
+
+    @if (! $aiConfigured)
+        <div class="p-6 text-center text-xs text-base-content/70 sm:text-sm">
+            <p>{{ __('AI assistant is not configured yet. Ask a super administrator to set the AI provider and token in management settings.') }}</p>
+            @can('access-super-admin-panel')
+                <a href="{{ route('management.ai-settings.index') }}" class="btn btn-primary btn-sm mt-3">{{ __('Configure AI Settings') }}</a>
+            @endcan
+        </div>
+    @else
+        <div x-ref="messagesBox" class="max-h-[420px] min-h-[240px] space-y-3 overflow-y-auto p-4 sm:p-5">
+            <template x-if="messages.length === 0">
+                <div class="rounded-2xl border border-dashed border-base-300 bg-base-200/30 p-5 text-center text-xs text-base-content/65 sm:text-sm">
+                    {{ __('Ask a question or request an accounting, invoice, cheque, customer, or inventory action.') }}
+                </div>
+            </template>
+
+            <template x-for="(msg, index) in messages" :key="index">
+                <div :class="msg.role === 'user' ? 'flex justify-start' : 'flex justify-end'">
+                    <div :class="msg.role === 'user'
+                        ? 'max-w-[85%] rounded-2xl rounded-tr-sm bg-primary px-4 py-2.5 text-sm text-primary-content'
+                        : 'w-full max-w-[92%] space-y-2 rounded-2xl rounded-tl-sm border border-base-300 bg-base-200/40 p-3.5 text-sm text-base-content'">
+                        <template x-if="msg.tools && msg.tools.length > 0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <template x-for="(tool, toolIndex) in msg.tools" :key="toolIndex">
+                                    <span class="inline-flex items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-2 py-0.5 font-mono text-[11px] text-base-content/75">
+                                        <span :class="tool.status === 'done' ? 'text-success' : (tool.status === 'error' ? 'text-error' : 'text-warning')"
+                                            x-text="tool.status === 'done' ? '✓' : (tool.status === 'error' ? '!' : '…')"></span>
+                                        <span x-text="tool.name"></span>
+                                    </span>
+                                </template>
+                            </div>
+                        </template>
+                        <div class="whitespace-pre-wrap leading-6" x-text="msg.content"></div>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        @if ($suggestedPrompts->isNotEmpty())
+            <div class="flex items-center gap-2 overflow-x-auto whitespace-nowrap border-t border-base-300 bg-base-200/30 px-4 py-2">
+                <span class="shrink-0 text-xs text-base-content/60">{{ __('Suggestions:') }}</span>
+                @foreach ($suggestedPrompts as $item)
+                    <button type="button" @click="sendPrompt(@js($item['prompt']))" :disabled="streaming"
+                        class="rounded-full border border-base-300 bg-base-100 px-3 py-1 text-xs transition hover:border-primary">
+                        {{ $item['label'] }}
+                    </button>
+                @endforeach
+            </div>
+        @endif
+
+        <div x-show="errorMessage" x-cloak class="border-t border-error/30 bg-error/10 px-4 py-2 text-xs text-error" x-text="errorMessage"></div>
+
+        <form @submit.prevent="submitForm()" class="flex items-center gap-2 border-t border-base-300 bg-base-100 p-3 sm:px-4">
+            <input type="text" x-model="input" :disabled="streaming"
+                placeholder="{{ __('Type your accounting question or task...') }}"
+                class="input input-bordered flex-1 bg-base-200/40 text-sm">
+            <button type="submit" :disabled="streaming || !input.trim()" class="btn btn-primary shrink-0">
+                <span x-show="!streaming">{{ __('Send') }}</span>
+                <span x-show="streaming">{{ __('Streaming...') }}</span>
+            </button>
+        </form>
+    @endif
+</section>
