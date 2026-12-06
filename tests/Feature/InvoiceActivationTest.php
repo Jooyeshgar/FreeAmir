@@ -211,6 +211,69 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
     }
 
+    public function test_sent_conflict_dependent_cannot_be_reversed_while_its_void_is_posted_outside_the_group(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $sale = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $service = new InvoiceService;
+        $void = $service->voidInvoice($sale, $this->user, now()->addDay()->toDateString(), ++$this->nextInvoiceNumber)['invoice'];
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $before = $this->accountingAndInventoryState();
+        $message = __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $void->number]);
+
+        $this->assertThrows(fn () => $service->unapproveConflictDependent($sale, []), ValidationException::class, $message);
+        $this->assertSame($before, $this->accountingAndInventoryState());
+    }
+
+    public function test_conflict_resolution_leaves_a_linked_pending_void_untouched(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $void = $this->returnSell([$this->productItem($product, 2, 150)], $dependent->id, approved: false)['invoice'];
+        $void->update(['invoice_type' => InvoiceType::VOID]);
+
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent]);
+
+        $void->refresh();
+        $this->assertSame(InvoiceStatus::PENDING, $void->status);
+        $this->assertSame($dependent->id, $void->returned_invoice_id);
+        $this->assertNull($void->document_id);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(10, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
+    public function test_pending_return_cannot_be_approved_until_its_sent_sale_is_reactivated(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
+        $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $return = $this->returnSell([$this->productItem($product, 1, 150)], $dependent->id, approved: false)['invoice'];
+        $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent]);
+        $before = $this->accountingAndInventoryState();
+        $returnUrl = route('invoices.show', $return);
+        $approveReturn = route('invoices.change-status', [$return, 'approved']);
+        $message = 'The original sale invoice must be approved before approving its return.';
+
+        $this->from($returnUrl)->post($approveReturn, ['confirm' => 1])
+            ->assertRedirect($returnUrl)->assertSessionHas('error', $message);
+        $this->assertThrows(fn () => (new InvoiceService)->changeInvoiceStatus($return, 'approved'), ValidationException::class, $message);
+        $this->assertSame($before, $this->accountingAndInventoryState());
+
+        $this->post(route('invoices.change-status', [$dependent, 'approved']), ['confirm' => 1])
+            ->assertSessionHas('success', 'Invoice activated successfully.');
+        $this->post($approveReturn, ['confirm' => 1])
+            ->assertSessionHas('success', 'Invoice approved successfully.');
+        $this->assertNotNull($dependent->fresh()->document_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $return->fresh()->status);
+        $this->assertNotNull($return->fresh()->document_id);
+        $this->assertEqualsWithDelta(9, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(9, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
     public function test_conflict_resolution_rolls_back_when_a_sent_dependent_has_a_linked_service_return(): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);

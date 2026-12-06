@@ -3354,6 +3354,7 @@
     "invoices": "invoices",
     "invoices.status_change.ancillary_cost_items_out_of_sync": "Some ancillary costs (:ancillary_costs) are not synchronized with the invoice items. Please edit those ancillary costs to synchronize them.",
     "invoices.status_change.blocked_by_return_invoice": "Cannot change the invoice status because this invoice has a return invoice (:invoice)",
+    "invoices.status_change.original_sale_must_be_approved": "The original sale invoice must be approved before approving its return.",
     "invoices.status_change.blocked_by_subsequent": "Cannot change the invoice status because of existing subsequent approved invoices with same products",
     "invoices.status_change.blocked_by_subsequent_ancillary_cost_approved": "Cannot change the invoice status because of existing subsequent approved ancillary costs for the invoices those have same products",
     "invoices.status_change.prior_ancillary_cost_unapproved": "There are many prior unapproved ancillary costs for the invoices those have same products",
