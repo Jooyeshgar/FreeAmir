@@ -280,6 +280,7 @@ class ChequeService
             'desc' => $history->desc,
             'bank_service_fee' => (float) $history->bank_service_fee,
             'document_date' => $history->document?->date?->toDateString(),
+            'document_approved' => $history->document?->approved_at !== null,
             'payment_id' => $history->payment_id,
             'payment_date' => $history->payment?->date?->toDateString(),
             'payment_description' => $history->payment?->description,
@@ -402,6 +403,7 @@ class ChequeService
             'desc' => $data['description'] ?? null,
             'bank_service_fee' => 0,
             'document_date' => null,
+            'document_approved' => false,
             'payment_id' => null,
         ];
         $initialHistory = $initialSnapshot['id'] ? ChequeHistory::findOrFail($initialSnapshot['id']) : null;
@@ -418,7 +420,16 @@ class ChequeService
                     [$this->subject(self::DOCUMENTS_PAYABLE_CONFIG), (float) $cheque->amount],
                 ]);
         $initialEvent = $cheque->direction === ChequeType::RECEIVABLE ? 'register' : 'issue';
-        $initialDocument = $this->rewriteEditedDocument($user, $cheque, $initialDocument, $initialEvent, $initialEntries, $data['issue_date'], (float) $data['bank_service_fee']);
+        $initialDocument = $this->rewriteEditedDocument(
+            $user,
+            $cheque,
+            $initialDocument,
+            $initialEvent,
+            $initialEntries,
+            $data['issue_date'],
+            (float) $data['bank_service_fee'],
+            (bool) ($initialSnapshot['document_approved'] ?? false),
+        );
         if ($initialPayment && $initialDocument) {
             $paymentSubject = $cheque->direction === ChequeType::RECEIVABLE ? self::DOCUMENTS_RECEIVABLE_CONFIG : self::DOCUMENTS_PAYABLE_CONFIG;
             $initialPayment = $this->paymentService->saveChequePayment($user, $invoice, $cheque, $initialDocument, $this->subject($paymentSubject), $initialPayment, (float) $data['bank_service_fee']);
@@ -500,7 +511,16 @@ class ChequeService
         }
 
         $document = ! empty($snapshot['document_id']) ? Document::find($snapshot['document_id']) : null;
-        $document = $this->rewriteEditedDocument($user, $cheque, $document, $event, $entries, $date, (float) $snapshot['bank_service_fee']);
+        $document = $this->rewriteEditedDocument(
+            $user,
+            $cheque,
+            $document,
+            $event,
+            $entries,
+            $date,
+            (float) $snapshot['bank_service_fee'],
+            (bool) ($snapshot['document_approved'] ?? false),
+        );
 
         if (! $document && $payment) {
             $payment->delete();
@@ -542,7 +562,7 @@ class ChequeService
         ];
     }
 
-    private function rewriteEditedDocument(User $user, Cheque $cheque, ?Document $document, string $event, array $entries, string $date, float $fee): ?Document
+    private function rewriteEditedDocument(User $user, Cheque $cheque, ?Document $document, string $event, array $entries, string $date, float $fee, bool $wasApproved): ?Document
     {
         $description = $cheque->desc ?: ($event === 'fee' ? __('Bank service fee') : $this->accountingDescription($event, $cheque));
         $transactions = array_map(fn (array $entry): array => [
@@ -567,7 +587,7 @@ class ChequeService
         }
 
         if ($document) {
-            if ($document->approved_at) {
+            if ($document->approved_at !== null) {
                 DocumentService::changeDocumentStatus($document, $user, 'unapproved');
             }
             DocumentService::updateDocument($document, [
@@ -584,7 +604,9 @@ class ChequeService
                 return $transaction;
             }, $transactions, array_keys($transactions));
             DocumentService::updateDocumentTransactions($document->id, $transactions);
-            DocumentService::changeDocumentStatus($document, $user, 'approved');
+            if ($wasApproved) {
+                DocumentService::changeDocumentStatus($document, $user, 'approved');
+            }
 
             return $document->fresh();
         }
@@ -595,7 +617,9 @@ class ChequeService
             'number' => null,
             'documentable' => $cheque,
         ], $transactions);
-        DocumentService::changeDocumentStatus($document, $user, 'approved');
+        if ($wasApproved) {
+            DocumentService::changeDocumentStatus($document, $user, 'approved');
+        }
 
         return $document;
     }
