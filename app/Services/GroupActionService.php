@@ -148,7 +148,7 @@ class GroupActionService
                 $conflictInvoice->save();
                 $reversedInvoiceIds[] = $conflictInvoice->id;
             }
-        });
+        }, 5);
     }
 
     /**

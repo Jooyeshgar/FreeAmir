@@ -678,6 +678,11 @@ class InvoiceService
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             }
 
+            if ($status === 'approved') {
+                // Conflict resolution locks an original invoice before its linked returns.
+                self::lockOriginalInvoiceBeforeReturn($invoice);
+            }
+
             $invoice = Invoice::withoutGlobalScopes()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
             // Recheck against the freshly loaded invoice after locking; the caller's model may be stale.
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
@@ -728,7 +733,7 @@ class InvoiceService
             if ($reactivating) {
                 $this->restoreInactiveInvoiceRelations($invoice);
             }
-        });
+        }, 5);
 
         $invoice->refresh();
     }
@@ -1364,6 +1369,16 @@ class InvoiceService
                 'invoice' => __('invoices.status_change.original_sale_must_be_approved'),
             ]);
         }
+    }
+
+    private static function lockOriginalInvoiceBeforeReturn(Invoice $invoice): void
+    {
+        if (! in_array($invoice->invoice_type, [InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID], true)
+            || $invoice->returned_invoice_id === null) {
+            return;
+        }
+
+        Invoice::withoutGlobalScopes()->whereKey($invoice->returned_invoice_id)->lockForUpdate()->first();
     }
 
     public static function getChangeStatusDecision(Invoice $invoice, $nextStatus): InvoiceStatusDecision

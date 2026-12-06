@@ -19,6 +19,7 @@ use App\Services\GroupActionService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
 use App\Services\PaymentService;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -272,6 +273,31 @@ class InvoiceActivationTest extends TestCase
         $this->assertNotNull($return->fresh()->document_id);
         $this->assertEqualsWithDelta(9, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(9, $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
+    }
+
+    public function test_approving_a_linked_return_locks_the_original_invoice_first(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $this->buy([$this->productItem($product, 10, 100)]);
+        $sale = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $return = $this->returnSell([$this->productItem($product, 1, 150)], $sale->id, approved: false)['invoice'];
+        $invoiceLockOrder = [];
+        $captureQueries = true;
+
+        DB::listen(function (QueryExecuted $query) use (&$captureQueries, &$invoiceLockOrder): void {
+            if (! $captureQueries || ! preg_match('/\bfrom\s+[`"]?invoices[`"]?/i', $query->sql)
+                || ! preg_match('/\bwhere\s+(?:[`"]?invoices[`"]?\.)?[`"]?id[`"]?\s*=\s*\?/i', $query->sql)) {
+                return;
+            }
+
+            $invoiceLockOrder[] = $query->bindings[0] ?? null;
+        });
+
+        (new InvoiceService)->changeInvoiceStatus($return, 'approved');
+        $captureQueries = false;
+
+        $this->assertSame([$sale->id, $return->id], array_slice($invoiceLockOrder, 0, 2));
+        $this->assertSame(InvoiceStatus::APPROVED, $return->fresh()->status);
     }
 
     public function test_pending_void_approval_rechecks_the_sale_after_conflict_resolution(): void
