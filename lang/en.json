@@ -3843,6 +3843,7 @@
     "Warehouse assigned to the product successfully.": "Warehouse assigned to the product successfully.",
     "This product is already linked to a warehouse.": "This product is already linked to a warehouse.",
     "Assign warehouse": "Assign warehouse",
+    "Set warehouse": "Set warehouse",
     "Select warehouse": "Select warehouse",
     "Provide a document date within the selected fiscal year.": "Provide a document date within the selected fiscal year.",
     "Each row needs exactly one of debit or credit, greater than zero.": "Each row needs exactly one of debit or credit, greater than zero.",

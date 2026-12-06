@@ -450,6 +450,29 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->emptyWarehouse, 0);
     }
 
+    public function test_product_history_links_unassigned_invoice_to_edit_screen_for_invoice_editors(): void
+    {
+        $this->withoutVite();
+        $this->app->setLocale('en');
+        $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
+
+        $invoice = $this->createInvoice(InvoiceType::BUY, 2, $this->mainWarehouse, false);
+        $invoice->update(['warehouse_id' => null]);
+
+        $this->get(route('products.show', $this->product))
+            ->assertOk()
+            ->assertDontSee(__('Set warehouse'));
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.edit'));
+
+        $this->get(route('products.show', $this->product))
+            ->assertOk()
+            ->assertSee(__('Set warehouse'))
+            ->assertSee(route('invoices.edit', $invoice), false);
+
+        $this->get(route('invoices.edit', $invoice))->assertOk()->assertSee('name="warehouse_id"', false);
+    }
+
     public function test_editing_approved_invoice_reverses_old_warehouse_quantity_before_reapplying(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 4, $this->mainWarehouse, true);

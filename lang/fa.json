@@ -3835,6 +3835,7 @@
     "Warehouse assigned to the product successfully.": "انبار با موفقیت به کالا اختصاص یافت.",
     "This product is already linked to a warehouse.": "این کالا قبلاً به یک انبار متصل است.",
     "Assign warehouse": "اختصاص انبار",
+    "Set warehouse": "تعیین انبار",
     "Select warehouse": "انتخاب انبار",
     "Provide a document date within the selected fiscal year.": "تاریخ سند را در محدوده سال مالی انتخاب‌شده وارد کنید.",
     "Each row needs exactly one of debit or credit, greater than zero.": "هر ردیف باید دقیقاً یکی از بدهکار یا بستانکار را با مقدار بزرگ‌تر از صفر داشته باشد.",
