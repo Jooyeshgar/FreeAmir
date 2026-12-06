@@ -22,6 +22,7 @@ use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\ChequeService;
+use App\Services\DocumentService;
 use App\Services\FiscalYearService;
 use App\Services\InvoiceService;
 use App\Services\PaymentService;
@@ -600,6 +601,149 @@ class ChequeManagementTest extends TestCase
         $this->assertCount(1, $updated->histories);
         $this->assertEquals(-2500, $updated->histories->first()->document->transactions->where('subject_id', 44)->sum('value'));
         $this->assertBalanced($updated->histories->first()->document);
+    }
+
+    public function test_http_edit_keeps_mcp_created_draft_document_unapproved_when_replaced(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $cheque = $this->service->register(
+            $this->user,
+            $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+            approveDocuments: false,
+        );
+        $oldHistory = $cheque->histories()->firstOrFail();
+        $oldDocumentId = $oldHistory->document_id;
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'description' => 'Memo-only edit',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+        $history = $cheque->fresh()->histories()->with('document')->firstOrFail();
+        $document = $history->document;
+
+        $this->assertNotSame($oldDocumentId, $history->document_id);
+        $this->assertNull(Document::find($oldDocumentId));
+        $this->assertNotNull($document);
+        $this->assertNull($document->approved_at);
+        $this->assertNull($document->approver_id);
+    }
+
+    public function test_http_edit_keeps_mcp_created_draft_documents_unapproved_after_a_lifecycle_transition(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $cheque = $this->service->register(
+            $this->user,
+            $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+            approveDocuments: false,
+        );
+        $cheque = $this->service->transition(
+            $cheque,
+            $this->user,
+            'deposit',
+            ['bank_account_id' => $this->account->id],
+            approveDocuments: false,
+        );
+        $documentIds = $cheque->histories()->orderBy('id')->pluck('document_id')->all();
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'description' => 'Memo-only edit after deposit',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+        $histories = $cheque->fresh()->histories()->with('document')->orderBy('id')->get();
+
+        $this->assertSame($documentIds, $histories->pluck('document_id')->all());
+        foreach ($histories->pluck('document') as $document) {
+            $this->assertNotNull($document);
+            $this->assertNull($document->approved_at);
+            $this->assertNull($document->approver_id);
+        }
+    }
+
+    public function test_http_edit_preserves_approval_for_linked_documents_with_and_without_lifecycle_transitions(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+
+        foreach ([false, true] as $hasLifecycle) {
+            $cheque = $this->service->register(
+                $this->user,
+                $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+                approveDocuments: ! $hasLifecycle,
+            );
+            if ($hasLifecycle) {
+                $cheque = $this->service->transition(
+                    $cheque,
+                    $this->user,
+                    'deposit',
+                    ['bank_account_id' => $this->account->id],
+                    approveDocuments: false,
+                );
+                DocumentService::changeDocumentStatus($cheque->histories()->latest('id')->firstOrFail()->document, $this->user, 'approved');
+            }
+
+            $oldDocumentIds = $cheque->histories()->orderBy('id')->pluck('document_id')->all();
+
+            $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+                'description' => $hasLifecycle ? 'Approved edit after deposit' : 'Approved memo-only edit',
+            ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+            $histories = $cheque->fresh()->histories()->with('document')->orderBy('id')->get();
+
+            if ($hasLifecycle) {
+                $this->assertSame($oldDocumentIds, $histories->pluck('document_id')->all());
+            } else {
+                $this->assertNotSame($oldDocumentIds[0], $histories[0]->document_id);
+                $this->assertNull(Document::find($oldDocumentIds[0]));
+            }
+            foreach ($histories as $index => $history) {
+                $document = $history->document;
+                $this->assertNotNull($document);
+                $shouldBeApproved = ! $hasLifecycle || $index === 1;
+                if ($shouldBeApproved) {
+                    $this->assertNotNull($document->approved_at);
+                    $this->assertNotNull($document->approver_id);
+                } else {
+                    $this->assertNull($document->approved_at);
+                    $this->assertNull($document->approver_id);
+                }
+            }
+        }
+    }
+
+    public function test_http_edit_can_keep_an_empty_sayad_number_and_still_validates_supplied_numbers(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $data = $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer);
+        $data['sayad_number'] = null;
+        $cheque = $this->service->register($this->user, $data, approveDocuments: false);
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => '',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => '123456789012345',
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $duplicateData = $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer);
+        $duplicate = $this->service->register($this->user, $duplicateData, approveDocuments: false);
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => $duplicate->sayad_number,
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $validSayadNumber = (string) $this->sayadSequence++;
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => $validSayadNumber,
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+        $this->assertSame($validSayadNumber, $cheque->fresh()->sayad_number);
+
+        $numberedCheque = $this->receivedCheque();
+        $this->put(route('cheques.update', $numberedCheque), $this->chequeEditPayload($numberedCheque, [
+            'sayad_number' => '',
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertSame($numberedCheque->sayad_number, $numberedCheque->fresh()->sayad_number);
     }
 
     public function test_editing_a_cheque_after_deposit_and_clear_rewrites_every_lifecycle_document(): void
@@ -1227,6 +1371,34 @@ class ChequeManagementTest extends TestCase
             'bank_account_id' => null,
             'description' => 'Test cheque',
         ];
+    }
+
+    private function allowChequeEditWithoutDocumentApproval(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $this->user->givePermissionTo(Permission::findOrCreate('cheques.edit'));
+
+        $this->assertFalse($this->user->can('documents.change-status'));
+    }
+
+    private function chequeEditPayload(Cheque $cheque, array $overrides = []): array
+    {
+        return array_replace([
+            'title' => $cheque->title,
+            'direction' => $cheque->direction->value,
+            'purpose' => $cheque->purpose->value,
+            'amount' => $cheque->amount,
+            'issue_date' => toEnglish(formatDate($cheque->write_date)),
+            'due_date' => toEnglish(formatDate($cheque->due_date)),
+            'sayad_number' => $cheque->sayad_number,
+            'serial' => $cheque->serial,
+            'cheque_number' => $cheque->cheque_number,
+            'customer_id' => $cheque->customer_id,
+            'bank_account_id' => $cheque->bank_account_id,
+            'chequebook_id' => $cheque->chequebook_id,
+            'bank_service_fee' => '0',
+            'description' => 'Updated through cheque edit form',
+        ], $overrides);
     }
 
     private function feeSubject(): int

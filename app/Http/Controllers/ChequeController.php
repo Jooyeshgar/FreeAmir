@@ -179,10 +179,12 @@ class ChequeController extends Controller
             $request->merge(['bank_service_fee' => $this->chequeService->validateBankServiceFee($request->all())]);
         }
 
+        $rawSayadNumber = $request->input('sayad_number');
+        $sayadNumber = preg_replace('/\D/', '', toEnglish((string) $rawSayadNumber));
         $normalized = [
             'title' => trim($request->input('title')),
             'amount' => convertToFloat($request->input('amount', 0)),
-            'sayad_number' => preg_replace('/\D/', '', toEnglish((string) $request->input('sayad_number'))),
+            'sayad_number' => $sayadNumber === '' && blank($rawSayadNumber) ? null : $sayadNumber,
             'serial' => trim(toEnglish((string) $request->input('serial'))),
             'cheque_number' => trim(toEnglish((string) $request->input('cheque_number'))),
         ];
@@ -204,7 +206,7 @@ class ChequeController extends Controller
                 'issue_date' => ['required', 'date'],
                 'due_date' => ['required', 'date', 'after_or_equal:issue_date'],
                 'sayad_number' => [
-                    'required',
+                    $cheque && blank($cheque->sayad_number) ? 'nullable' : 'required',
                     'regex:/^\d{16}$/',
                     Rule::unique('cheques', 'sayad_number')
                         ->where('fiscal_year_id', getActiveFiscalYear())
