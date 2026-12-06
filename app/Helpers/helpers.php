@@ -339,9 +339,9 @@ function convertToGregorian($date)
 /**
  * Parse a Jalali (or Gregorian) date input from a form field and return a 'Y-m-d' Gregorian string.
  *
- * Converts a Jalali date string (e.g. '1403/06/15') to Gregorian. When the locale is not
- * Persian the input is treated as already Gregorian. Throws a ValidationException when the
- * input is empty or cannot be parsed, so the error is surfaced as a standard form error.
+ * The calendar is detected from the value itself: a four-digit year >= 1700 is Gregorian,
+ * smaller years are Jalali. Throws a ValidationException when the input is empty or cannot
+ * be parsed, so the error is surfaced as a standard form error.
  *
  * @param  string|null  $date  Raw input value (Jalali 'YYYY/MM/DD' or Gregorian 'YYYY-MM-DD').
  * @param  string  $field  The request field name used in the validation error bag.
@@ -366,15 +366,27 @@ function jalaliInputToGregorian(?string $date, string $field = 'date'): string
     }
 
     [$year, $month, $day] = array_map('intval', explode('/', $normalized));
-    $locale = App::getLocale();
-    $isValidDate = ($locale === 'fa' || $locale === 'fa_IR') ? jcheckdate($month, $day, $year) : checkdate($month, $day, $year);
-    if (! $isValidDate) {
-        throw ValidationException::withMessages([
-            $field => [__('validation.date', ['attribute' => $field])],
-        ]);
-    }
 
-    $gregorian = convertToGregorian($normalized);
+    // The calendar is detected from the value itself (a four-digit year >= 1700
+    // is Gregorian), not from the active locale, so results are identical
+    // regardless of the application language.
+    if ($year < 1700) {
+        if (! jcheckdate($month, $day, $year)) {
+            throw ValidationException::withMessages([
+                $field => [__('validation.date', ['attribute' => $field])],
+            ]);
+        }
+
+        $gregorian = jalali_to_gregorian_date($normalized);
+    } else {
+        if (! checkdate($month, $day, $year)) {
+            throw ValidationException::withMessages([
+                $field => [__('validation.date', ['attribute' => $field])],
+            ]);
+        }
+
+        $gregorian = $normalized;
+    }
 
     if (empty($gregorian)) {
         throw ValidationException::withMessages([

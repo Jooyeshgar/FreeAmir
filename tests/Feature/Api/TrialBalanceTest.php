@@ -126,6 +126,31 @@ class TrialBalanceTest extends TestCase
             ->assertJsonPath('meta.filters.end_date', convertToJalali($innerEnd, true));
     }
 
+    public function test_trial_balance_accepts_gregorian_date_filters_in_english_locale(): void
+    {
+        Subject::create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'code' => '011',
+            'name' => 'بانک ها',
+            'parent_id' => null,
+            'type' => SubjectType::BOTH,
+        ]);
+
+        [$start, $end] = $this->fiscalYear->range();
+
+        $innerStart = $start->copy()->addDays(10)->toDateString();
+        $innerEnd = $end->copy()->subDays(10)->toDateString();
+
+        $this->app->setLocale('en');
+
+        $this->getJson(
+            $this->apiUrl('?start_date='.$innerStart.'&end_date='.$innerEnd),
+            $this->apiHeaders($this->user, ['api.access', 'reports.trial-balance'])
+        )->assertOk()
+            ->assertJsonPath('meta.filters.start_date', convertToJalali($innerStart, true))
+            ->assertJsonPath('meta.filters.end_date', convertToJalali($innerEnd, true));
+    }
+
     public function test_trial_balance_rejects_start_date_after_end_date(): void
     {
         $this->getJson(
