@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\Product;
 use App\Services\InvoiceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,7 +21,7 @@ class InvoiceController extends Controller
 {
     use NormalizesDates;
 
-    public function show(int $id): JsonResponse
+    public function show(int $company, int $id): JsonResponse
     {
         $invoice = Invoice::query()
             ->with([
@@ -222,12 +223,12 @@ class InvoiceController extends Controller
         ], 201);
     }
 
-    public function approve(Request $request, int $invoice): JsonResponse
+    public function approve(Request $request, int $company, int $invoice): JsonResponse
     {
         return $this->applyStatusChange($request, $invoice, 'approved');
     }
 
-    public function unapprove(Request $request, int $invoice): JsonResponse
+    public function unapprove(Request $request, int $company, int $invoice): JsonResponse
     {
         return $this->applyStatusChange($request, $invoice, 'unapproved');
     }
@@ -253,6 +254,39 @@ class InvoiceController extends Controller
             throw ValidationException::withMessages([
                 'status' => $error?->text ?? __('The status change is not possible.'),
             ]);
+        }
+
+        if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
+            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+
+            return response()->json([
+                'message' => $warning?->text ?? __('Please confirm your action.'),
+                'needs_confirmation' => true,
+                'conflicts' => $decision->conflicts->map(function ($conflict): array {
+                    if ($conflict instanceof Invoice) {
+                        return [
+                            'type' => 'invoice',
+                            'id' => (int) $conflict->id,
+                            'number' => $conflict->number !== null ? (string) $conflict->number : null,
+                            'invoice_type' => $conflict->invoice_type?->valueName(),
+                        ];
+                    }
+
+                    if ($conflict instanceof Product) {
+                        return [
+                            'type' => 'product',
+                            'id' => (int) $conflict->id,
+                            'code' => $conflict->code !== null ? (string) $conflict->code : null,
+                            'name' => (string) $conflict->name,
+                        ];
+                    }
+
+                    return [
+                        'type' => strtolower(class_basename($conflict)),
+                        'id' => $conflict->id ?? null,
+                    ];
+                })->values()->all(),
+            ], 409);
         }
 
         $approverId = $status === 'approved' ? $request->user()->id : null;
