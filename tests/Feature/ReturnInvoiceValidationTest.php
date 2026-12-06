@@ -4,10 +4,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\ProductGroup;
 use App\Models\User;
 use App\Services\AncillaryCostService;
@@ -15,6 +17,7 @@ use App\Services\CostOfGoodsService;
 use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Tests\Helpers\InvoiceTestHelper;
 use Tests\Helpers\SeederHelper;
@@ -169,6 +172,61 @@ class ReturnInvoiceValidationTest extends TestCase
 
         // موجودی باید به ۱۰ برگردد
         $this->assertEquals(10, $product->quantity);
+    }
+
+    public function test_return_sell_creation_returns_pending_invoice_if_original_sale_is_deactivated_after_validation(): void
+    {
+        $product = $this->createProduct();
+
+        $this->buy([$this->productItem($product, 10, 100)], true, 6059, '2026-06-01');
+        $sell = $this->sell([$this->productItem($product, 5, 180)], true, 6060, '2026-06-02')['invoice'];
+        $deactivationWasScheduled = false;
+        $originalSaleWasDeactivated = false;
+
+        Invoice::retrieved(function (Invoice $invoice) use ($sell, &$deactivationWasScheduled, &$originalSaleWasDeactivated): void {
+            if ($deactivationWasScheduled || ! $invoice->is($sell)) {
+                return;
+            }
+
+            $deactivationWasScheduled = true;
+            DB::connection()->beforeStartingTransaction(function () use ($sell, &$originalSaleWasDeactivated): void {
+                if ($originalSaleWasDeactivated) {
+                    return;
+                }
+
+                $originalSaleWasDeactivated = true;
+                DB::table('invoices')->where('id', $sell->id)->update([
+                    'status' => InvoiceStatus::APPROVED_INACTIVE->value,
+                    'document_id' => null,
+                ]);
+            });
+        });
+
+        $result = InvoiceService::createInvoice(
+            $this->user,
+            [
+                'title' => 'Return sell invoice',
+                'date' => '2026-06-03',
+                'invoice_type' => InvoiceType::RETURN_SELL,
+                'customer_id' => $sell->customer_id,
+                'warehouse_id' => $product->warehouseStocks()->firstOrFail()->warehouse_id,
+                'document_number' => 6061,
+                'number' => 6061,
+                'returned_invoice_id' => $sell->id,
+            ],
+            [$this->productItem($product, 1, 180)],
+            true,
+        );
+
+        $returnInvoice = $result['invoice']->fresh();
+
+        $this->assertTrue($originalSaleWasDeactivated);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sell->fresh()->status);
+        $this->assertNull($sell->fresh()->document_id);
+        $this->assertNull($result['document']);
+        $this->assertSame(InvoiceStatus::PENDING, $returnInvoice->status);
+        $this->assertNull($returnInvoice->document_id);
+        $this->assertSame(1, Invoice::where('returned_invoice_id', $sell->id)->count());
     }
 
     public function test_return_sell_store_validation_blocks_full_invoice_return(): void

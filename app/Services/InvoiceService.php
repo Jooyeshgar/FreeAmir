@@ -78,28 +78,42 @@ class InvoiceService
                 'number' => $invoiceData['document_number'] ?? null,
             ];
 
-            DB::transaction(function () use ($documentData, $user, $transactions, $invoiceData, $items, &$createdDocument, &$createdInvoice) {
-                self::assertBeginningInventoryOrder($createdInvoice, InvoiceStatus::APPROVED);
-                self::assertOriginalSaleIsActive($createdInvoice);
-                $createdDocument = DocumentService::createDocument($user, $documentData, $transactions);
-                DocumentService::changeDocumentStatus($createdDocument, $user, 'approved');
+            try {
+                DB::transaction(function () use ($documentData, $user, $transactions, $invoiceData, $items, &$createdDocument, &$createdInvoice) {
+                    self::assertBeginningInventoryOrder($createdInvoice, InvoiceStatus::APPROVED);
+                    self::assertOriginalSaleIsActive($createdInvoice);
+                    $createdDocument = DocumentService::createDocument($user, $documentData, $transactions);
+                    DocumentService::changeDocumentStatus($createdDocument, $user, 'approved');
 
-                $invoiceData['document_id'] = $createdDocument->id;
-                $invoiceData['status'] = InvoiceStatus::APPROVED;
+                    $invoiceData['document_id'] = $createdDocument->id;
+                    $invoiceData['status'] = InvoiceStatus::APPROVED;
 
-                $createdInvoice->update($invoiceData);
+                    $createdInvoice->update($invoiceData);
 
-                DocumentService::syncDocumentable($createdDocument, $createdInvoice);
+                    DocumentService::syncDocumentable($createdDocument, $createdInvoice);
 
-                ProductService::addProductsQuantities($items, $createdInvoice->invoice_type);
-                self::syncInvoiceItems($createdInvoice, $items);
+                    ProductService::addProductsQuantities($items, $createdInvoice->invoice_type);
+                    self::syncInvoiceItems($createdInvoice, $items);
 
-                $createdInvoice->refresh();
-                CostOfGoodsService::updateProductsAverageCost($createdInvoice);
-                ProductService::updateWarehouseAverageCosts($createdInvoice);
+                    $createdInvoice->refresh();
+                    CostOfGoodsService::updateProductsAverageCost($createdInvoice);
+                    ProductService::updateWarehouseAverageCosts($createdInvoice);
 
-                self::syncCOGAfterForInvoiceItems($createdInvoice);
-            });
+                    self::syncCOGAfterForInvoiceItems($createdInvoice);
+                });
+            } catch (ValidationException $exception) {
+                $inactiveOriginalSaleError = __('invoices.status_change.original_sale_must_be_approved');
+                $invoiceErrors = $exception->errors()['invoice'] ?? [];
+
+                if ($createdInvoice->invoice_type === InvoiceType::RETURN_SELL && in_array($inactiveOriginalSaleError, $invoiceErrors, true)) {
+                    return [
+                        'document' => null,
+                        'invoice' => $createdInvoice->refresh(),
+                    ];
+                }
+
+                throw $exception;
+            }
         }
 
         return [
