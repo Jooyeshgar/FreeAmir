@@ -396,8 +396,8 @@ class HomeServiceChartTest extends TestCase
         $response->assertOk()
             ->assertViewHas('homeVariant', 'accounting')
             ->assertSee('data-home-variant="accounting"', false)
-            ->assertSee('data-home-area="accounting"', false)
-            ->assertSee('data-home-area="sales"', false)
+            ->assertDontSee('data-home-area="accounting"', false)
+            ->assertDontSee('data-home-area="sales"', false)
             ->assertDontSee('data-home-area="inventory"', false)
             ->assertDontSee('data-home-area="services"', false)
             ->assertDontSee('data-home-area="crm"', false)
@@ -405,6 +405,9 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-operational-card="unapproved-documents"', false)
             ->assertSee('data-operational-card="draft-invoices"', false)
             ->assertSee('data-operational-card="low-stock-products"', false)
+            ->assertSee('data-home-side-desk', false)
+            ->assertSee(route('documents.index', ['status' => 'unapproved']), false)
+            ->assertSee(route('products.index', ['need_order' => 1]), false)
             ->assertDontSee('data-private-metric=', false);
     }
 

@@ -64,7 +64,16 @@
             @endcan
         </div>
     @else
-        <div x-ref="messagesBox" class="max-h-[420px] min-h-[240px] space-y-3 overflow-y-auto p-4 sm:p-5">
+        <div class="flex flex-wrap items-center gap-1.5 border-b border-base-300 bg-base-200/40 px-4 py-2 text-xs text-base-content/65">
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5 shrink-0 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
+            <span>
+                {{ $activeFiscalYear?->company?->name }}
+                @if ($activeFiscalYear) • {{ __('Fiscal Year') }} {{ localizeNumber($activeFiscalYear->year) }} @endif
+                — {{ __('Direct access based on your user permissions') }}
+            </span>
+        </div>
+
+        <div x-ref="messagesBox" class="max-h-[460px] min-h-[340px] space-y-3 overflow-y-auto p-4 sm:p-5">
             <template x-if="messages.length === 0">
                 <div class="rounded-2xl border border-dashed border-base-300 bg-base-200/30 p-5 text-center text-xs text-base-content/65 sm:text-sm">
                     {{ __('Ask a question or request an accounting, invoice, cheque, customer, or inventory action.') }}
@@ -87,7 +96,12 @@
                                 </template>
                             </div>
                         </template>
-                        <div class="whitespace-pre-wrap leading-6" x-text="msg.content"></div>
+                        <template x-if="msg.role === 'user'">
+                            <div class="whitespace-pre-wrap leading-6" x-text="msg.content"></div>
+                        </template>
+                        <template x-if="msg.role !== 'user'">
+                            <div class="ai-markdown leading-6" x-html="window.renderAiMarkdown(msg.content)"></div>
+                        </template>
                     </div>
                 </div>
             </template>

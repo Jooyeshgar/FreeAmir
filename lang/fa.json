@@ -3951,5 +3951,15 @@
     "ai_api_token": "توکن API هوش مصنوعی",
     "ai_default_user_daily_tokens": "سقف روزانه توکن کاربر",
     "ai_default_company_daily_tokens": "سقف روزانه توکن شرکت",
-    "ai_default_rpm": "محدودیت درخواست در دقیقه"
+    "ai_default_rpm": "محدودیت درخواست در دقیقه",
+    "Fiscal Year": "سال مالی",
+    "Company Overview": "نمای کلی شرکت",
+    "Operational Side Desk": "میز کار جانبی عملیاتی",
+    "Quick Operational Actions": "اقدامات سریع عملیاتی",
+    "Based on your permissions": "بر اساس دسترسی شما",
+    "Recent Operational Activity": "آخرین فعالیت‌های عملیاتی",
+    "Latest records": "آخرین موارد ثبت‌شده",
+    "Financial Reports and Profit & Loss": "گزارش‌های مالی و سود و زیان",
+    "View amounts and charts on the dedicated page": "برای مشاهده مبالغ و نمودارها در صفحه اختصاصی",
+    "Direct access based on your user permissions": "دسترسی مستقیم بر اساس مجوزهای کاربری شما"
 }

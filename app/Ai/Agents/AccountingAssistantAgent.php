@@ -43,6 +43,7 @@ class AccountingAssistantAgent implements Agent, Conversational, HasTools
         $currency = (string) ($this->activeFiscalYear?->company?->currency ?: 'Rial');
 
         $baseRules = (string) config('mcp-server.instructions', '');
+        $contextJson = $this->currentContextJson();
         $defaultLanguage = app()->isLocale('fa') ? 'Persian (فارسی)' : 'English';
 
         return trim($baseRules)."\n\n".<<<TEXT
@@ -53,8 +54,33 @@ Web Session Context:
 - Active company currency: {$currency}
 - Today (Jalali): {$jalaliDate} | Today (Gregorian): {$today->toDateString()}
 - Default response language: {$defaultLanguage} (or match the user's message language).
+- Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this, only to refresh or switch fiscal years):
+{$contextJson}
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
 TEXT;
+    }
+
+    private function currentContextJson(): string
+    {
+        if (! $this->activeFiscalYear) {
+            return '{}';
+        }
+
+        try {
+            $context = ContextResolver::withAuthContext(
+                AuthContext::forWebUser($this->user),
+                fn () => ContextResolver::withContext(
+                    ['fiscal_year_id' => $this->activeFiscalYear->id],
+                    fn (FiscalYear $fiscalYear) => ContextResolver::getCurrentContext($fiscalYear),
+                ),
+            );
+
+            return json_encode($context, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return '{}';
+        }
     }
 
     /**

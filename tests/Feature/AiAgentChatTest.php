@@ -217,6 +217,16 @@ class AiAgentChatTest extends TestCase
         $this->assertDatabaseCount('ai_token_usages', 0);
     }
 
+    public function test_agent_instructions_embed_current_context_so_tool_call_is_not_needed(): void
+    {
+        $instructions = (new AccountingAssistantAgent($this->user, $this->fiscalYear->load('company')))->instructions();
+
+        $this->assertStringContainsString('today_jalali', $instructions);
+        $this->assertStringContainsString('active_fiscal_year', $instructions);
+        $this->assertStringContainsString('"currency":"Toman"', $instructions);
+        $this->assertStringContainsString('do not call that tool just to read this', $instructions);
+    }
+
     public function test_per_user_daily_token_limit_blocks_when_exceeded(): void
     {
         $this->enableAiConfig(userDailyTokens: 1000, companyDailyTokens: 500000);

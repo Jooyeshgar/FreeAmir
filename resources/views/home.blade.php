@@ -7,7 +7,14 @@
         @include('home._operational-summary')
 
         @can('ai.use')
-            @include('home._ai-assistant')
+            <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+                <div class="lg:col-span-7 xl:col-span-8">
+                    @include('home._ai-assistant')
+                </div>
+                <div class="lg:col-span-5 xl:col-span-4">
+                    @include('home._side-desk')
+                </div>
+            </div>
         @endcan
 
         @include('home._access-sections')
