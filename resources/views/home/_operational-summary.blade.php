@@ -1,57 +1,106 @@
 @php
+    $user = auth()->user();
+    $countValue = fn ($count) => $count === null ? null : localizeNumber($count);
+
+    // Pool of cards; each user sees only those they have access to, the first six at most.
     $operationalCards = collect([
         [
-            'visible' => $operationalSummary['draft_invoices_count'] !== null,
             'key' => 'draft-invoices',
-            'href' => route('invoices.index'),
             'title' => __('Pending Invoices'),
-            'count' => $operationalSummary['draft_invoices_count'],
+            'value' => $countValue($operationalSummary['draft_invoices_count'] ?? null),
+            'permission' => 'invoices.index',
+            'href' => route('invoices.index'),
             'dotClass' => 'bg-warning',
             'prompt' => __('List the pending or draft invoices that need review.'),
         ],
         [
-            'visible' => $operationalSummary['upcoming_cheques_count'] !== null,
             'key' => 'upcoming-cheques',
-            'href' => route('cheques.index'),
             'title' => __('Cheques Due in 7 Days'),
-            'count' => $operationalSummary['upcoming_cheques_count'],
+            'value' => $countValue($operationalSummary['upcoming_cheques_count'] ?? null),
+            'permission' => 'cheques.index',
+            'href' => route('cheques.index'),
             'dotClass' => 'bg-error',
             'prompt' => __('Which cheques are due within the next 7 days?'),
         ],
         [
-            'visible' => $operationalSummary['unapproved_documents_count'] !== null,
             'key' => 'unapproved-documents',
-            'href' => route('documents.index', ['status' => 'unapproved']),
             'title' => __('Unapproved Documents'),
-            'count' => $operationalSummary['unapproved_documents_count'],
+            'value' => $countValue($operationalSummary['unapproved_documents_count'] ?? null),
+            'permission' => 'documents.index',
+            'href' => route('documents.index', ['status' => 'unapproved']),
             'dotClass' => 'bg-primary',
             'prompt' => __('Show the unapproved accounting documents.'),
         ],
         [
-            'visible' => $operationalSummary['low_stock_products_count'] !== null,
             'key' => 'low-stock-products',
-            'href' => route('products.index', ['need_order' => 1]),
             'title' => __('Low Stock Products'),
-            'count' => $operationalSummary['low_stock_products_count'],
+            'value' => $countValue($operationalSummary['low_stock_products_count'] ?? null),
+            'permission' => 'products.index',
+            'href' => route('products.index', ['need_order' => 1]),
             'dotClass' => 'bg-success',
             'prompt' => __('Which products have reached or fallen below their warning stock level?'),
         ],
-    ])->map(function (array $card) {
-        $permission = match ($card['key']) {
-            'draft-invoices' => 'invoices.index',
-            'upcoming-cheques' => 'cheques.index',
-            'unapproved-documents' => 'documents.index',
-            'low-stock-products' => 'products.index',
-        };
-        $card['href'] = auth()->user()->can($permission) ? $card['href'] : null;
+        [
+            'key' => 'my-pending-requests',
+            'title' => __('My Pending Requests'),
+            'value' => $operationalSummary['my_pending_requests']['value'] ?? null,
+            'hint' => $operationalSummary['my_pending_requests']['hint'] ?? null,
+            'permission' => 'employee-portal.personnel-requests.index',
+            'href' => route('employee-portal.personnel-requests.index'),
+            'dotClass' => 'bg-warning',
+            'prompt' => __('Show my personnel requests and their status.'),
+        ],
+        [
+            'key' => 'my-leave-balance',
+            'title' => __('Remaining Paid Leave'),
+            'value' => $operationalSummary['my_leave_balance']['value'] ?? null,
+            'hint' => $operationalSummary['my_leave_balance']['hint'] ?? null,
+            'permission' => 'employee-portal.employee.show',
+            'href' => route('employee-portal.employee.show'),
+            'dotClass' => 'bg-success',
+            'prompt' => __('How much paid leave do I have left?'),
+        ],
+        [
+            'key' => 'my-month-attendance',
+            'title' => __('Present Days (Latest Month)'),
+            'value' => $operationalSummary['my_month_attendance']['value'] ?? null,
+            'hint' => $operationalSummary['my_month_attendance']['hint'] ?? null,
+            'permission' => 'employee-portal.monthly-attendances',
+            'href' => route('employee-portal.monthly-attendances'),
+            'dotClass' => 'bg-primary',
+            'prompt' => __('Summarize my attendance for the latest month.'),
+        ],
+        [
+            'key' => 'my-latest-payslip',
+            'title' => __('Latest Payslip'),
+            'value' => $operationalSummary['my_latest_payslip']['value'] ?? null,
+            'hint' => $operationalSummary['my_latest_payslip']['hint'] ?? null,
+            'permission' => 'employee-portal.payrolls',
+            'href' => route('employee-portal.payrolls'),
+            'dotClass' => 'bg-info',
+            'prompt' => __('List my payslips.'),
+        ],
+    ])
+        ->filter(fn (array $card) => $card['value'] !== null)
+        ->map(function (array $card) use ($user) {
+            $card['href'] = $user->can($card['permission']) ? $card['href'] : null;
 
-        return $card;
-    })
-    ->filter(fn (array $card) => $card['visible'])->values();
+            return $card;
+        })
+        ->take(6)
+        ->values();
+
+    $gridClass = match (true) {
+        $operationalCards->count() >= 6 => 'lg:grid-cols-3 xl:grid-cols-6',
+        $operationalCards->count() === 5 => 'lg:grid-cols-3 xl:grid-cols-5',
+        $operationalCards->count() === 4 => 'lg:grid-cols-4',
+        $operationalCards->count() === 3 => 'lg:grid-cols-3',
+        default => '',
+    };
 @endphp
 
 @if ($operationalCards->isNotEmpty())
-    <section aria-label="{{ __('Operational Summary') }}" class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-home-operational-summary>
+    <section aria-label="{{ __('Operational Summary') }}" class="grid grid-cols-2 gap-3 {{ $gridClass }}" data-home-operational-summary>
         @foreach ($operationalCards as $card)
             <div data-operational-card="{{ $card['key'] }}"
                 class="rounded-2xl border border-base-300 bg-base-100 p-4 text-start shadow-sm transition hover:border-primary/50">
@@ -61,18 +110,21 @@
                     @else
                         <span class="text-xs text-base-content/65">{{ $card['title'] }}</span>
                     @endif
-                    <span class="size-2 rounded-full {{ $card['dotClass'] }}"></span>
+                    <span class="size-2 shrink-0 rounded-full {{ $card['dotClass'] }}"></span>
                 </div>
                 <div class="mt-2 flex items-baseline justify-between gap-2">
-                    <span class="text-2xl font-black tabular-nums text-base-content">{{ localizeNumber($card['count']) }}</span>
+                    <span class="text-2xl font-black tabular-nums text-base-content">{{ $card['value'] }}</span>
                     @if ($aiConfigured)
                         <button type="button" data-operational-ask="{{ $card['key'] }}"
                             onclick="window.dispatchEvent(new CustomEvent('ai-assistant-prompt', { detail: @js($card['prompt']) }))"
-                            class="text-xs text-primary opacity-80 transition hover:opacity-100">
+                            class="shrink-0 text-xs text-primary opacity-80 transition hover:opacity-100">
                             {{ __('Ask AI') }} {{ app()->isLocale('fa') ? '←' : '→' }}
                         </button>
                     @endif
                 </div>
+                @if (! empty($card['hint']))
+                    <div class="mt-1 truncate text-xs text-base-content/55">{{ $card['hint'] }}</div>
+                @endif
             </div>
         @endforeach
     </section>

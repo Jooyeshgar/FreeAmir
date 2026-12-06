@@ -10,6 +10,7 @@ use App\Ai\Tools\Employee\ListMyPayrollsTool;
 use App\Ai\Tools\Employee\ListMyPersonnelRequestsTool;
 use App\Enums\PersonnelRequestStatus;
 use App\Enums\PersonnelRequestType;
+use App\Enums\ThursdayStatus;
 use App\Models\Employee;
 use App\Models\FiscalYear;
 use App\Models\Payroll;
@@ -20,6 +21,7 @@ use App\Models\WorkSite;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Ai\Tools\Request as AiToolRequest;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
@@ -64,7 +66,13 @@ class EmployeeAiToolsTest extends TestCase
         return Employee::factory()->create($attributes + [
             'fiscal_year_id' => $this->fiscalYear->id,
             'work_site_id' => WorkSite::factory()->create(['fiscal_year_id' => $this->fiscalYear->id])->id,
-            'work_shift_id' => WorkShift::factory()->create(['fiscal_year_id' => $this->fiscalYear->id])->id,
+            'work_shift_id' => WorkShift::factory()->create([
+                'fiscal_year_id' => $this->fiscalYear->id,
+                'start_time' => '08:00',
+                'end_time' => '16:00',
+                'float' => 0,
+                'thursday_status' => ThursdayStatus::FULL_DAY,
+            ])->id,
             'user_id' => $user->id,
         ]);
     }
@@ -197,5 +205,61 @@ class EmployeeAiToolsTest extends TestCase
 
         $this->assertStringContainsString('MCP tool error', $this->runTool(new ListMyPayrollsTool($this->user)));
         $this->assertNotContains('list_my_payrolls', (new AccountingAssistantAgent($this->user->fresh(), $this->fiscalYear))->authorizedToolNames());
+    }
+
+    public function test_employee_home_shows_only_permitted_blocks_and_never_a_blank_desk(): void
+    {
+        foreach (['home', 'ai.use', 'employee-portal.monthly-attendances', 'employee-portal.personnel-requests.create'] as $name) {
+            $this->user->givePermissionTo(Permission::firstOrCreate(['name' => $name]));
+        }
+
+        $response = $this->withCookies(['active-fiscal-year-id' => (string) $this->fiscalYear->id])
+            ->actingAs($this->user)
+            ->get(route('home'));
+
+        $response->assertOk()
+            ->assertSee('data-home-operational-summary', false)
+            ->assertSee('data-operational-card="my-pending-requests"', false)
+            ->assertSee('data-operational-card="my-leave-balance"', false)
+            ->assertSee('data-operational-card="my-month-attendance"', false)
+            ->assertSee('data-operational-card="my-latest-payslip"', false)
+            ->assertDontSee('data-operational-card="draft-invoices"', false)
+            ->assertDontSee('data-private-metric=', false)
+            ->assertSee('data-home-side-desk', false)
+            ->assertSee(route('employee-portal.personnel-requests.create'), false)
+            ->assertSee(route('employee-portal.payrolls'), false);
+    }
+
+    public function test_home_without_card_or_desk_permissions_shows_full_width_assistant_only(): void
+    {
+        $limited = User::factory()->create();
+        $limited->fiscalYears()->sync([$this->fiscalYear->id]);
+        foreach (['home', 'ai.use', 'employee-portal.dashboard'] as $name) {
+            $limited->givePermissionTo(Permission::firstOrCreate(['name' => $name]));
+        }
+        $this->makeEmployee($limited);
+
+        $this->withCookies(['active-fiscal-year-id' => (string) $this->fiscalYear->id])
+            ->actingAs($limited)
+            ->get(route('home'))
+            ->assertOk()
+            ->assertDontSee('data-home-operational-summary', false)
+            ->assertDontSee('data-home-side-desk', false)
+            ->assertSee('lg:col-span-12', false)
+            ->assertSee('data-home-ai-assistant', false);
+    }
+
+    public function test_migration_grants_ai_use_to_existing_roles_that_can_open_home(): void
+    {
+        $home = Role::create(['name' => 'Staff', 'guard_name' => 'web']);
+        $home->givePermissionTo(Permission::firstOrCreate(['name' => 'home']));
+        $other = Role::create(['name' => 'Guest', 'guard_name' => 'web']);
+        Permission::where('name', 'ai.use')->delete();
+
+        (require database_path('migrations/2026_12_06_000005_grant_ai_use_to_home_roles.php'))->up();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->assertTrue($home->fresh()->hasPermissionTo('ai.use'));
+        $this->assertFalse($other->fresh()->hasPermissionTo('ai.use'));
     }
 }

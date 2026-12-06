@@ -14,8 +14,10 @@ use App\Models\Document;
 use App\Models\Employee;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\MonthlyAttendance;
 use App\Models\Payment;
 use App\Models\Payroll;
+use App\Models\PersonnelRequest;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
@@ -515,6 +517,71 @@ class HomeService
             'upcoming_cheques_count' => $upcomingChequesCount,
             'unapproved_documents_count' => $unapprovedDocumentsCount,
             'low_stock_products_count' => $lowStockProductsCount,
+        ] + $this->employeeSummary($user);
+    }
+
+    /**
+     * Personal self-service figures for an employee (no salary amounts); a key is null when the
+     * user lacks the matching employee-portal permission or an employee record.
+     *
+     * @return array<string, array{value: string, hint: ?string}|null>
+     */
+    private function employeeSummary(User $user): array
+    {
+        $employee = $user->employee;
+        $allowed = fn (string $permission): bool => $employee !== null && $user->can($permission);
+
+        $pending = $allowed('employee-portal.personnel-requests.index')
+            ? PersonnelRequest::where('employee_id', $employee->id)->where('status', PersonnelRequestStatus::PENDING)->count()
+            : null;
+
+        $attendance = $allowed('employee-portal.monthly-attendances')
+            ? MonthlyAttendance::where('employee_id', $employee->id)->orderByDesc('year')->orderByDesc('month')->first()
+            : false;
+
+        $payroll = $allowed('employee-portal.payrolls')
+            ? Payroll::where('employee_id', $employee->id)->orderByDesc('year')->orderByDesc('month')->first()
+            : false;
+
+        return [
+            'my_pending_requests' => $pending === null ? null : ['value' => localizeNumber($pending), 'hint' => null],
+            'my_leave_balance' => $allowed('employee-portal.employee.show')
+                ? ['value' => formatMinutesAsTime($employee->leave_remain, true), 'hint' => null]
+                : null,
+            'my_month_attendance' => $attendance === false ? null : [
+                'value' => $attendance ? localizeNumber($attendance->present_days).' / '.localizeNumber($attendance->work_days) : '—',
+                'hint' => $attendance ? (MonthlyAttendance::MONTH_NAMES[$attendance->month] ?? null) : null,
+            ],
+            'my_latest_payslip' => $payroll === false ? null : [
+                'value' => $payroll ? (MonthlyAttendance::MONTH_NAMES[$payroll->month] ?? (string) $payroll->month) : '—',
+                'hint' => $payroll?->status?->label(),
+            ],
         ];
+    }
+
+    /**
+     * The employee's latest personnel requests for the home side desk.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function employeeRecentRequests(User $user, int $limit = 4): array
+    {
+        $employee = $user->employee;
+
+        if ($employee === null || ! $user->can('employee-portal.personnel-requests.index')) {
+            return [];
+        }
+
+        return PersonnelRequest::where('employee_id', $employee->id)
+            ->orderByDesc('start_date')
+            ->limit($limit)
+            ->get()
+            ->map(fn (PersonnelRequest $row) => [
+                'label' => $row->request_type->label(),
+                'date' => $row->start_date,
+                'type' => $row->status?->label(),
+                'typeKey' => $row->status?->valueName(),
+                'href' => route('employee-portal.personnel-requests.index'),
+            ])->all();
     }
 }

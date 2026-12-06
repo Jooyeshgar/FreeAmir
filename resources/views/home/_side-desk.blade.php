@@ -7,7 +7,12 @@
         ['permission' => 'customers.create', 'label' => __('Create Customer'), 'href' => route('customers.create'), 'tone' => 'accent'],
         ['permission' => 'products.create', 'label' => __('Create Product'), 'href' => route('products.create'), 'tone' => 'primary'],
         ['permission' => 'warehouse.dashboard', 'label' => __('Warehouse Dashboard'), 'href' => route('warehouse.dashboard'), 'tone' => 'success'],
-    ])->filter(fn (array $action) => $user->can($action['permission']))->values();
+        ['permission' => 'employee-portal.personnel-requests.create', 'label' => __('New Leave Request'), 'href' => route('employee-portal.personnel-requests.create'), 'tone' => 'success'],
+        ['permission' => 'employee-portal.payrolls', 'label' => __('Payroll'), 'href' => route('employee-portal.payrolls'), 'tone' => 'primary'],
+        ['permission' => 'employee-portal.attendance-logs', 'label' => __('Attendance'), 'href' => route('employee-portal.attendance-logs'), 'tone' => 'warning'],
+        ['permission' => 'employee-portal.monthly-attendances', 'label' => __('Monthly Attendance'), 'href' => route('employee-portal.monthly-attendances'), 'tone' => 'accent'],
+        ['permission' => 'employee-portal.employee.show', 'label' => __('Employment Profile'), 'href' => route('employee-portal.employee.show'), 'tone' => 'primary'],
+    ])->filter(fn (array $action) => $user->can($action['permission']))->take(6)->values();
 
     $toneClasses = [
         'success' => 'bg-success/15 text-success',
@@ -18,6 +23,7 @@
 
     $recentActivity = collect($quickAccessRecentData ?? [])
         ->flatten(1)
+        ->concat($employeeRecentRequests ?? [])
         ->sortByDesc(fn (array $item) => (string) ($item['date'] ?? ''))
         ->take(4)
         ->values();
@@ -30,9 +36,13 @@
         'void' => 'bg-error/15 text-error',
         'documentable' => 'bg-primary/15 text-primary',
         'manual_document' => 'bg-base-300 text-base-content/70',
+        'pending' => 'bg-warning/15 text-warning',
+        'approved' => 'bg-success/15 text-success',
+        'rejected' => 'bg-error/15 text-error',
     ];
 @endphp
 
+@if ($deskActions->isNotEmpty() || $recentActivity->isNotEmpty())
 <aside class="space-y-4" aria-label="{{ __('Operational Side Desk') }}" data-home-side-desk>
     @if ($deskActions->isNotEmpty())
         <section class="rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm">
@@ -80,3 +90,4 @@
         </section>
     @endif
 </aside>
+@endif

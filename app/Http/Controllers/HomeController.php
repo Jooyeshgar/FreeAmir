@@ -97,6 +97,7 @@ class HomeController extends Controller
             'aiHistory' => $canUseAi && $activeFiscalYear
                 ? $this->aiChatLogService->display((string) $request->session()->get($this->aiChatLogService->sessionKey($activeFiscalYear->id), ''), $user->id)
                 : [],
+            'employeeRecentRequests' => $this->service->employeeRecentRequests($user),
             'activeFiscalYear' => $activeFiscalYear,
         ];
 

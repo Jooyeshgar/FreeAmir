@@ -3993,5 +3993,9 @@
     "My requests": "درخواست‌های من",
     "Show my personnel requests and their status.": "درخواست‌های پرسنلی من و وضعیتشان را نشان بده.",
     "Request leave": "درخواست مرخصی",
-    "I want to submit a leave request.": "می‌خواهم یک درخواست مرخصی ثبت کنم."
+    "I want to submit a leave request.": "می‌خواهم یک درخواست مرخصی ثبت کنم.",
+    "My Pending Requests": "درخواست‌های در انتظار من",
+    "Present Days (Latest Month)": "روزهای حضور (آخرین ماه)",
+    "Latest Payslip": "آخرین فیش حقوقی",
+    "Summarize my attendance for the latest month.": "حضور و غیاب من در آخرین ماه را خلاصه کن."
 }

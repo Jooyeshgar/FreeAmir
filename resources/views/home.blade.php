@@ -7,13 +7,16 @@
         @include('home._operational-summary')
 
         @can('ai.use')
+            @php
+                $sideDesk = trim(view('home._side-desk', get_defined_vars())->render());
+            @endphp
             <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-                <div class="lg:col-span-7 xl:col-span-8">
+                <div @class(['lg:col-span-12' => $sideDesk === '', 'lg:col-span-7 xl:col-span-8' => $sideDesk !== ''])>
                     @include('home._ai-assistant')
                 </div>
-                <div class="lg:col-span-5 xl:col-span-4">
-                    @include('home._side-desk')
-                </div>
+                @if ($sideDesk !== '')
+                    <div class="lg:col-span-5 xl:col-span-4">{!! $sideDesk !!}</div>
+                @endif
             </div>
         @endcan
 
