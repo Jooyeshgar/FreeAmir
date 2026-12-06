@@ -8,6 +8,7 @@ use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 use Laravel\Ai\AiManager;
+use Laravel\Ai\Streaming\Events\Error as StreamError;
 use Throwable;
 
 class AiConfigService
@@ -262,12 +263,20 @@ class AiConfigService
         $startedAt = hrtime(true);
 
         try {
-            AiConnectionTestAgent::make()->prompt(
+            // Streaming matches how the chat talks to the provider; some OpenAI-compatible
+            // routers stream by default and break non-streaming calls.
+            $stream = AiConnectionTestAgent::make()->stream(
                 'Reply with OK.',
                 provider: $runtime['provider'],
                 model: $runtime['model'],
                 timeout: 15,
             );
+
+            foreach ($stream as $event) {
+                if ($event instanceof StreamError) {
+                    throw new \RuntimeException($event->message);
+                }
+            }
 
             $latencyMs = (int) round((hrtime(true) - $startedAt) / 1_000_000);
 
@@ -282,9 +291,7 @@ class AiConfigService
             report($exception);
             $latencyMs = (int) round((hrtime(true) - $startedAt) / 1_000_000);
 
-            $error = $exception instanceof \TypeError
-                ? __('The provider returned a non-JSON response. Check the Base URL (for Anthropic it must end with /v1, e.g. https://api.anthropic.com/v1).')
-                : $exception->getMessage();
+            $error = $exception->getMessage();
 
             return [
                 'ok' => false,
