@@ -322,6 +322,22 @@ class ApiScopingTest extends TestCase
         ], $this->headers())->assertStatus(422)->assertJsonValidationErrors(['group']);
     }
 
+    public function test_document_store_rejects_an_invalid_jalali_date(): void
+    {
+        $this->postJson($this->apiUrl('/documents'), [
+            'title' => 'سند با تاریخ نامعتبر',
+            'date' => '1404/08/32',
+            'transactions' => [
+                ['subject_id' => 1, 'desc' => 'بدهکار', 'value' => -1000],
+                ['subject_id' => 2, 'desc' => 'بستانکار', 'value' => 1000],
+            ],
+        ], $this->headers())
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('date');
+
+        $this->assertDatabaseCount('documents', 0);
+    }
+
     public function test_document_store_accepts_a_jalali_date(): void
     {
         $expectedDate = jalali_to_gregorian_date('1404/08/15', '-');

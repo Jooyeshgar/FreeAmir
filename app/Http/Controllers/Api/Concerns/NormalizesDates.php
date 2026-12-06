@@ -15,28 +15,30 @@ trait NormalizesDates
         $invalid = fn (string $attribute) => __('The :attribute must be a valid date in Jalali (1405/08/10) or Gregorian (2026-11-01) format.', ['attribute' => $attribute]);
 
         return function (string $attribute, mixed $value, $fail) use ($invalid): void {
-            $normalized = toEnglish(str_replace('-', '/', trim((string) $value)));
-
-            if (! preg_match('/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/', $normalized)) {
-                $fail($invalid($attribute));
-
-                return;
-            }
-
-            [$year, $month, $day] = array_map('intval', explode('/', $normalized));
-
-            if ($year < 1700) {
-                if (! jcheckdate($month, $day, $year)) {
-                    $fail($invalid($attribute));
-                }
-
-                return;
-            }
-
-            if (! checkdate($month, $day, $year)) {
+            if (! $this->isValidApiDate((string) $value)) {
                 $fail($invalid($attribute));
             }
         };
+    }
+
+    /**
+     * Whether a Jalali (1405/08/10) or Gregorian (2026-11-01) date input is a
+     * real calendar date. A four-digit year >= 1700 is Gregorian; smaller years
+     * are Jalali.
+     */
+    protected function isValidApiDate(string $date): bool
+    {
+        $normalized = toEnglish(str_replace('-', '/', trim($date)));
+
+        if (! preg_match('/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/', $normalized, $parts)) {
+            return false;
+        }
+
+        [$year, $month, $day] = array_map('intval', explode('/', $normalized));
+
+        return $year < 1700
+            ? jcheckdate($month, $day, $year)
+            : checkdate($month, $day, $year);
     }
 
     /**

@@ -19,7 +19,7 @@ class StoreDocumentRequest extends FormRequest
     {
         $date = trim((string) $this->input('date'));
 
-        if ($date !== '') {
+        if ($date !== '' && $this->isValidApiDate($date)) {
             $gregorian = $this->normalizeApiDate($date);
 
             if ($gregorian !== null) {
@@ -39,7 +39,7 @@ class StoreDocumentRequest extends FormRequest
                 'decimal:0,2',
                 Rule::unique('documents', 'number')->where('fiscal_year_id', getActiveFiscalYear()),
             ],
-            'date' => ['required', 'date_format:Y-m-d'],
+            'date' => ['required', 'string', $this->apiDateFilterRule(), 'date_format:Y-m-d'],
             'transactions' => ['required', 'array', 'min:2'],
             'transactions.*.subject_id' => [
                 'required',
