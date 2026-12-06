@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Config;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Product;
 use App\Models\Scopes\FiscalYearScope;
 use App\Models\Subject;
 use App\Models\Transaction;
@@ -451,6 +452,34 @@ class ActivityLogTest extends TestCase
         }
 
         $this->assertDatabaseCount('activity_log', 0);
+    }
+
+    public function test_product_code_changes_with_leading_zeros_are_recorded(): void
+    {
+        $actor = $this->workspaceUser();
+        $product = Product::factory()->create(['code' => '001']);
+        Activity::query()->delete();
+        $this->actingAs($actor);
+
+        $product->update(['code' => '01']);
+
+        $activity = Activity::query()->sole();
+        $this->assertSame('001', $activity->details['old']['code']);
+        $this->assertSame('01', $activity->details['attributes']['code']);
+
+        Activity::query()->delete();
+        Route::put('/test/activity-log/product-code', function () use ($product) {
+            $product->update(['code' => 'TEMP']);
+            $product->update(['code' => '0001']);
+
+            return response()->noContent();
+        })->middleware('web');
+
+        $this->put('/test/activity-log/product-code')->assertNoContent();
+
+        $change = collect(Activity::query()->sole()->details['models'])->sole();
+        $this->assertSame('01', $change['old']['code']);
+        $this->assertSame('0001', $change['attributes']['code']);
     }
 
     public function test_decimal_format_only_updates_are_not_recorded(): void
