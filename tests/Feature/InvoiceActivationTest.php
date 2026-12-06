@@ -220,7 +220,7 @@ class InvoiceActivationTest extends TestCase
         $void = $service->voidInvoice($sale, $this->user, now()->addDay()->toDateString(), ++$this->nextInvoiceNumber)['invoice'];
         $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $before = $this->accountingAndInventoryState();
-        $message = __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $void->number]);
+        $message = __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $void->fresh()->number]);
 
         $this->assertThrows(fn () => $service->unapproveConflictDependent($sale, []), ValidationException::class, $message);
         $this->assertSame($before, $this->accountingAndInventoryState());
