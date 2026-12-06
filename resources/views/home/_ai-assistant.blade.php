@@ -13,6 +13,9 @@
     x-data="homeAiAssistant(@js([
         'streamUrl' => route('ai.chat.stream'),
         'resetUrl' => route('ai.chat.reset'),
+        'conversationsUrl' => route('ai.chat.conversations'),
+        'resumeUrl' => route('ai.chat.resume', ['conversation' => '__ID__']),
+        'history' => $aiHistory ?? [],
         'configured' => $aiConfigured,
         'quota' => $aiQuota,
         'isRtl' => app()->isLocale('fa'),
@@ -50,6 +53,28 @@
                     </div>
                 </div>
             </template>
+            <div class="relative" @click.outside="historyOpen = false" @keydown.escape.window="historyOpen = false">
+                <button type="button" @click="toggleHistory()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm" data-ai-history-toggle>
+                    {{ __('Chat history') }}
+                </button>
+                <div x-show="historyOpen" x-cloak x-transition
+                    class="absolute end-0 z-30 mt-2 max-h-80 w-72 overflow-y-auto rounded-2xl border border-base-300 bg-base-100 p-1.5 shadow-lg" data-ai-history-list>
+                    <template x-if="historyLoading">
+                        <div class="p-3 text-center text-xs text-base-content/60">{{ __('Loading...') }}</div>
+                    </template>
+                    <template x-if="!historyLoading && conversations.length === 0">
+                        <div class="p-3 text-center text-xs text-base-content/60">{{ __('No previous chats yet.') }}</div>
+                    </template>
+                    <template x-for="item in conversations" :key="item.id">
+                        <button type="button" @click="resumeConversation(item.id)"
+                            :class="item.id === currentConversation ? 'bg-primary/10' : 'hover:bg-base-200'"
+                            class="block w-full rounded-xl px-3 py-2 text-start text-xs transition">
+                            <span class="block truncate font-medium text-base-content" x-text="item.title || '—'"></span>
+                            <span class="mt-0.5 block text-[11px] text-base-content/55" x-text="item.last_at"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
             <button type="button" @click="resetConversation()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm">
                 {{ __('New chat') }}
             </button>

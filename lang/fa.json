@@ -3982,5 +3982,8 @@
     "tokens": "توکن",
     "Failed": "ناموفق",
     "Arguments": "آرگومان‌ها",
-    "Result": "نتیجه"
+    "Result": "نتیجه",
+    "Chat history": "تاریخچه گفتگو",
+    "No previous chats yet.": "هنوز گفتگوی قبلی وجود ندارد.",
+    "Loading...": "در حال بارگذاری..."
 }

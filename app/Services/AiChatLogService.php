@@ -16,6 +16,100 @@ class AiChatLogService
 {
     public const RANGES = ['today', '7d', '30d', 'all'];
 
+    public const HISTORY_LIMIT = 20;
+
+    public function sessionKey(int $fiscalYearId): string
+    {
+        return "ai_chat_conversation.{$fiscalYearId}";
+    }
+
+    /**
+     * Messages sent to the model as context: the same stored messages the user sees.
+     *
+     * @return list<array{role: string, content: string}>
+     */
+    public function history(?string $conversationId, int $userId): array
+    {
+        if (! $conversationId) {
+            return [];
+        }
+
+        return AiChatMessage::query()
+            ->where('conversation_id', $conversationId)
+            ->where('user_id', $userId)
+            ->where('content', '!=', '')
+            ->where('failed', false)
+            ->orderByDesc('id')
+            ->limit(self::HISTORY_LIMIT)
+            ->get(['role', 'content'])
+            ->reverse()
+            ->map(fn (AiChatMessage $message) => ['role' => $message->role, 'content' => $message->content])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Messages rendered in the chat widget (including failed turns and tool chips).
+     *
+     * @return list<array{role: string, content: string, tools: list<array{name: string, status: string}>}>
+     */
+    public function display(?string $conversationId, int $userId): array
+    {
+        if (! $conversationId) {
+            return [];
+        }
+
+        return AiChatMessage::query()
+            ->where('conversation_id', $conversationId)
+            ->where('user_id', $userId)
+            ->orderBy('id')
+            ->limit(200)
+            ->get()
+            ->map(fn (AiChatMessage $message) => [
+                'role' => $message->role,
+                'content' => $message->content,
+                'tools' => collect($message->tools ?? [])->map(fn ($tool) => [
+                    'name' => is_array($tool) ? (string) ($tool['name'] ?? '') : (string) $tool,
+                    'status' => is_array($tool) && ($tool['successful'] ?? null) === false ? 'error' : 'done',
+                ])->values()->all(),
+            ])
+            ->all();
+    }
+
+    /**
+     * @return Collection<int, object{conversation_id: string, title: string, last_at: string}>
+     */
+    public function recentConversations(User $user, int $companyId, int $limit = 15): Collection
+    {
+        $rows = AiChatMessage::query()
+            ->selectRaw('conversation_id, MAX(created_at) as last_at')
+            ->where('user_id', $user->id)
+            ->where('company_id', $companyId)
+            ->groupBy('conversation_id')
+            ->orderByDesc('last_at')
+            ->limit($limit)
+            ->get();
+
+        $titles = AiChatMessage::whereIn('conversation_id', $rows->pluck('conversation_id'))
+            ->where('role', 'user')
+            ->orderBy('id')
+            ->get(['conversation_id', 'content'])
+            ->unique('conversation_id')
+            ->keyBy('conversation_id');
+
+        return $rows->each(function ($row) use ($titles): void {
+            $row->title = Str::limit((string) ($titles[$row->conversation_id]->content ?? ''), 70);
+        });
+    }
+
+    public function userOwnsConversation(string $conversationId, User $user, int $companyId): bool
+    {
+        return AiChatMessage::where('conversation_id', $conversationId)
+            ->where('user_id', $user->id)
+            ->where('company_id', $companyId)
+            ->exists();
+    }
+
     public function newConversationId(): string
     {
         return (string) Str::uuid();
@@ -46,7 +140,7 @@ class AiChatLogService
         ];
 
         DB::transaction(function () use ($base, $message, $answer, $tools, $promptTokens, $completionTokens, $failed): void {
-            AiChatMessage::create($base + ['role' => 'user', 'content' => $message]);
+            AiChatMessage::create($base + ['role' => 'user', 'content' => $message, 'failed' => $failed]);
             AiChatMessage::create($base + [
                 'role' => 'assistant',
                 'content' => $answer,

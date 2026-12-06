@@ -20,10 +20,12 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\TextResponse;
@@ -344,15 +346,67 @@ class AiAgentChatTest extends TestCase
             ->assertJsonPath('quota.allowed', false);
     }
 
-    public function test_reset_conversation_clears_session_history(): void
+    public function test_reset_conversation_clears_the_active_conversation(): void
     {
+        $key = app(AiChatLogService::class)->sessionKey($this->fiscalYear->id);
+
         $this->actingAs($this->user)
-            ->withSession(["ai_chat_history.{$this->fiscalYear->id}" => [
-                ['role' => 'user', 'content' => 'سلام'],
-            ]])
+            ->withSession([$key => (string) Str::uuid()])
             ->postJson(route('ai.chat.reset'))
             ->assertOk()
-            ->assertJson(['ok' => true]);
+            ->assertJson(['ok' => true])
+            ->assertSessionMissing($key);
+    }
+
+    public function test_model_context_and_home_widget_both_come_from_the_stored_conversation(): void
+    {
+        $this->enableAiConfig();
+        $service = app(AiChatLogService::class);
+        $id = $service->newConversationId();
+        $service->logExchange($id, $this->user, $this->company->id, $this->fiscalYear->id, 'first question', 'first answer', [['name' => 'list_invoices', 'successful' => true]], 10, 5);
+        $service->logExchange($id, $this->user, $this->company->id, $this->fiscalYear->id, 'failed question', '', [], 10, 0, failed: true);
+        $key = $service->sessionKey($this->fiscalYear->id);
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'home']), Permission::firstOrCreate(['name' => 'invoices.index']));
+
+        // Failed/empty turns are shown to the user but never sent to the model.
+        $this->assertSame(
+            [['role' => 'user', 'content' => 'first question'], ['role' => 'assistant', 'content' => 'first answer']],
+            $service->history($id, $this->user->id),
+        );
+        $this->assertSame([], $service->history($id, $this->user->id + 999));
+
+        $this->actingAs($this->user)->withSession([$key => $id])->get(route('home'))
+            ->assertOk()
+            ->assertSee('first question')
+            ->assertSee('first answer')
+            ->assertSee('failed question')
+            ->assertSee('data-ai-history-toggle', false);
+    }
+
+    public function test_user_can_list_and_resume_only_their_own_previous_conversations(): void
+    {
+        $service = app(AiChatLogService::class);
+        $mine = $service->newConversationId();
+        $service->logExchange($mine, $this->user, $this->company->id, $this->fiscalYear->id, 'my old chat', 'my old answer', [], 1, 1);
+
+        $other = User::factory()->create();
+        $other->givePermissionTo('ai.use');
+        $theirs = $service->newConversationId();
+        $service->logExchange($theirs, $other, $this->company->id, $this->fiscalYear->id, 'secret chat', 'secret answer', [], 1, 1);
+
+        $this->actingAs($this->user)->getJson(route('ai.chat.conversations'))
+            ->assertOk()
+            ->assertJsonCount(1, 'conversations')
+            ->assertJsonPath('conversations.0.id', $mine)
+            ->assertJsonPath('conversations.0.title', 'my old chat');
+
+        $this->actingAs($this->user)->postJson(route('ai.chat.resume', $theirs))->assertNotFound();
+
+        $this->actingAs($this->user)->postJson(route('ai.chat.resume', $mine))
+            ->assertOk()
+            ->assertJsonPath('messages.0.content', 'my old chat')
+            ->assertJsonPath('messages.1.content', 'my old answer')
+            ->assertSessionHas($service->sessionKey($this->fiscalYear->id), $mine);
     }
 
     public function test_requests_per_minute_limit_blocks_burst_requests(): void

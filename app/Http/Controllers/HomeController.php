@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Ai\Agents\AccountingAssistantAgent;
 use App\Models\FiscalYear;
+use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use App\Services\HomeService;
@@ -33,6 +34,7 @@ class HomeController extends Controller
         private readonly HomeService $service,
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $aiRateLimitService,
+        private readonly AiChatLogService $aiChatLogService,
     ) {}
 
     public function managementDashboard(Request $request): View
@@ -92,6 +94,9 @@ class HomeController extends Controller
             'aiConfigured' => $canUseAi && $this->aiConfigService->isConfigured(),
             'aiQuota' => $canUseAi && $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
             'aiToolCount' => $canUseAi ? count((new AccountingAssistantAgent(user: $user, activeFiscalYear: $activeFiscalYear))->authorizedToolNames()) : 0,
+            'aiHistory' => $canUseAi && $activeFiscalYear
+                ? $this->aiChatLogService->display((string) $request->session()->get($this->aiChatLogService->sessionKey($activeFiscalYear->id), ''), $user->id)
+                : [],
             'activeFiscalYear' => $activeFiscalYear,
         ];
 

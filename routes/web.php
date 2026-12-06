@@ -87,6 +87,8 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
 
 Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->group(function () {
     Route::post('/ai/chat/stream', [Controllers\AiChatController::class, 'stream'])->name('ai.chat.stream');
+    Route::get('/ai/chat/conversations', [Controllers\AiChatController::class, 'conversations'])->name('ai.chat.conversations');
+    Route::post('/ai/chat/conversations/{conversation}/resume', [Controllers\AiChatController::class, 'resume'])->whereUuid('conversation')->name('ai.chat.resume');
     Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
 });
 

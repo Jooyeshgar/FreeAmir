@@ -24,7 +24,11 @@
         <script>
             window.homeAiAssistant = function (config) {
                 return {
-                    messages: [],
+                    messages: Array.isArray(config.history) ? config.history : [],
+                    conversations: [],
+                    currentConversation: '',
+                    historyOpen: false,
+                    historyLoading: false,
                     input: '',
                     streaming: false,
                     errorMessage: '',
@@ -43,6 +47,52 @@
                             return 0;
                         }
                         return Math.min(100, Math.round((this.quota.user_used / this.quota.user_limit) * 100));
+                    },
+
+                    init() {
+                        this.scrollToBottom();
+                    },
+
+                    async toggleHistory() {
+                        this.historyOpen = !this.historyOpen;
+                        if (!this.historyOpen) {
+                            return;
+                        }
+                        this.historyLoading = true;
+                        try {
+                            const response = await fetch(config.conversationsUrl, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+                            const payload = await response.json();
+                            this.conversations = payload.conversations || [];
+                            this.currentConversation = payload.current || '';
+                        } catch (error) {
+                            this.conversations = [];
+                        } finally {
+                            this.historyLoading = false;
+                        }
+                    },
+
+                    async resumeConversation(id) {
+                        if (this.streaming) {
+                            return;
+                        }
+                        this.errorMessage = '';
+                        const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
+                        try {
+                            const response = await fetch(config.resumeUrl.replace('__ID__', id), {
+                                method: 'POST',
+                                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+                            });
+                            if (!response.ok) {
+                                throw new Error('{{ __('AI request failed.') }}');
+                            }
+                            const payload = await response.json();
+                            this.messages = payload.messages || [];
+                            this.currentConversation = id;
+                            this.historyOpen = false;
+                            this.scrollToBottom();
+                        } catch (error) {
+                            this.errorMessage = error.message;
+                        }
                     },
 
                     scrollToBottom() {
@@ -66,6 +116,7 @@
                             return;
                         }
                         this.messages = [];
+                        this.currentConversation = '';
                         this.errorMessage = '';
                         const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
                         await fetch(config.resetUrl, {

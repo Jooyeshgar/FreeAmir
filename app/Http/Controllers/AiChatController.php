@@ -22,8 +22,6 @@ use Throwable;
 
 class AiChatController extends Controller
 {
-    private const MAX_HISTORY_MESSAGES = 20;
-
     public function __construct(
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $rateLimitService,
@@ -68,14 +66,13 @@ class AiChatController extends Controller
         $runtime = $this->aiConfigService->applyRuntimeConfig();
 
         $message = trim((string) $request->validated('message'));
-        $historyKey = $this->historySessionKey($activeFiscalYear->id);
-        $conversationKey = $this->conversationSessionKey($activeFiscalYear->id);
+        $conversationKey = $this->chatLogService->sessionKey($activeFiscalYear->id);
         $conversationId = (string) $request->session()->get($conversationKey);
         if ($conversationId === '') {
             $conversationId = $this->chatLogService->newConversationId();
             $request->session()->put($conversationKey, $conversationId);
         }
-        $history = array_slice((array) $request->session()->get($historyKey, []), -self::MAX_HISTORY_MESSAGES);
+        $history = $this->chatLogService->history($conversationId, $user->id);
 
         $agent = new AccountingAssistantAgent(
             user: $user,
@@ -83,7 +80,7 @@ class AiChatController extends Controller
             history: $history,
         );
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $request, $historyKey, $history, $conversationId): void {
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -168,16 +165,6 @@ class AiChatController extends Controller
                     $usageRecord->prompt_tokens, $usageRecord->completion_tokens,
                 );
 
-                if ($assistantText !== '') {
-                    $updatedHistory = array_slice([
-                        ...$history,
-                        ['role' => 'user', 'content' => $message],
-                        ['role' => 'assistant', 'content' => $assistantText],
-                    ], -self::MAX_HISTORY_MESSAGES);
-                    $request->session()->put($historyKey, $updatedHistory);
-                    $request->session()->save();
-                }
-
                 $updatedQuota = $this->rateLimitService->checkQuota($user, $companyId);
 
                 $this->emitSseEvent([
@@ -241,10 +228,38 @@ class AiChatController extends Controller
     {
         $fiscalYearId = (int) config('active-fiscal-year-id', 0);
         if ($fiscalYearId > 0) {
-            $request->session()->forget([$this->historySessionKey($fiscalYearId), $this->conversationSessionKey($fiscalYearId)]);
+            $request->session()->forget($this->chatLogService->sessionKey($fiscalYearId));
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    public function conversations(Request $request): JsonResponse
+    {
+        $companyId = (int) config('active-company-id', 0);
+
+        return response()->json([
+            'conversations' => $this->chatLogService->recentConversations($request->user(), $companyId)
+                ->map(fn ($row) => [
+                    'id' => $row->conversation_id,
+                    'title' => $row->title,
+                    'last_at' => formatDateTime($row->last_at),
+                ])->values(),
+            'current' => (string) $request->session()->get($this->chatLogService->sessionKey((int) config('active-fiscal-year-id', 0)), ''),
+        ]);
+    }
+
+    public function resume(Request $request, string $conversation): JsonResponse
+    {
+        $user = $request->user();
+        $companyId = (int) config('active-company-id', 0);
+        $fiscalYearId = (int) config('active-fiscal-year-id', 0);
+
+        abort_unless($fiscalYearId > 0 && $this->chatLogService->userOwnsConversation($conversation, $user, $companyId), 404);
+
+        $request->session()->put($this->chatLogService->sessionKey($fiscalYearId), $conversation);
+
+        return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id)]);
     }
 
     private function summarizeToolResult(mixed $result, ?string $error): string
@@ -252,16 +267,6 @@ class AiChatController extends Controller
         $text = is_string($result) ? $result : (json_encode($result, JSON_UNESCAPED_UNICODE) ?: '');
 
         return Str::limit(trim(($error ? "[error] {$error}\n" : '').$text), 4000, "\n… [truncated]");
-    }
-
-    private function conversationSessionKey(int $fiscalYearId): string
-    {
-        return "ai_chat_conversation.{$fiscalYearId}";
-    }
-
-    private function historySessionKey(int $fiscalYearId): string
-    {
-        return "ai_chat_history.{$fiscalYearId}";
     }
 
     /**
