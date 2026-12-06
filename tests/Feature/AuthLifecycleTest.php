@@ -39,6 +39,33 @@ class AuthLifecycleTest extends TestCase
         ]);
     }
 
+    public function test_legacy_impersonation_session_requires_a_fresh_login(): void
+    {
+        $actor = User::factory()->create();
+        $target = User::factory()->create();
+        $guard = Auth::guard('web');
+
+        $this->withSession([
+            $guard->getName() => $target->id,
+            'impersonated_by' => $actor->id,
+            'impersonator_guard' => 'web',
+            'interface_mode' => 'workspace',
+        ]);
+        $previousSessionId = session()->getId();
+        $previousToken = session()->token();
+
+        $this->get(route('about'))
+            ->assertRedirect(route('login'))
+            ->assertSessionMissing($guard->getName())
+            ->assertSessionMissing('impersonated_by')
+            ->assertSessionMissing('impersonator_guard')
+            ->assertSessionMissing('interface_mode');
+
+        $this->assertGuest('web');
+        $this->assertNotSame($previousSessionId, session()->getId());
+        $this->assertNotSame($previousToken, session()->token());
+    }
+
     public function test_admin_is_limited_to_its_companies_and_maintainer_pages_are_forbidden(): void
     {
         $permissions = collect([
