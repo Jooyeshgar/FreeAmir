@@ -20,33 +20,6 @@ class ListInvoicesTool extends AccountingTool
 
     protected array $permissionGroups = [['invoices.index'], ['invoices.show']];
 
-    private const AWAITING_APPROVAL_ALIAS = 'awaiting_approval';
-
-    /**
-     * @return list<InvoiceStatus>|null null when any value is not a valid status
-     */
-    private function resolveStatuses(string $value): ?array
-    {
-        $statuses = [];
-
-        foreach (array_filter(array_map('trim', explode(',', $value)), fn (string $part) => $part !== '') as $part) {
-            if (strtolower($part) === self::AWAITING_APPROVAL_ALIAS) {
-                array_push($statuses, InvoiceStatus::PENDING, InvoiceStatus::PRE_INVOICE, InvoiceStatus::READY_TO_APPROVE, InvoiceStatus::UNAPPROVED);
-
-                continue;
-            }
-
-            $status = InvoiceStatus::tryFromName($part);
-            if ($status === null) {
-                return null;
-            }
-
-            $statuses[] = $status;
-        }
-
-        return $statuses === [] ? null : array_values(array_unique($statuses, SORT_REGULAR));
-    }
-
     public function schema(JsonSchema $schema): array
     {
         return [
@@ -56,7 +29,7 @@ class ListInvoicesTool extends AccountingTool
             'type' => $schema->string()->description('Optional invoice type filter: buy, sell, return_buy, return_sell, void, or beginning_inventory.')->enum(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'beginning_inventory']),
             'external_reference_id' => $schema->string()->max(100)->description('Optional exact external reference ID filter (e.g. "fnirsi:FN-180625").'),
             'include_items' => $schema->boolean()->description('Include line items for each invoice (default: false).'),
-            'status' => $schema->string()->description('Optional invoice status filter. One or several comma-separated values from: '.implode(', ', InvoiceStatus::valueNames()).'. The alias "awaiting_approval" means every invoice not yet approved (pending, pre_invoice, ready_to_approve, unapproved); use it for questions about unapproved or pending invoices. Numeric status values are also accepted.'),
+            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription()),
             'customer_id' => $schema->integer()->min(1)->description('Optional customer ID filter.'),
             'date_from' => $schema->string()->description('Optional Gregorian start date (YYYY-MM-DD).'),
             'date_to' => $schema->string()->description('Optional Gregorian end date (YYYY-MM-DD).'),
@@ -97,9 +70,9 @@ class ListInvoicesTool extends AccountingTool
 
         $invoiceStatuses = null;
         if (isset($arguments['status'])) {
-            $invoiceStatuses = $this->resolveStatuses((string) $arguments['status']);
+            $invoiceStatuses = InvoiceStatus::resolveMany((string) $arguments['status']);
             if ($invoiceStatuses === null) {
-                return $this->error(__('Invalid invoice status.').' '.implode(', ', [...InvoiceStatus::valueNames(), self::AWAITING_APPROVAL_ALIAS]));
+                return $this->error(__('Invalid invoice status.').' '.implode(', ', [...InvoiceStatus::valueNames(), InvoiceStatus::AWAITING_APPROVAL_ALIAS]));
             }
         }
 

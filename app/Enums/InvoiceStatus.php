@@ -87,6 +87,54 @@ enum InvoiceStatus: int
         return null;
     }
 
+    public const AWAITING_APPROVAL_ALIAS = 'awaiting_approval';
+
+    /**
+     * Statuses of invoices that are not approved yet.
+     *
+     * @return list<self>
+     */
+    public static function awaitingApproval(): array
+    {
+        return [self::PENDING, self::PRE_INVOICE, self::READY_TO_APPROVE, self::UNAPPROVED];
+    }
+
+    /**
+     * Parse a comma-separated status filter (names, numeric values or the awaiting_approval alias).
+     *
+     * @return list<self>|null null when empty or any part is not a valid status
+     */
+    public static function resolveMany(string $value): ?array
+    {
+        $statuses = [];
+
+        foreach (array_filter(array_map('trim', explode(',', $value)), fn (string $part) => $part !== '') as $part) {
+            if (strtolower($part) === self::AWAITING_APPROVAL_ALIAS) {
+                array_push($statuses, ...self::awaitingApproval());
+
+                continue;
+            }
+
+            $status = self::tryFromName($part);
+            if ($status === null) {
+                return null;
+            }
+
+            $statuses[] = $status;
+        }
+
+        return $statuses === [] ? null : array_values(array_unique($statuses, SORT_REGULAR));
+    }
+
+    /**
+     * Description of the status filter shared by the invoice MCP tools.
+     */
+    public static function filterDescription(): string
+    {
+        return 'One or several comma-separated values from: '.implode(', ', self::valueNames()).'. The alias "'.self::AWAITING_APPROVAL_ALIAS.'" means every invoice not yet approved ('
+            .implode(', ', array_map(fn (self $status) => $status->valueName(), self::awaitingApproval())).'); use it for questions about unapproved or pending invoices. Numeric status values are also accepted.';
+    }
+
     public static function approvedOrSettled(): array
     {
         return [self::APPROVED, self::PARTIALLY_PAID, self::PAID];

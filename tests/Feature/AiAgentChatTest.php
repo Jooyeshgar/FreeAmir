@@ -7,6 +7,7 @@ use App\Ai\Tools\McpAccountingToolAdapter;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Mcp\Tools\CreateDocumentTool;
+use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Models\AiChatMessage;
@@ -274,6 +275,12 @@ class AiAgentChatTest extends TestCase
 
         $adapter = new McpAccountingToolAdapter(app(ListInvoicesTool::class), $this->user, $this->fiscalYear->id);
         $total = fn (string $status) => json_decode($adapter->handle(new AiToolRequest(['status' => $status])), true)['pagination']['total'] ?? null;
+
+        $summary = new McpAccountingToolAdapter(app(GetInvoicesSummaryTool::class), $this->user, $this->fiscalYear->id);
+        $summaryResult = json_decode($summary->handle(new AiToolRequest(['status' => 'awaiting_approval'])), true);
+        $this->assertSame(['pending', 'pre_invoice', 'ready_to_approve', 'unapproved'], $summaryResult['filter_applied']['status_codes']);
+        $this->assertSame(2, $summaryResult['summary']['total_sales_count']);
+        $this->assertStringContainsString('awaiting_approval', $summary->handle(new AiToolRequest(['status' => 'bogus'])));
 
         $this->assertSame(2, $total('awaiting_approval'));
         $this->assertSame(1, $total('unapproved'));
