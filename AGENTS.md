@@ -131,6 +131,8 @@ services for data migration and fiscal-year operations.
 - Authorization relies on Laravel auth middleware and Spatie permission checks.
 
 ## Agent Guardrails
+Keep the `amir/user-management` package source outside FreeAmir. Do not copy, commit, or push its source to this repository.
+
 1. Never edit generated or dependency directories: `vendor/`, `node_modules/`, `public/build/`, runtime
    cache/log artifacts under `storage/`.
 2. Never commit real credentials or tokens; use `.env.example` placeholders only.

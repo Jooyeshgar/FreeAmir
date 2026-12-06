@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\User;
 use App\Models\WorkShift;
 use App\Models\WorkSite;
+use App\Services\WorkspaceAccessManagement;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -227,17 +228,6 @@ class UserController extends Controller
         return redirect()->route('users.index')->with('success', __('User deleted successfully!'));
     }
 
-    public function verify(Request $request, User $user): RedirectResponse
-    {
-        abort_unless($request->user()->can('access-super-admin-panel'), 403);
-
-        if (! $user->hasVerifiedEmail() && $user->markEmailAsVerified()) {
-            event(new Verified($user));
-        }
-
-        return back()->with('success', __('User verified successfully.'));
-    }
-
     public function createEmployee(Request $request, User $user): RedirectResponse
     {
         $this->ensureUserAccess($user);
@@ -276,9 +266,16 @@ class UserController extends Controller
 
     private function assignableRoles()
     {
-        return Role::query()
-            ->when(! auth()->user()->hasRole('Super-Admin'), fn ($query) => $query->where('name', '!=', 'Super-Admin'))
-            ->get();
+        $actor = auth()->user();
+        $roles = Role::query()->where('guard_name', 'web');
+
+        if (! $actor->hasRole('Super-Admin')) {
+            $permissions = (new WorkspaceAccessManagement($actor))->grantablePermissions()->modelKeys();
+            $roles->where('name', '!=', 'Super-Admin')
+                ->whereDoesntHave('permissions', fn ($query) => $query->whereNotIn('permissions.id', $permissions));
+        }
+
+        return $roles->get();
     }
 
     /**
@@ -337,7 +334,7 @@ class UserController extends Controller
 
     private function ensureUserRoleManagementAccess(User $user): void
     {
-        abort_if($user->hasRole('Super-Admin') && ! auth()->user()->hasRole('Super-Admin'), 403);
+        abort_if($user->can('update-global-configs') && ! auth()->user()->hasRole('Super-Admin'), 403);
     }
 
     private function splitName(string $name): array

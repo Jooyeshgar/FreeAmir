@@ -98,7 +98,7 @@ class RolesAndPermissionsSeeder extends Seeder
         return [
             ...array_map(fn (string $resource) => $resource.'.*', $resources),
             'home',
-            'access-super-admin-panel',
+            'update-global-configs',
             'api.*',
             'change-company',
             'report',

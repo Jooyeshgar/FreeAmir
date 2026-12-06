@@ -50,21 +50,6 @@
             </div>
 
             <div class="flex flex-wrap gap-2">
-                @if (!$user->hasVerifiedEmail() && auth()->user()->can('access-super-admin-panel'))
-                    <form action="{{ route('users.verify', $user) }}" method="post"
-                        onsubmit="return confirm('{{ __('Are you sure you want to verify this user?') }}')">
-                        @csrf
-                        <button type="submit"
-                            class="btn btn-sm gap-1.5 border-emerald-500 bg-emerald-500 text-white shadow-sm shadow-emerald-950/20 hover:border-emerald-400 hover:bg-emerald-400">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
-                                stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="m5 12 4 4L19 6" />
-                            </svg>
-                            {{ __('Verify') }}
-                        </button>
-                    </form>
-                @endif
                 @can('users.edit')
                     <a href="{{ route('users.edit', $user) }}"
                         class="btn btn-sm gap-1.5 border border-slate-200 bg-slate-100 text-slate-800 shadow-sm hover:border-white hover:bg-white">
