@@ -189,12 +189,6 @@
                                             class="link">{{ $item->invoice->warehouse->name }}</a>
                                     @else
                                         <span class="text-gray-400">-</span>
-                                        @can('invoices.edit')
-                                            @if (! $fiscalYearClosed && ! $item->invoice->invoice_type->isVoid())
-                                                <a href="{{ route('invoices.edit', $item->invoice) }}"
-                                                    class="link ms-2 text-xs">{{ __('Set warehouse') }}</a>
-                                            @endif
-                                        @endcan
                                     @endif
                                 </td>
 
