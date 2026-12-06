@@ -134,6 +134,53 @@ class AuthLifecycleTest extends TestCase
         $this->get(url('/management/permissions'))->assertNotFound();
     }
 
+    public function test_retained_super_admin_uses_workspace_and_can_view_an_unverified_profile(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole(Role::create(['name' => 'Super-Admin']));
+        $fiscalYear = $this->fiscalYear(1405);
+        $actor->fiscalYears()->attach($fiscalYear);
+        $target = User::factory()->unverified()->create();
+        $target->fiscalYears()->attach($fiscalYear);
+        config(['active-fiscal-year-id' => $fiscalYear->id]);
+
+        $this->post('/login', ['email' => $actor->email, 'password' => 'password'])
+            ->assertRedirect('/');
+        $this->get('/management')->assertNotFound();
+        $this->get(route('users.show', $target))->assertOk()->assertSee($target->email);
+        $this->post('/management/users/'.$target->id.'/verify')->assertNotFound();
+        $this->assertNull($target->fresh()->email_verified_at);
+    }
+
+    public function test_fiscal_year_admin_cannot_change_global_settings_and_an_operator_can_reenable_recording(): void
+    {
+        app(GlobalConfigService::class)->update(['app_activity_logger_enabled' => 'false']);
+        $year = $this->fiscalYear(1405);
+        $admin = User::factory()->create();
+        $adminRole = Role::findOrCreate(__('Admin'));
+        $adminRole->givePermissionTo(Permission::findOrCreate('configs.*'));
+        $admin->assignRole($adminRole);
+        $admin->fiscalYears()->attach($year);
+
+        $this->actingAs($admin)->get(route('about'))
+            ->assertOk()->assertDontSee(route('configs.global-update'), false);
+        $this->put(route('configs.global-update'), [
+            'app_debug' => 'true',
+            'app_activity_logger_enabled' => 'true',
+        ])->assertForbidden();
+        $this->assertSame('false', app(GlobalConfigService::class)->all()['app_activity_logger_enabled']);
+
+        $operator = User::factory()->create();
+        $operator->givePermissionTo(Permission::findOrCreate('update-global-configs'));
+        $this->actingAs($operator)->get(route('about'))->assertOk()
+            ->assertSee('gc_modal_app_activity_logger_enabled', false);
+        $this->put(route('configs.global-update'), ['app_activity_logger_enabled' => 'true'])
+            ->assertRedirect(route('about'));
+        $this->get(route('about'))->assertOk();
+        $this->assertTrue(config('activitylog.enabled'));
+        $this->assertSame('true', app(GlobalConfigService::class)->all()['app_activity_logger_enabled']);
+    }
+
     public function test_super_admin_can_assign_super_admin_and_inherited_admin_roles(): void
     {
         Notification::fake();

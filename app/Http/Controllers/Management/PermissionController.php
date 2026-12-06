@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\Management;
 
 use App\Http\Controllers\Controller;
+use App\Services\WorkspaceAccessManagement;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -23,7 +27,7 @@ class PermissionController extends Controller
     {
         $validated = Validator::make($request->all(), $this->searchRules, $this->messages)->validate();
 
-        $query = Permission::query()->withCount('roles')->orderBy('name');
+        $query = (new WorkspaceAccessManagement($request->user()))->permissions()->withCount('roles')->orderBy('name');
         if (isset($validated['search']) and $search = $validated['search']) {
             $query->where('name', 'like', "%{$search}%");
         }
@@ -37,9 +41,9 @@ class PermissionController extends Controller
     /**
      * Show the form for creating a new resource.
      */
-    public function create()
+    public function create(Request $request)
     {
-        $roles = Role::query()->orderBy('name')->get();
+        $roles = (new WorkspaceAccessManagement($request->user()))->roles()->orderBy('name')->get();
 
         return view('management.permission.create', [
             'permission' => null,
@@ -53,19 +57,12 @@ class PermissionController extends Controller
      */
     public function store(Request $request)
     {
-        $validatedData = Validator::make($request->all(), [
-            'name' => 'required|string|min:1|max:255|unique:permissions,name',
-            'roles' => 'required|array|min:1',
-            'roles.*' => 'exists:roles,id',
-        ], $this->messages)->validate();
-
-        $perm = Permission::create([
-            'name' => $validatedData['name'],
-            'guard_name' => 'web',
-        ]);
-
-        $roles = Role::whereIn('id', $validatedData['roles'])->get();
-        $perm->syncRoles($roles);
+        DB::transaction(function () use ($request) {
+            $data = $this->validatePermission($request);
+            $roles = $this->lockEditableRoles($request, $data['roles']);
+            $permission = Permission::create(['name' => $data['name'], 'guard_name' => 'web']);
+            $permission->syncRoles($roles);
+        });
 
         return redirect(route('permissions.index'))
             ->with('success', __('Permission create successfully.'));
@@ -74,11 +71,13 @@ class PermissionController extends Controller
     /**
      * Show the form for editing the specified resource.
      */
-    public function edit(Permission $permission)
+    public function edit(Request $request, Permission $permission)
     {
+        $this->authorizePermission($request, $permission);
+
         return view('management.permission.create', [
             'permission' => $permission,
-            'roles' => Role::query()->orderBy('name')->get(),
+            'roles' => (new WorkspaceAccessManagement($request->user()))->roles()->orderBy('name')->get(),
             'syncedRoles' => $permission->roles()->pluck('id'),
         ]);
     }
@@ -88,35 +87,66 @@ class PermissionController extends Controller
      */
     public function update(Request $request, Permission $permission)
     {
-        $validated = Validator::make($request->all(), [
-            'name' => "required|string|min:1|max:255|unique:permissions,name,{$permission->id}",
-            'roles' => 'required|array|min:1',
-            'roles.*' => 'exists:roles,id',
-        ], $this->messages)->validate();
+        DB::transaction(function () use ($request, $permission) {
+            Permission::query()->whereKey($permission->id)->lockForUpdate()->firstOrFail();
+            $this->authorizePermission($request, $permission);
+            $data = $this->validatePermission($request, $permission);
+            $roles = $this->lockEditableRoles($request, $data['roles'], $permission);
+            $permission->update(['name' => $data['name']]);
+            $permission->syncRoles($roles);
+        });
 
-        $roles = Role::whereIn('id', $validated['roles'])->get();
-        $permission->syncRoles($roles);
-
-        if ($permission->update(['name' => $validated['name']])) {
-            return redirect(route('permissions.index'))
-                ->with('success', __('Permission updated successfully'));
-        }
-
-        return redirect(route('permissions.index'))
-            ->with('error', __('An error occurred, Try again.'));
+        return redirect()->route('permissions.index')->with('success', __('Permission updated successfully'));
     }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Permission $permission)
+    public function destroy(Request $request, Permission $permission)
     {
-        if ($permission->delete()) {
-            return redirect(route('permissions.index'))
-                ->with('success', __('Permission deleted successfully.'));
+        DB::transaction(function () use ($request, $permission) {
+            Permission::query()->whereKey($permission->id)->lockForUpdate()->firstOrFail();
+            $this->lockEditableRoles($request, [], $permission);
+            $permission->delete();
+        });
+
+        return redirect()->route('permissions.index')->with('success', __('Permission deleted successfully.'));
+    }
+
+    private function authorizePermission(Request $request, Permission $permission): void
+    {
+        $access = new WorkspaceAccessManagement($request->user());
+        abort_unless($access->permissions()->whereKey($permission->id)->exists(), 403);
+    }
+
+    private function lockEditableRoles(Request $request, array $requested, ?Permission $permission = null)
+    {
+        $existing = $permission?->roles()->pluck('roles.id')->all() ?? [];
+        Role::query()->whereKey(array_merge($existing, $requested))->orderBy('id')->lockForUpdate()->get();
+        if ($permission) {
+            $this->authorizePermission($request, $permission);
         }
 
-        return redirect(route('permissions.index'))
-            ->with('error', __('An error occurred, Try again.'));
+        $roles = (new WorkspaceAccessManagement($request->user()))->roles()->whereKey($requested)->get();
+        if ($roles->count() !== count($requested)) {
+            throw ValidationException::withMessages(['roles' => __('The selected role is invalid.')]);
+        }
+
+        return $roles;
+    }
+
+    private function validatePermission(Request $request, ?Permission $permission = null): array
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255', Rule::unique('permissions')->ignore($permission)],
+            'roles' => ['required', 'array', 'min:1'],
+            'roles.*' => ['required', 'integer', 'distinct', 'exists:roles,id'],
+        ]);
+
+        if (! (new WorkspaceAccessManagement($request->user()))->mayGrant($data['name'])) {
+            throw ValidationException::withMessages(['name' => __('You may only assign roles and fiscal years available to you.')]);
+        }
+
+        return $data;
     }
 }

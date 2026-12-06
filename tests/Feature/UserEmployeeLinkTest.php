@@ -181,15 +181,9 @@ class UserEmployeeLinkTest extends TestCase
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'access-super-admin-panel']));
         $this->user->fiscalYears()->detach();
 
-        $response = $this->get(route('users.edit', $this->user))->assertOk();
-        $options = $this->employeeOptions($response->getContent());
-
-        $this->assertCount(1, $options);
-        $this->assertSame('', $options->item(0)->getAttribute('value'));
-
+        $this->get(route('users.edit', $this->user))->assertForbidden();
         $this->putJson(route('users.update', $this->user), $this->updatePayload($role, $employee))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['employee_id' => __('The selected employee is unavailable.')]);
+            ->assertForbidden();
 
         $this->assertNull($employee->refresh()->user_id);
     }

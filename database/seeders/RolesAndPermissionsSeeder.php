@@ -108,7 +108,7 @@ class RolesAndPermissionsSeeder extends Seeder
             ...array_map(fn (string $resource) => $resource.'.*', $resources),
             ...self::INVOICE_PAYMENT_PERMISSIONS,
             'home',
-            'access-super-admin-panel',
+            'update-global-configs',
             'api.*',
             'ai.use',
             'moadian.edit-sent-invoices',

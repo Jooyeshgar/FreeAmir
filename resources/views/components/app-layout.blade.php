@@ -45,11 +45,6 @@
                         <span aria-hidden="true" class="text-lg">&times;</span>
                     </label>
                 </div>
-                @if (app(\App\Extensions\AdministrationContext::class)->panel() && \Illuminate\Support\Facades\Route::has(app(\App\Extensions\AdministrationContext::class)->panel()->dashboardRoute()))
-                    <a href="{{ route(app(\App\Extensions\AdministrationContext::class)->panel()->dashboardRoute()) }}" class="my-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-base-200 whitespace-nowrap">
-                        {{ __('Admin Panel') }}
-                    </a>
-                @endif
                 <ul class="app-mobile-menu menu mt-2 w-full gap-1 border-t border-base-content/10 text-sm" data-main-menu>
                     <x-menu />
                 </ul>

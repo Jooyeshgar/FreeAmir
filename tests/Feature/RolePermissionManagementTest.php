@@ -30,7 +30,7 @@ class RolePermissionManagementTest extends TestCase
 
     public function test_authorized_users_can_manage_roles_and_their_permissions(): void
     {
-        $this->signIn(['roles.*']);
+        $this->signIn(['roles.*', 'documents.*']);
         $permission = Permission::findOrCreate('documents.index', 'web');
         $this->get(route('roles.index'))->assertOk();
         $this->get(route('roles.create'))->assertOk();
@@ -49,7 +49,7 @@ class RolePermissionManagementTest extends TestCase
 
     public function test_authorized_users_can_manage_permissions_and_role_assignments(): void
     {
-        $this->signIn(['permissions.*']);
+        $this->signIn(['permissions.*', 'documents.*']);
         $first = Role::create(['name' => 'First']);
         $second = Role::create(['name' => 'Second']);
         $this->get(route('permissions.index'))->assertOk();
@@ -102,5 +102,49 @@ class RolePermissionManagementTest extends TestCase
         $this->signIn(['permissions.*']);
         $this->post(route('permissions.store'), ['name' => 'invalid.test', 'roles' => [999999]])->assertSessionHasErrors('roles.0');
         $this->assertDatabaseMissing('permissions', ['name' => 'invalid.test']);
+    }
+
+    public function test_workspace_writes_cannot_change_access_in_another_company(): void
+    {
+        $actor = $this->signIn(['roles.*', 'permissions.*', 'documents.*']);
+        $ownYear = $actor->fiscalYears()->firstOrFail();
+        $otherYear = FiscalYear::factory()->create();
+        $actor->fiscalYears()->detach($otherYear);
+        $localUser = User::factory()->create();
+        $localUser->fiscalYears()->attach($ownYear);
+        $otherUser = User::factory()->create();
+        $otherUser->fiscalYears()->attach($otherYear);
+        $sharedRole = Role::findOrCreate('Shared bookkeeping');
+        $localRole = Role::findOrCreate('Local bookkeeping');
+        $sharedPermission = Permission::findOrCreate('documents.index');
+        $sharedRole->givePermissionTo($sharedPermission);
+        $localUser->assignRole($sharedRole, $localRole);
+        $otherUser->assignRole($sharedRole);
+
+        $this->get(route('roles.index'))->assertOk()
+            ->assertSee($localRole->name)
+            ->assertDontSee($sharedRole->name);
+        $this->get(route('roles.edit', $sharedRole))->assertForbidden();
+        $this->patch(route('roles.update', $sharedRole), ['name' => 'Changed role'])->assertForbidden();
+        $this->delete(route('roles.destroy', $sharedRole))->assertForbidden();
+        $this->get(route('permissions.edit', $sharedPermission))->assertForbidden();
+        $this->patch(route('permissions.update', $sharedPermission), [
+            'name' => 'documents.changed',
+            'roles' => [$localRole->id],
+        ])->assertForbidden();
+        $this->delete(route('permissions.destroy', $sharedPermission))->assertForbidden();
+        $this->post(route('permissions.store'), [
+            'name' => 'documents.custom',
+            'roles' => [$sharedRole->id],
+        ])->assertSessionHasErrors('roles');
+        $this->post(route('permissions.store'), [
+            'name' => 'update-global-configs',
+            'roles' => [$localRole->id],
+        ])->assertSessionHasErrors('name');
+
+        $this->assertTrue($otherUser->fresh()->hasRole('Shared bookkeeping'));
+        $this->assertTrue($otherUser->fresh()->hasPermissionTo('documents.index'));
+        $this->assertDatabaseMissing('permissions', ['name' => 'documents.changed']);
+        $this->assertDatabaseMissing('permissions', ['name' => 'documents.custom']);
     }
 }
