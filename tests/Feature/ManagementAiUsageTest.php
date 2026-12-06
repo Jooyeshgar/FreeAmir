@@ -50,7 +50,7 @@ class ManagementAiUsageTest extends TestCase
         $id = (string) Str::uuid();
         $base = ['conversation_id' => $id, 'user_id' => $this->member->id, 'company_id' => $this->company->id];
         AiChatMessage::create($base + ['role' => 'user', 'content' => $question]);
-        AiChatMessage::create($base + ['role' => 'assistant', 'content' => $answer, 'tools' => ['list_invoices'], 'prompt_tokens' => 100, 'completion_tokens' => 20]);
+        AiChatMessage::create($base + ['role' => 'assistant', 'content' => $answer, 'tools' => [['name' => 'list_invoices', 'arguments' => ['status' => 'unapproved'], 'successful' => true, 'result' => '{"data":[]}']], 'prompt_tokens' => 100, 'completion_tokens' => 20]);
 
         return $id;
     }
@@ -93,6 +93,9 @@ class ManagementAiUsageTest extends TestCase
             ->assertOk()
             ->assertSee('Show invoices')
             ->assertSee('list_invoices')
+            ->assertSee('data-ai-tool-call', false)
+            ->assertSee('unapproved')
+            ->assertSee('{&quot;data&quot;:[]}', false)
             ->assertSee('<strong>Done</strong>', false)
             ->assertDontSee('<script>alert(1)</script>', false);
     }

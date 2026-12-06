@@ -3980,5 +3980,7 @@
     "AI Conversation": "گفتگوی هوش مصنوعی",
     "Back to AI Usage": "بازگشت به مصرف هوش مصنوعی",
     "tokens": "توکن",
-    "Failed": "ناموفق"
+    "Failed": "ناموفق",
+    "Arguments": "آرگومان‌ها",
+    "Result": "نتیجه"
 }

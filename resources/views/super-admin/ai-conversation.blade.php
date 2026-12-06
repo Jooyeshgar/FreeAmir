@@ -28,9 +28,33 @@
                     'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900' => $message->role !== 'user',
                 ])>
                     @if ($message->role !== 'user' && ! empty($message->tools))
-                        <div class="mb-2 flex flex-wrap gap-1.5">
+                        <div class="mb-3 space-y-1.5" data-ai-tool-calls>
                             @foreach ($message->tools as $tool)
-                                <span class="rounded-lg border border-slate-200 px-2 py-0.5 font-mono text-[11px] dark:border-slate-700">{{ $tool }}</span>
+                                @php
+                                    $tool = is_array($tool) ? $tool : ['name' => (string) $tool];
+                                    $ok = $tool['successful'] ?? null;
+                                @endphp
+                                <details class="rounded-xl border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-800/50" data-ai-tool-call>
+                                    <summary class="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-1.5 font-mono">
+                                        <span @class(['text-emerald-600' => $ok === true, 'text-rose-600' => $ok === false, 'text-amber-600' => $ok === null])>{{ $ok === true ? '✓' : ($ok === false ? '!' : '…') }}</span>
+                                        <span>{{ $tool['name'] }}</span>
+                                        <span class="font-sans text-slate-500">#{{ $loop->iteration }}</span>
+                                    </summary>
+                                    <div class="space-y-2 border-t border-slate-200 p-3 dark:border-slate-700" dir="ltr">
+                                        @if (array_key_exists('arguments', $tool))
+                                            <div>
+                                                <div class="mb-1 font-sans font-semibold text-slate-500">{{ __('Arguments') }}</div>
+                                                <pre class="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-2 font-mono text-[11px] dark:bg-slate-900">{{ json_encode($tool['arguments'] ?: new \stdClass, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) }}</pre>
+                                            </div>
+                                        @endif
+                                        @if (! empty($tool['result']))
+                                            <div>
+                                                <div class="mb-1 font-sans font-semibold text-slate-500">{{ __('Result') }}</div>
+                                                <pre class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-2 font-mono text-[11px] dark:bg-slate-900">{{ $tool['result'] }}</pre>
+                                            </div>
+                                        @endif
+                                    </div>
+                                </details>
                             @endforeach
                         </div>
                     @endif

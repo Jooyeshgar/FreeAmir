@@ -24,7 +24,7 @@ class AiChatLogService
     /**
      * Persist one user/assistant exchange of a conversation for management review.
      *
-     * @param  list<string>  $tools
+     * @param  list<array{name: string, arguments?: array<string, mixed>, successful?: ?bool, result?: ?string}>  $tools
      */
     public function logExchange(
         string $conversationId,

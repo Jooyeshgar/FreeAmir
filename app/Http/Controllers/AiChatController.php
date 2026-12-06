@@ -10,6 +10,7 @@ use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Streaming\Events\Error as AiStreamError;
 use Laravel\Ai\Streaming\Events\StreamEnd;
@@ -92,7 +93,7 @@ class AiChatController extends Controller
             $assistantText = '';
             $promptTokens = 0;
             $completionTokens = 0;
-            $toolNames = [];
+            $toolCalls = [];
 
             try {
                 $stream = $agent->stream(
@@ -109,12 +110,26 @@ class AiChatController extends Controller
                             'delta' => $event->delta,
                         ]);
                     } elseif ($event instanceof ToolCall) {
-                        $toolNames[] = $event->toolCall->name;
+                        $toolCalls[$event->toolCall->id] = [
+                            'name' => $event->toolCall->name,
+                            'arguments' => $event->toolCall->arguments,
+                            'successful' => null,
+                            'result' => null,
+                        ];
                         $this->emitSseEvent([
                             'type' => 'tool_call',
                             'tool_name' => $event->toolCall->name,
                         ]);
                     } elseif ($event instanceof ToolResult) {
+                        $callKey = array_key_exists($event->toolResult->id, $toolCalls)
+                            ? $event->toolResult->id
+                            : array_key_first(array_filter(
+                                $toolCalls,
+                                fn (array $call) => $call['name'] === $event->toolResult->name && $call['successful'] === null,
+                            )) ?? $event->toolResult->id;
+                        $toolCalls[$callKey] ??= ['name' => $event->toolResult->name, 'arguments' => $event->toolResult->arguments];
+                        $toolCalls[$callKey]['successful'] = $event->successful;
+                        $toolCalls[$callKey]['result'] = $this->summarizeToolResult($event->toolResult->result, $event->error);
                         $this->emitSseEvent([
                             'type' => 'tool_result',
                             'tool_name' => $event->toolResult->name,
@@ -149,7 +164,7 @@ class AiChatController extends Controller
 
                 $this->chatLogService->logExchange(
                     $conversationId, $user, $companyId, $activeFiscalYear->id,
-                    $message, $assistantText, $toolNames,
+                    $message, $assistantText, array_values($toolCalls),
                     $usageRecord->prompt_tokens, $usageRecord->completion_tokens,
                 );
 
@@ -199,7 +214,7 @@ class AiChatController extends Controller
                 try {
                     $this->chatLogService->logExchange(
                         $conversationId, $user, $companyId, $activeFiscalYear->id,
-                        $message, $assistantText, $toolNames,
+                        $message, $assistantText, array_values($toolCalls),
                         $promptTokens, $completionTokens, failed: true,
                     );
                 } catch (Throwable $logException) {
@@ -230,6 +245,13 @@ class AiChatController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    private function summarizeToolResult(mixed $result, ?string $error): string
+    {
+        $text = is_string($result) ? $result : (json_encode($result, JSON_UNESCAPED_UNICODE) ?: '');
+
+        return Str::limit(trim(($error ? "[error] {$error}\n" : '').$text), 4000, "\n… [truncated]");
     }
 
     private function conversationSessionKey(int $fiscalYearId): string
