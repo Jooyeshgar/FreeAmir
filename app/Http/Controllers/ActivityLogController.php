@@ -180,7 +180,7 @@ class ActivityLogController extends Controller
         $attributes = collect($details->get('attributes', []));
         $old = collect($details->get('old', []));
         $changeKeys = $attributes->keys()->merge($old->keys())->unique()
-            ->filter(fn (string $key): bool => ! $this->activityLogService->valuesAreEquivalent($old->get($key), $attributes->get($key)));
+            ->filter(fn (string $key): bool => ! $this->activityLogService->valuesAreEquivalent($activity->model_type, $key, $old->get($key), $attributes->get($key)));
         $fiscalYear = $fiscalYearLookup->get($details->get('fiscal_year_id'));
         $impersonatedUser = $impersonatedUsers->get($details->get('impersonated_user_id'));
         $isRequest = $activity->source === 'request';
@@ -303,7 +303,7 @@ class ActivityLogController extends Controller
             'modelType' => $modelType,
             'url' => $url,
             'changes' => $attributes->keys()->merge($old->keys())->unique()
-                ->filter(fn (string $key): bool => ! $this->activityLogService->valuesAreEquivalent($old->get($key), $attributes->get($key)))
+                ->filter(fn (string $key): bool => ! $this->activityLogService->valuesAreEquivalent($modelType, $key, $old->get($key), $attributes->get($key)))
                 ->map(fn (string $key): array => [
                     'model' => $modelContextLabel,
                     'url' => $url,

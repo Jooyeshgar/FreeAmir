@@ -23,6 +23,14 @@ class ActivityLogService
 
     private const IGNORED_MODEL_ATTRIBUTES = ['created_at', 'updated_at'];
 
+    private const NUMERIC_COLUMN_TYPES = [
+        'tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint',
+        'decimal', 'numeric', 'float', 'double', 'real',
+    ];
+
+    /** @var array<class-string<Model>, array<string, string>> */
+    private array $columnTypesByModel = [];
+
     private ?User $cachedActor = null;
 
     private bool $actorCached = false;
@@ -442,7 +450,7 @@ class ActivityLogService
         foreach (array_keys($attributes) as $key) {
             $oldValue = $this->sanitizeValue($model->getRawOriginal($key));
 
-            if ($this->valuesAreEquivalent($oldValue, $attributes[$key])) {
+            if ($this->valuesAreEquivalent($model::class, $key, $oldValue, $attributes[$key])) {
                 unset($attributes[$key]);
 
                 continue;
@@ -507,7 +515,7 @@ class ActivityLogService
             $attributes = [];
         } elseif ($existing['event'] !== 'created') {
             foreach (array_keys($attributes) as $attribute) {
-                if (array_key_exists($attribute, $old) && $this->valuesAreEquivalent($old[$attribute], $attributes[$attribute])) {
+                if (array_key_exists($attribute, $old) && $this->valuesAreEquivalent($model::class, $attribute, $old[$attribute], $attributes[$attribute])) {
                     unset($old[$attribute], $attributes[$attribute]);
                 }
             }
@@ -617,17 +625,30 @@ class ActivityLogService
         return Str::limit(json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: (string) $value, 500, '…');
     }
 
-    public function valuesAreEquivalent(mixed $old, mixed $new): bool
+    public function valuesAreEquivalent(?string $modelType, string $attribute, mixed $old, mixed $new): bool
     {
-        if ($old === $new) {
+        if ($old === $new || (is_scalar($old) && is_scalar($new) && (string) $old === (string) $new)) {
             return true;
         }
 
-        if (is_numeric($old) && is_numeric($new)) {
-            return $this->normalizeNumber($old) === $this->normalizeNumber($new);
+        return is_numeric($old) && is_numeric($new)
+            && $this->normalizeNumber($old) === $this->normalizeNumber($new)
+            && $this->hasNumericColumn($modelType, $attribute);
+    }
+
+    private function hasNumericColumn(?string $modelType, string $attribute): bool
+    {
+        if ($modelType === null || ! is_subclass_of($modelType, Model::class)) {
+            return false;
         }
 
-        return is_scalar($old) && is_scalar($new) && (string) $old === (string) $new;
+        if (! isset($this->columnTypesByModel[$modelType])) {
+            $model = new $modelType;
+            $columns = $model->getConnection()->getSchemaBuilder()->getColumns($model->getTable());
+            $this->columnTypesByModel[$modelType] = array_column($columns, 'type_name', 'name');
+        }
+
+        return in_array($this->columnTypesByModel[$modelType][$attribute] ?? null, self::NUMERIC_COLUMN_TYPES, true);
     }
 
     private function normalizeNumber(int|float|string $value): string

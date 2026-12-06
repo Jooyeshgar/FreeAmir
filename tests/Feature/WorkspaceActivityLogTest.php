@@ -6,6 +6,7 @@ use App\Models\Activity;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Product;
 use App\Models\User;
 use App\Services\ActivityLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,6 +19,33 @@ use Tests\TestCase;
 class WorkspaceActivityLogTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_history_shows_text_identifier_changes_and_hides_decimal_format_changes(): void
+    {
+        $viewer = $this->viewer();
+        $year = FiscalYear::factory()->create();
+        $viewer->fiscalYears()->sync([$year->id]);
+        $changes = [
+            'fiscal_year_id' => $year->id,
+            'old' => ['code' => '000731', 'selling_price' => '921.00'],
+            'attributes' => ['code' => '0731', 'selling_price' => '921.0000'],
+        ];
+        $modelActivity = $this->activity($viewer, $changes, Product::class);
+        $requestActivity = $this->activity($viewer, ['models' => [[
+            ...$changes,
+            'model_type' => Product::class,
+            'model_id' => $modelActivity->model_id,
+            'event' => 'updated',
+        ]]], source: 'request');
+
+        $this->actingAs($viewer);
+        foreach ([$modelActivity, $requestActivity] as $activity) {
+            $this->getJson(route('activity-logs.details', $activity))
+                ->assertOk()
+                ->assertJsonPath('html', fn (string $html): bool => str_contains($html, '>000731<')
+                    && str_contains($html, '>0731<') && ! str_contains($html, '921.00'));
+        }
+    }
 
     public function test_history_scans_do_not_transfer_large_saved_attributes_or_request_input(): void
     {
