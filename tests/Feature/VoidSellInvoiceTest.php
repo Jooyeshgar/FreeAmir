@@ -57,6 +57,8 @@ class VoidSellInvoiceTest extends TestCase
             Permission::firstOrCreate(['name' => 'invoices.void']),
             Permission::firstOrCreate(['name' => 'invoices.void-form']),
             Permission::firstOrCreate(['name' => 'invoices.show']),
+            Permission::firstOrCreate(['name' => 'invoices.edit']),
+            Permission::firstOrCreate(['name' => 'invoices.update']),
             Permission::firstOrCreate(['name' => 'products.show']),
             Permission::firstOrCreate(['name' => 'products.update']),
             Permission::firstOrCreate(['name' => 'products.recalculate-quantity']),
@@ -146,6 +148,78 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertEqualsWithDelta(100, $product->average_cost, 0.01);
         $this->assertTrue($voidInvoice->voidedInvoice()->exists());
+    }
+
+    public function test_void_invoice_edit_updates_metadata_without_reposting(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        $document = $void->document;
+        $items = $void->items()->orderBy('id')->get()->toArray();
+        $transactions = $document->transactions()->orderBy('id')->get()->toArray();
+        $stock = WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray();
+        $productBeforeEdit = $product->fresh()->only(['quantity', 'average_cost']);
+
+        $this->get(route('invoices.show', $void))->assertOk()->assertSee(route('invoices.edit', $void), false);
+        $this->get(route('invoices.edit', $void))->assertOk()
+            ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertDontSee('name="warehouse_id"', false);
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '۱۴۰۵/۰۴/۱۳',
+            'invoice_number' => '۷۰۱۴/۵۰',
+            'title' => 'عنوان اصلاح‌شده',
+            'returned_invoice_id' => null,
+            'invoice_type' => 'sell',
+            'transactions' => [],
+            'amount' => 0,
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $edited = $void->fresh();
+        $this->assertSame('2026-07-04', $edited->date->toDateString());
+        $this->assertSame(7014.5, (float) $edited->number);
+        $this->assertSame('عنوان اصلاح‌شده', $edited->title);
+        $this->assertSame($void->only(['document_id', 'returned_invoice_id', 'invoice_type', 'status', 'amount', 'warehouse_id']),
+            $edited->only(['document_id', 'returned_invoice_id', 'invoice_type', 'status', 'amount', 'warehouse_id']));
+        $this->assertSame('2026-07-04', $document->fresh()->date->toDateString());
+        $this->assertSame(__('For Void').' عنوان اصلاح‌شده', $document->fresh()->title);
+        $this->assertSame($items, $edited->items()->orderBy('id')->get()->toArray());
+        $this->assertSame($transactions, $document->transactions()->orderBy('id')->get()->toArray());
+        $this->assertSame($productBeforeEdit, $product->fresh()->only(['quantity', 'average_cost']));
+        $this->assertSame($stock, WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray());
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/13',
+            'invoice_number' => '7015',
+            'title' => '',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertNull($void->fresh()->title);
+        $this->assertSame(__('For Void').' '.__('Invoice #').'7015', $document->fresh()->title);
+    }
+
+    public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        $updateUrl = route('invoices.update', $void);
+        $editUrl = route('invoices.edit', $void);
+
+        $this->put($updateUrl, ['date' => '1405/04/10', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1405/07/31', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1406/01/01', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7012])->assertSessionHasErrors('invoice_number');
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7011])->assertSessionHasErrors('invoice_number');
+
+        MoadianHistory::create(['invoice_id' => $void->id, 'data' => ['status' => 'SUCCESS']]);
+        $this->from(route('invoices.show', $void))->get($editUrl)->assertRedirect(route('invoices.show', $void));
+        $this->put($updateUrl, ['date' => '1405/04/13', 'invoice_number' => 7014])->assertForbidden();
+        $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
     }
 
     public function test_void_invoice_keeps_original_sell_cost_snapshot_on_items(): void

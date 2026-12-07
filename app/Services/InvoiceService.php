@@ -909,7 +909,7 @@ class InvoiceService
                 'desc' => __('For Void').' '.($transaction->desc ?? ''),
                 'value' => -1 * $transaction->value,
             ])->all();
-            $documentTitle = __('For Void').' '.($invoiceData['title'] ?? (__('Invoice #').($invoiceData['number'] ?? '')));
+            $documentTitle = self::voidDocumentTitle($invoice);
         } else {
             $transactionBuilder = new InvoiceTransactionBuilder(self::itemsFormatterForSyncingInvoiceItems($invoice), $invoiceData);
             $buildResult = $transactionBuilder->build();
@@ -1809,6 +1809,56 @@ class InvoiceService
         }
 
         return $decision;
+    }
+
+    public function updateVoidMetadata(Invoice $invoice, string $date, float $number, ?string $title): void
+    {
+        DB::transaction(function () use ($invoice, $date, $number, $title) {
+            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+            $invoice = Invoice::query()->where('invoice_type', InvoiceType::VOID)->lockForUpdate()->findOrFail($invoice->id);
+            abort_if($invoice->isSentToMoadian(), 403);
+
+            $dateChanged = $date !== $invoice->date->toDateString();
+            $numberChanged = $number !== (float) $invoice->number;
+
+            if ($dateChanged) {
+                [$start, $end] = $fiscalYear->range();
+                if ($date < $start->toDateString() || $date > $end->toDateString()) {
+                    throw ValidationException::withMessages(['date' => __('Provide an invoice date within the selected fiscal year.')]);
+                }
+            }
+
+            if ($dateChanged || $numberChanged) {
+                $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->first();
+                if ($sale === null || $date < $sale->date->toDateString()) {
+                    throw ValidationException::withMessages([
+                        'date' => $sale === null ? __('Voided invoice is not approved') : __('Void invoice date cannot be earlier than the invoice date.'),
+                    ]);
+                }
+
+                $numbers = app(InvoiceNumberService::class);
+                $fiscalYearId = (int) $invoice->fiscal_year_id;
+                if ($numberChanged && $numbers->numberIsTaken(InvoiceType::VOID, $number, $fiscalYearId, $sale->id)) {
+                    throw ValidationException::withMessages([
+                        'invoice_number' => trans('validation.unique', ['attribute' => __('Invoice Number')]),
+                    ]);
+                }
+
+                $orderError = $numbers->orderViolation(InvoiceType::VOID, $number, $date, $fiscalYearId, $invoice->id, $sale->id);
+                if ($orderError !== null) {
+                    throw ValidationException::withMessages(['invoice_number' => $orderError]);
+                }
+            }
+
+            $invoice->update(['date' => $date, 'number' => $number, 'title' => $title]);
+            $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
+        }, 5);
+    }
+
+    private static function voidDocumentTitle(Invoice $invoice): string
+    {
+        return mb_substr(__('For Void').' '.($invoice->title ?? (__('Invoice #').(float) $invoice->number)), 0, 255);
     }
 
     public function voidInvoice(Invoice $invoice, User $user, string $date, float $number): array

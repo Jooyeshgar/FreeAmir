@@ -453,7 +453,7 @@ class InvoiceController extends Controller
         }
 
         if ($invoice->invoice_type->isVoid()) {
-            return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
+            return view('invoices.edit-void', compact('invoice'));
         }
 
         $invoice->load('customer', 'document.transactions', 'items'); // Eager load relationships
@@ -526,12 +526,34 @@ class InvoiceController extends Controller
      *
      * @return RedirectResponse
      */
-    public function update(StoreInvoiceRequest $request, Invoice $invoice)
+    public function update(Request $request, Invoice $invoice)
     {
         if ($invoice->invoice_type->isVoid()) {
-            return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
+            abort_if($invoice->isSentToMoadian(), 403);
+
+            if (is_scalar($request->input('invoice_number'))) {
+                $request->merge([
+                    'invoice_number' => str_replace(['/', '٫'], '.', toEnglish((string) $request->input('invoice_number'))),
+                ]);
+            }
+
+            $validated = $request->validate([
+                'date' => ['required', 'string'],
+                'invoice_number' => ['required', 'regex:/^\d{1,14}(?:\.\d{1,2})?$/D', 'numeric', 'gt:0'],
+                'title' => ['nullable', 'string', 'max:255'],
+            ]);
+
+            $this->invoiceService->updateVoidMetadata(
+                $invoice,
+                jalaliInputToGregorian($validated['date']),
+                (float) $validated['invoice_number'],
+                $validated['title'] ?? null,
+            );
+
+            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
         }
 
+        $request = app(StoreInvoiceRequest::class);
         $validated = $request->validated();
         $extensionPayloads = $this->validatedExtensionPayloads($request, $invoice);
         $invoiceData = InvoiceService::extractInvoiceData($validated);

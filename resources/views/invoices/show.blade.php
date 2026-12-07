@@ -1420,7 +1420,7 @@
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$isSentToMoadian)
+                    @if (!$fiscalYearClosed && !$isSentToMoadian && ($invoice->invoice_type->isVoid() || !$invoice->status->isApprovedOrSettled()))
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">
@@ -1431,7 +1431,7 @@
                         </a>
                     @else
                         <span class="tooltip"
-                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($isSentToMoadian ? __('Editing is not allowed for invoices sent to Moadian.') : ($invoice->invoice_type->isVoid() ? __('Editing is not allowed for void invoices.') : __('Editing is not allowed for approved invoices.'))) }}">
+                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($isSentToMoadian ? __('Editing is not allowed for invoices sent to Moadian.') : __('Editing is not allowed for approved invoices.')) }}">
                             <button class="btn btn-sm lg:btn-md btn-primary gap-2 btn-disabled cursor-not-allowed">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                     viewBox="0 0 24 24" stroke="currentColor">
