@@ -13,6 +13,7 @@ use App\Models\PersonnelRequest;
 use App\Models\PublicHoliday;
 use App\Models\SalaryDecree;
 use App\Models\TaxSlab;
+use Brick\Math\BigDecimal;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -84,6 +85,53 @@ class PayrollService
     private float $taxBase = 0.0;
 
     private float $taxExemptions = 0.0;
+
+    /** @param  iterable<Payroll>  $payrolls */
+    public function gregorianTrend(int $year, iterable $payrolls): Collection
+    {
+        $periods = [];
+        foreach (range(1, 12) as $month) {
+            $start = Carbon::parse(jalali_to_gregorian($year, $month, 1, '-'))->startOfDay();
+            $end = $start->copy()->addDays(getDaysInJalaliMonth($year, $month) - 1)->endOfDay();
+            $periods[$month] = [$start, $end, ChartCalendar::gregorianMonthDays($start, $end)];
+        }
+
+        $months = ChartCalendar::gregorianMonths($periods[1][0], $periods[12][1]);
+        $employees = [];
+        $totals = [];
+        $metrics = [
+            'gross' => 'total_earnings',
+            'deductions' => 'total_deductions',
+            'net' => 'net_payment',
+            'employer_insurance' => 'employer_insurance',
+        ];
+
+        foreach ($payrolls as $payroll) {
+            [$start, $end, $days] = $periods[$payroll->month];
+            $issueDate = $payroll->issue_date;
+            if ($issueDate?->betweenIncluded($start, $end)) {
+                $days = [$issueDate->format('Y-m') => 1];
+            }
+
+            foreach (array_keys($days) as $key) {
+                $employees[$key][$payroll->employee_id] = true;
+            }
+            foreach ($metrics as $metric => $attribute) {
+                foreach (ChartCalendar::prorate($payroll->{$attribute}, $days) as $key => $share) {
+                    $totals[$key][$metric] = ($totals[$key][$metric] ?? BigDecimal::zero())->plus($share);
+                }
+            }
+        }
+
+        return collect($months)->map(function (string $label, string $key) use ($metrics, $totals, $employees) {
+            $row = ['label' => $label, 'employee_count' => count($employees[$key] ?? [])];
+            foreach (array_keys($metrics) as $metric) {
+                $row[$metric] = ($totals[$key][$metric] ?? null)?->toFloat() ?? 0.0;
+            }
+
+            return $row;
+        })->values();
+    }
 
     public function createFromAttendance(MonthlyAttendance $attendance, SalaryDecree $decree, int $fiscalYearId): Payroll
     {
