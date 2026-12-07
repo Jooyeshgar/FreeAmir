@@ -10,6 +10,7 @@ use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Streaming\Events\Error as AiStreamError;
@@ -62,6 +63,15 @@ class AiChatController extends Controller
             ], $quota['status']);
         }
 
+        // One in-flight stream per user: the quota check is not atomic with usage recording,
+        // so parallel requests could otherwise all pass the check and overshoot the daily limit.
+        $streamLock = Cache::lock('ai-chat-stream:'.$user->id, 130);
+        if (! $streamLock->get()) {
+            return response()->json([
+                'message' => __('Another AI request is still in progress. Please wait for it to finish.'),
+            ], 429);
+        }
+
         $this->rateLimitService->hitRateLimit($user, $companyId);
         $runtime = $this->aiConfigService->applyRuntimeConfig();
 
@@ -80,7 +90,7 @@ class AiChatController extends Controller
             history: $history,
         );
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId): void {
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamLock): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -91,6 +101,7 @@ class AiChatController extends Controller
             $promptTokens = 0;
             $completionTokens = 0;
             $toolCalls = [];
+            $streamFailed = false;
 
             try {
                 $stream = $agent->stream(
@@ -133,6 +144,7 @@ class AiChatController extends Controller
                             'successful' => $event->successful,
                         ]);
                     } elseif ($event instanceof AiStreamError) {
+                        $streamFailed = true;
                         report(new \RuntimeException('AI stream error: '.$event->message));
                         $this->emitSseEvent([
                             'type' => 'error',
@@ -163,19 +175,22 @@ class AiChatController extends Controller
                     $conversationId, $user, $companyId, $activeFiscalYear->id,
                     $message, $assistantText, array_values($toolCalls),
                     $usageRecord->prompt_tokens, $usageRecord->completion_tokens,
+                    failed: $streamFailed,
                 );
 
                 $updatedQuota = $this->rateLimitService->checkQuota($user, $companyId);
 
-                $this->emitSseEvent([
-                    'type' => 'done',
-                    'usage' => [
-                        'prompt_tokens' => $usageRecord->prompt_tokens,
-                        'completion_tokens' => $usageRecord->completion_tokens,
-                        'total_tokens' => $usageRecord->total_tokens,
-                    ],
-                    'quota' => $updatedQuota,
-                ]);
+                if (! $streamFailed) {
+                    $this->emitSseEvent([
+                        'type' => 'done',
+                        'usage' => [
+                            'prompt_tokens' => $usageRecord->prompt_tokens,
+                            'completion_tokens' => $usageRecord->completion_tokens,
+                            'total_tokens' => $usageRecord->total_tokens,
+                        ],
+                        'quota' => $updatedQuota,
+                    ]);
+                }
             } catch (Throwable $exception) {
                 report($exception);
 
@@ -213,6 +228,8 @@ class AiChatController extends Controller
                     'message' => __('AI assistant failed to respond. Please try again.'),
                 ]);
             }
+
+            $streamLock->release();
 
             echo "data: [DONE]\n\n";
             $this->flushOutput();

@@ -24,6 +24,7 @@ use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\Meta;
@@ -427,5 +428,30 @@ class AiAgentChatTest extends TestCase
             ->postJson(route('ai.chat.stream'), ['message' => 'سوال دوم'])
             ->assertStatus(429)
             ->assertJsonPath('quota.allowed', false);
+    }
+
+    public function test_second_stream_is_rejected_while_one_is_in_flight_and_lock_is_released_after(): void
+    {
+        $this->enableAiConfig(userDailyTokens: 50000, companyDailyTokens: 500000, rpm: 100);
+
+        AccountingAssistantAgent::fake(['پاسخ']);
+
+        $lock = Cache::lock('ai-chat-stream:'.$this->user->id, 130);
+        $this->assertTrue($lock->get());
+
+        $this->actingAs($this->user)
+            ->postJson(route('ai.chat.stream'), ['message' => 'سوال همزمان'])
+            ->assertStatus(429);
+
+        $lock->release();
+
+        $response = $this->actingAs($this->user)
+            ->post(route('ai.chat.stream'), ['message' => 'سوال بعدی']);
+        $response->assertOk();
+        $response->streamedContent();
+
+        $again = Cache::lock('ai-chat-stream:'.$this->user->id, 130);
+        $this->assertTrue($again->get());
+        $again->release();
     }
 }

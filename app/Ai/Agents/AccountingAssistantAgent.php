@@ -64,7 +64,7 @@ Web Session Context:
 - Active company currency: {$currency}
 - Today (Jalali): {$jalaliDate} | Today (Gregorian): {$today->toDateString()}
 - Default response language: {$defaultLanguage} (or match the user's message language).
-- Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this, only to refresh or switch fiscal years):
+- Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this. The active fiscal year is fixed by the user's web session and cannot be switched from the chat):
 {$contextJson}
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
 TEXT.$employeeRules;
