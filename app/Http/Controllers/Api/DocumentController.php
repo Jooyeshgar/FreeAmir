@@ -206,6 +206,7 @@ class DocumentController extends Controller
 
             return [
                 'id' => $t->id,
+                'subject_id' => $t->subject_id,
                 'subject' => $t->subject ? [
                     'id' => $t->subject->id,
                     'code' => $t->subject->code,
@@ -237,12 +238,15 @@ class DocumentController extends Controller
         ];
 
         if ($withFiles) {
-            $data['files'] = $document->documentFiles->map(fn ($f) => [
+            $files = $document->documentFiles->map(fn ($f) => [
                 'id' => $f->id,
                 'title' => $f->title,
                 'name' => $f->name,
                 'created_at' => $f->created_at,
             ])->values();
+
+            $data['files'] = $files;
+            $data['document_files'] = $files;
         }
 
         return $data;
