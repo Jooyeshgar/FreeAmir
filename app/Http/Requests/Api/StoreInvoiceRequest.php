@@ -15,13 +15,17 @@ class StoreInvoiceRequest extends SharedStoreInvoiceRequest
      */
     protected function prepareForValidation(): void
     {
-        $date = trim((string) $this->input('date'));
+        $gregorianDate = null;
 
-        if (preg_match('/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/', $date, $matches) && (int) $matches[1] >= 1700) {
-            $this->merge(['date' => convertToJalali(str_replace('/', '-', $date), true)]);
+        if ($this->filled('date')) {
+            // The calendar is detected from the value itself, so Jalali and
+            // Gregorian inputs behave identically in every locale and an
+            // invalid date is rejected before any record is written.
+            $gregorianDate = jalaliInputToGregorian($this->input('date'), 'date');
         }
 
-        if (is_array($this->input('items'))) {
+        if (is_array($this->input('items'))
+            && collect($this->input('items'))->every(fn ($item) => is_array($item))) {
             $this->merge([
                 'transactions' => collect($this->input('items'))->map(fn (array $item) => [
                     'item_id' => ($item['item_type'] ?? '').'-'.($item['item_id'] ?? ''),
@@ -40,6 +44,13 @@ class StoreInvoiceRequest extends SharedStoreInvoiceRequest
         }
 
         parent::prepareForValidation();
+
+        // The shared normalizer converts the date with the active locale; the
+        // value-based Gregorian result is re-pinned here to stay independent
+        // of the application language.
+        if ($gregorianDate !== null) {
+            $this->merge(['date' => $gregorianDate]);
+        }
     }
 
     /**
@@ -51,6 +62,7 @@ class StoreInvoiceRequest extends SharedStoreInvoiceRequest
     {
         return array_merge(parent::rules(), [
             'items' => ['required', 'array', 'min:1'],
+            'items.*' => ['array'],
             'items.*.item_type' => ['required', 'string', Rule::in(['product', 'service'])],
             'items.*.item_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'numeric', 'min:0'],
