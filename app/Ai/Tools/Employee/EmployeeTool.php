@@ -67,7 +67,9 @@ abstract class EmployeeTool implements Tool
         try {
             return Carbon::createFromFormat('Y-m-d', $input)->toDateString();
         } catch (\Throwable) {
-            throw ValidationException::withMessages([$field => __('The :attribute format is invalid.', ['attribute' => $field])]);
+            $attribute = __("validation.attributes.{$field}");
+
+            throw ValidationException::withMessages([$field => __('The :attribute format is invalid.', ['attribute' => $attribute])]);
         }
     }
 

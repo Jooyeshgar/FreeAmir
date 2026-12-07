@@ -4017,6 +4017,5 @@
     "Invalid invoice type.": "Invalid invoice type.",
     "No invoices found in fiscal year :year.": "No invoices found in fiscal year :year.",
     "Found :total matching invoices (showing page :page of :last_page).": "Found :total matching invoices (showing page :page of :last_page).",
-    "AI assistant failed to respond.": "AI assistant failed to respond.",
-    "RPM": "RPM"
+    "Milliseconds": "ms"
 }

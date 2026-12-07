@@ -61,7 +61,7 @@
                     @if ($message->role === 'user')
                         <div class="whitespace-pre-wrap leading-6">{{ $message->content }}</div>
                     @else
-                        <div class="ai-markdown leading-6">{!! \Illuminate\Support\Str::markdown($message->content, ['html_input' => 'escape', 'allow_unsafe_links' => false]) !!}</div>
+                        <x-ai-markdown>{!! \Illuminate\Support\Str::markdown($message->content, ['html_input' => 'escape', 'allow_unsafe_links' => false]) !!}</x-ai-markdown>
                     @endif
                     <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                         <span>{{ formatDateTime($message->created_at) }}</span>

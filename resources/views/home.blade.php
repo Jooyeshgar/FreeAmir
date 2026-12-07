@@ -86,15 +86,15 @@
                                 headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
                             });
                             if (!response.ok) {
-                                throw new Error('{{ __('AI request failed.') }}');
+                                throw new Error(@js(__('AI request failed.')));
                             }
                             const payload = await response.json();
                             this.messages = payload.messages || [];
                             this.currentConversation = id;
                             this.historyOpen = false;
                             this.scrollToBottom();
-                        } catch (error) {
-                            this.errorMessage = error.message;
+                        } catch {
+                            this.errorMessage = @js(__('AI request failed.'));
                         }
                     },
 
@@ -146,6 +146,9 @@
                         const assistantIndex = this.messages.push({ role: 'assistant', content: '', tools: [] }) - 1;
                         this.scrollToBottom();
 
+                        const responseFailureMessage = @js(__('AI assistant failed to respond. Please try again.'));
+                        let failureMessage = responseFailureMessage;
+
                         try {
                             const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
                             const response = await fetch(config.streamUrl, {
@@ -164,7 +167,8 @@
                                 if (payload.quota) {
                                     this.quota = payload.quota;
                                 }
-                                throw new Error(payload.message || '{{ __('AI request failed.') }}');
+                                failureMessage = payload.message || @js(__('AI request failed.'));
+                                throw new Error(failureMessage);
                             }
 
                             const reader = response.body.getReader();
@@ -206,13 +210,13 @@
                                         } else if (event.type === 'done' && event.quota) {
                                             this.quota = event.quota;
                                         } else if (event.type === 'error') {
-                                            this.errorMessage = event.message || '{{ __('AI assistant failed to respond.') }}';
+                                            this.errorMessage = event.message || responseFailureMessage;
                                         }
                                     }
                                 }
                             }
-                        } catch (error) {
-                            this.errorMessage = error.message || '{{ __('AI assistant failed to respond.') }}';
+                        } catch {
+                            this.errorMessage = failureMessage;
                             if (!this.messages[assistantIndex].content) {
                                 this.messages.pop();
                             }

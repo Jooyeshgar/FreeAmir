@@ -153,10 +153,11 @@ class EmployeeAiToolsTest extends TestCase
 
     public function test_hourly_request_requires_times_and_rejects_bad_input(): void
     {
+        app()->setLocale('fa');
         $tool = new CreatePersonnelRequestTool($this->user);
 
-        $this->assertStringContainsString('start_time', $this->runTool($tool, ['request_type' => 'REMOTE_WORK', 'request_date' => '1405/02/10']));
-        $this->assertStringContainsString('MCP tool error', $this->runTool($tool, ['request_type' => 'REMOTE_WORK', 'request_date' => 'nonsense', 'start_time' => '08:00', 'end_time' => '09:00']));
+        $this->assertStringContainsString('وارد کردن ساعت شروع و ساعت پایان برای این نوع درخواست الزامی است.', $this->runTool($tool, ['request_type' => 'REMOTE_WORK', 'request_date' => '1405/02/10']));
+        $this->assertStringContainsString('فرمت تاریخ درخواست معتبر نیست.', $this->runTool($tool, ['request_type' => 'REMOTE_WORK', 'request_date' => 'nonsense', 'start_time' => '08:00', 'end_time' => '09:00']));
         $this->assertStringContainsString('MCP tool error', $this->runTool($tool, ['request_type' => 'REMOTE_WORK', 'request_date' => '1405/02/10', 'start_time' => '10:00', 'end_time' => '09:00']));
         $this->assertSame(0, PersonnelRequest::count());
 
@@ -167,6 +168,7 @@ class EmployeeAiToolsTest extends TestCase
 
     public function test_employee_lists_and_cancels_only_their_own_pending_requests(): void
     {
+        app()->setLocale('fa');
         $mine = PersonnelRequest::factory()->create([
             'fiscal_year_id' => $this->fiscalYear->id,
             'employee_id' => $this->employee->id,
@@ -191,7 +193,7 @@ class EmployeeAiToolsTest extends TestCase
         $this->assertEqualsCanonicalizing([$mine->id, $approved->id], array_column($list['requests'], 'id'));
 
         $cancel = new CancelPersonnelRequestTool($this->user);
-        $this->assertStringContainsString('not found', $this->runTool($cancel, ['request_id' => $theirs->id]));
+        $this->assertStringContainsString('درخواست پرسنلی پیدا نشد.', $this->runTool($cancel, ['request_id' => $theirs->id]));
         $this->assertDatabaseHas('personnel_requests', ['id' => $theirs->id]);
         $this->assertStringContainsString('MCP tool error', $this->runTool($cancel, ['request_id' => $approved->id]));
         $this->assertDatabaseHas('personnel_requests', ['id' => $approved->id]);

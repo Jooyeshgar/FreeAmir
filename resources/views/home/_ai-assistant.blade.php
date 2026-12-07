@@ -129,7 +129,7 @@
                             <div class="whitespace-pre-wrap leading-6" x-text="msg.content"></div>
                         </template>
                         <template x-if="msg.role !== 'user'">
-                            <div class="ai-markdown leading-6" x-html="window.renderAiMarkdown(msg.content)"></div>
+                            <x-ai-markdown x-html="window.renderAiMarkdown(msg.content)" />
                         </template>
                     </div>
                 </div>

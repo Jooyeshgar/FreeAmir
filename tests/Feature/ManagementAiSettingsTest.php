@@ -130,6 +130,16 @@ class ManagementAiSettingsTest extends TestCase
         AiConnectionTestAgent::assertPrompted('Reply with OK.');
     }
 
+    public function test_ai_settings_show_persian_validation_field_names(): void
+    {
+        $this->actingAs($this->admin)
+            ->withSession(['locale' => 'fa'])
+            ->putJson(route('management.ai-settings.update'), [])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.ai_model.0', 'فیلد مدل پیش‌فرض هوش مصنوعی الزامی است.')
+            ->assertJsonPath('errors.ai_default_rpm.0', 'فیلد حداکثر درخواست پیش‌فرض در دقیقه الزامی است.');
+    }
+
     public function test_test_connection_reports_missing_token_cleanly(): void
     {
         $response = $this->actingAs($this->admin)

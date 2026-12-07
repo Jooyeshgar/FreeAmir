@@ -100,7 +100,10 @@
                 :class="testResult?.ok ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <span x-text="testResult?.message"></span>
-                    <span class="font-mono" dir="ltr" x-show="testResult?.latency_ms !== undefined" x-text="(testResult?.latency_ms ?? 0) + ' ms'"></span>
+                    <span class="font-mono" x-show="testResult?.latency_ms !== undefined">
+                        <span x-text="Number(testResult?.latency_ms ?? 0).toLocaleString(document.documentElement.lang)"></span>
+                        {{ __('Milliseconds') }}
+                    </span>
                 </div>
             </div>
 
@@ -198,7 +201,7 @@
                         <th>{{ __('Company') }}</th>
                         <th>{{ __('User') }}</th>
                         <th>{{ __('Daily Token Limit') }}</th>
-                        <th>{{ __('RPM') }}</th>
+                        <th>{{ __('Requests / Minute') }}</th>
                         <th>{{ __('Used Today') }}</th>
                         <th>{{ __('Status') }}</th>
                         <th class="text-end">{{ __('Actions') }}</th>
