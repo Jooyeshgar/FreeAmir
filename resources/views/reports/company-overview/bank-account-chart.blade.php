@@ -57,15 +57,7 @@
                     }
                 },
                 updateData(data) {
-                    const formattedLabels = data.labels.map(label => {
-                        if (label.match(/^\d{4}-\d{2}-\d{2}$/)) {
-                            const [year, month, day] = label.split('-');
-                            return convertToLocaleDigits(convertToJalali(year, month, day));
-                        }
-                        return label;
-                    });
-
-                    accountBalanceChart.data.labels = formattedLabels;
+                    accountBalanceChart.data.labels = data.labels;
                     accountBalanceChart.data.datasets[0].data = data.datas;
                     accountBalanceChart.update();
                 }

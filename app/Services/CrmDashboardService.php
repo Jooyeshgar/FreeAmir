@@ -23,6 +23,13 @@ class CrmDashboardService
 
         [$monthStart, $monthEnd] = $this->jalaliMonthRange($fiscalYear, $currentJalaliMonth);
         [$yearStart, $yearEnd] = $fiscalYearModel->range();
+        $currentMonthLabel = $this->jalaliMonthName($currentJalaliMonth);
+        if (app()->isLocale('en')) {
+            $today = now('Asia/Tehran');
+            $monthStart = $today->copy()->startOfMonth()->max($yearStart);
+            $monthEnd = $today->copy()->endOfMonth()->min($yearEnd);
+            $currentMonthLabel = $today->format('F');
+        }
 
         // Net sell amount per customer (sell - return_sell) for the whole fiscal year.
         $yearSellByCustomer = $this->netSellByCustomer($yearStart, $yearEnd);
@@ -38,7 +45,7 @@ class CrmDashboardService
 
         return [
             'fiscalYear' => $fiscalYear,
-            'currentMonthLabel' => $this->jalaliMonthName($currentJalaliMonth),
+            'currentMonthLabel' => $currentMonthLabel,
             'metrics' => [
                 'salesThisMonth' => array_sum($monthSellByCustomer),
                 'paidThisMonth' => $this->receiptsBetween($ledger->keys()->all(), $monthStart, $monthEnd),
@@ -271,7 +278,7 @@ class CrmDashboardService
     }
 
     /**
-     * Net sell amount per Jalali month across the fiscal year.
+     * Net sell amount per displayed calendar month across the fiscal year.
      */
     private function salesTrend(Carbon $yearStart, Carbon $yearEnd): array
     {
@@ -281,21 +288,21 @@ class CrmDashboardService
             ->whereBetween('date', [$yearStart, $yearEnd])
             ->get(['date', 'amount', 'invoice_type']);
 
-        $totals = array_fill(1, 12, 0.0);
+        $english = app()->isLocale('en');
+        $months = $english
+            ? ChartCalendar::gregorianMonths($yearStart, $yearEnd)
+            : array_map($this->jalaliMonthName(...), array_combine(range(1, 12), range(1, 12)));
+        $totals = array_fill_keys(array_keys($months), 0.0);
         foreach ($rows as $row) {
-            $month = (int) toEnglish(jdate('m', $row->date->timestamp));
+            $month = $english ? $row->date->format('Y-m') : (int) toEnglish(jdate('m', $row->date->timestamp));
             $sign = $row->invoice_type === InvoiceType::RETURN_SELL ? -1 : 1;
             $totals[$month] += $sign * (float) $row->amount;
         }
 
-        $labels = [];
-        $values = [];
-        foreach (range(1, 12) as $month) {
-            $labels[] = $this->jalaliMonthName($month);
-            $values[] = round($totals[$month], 2);
-        }
-
-        return ['labels' => $labels, 'values' => $values];
+        return [
+            'labels' => array_values($months),
+            'values' => array_values(array_map(fn (float $total) => round($total, 2), $totals)),
+        ];
     }
 
     /**

@@ -183,6 +183,28 @@ class WarehouseDashboardTest extends TestCase
         );
     }
 
+    public function test_english_movement_charts_use_gregorian_invoice_months(): void
+    {
+        app()->setLocale('en');
+        $group = ProductGroup::factory()->withSubjects()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $product = Product::factory()->withGroup($group)->withSubjects()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $this->stockMovement($product, InvoiceType::BUY, 2, 1, '2026-03-25');
+        $this->stockMovement($product, InvoiceType::BUY, 3, 2, '2026-04-02');
+
+        $data = app(WarehouseDashboardService::class)->dashboard(['period' => 'year']);
+        $trend = $data['monthlyMovement'];
+        $categories = $data['monthlyMovementByCategory'];
+
+        $this->assertCount(13, $trend['labels']);
+        $this->assertSame(['Mar 2026', 'Apr 2026'], array_slice($trend['labels'], 0, 2));
+        $this->assertSame('Mar 2027', end($trend['labels']));
+        $this->assertSame([2.0, 3.0], array_slice($trend['in'], 0, 2));
+        $this->assertSame(5.0, array_sum($trend['in']));
+        $this->assertSame($trend['labels'], $categories['labels']);
+        $this->assertSame($trend['in'], $categories['datasets'][0]['in']);
+        $this->assertStringContainsString('2026/03/', $data['periodLabel']);
+    }
+
     public function test_short_periods_are_clamped_to_the_active_fiscal_year(): void
     {
         Carbon::setTestNow(Carbon::parse(jalali_to_gregorian(1405, 1, 10, '-').' 12:00:00'));

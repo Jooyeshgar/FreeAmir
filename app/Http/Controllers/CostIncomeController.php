@@ -27,17 +27,23 @@ class CostIncomeController extends Controller
         $forecastProfit = $forecastTotals['forecastIncome'] + $forecastTotals['forecastExpense'];
         $actualCompletedProfit = $forecastTotals['actualIncome'] + $forecastTotals['actualExpense'];
         $profitCompletionPercent = $forecastProfit > 0 ? max(0, min(100, round($actualCompletedProfit / $forecastProfit * 100))) : 0;
-        $monthlyIncome = array_combine($forecastChart['labels'], array_map(fn (int|float|null $value) => abs((float) ($value ?? 0)), $forecastChart['actualIncome']));
-        $monthlyCost = array_combine($forecastChart['labels'], array_map(fn (int|float|null $value) => abs((float) ($value ?? 0)), $forecastChart['actualExpense']));
-        $forecastIncome = array_combine($forecastChart['labels'], array_map(fn (int|float $value) => abs((float) $value), $forecastChart['forecastIncome']));
-        $forecastExpense = array_combine($forecastChart['labels'], array_map(fn (int|float $value) => abs((float) $value), $forecastChart['forecastExpense']));
+        $english = app()->isLocale('en');
+        $incomeValues = fn (int|float|null $value): float => $english ? (float) $value : abs((float) $value);
+        $expenseValues = fn (int|float|null $value): float => $english ? 0.0 - (float) $value : abs((float) $value);
+        $monthlyIncome = array_combine($forecastChart['labels'], array_map($incomeValues, $forecastChart['actualIncome']));
+        $monthlyCost = array_combine($forecastChart['labels'], array_map($expenseValues, $forecastChart['actualExpense']));
+        $forecastIncome = array_combine($forecastChart['labels'], array_map($incomeValues, $forecastChart['forecastIncome']));
+        $forecastExpense = array_combine($forecastChart['labels'], array_map($expenseValues, $forecastChart['forecastExpense']));
         $forecastMonths = $this->monthlyBudgetService->translatedMonths();
         $fiscalYear = (int) (config('active-company-fiscal-year') ?? toEnglish(jdate('Y')));
         $currentYear = (int) toEnglish(jdate('Y'));
         $firstDefaultForecastMonth = $fiscalYear === $currentYear ? (int) toEnglish(jdate('n')) : 1;
         $defaultForecastMonths = range($firstDefaultForecastMonth, 12);
         $forecastSubjects = $this->subjectService->buildSubjectTreeFromCollection($this->monthlyBudgetService->selectableSubjects());
-        $monthlyBudgetLinks = collect(array_keys(MonthlyBudgetService::MONTHS))->map(fn (int $month) => route('budgets.index', ['month' => $month]))->values()->all();
+        $monthlyBudgetLinks = array_map(
+            fn (int $month) => route('budgets.index', ['month' => $month]),
+            $forecastChart['jalaliMonths'] ?? array_keys(MonthlyBudgetService::MONTHS),
+        );
         $monthsWithoutDocuments = collect($forecastChart['labels'])->filter(fn (string $label, int $index) => ($forecastChart['documentCounts'][$index] ?? 0) === 0)->values()->all();
         $monthsWithoutDocumentsLabel = Arr::join($monthsWithoutDocuments, config('app.locale') === 'fa' ? '، ' : ', ', ' '.__('and').' ');
 

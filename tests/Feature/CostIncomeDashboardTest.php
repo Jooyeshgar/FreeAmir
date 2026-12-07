@@ -135,6 +135,36 @@ class CostIncomeDashboardTest extends TestCase
             ->assertViewHas('profitCompletionPercent', 8);
     }
 
+    public function test_english_budget_chart_rebuckets_actuals_and_prorates_forecasts_by_days(): void
+    {
+        $income = $this->nonPermanentSubject('Forecast income', SubjectType::CREDITOR);
+        $expense = $this->nonPermanentSubject('Forecast expense', SubjectType::DEBTOR);
+        foreach (range(1, 12) as $month) {
+            MonthlyBudget::create(['fiscal_year_id' => $this->fiscalYearId, 'subject_id' => $income->id, 'month' => $month, 'budget_type' => 'income', 'forecast_amount' => 310]);
+            MonthlyBudget::create(['fiscal_year_id' => $this->fiscalYearId, 'subject_id' => $expense->id, 'month' => $month, 'budget_type' => 'expense', 'forecast_amount' => 100]);
+        }
+        $this->transaction($income->id, 100.25, '2026-03-25');
+        $this->transaction($income->id, 200.50, '2026-04-02');
+        $this->transaction($income->id, 300, '2027-03-08');
+        $this->transaction($expense->id, -50.50, '2026-04-02');
+        $this->transaction($income->id, 1000, '2026-04-04', approved: false);
+        $this->grant('reports.cost-income');
+
+        $response = $this->actingAs($this->user)->withSession(['locale' => 'en'])->get(route('reports.cost-income'))->assertOk();
+        $actualIncome = $response->viewData('monthlyIncome');
+        $this->assertCount(13, $actualIncome);
+        $this->assertSame(100.25, $actualIncome['Mar 2026']);
+        $this->assertSame(200.50, $actualIncome['Apr 2026']);
+        $this->assertSame(300.0, $actualIncome['Mar 2027']);
+        $this->assertSame(600.75, array_sum($actualIncome));
+        $this->assertSame(50.50, $response->viewData('monthlyCost')['Apr 2026']);
+        $this->assertSame(110.0, $response->viewData('forecastIncome')['Mar 2026']);
+        $this->assertSame(35.48, $response->viewData('forecastExpense')['Mar 2026']);
+        $this->assertEqualsWithDelta(3720.0, array_sum($response->viewData('forecastIncome')), 0.001);
+        $this->assertEqualsWithDelta(1200.0, array_sum($response->viewData('forecastExpense')), 0.001);
+        $this->assertSame(route('budgets.index', ['month' => 12]), $response->viewData('monthlyBudgetLinks')[12]);
+    }
+
     public function test_missing_document_months_use_the_configured_english_list_separators(): void
     {
         config(['app.locale' => 'en']);

@@ -16,6 +16,7 @@ use App\Models\Product;
 use App\Models\Service;
 use App\Models\Subject;
 use App\Models\Transaction;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -661,7 +662,7 @@ class MonthlyBudgetService
 
         return [
             'monthly' => $monthly,
-            'chart' => [
+            'chart' => app()->isLocale('en') ? $this->gregorianBudgetChart($monthly) : [
                 'labels' => array_values($this->translatedMonths()),
                 'forecastIncome' => $monthly->pluck('forecastIncome')->values()->all(),
                 'forecastExpense' => $monthly->pluck('forecastExpense')->values()->all(),
@@ -675,6 +676,50 @@ class MonthlyBudgetService
                 'actualIncome' => (float) $monthly->where('hasDocuments', true)->sum('actualIncome'),
                 'actualExpense' => (float) $monthly->where('hasDocuments', true)->sum('actualExpense'),
             ],
+        ];
+    }
+
+    private function gregorianBudgetChart(Collection $monthly): array
+    {
+        [$from, $to] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
+        $labels = ChartCalendar::gregorianMonths($from, $to);
+        $forecastIncome = $forecastExpense = array_fill_keys(array_keys($labels), 0.0);
+        $jalaliMonths = $largestOverlaps = [];
+
+        foreach ($monthly as $month => $analysis) {
+            [$start, $end] = array_map(Carbon::parse(...), $this->monthDateRange($month));
+            $days = ChartCalendar::gregorianMonthDays($start, $end);
+            foreach (ChartCalendar::prorate($analysis['forecastIncome'], $days) as $key => $share) {
+                $forecastIncome[$key] += $share->toFloat();
+            }
+            foreach (ChartCalendar::prorate($analysis['forecastExpense'], $days) as $key => $share) {
+                $forecastExpense[$key] += $share->toFloat();
+            }
+            foreach ($days as $key => $overlap) {
+                if ($overlap > ($largestOverlaps[$key] ?? 0)) {
+                    $largestOverlaps[$key] = $overlap;
+                    $jalaliMonths[$key] = $month;
+                }
+            }
+        }
+
+        $actualIncome = $actualExpense = $documentCounts = [];
+        foreach (ChartCalendar::gregorianMonthRanges($from, $to) as [$start, $end]) {
+            $documentCount = $this->approvedDocumentCount($start, $end);
+            $amounts = $documentCount ? $this->actualIncomeAndExpense($this->subjectBalancesBetween($start, $end)) : null;
+            $actualIncome[] = $amounts['income'] ?? null;
+            $actualExpense[] = $amounts['expense'] ?? null;
+            $documentCounts[] = $documentCount;
+        }
+
+        return [
+            'labels' => array_values($labels),
+            'forecastIncome' => array_values($forecastIncome),
+            'forecastExpense' => array_values($forecastExpense),
+            'actualIncome' => $actualIncome,
+            'actualExpense' => $actualExpense,
+            'documentCounts' => $documentCounts,
+            'jalaliMonths' => array_values($jalaliMonths),
         ];
     }
 
@@ -870,11 +915,16 @@ class MonthlyBudgetService
             return $this->monthlyIncomeAndExpense[$month];
         }
 
+        return $this->monthlyIncomeAndExpense[$month] = $this->actualIncomeAndExpense(
+            $this->subjectBalancesForMonth($month, $this->balanceSubjectIds())
+        );
+    }
+
+    private function actualIncomeAndExpense(Collection $balances): array
+    {
         $subjects = $this->allTemporarySubjects();
         $roots = $subjects->whereNull('parent_id');
         $descendantIdsBySubject = $this->descendantIdsBySubject($roots->pluck('id')->all(), $this->allSubjects());
-        $allSubjectIds = collect($descendantIdsBySubject)->flatten()->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $balances = $this->subjectBalancesForMonth($month, $allSubjectIds);
         $income = 0.0;
         $expense = 0.0;
 
@@ -893,7 +943,7 @@ class MonthlyBudgetService
             }
         }
 
-        return $this->monthlyIncomeAndExpense[$month] = compact('income', 'expense');
+        return compact('income', 'expense');
     }
 
     /** Resolve each forecast subject to itself and every descendant. */
@@ -935,18 +985,23 @@ class MonthlyBudgetService
         if (! isset($this->monthlyBalances[$month])) {
             [$startDate, $endDate] = $this->monthDateRange($month);
 
-            $this->monthlyBalances[$month] = Transaction::query()
-                ->join('documents', 'documents.id', '=', 'transactions.document_id')
-                ->where('documents.fiscal_year_id', getActiveFiscalYear())
-                ->whereNotNull('documents.approved_at')
-                ->whereBetween('documents.date', [$startDate, $endDate])
-                ->whereIn('transactions.subject_id', $this->balanceSubjectIds())
-                ->selectRaw('transactions.subject_id, SUM(transactions.value) as balance')
-                ->groupBy('transactions.subject_id')
-                ->pluck('balance', 'subject_id');
+            $this->monthlyBalances[$month] = $this->subjectBalancesBetween($startDate, $endDate);
         }
 
         return $this->monthlyBalances[$month]->only($subjectIds);
+    }
+
+    private function subjectBalancesBetween(string $startDate, string $endDate): Collection
+    {
+        return Transaction::query()
+            ->join('documents', 'documents.id', '=', 'transactions.document_id')
+            ->where('documents.fiscal_year_id', getActiveFiscalYear())
+            ->whereNotNull('documents.approved_at')
+            ->whereBetween('documents.date', [$startDate, $endDate])
+            ->whereIn('transactions.subject_id', $this->balanceSubjectIds())
+            ->selectRaw('transactions.subject_id, SUM(transactions.value) as balance')
+            ->groupBy('transactions.subject_id')
+            ->pluck('balance', 'subject_id');
     }
 
     /** Subjects whose balances can contribute to a temporary profit-and-loss root. */
@@ -971,7 +1026,12 @@ class MonthlyBudgetService
 
         [$startDate, $endDate] = $this->monthDateRange($month);
 
-        return $this->monthlyDocumentCounts[$month] = Document::query()->where('fiscal_year_id', getActiveFiscalYear())->whereNotNull('approved_at')->whereBetween('date', [$startDate, $endDate])->count();
+        return $this->monthlyDocumentCounts[$month] = $this->approvedDocumentCount($startDate, $endDate);
+    }
+
+    private function approvedDocumentCount(string $startDate, string $endDate): int
+    {
+        return Document::query()->where('fiscal_year_id', getActiveFiscalYear())->whereNotNull('approved_at')->whereBetween('date', [$startDate, $endDate])->count();
     }
 
     private function monthDateRange(int $month, ?int $dayLimit = null): array

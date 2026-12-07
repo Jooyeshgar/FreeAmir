@@ -88,6 +88,33 @@ class SubjectService
         return $this->sumSubjectWithDateRangeQuery($subject, true);
     }
 
+    /** @return array<string, float> Transaction totals keyed by Gregorian YYYY-MM. */
+    public function sumSubjectByGregorianMonth(?Subject $subject, FiscalYear $fiscalYear, bool $approvedOnly = false): array
+    {
+        if ($subject === null) {
+            return [];
+        }
+
+        [$from, $to] = $fiscalYear->range();
+        $days = Transaction::query()
+            ->whereIn('subject_id', self::subjectAndDescendantIds($subject))
+            ->join('documents', 'documents.id', '=', 'transactions.document_id')
+            ->where('documents.fiscal_year_id', $fiscalYear->id)
+            ->when($approvedOnly, fn ($query) => $query->whereNotNull('documents.approved_at'))
+            ->whereBetween('documents.date', [$from->toDateString(), $to->toDateString()])
+            ->selectRaw('DATE(documents.date) as date, SUM(transactions.value) as total')
+            ->groupBy('date')
+            ->pluck('total', 'date');
+
+        $monthly = [];
+        foreach ($days as $date => $total) {
+            $month = substr($date, 0, 7);
+            $monthly[$month] = ($monthly[$month] ?? 0.0) + (float) $total;
+        }
+
+        return $monthly;
+    }
+
     private function sumSubjectWithDateRangeQuery(?Subject $subject, bool $approvedOnly)
     {
         if (is_null($subject)) {

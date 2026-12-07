@@ -140,6 +140,30 @@ class CrmDashboardTest extends TestCase
         $this->assertEqualsWithDelta(1000, $data['salesTrend']['values'][11], 0.001);
     }
 
+    public function test_english_trend_and_current_month_kpis_follow_gregorian_dates(): void
+    {
+        app()->setLocale('en');
+        $this->travelTo(Carbon::parse('2026-04-15 12:00:00', 'Asia/Tehran'));
+        FiscalYear::whereKey($this->fiscalYearId)->update(['year' => 1405]);
+        $this->makeSellInvoice('2026-03-25', 100);
+        $this->makeSellInvoice('2026-04-02', 200);
+        $this->makeSellInvoice('2027-03-10', 300);
+        $this->postToCustomerLedger('2026-03-25', 30);
+        $this->postToCustomerLedger('2026-04-02', 40);
+
+        $data = app(CrmDashboardService::class)->dashboard();
+        $trend = array_combine($data['salesTrend']['labels'], $data['salesTrend']['values']);
+
+        $this->assertCount(13, $trend);
+        $this->assertSame(100.0, $trend['Mar 2026']);
+        $this->assertSame(200.0, $trend['Apr 2026']);
+        $this->assertSame(300.0, $trend['Mar 2027']);
+        $this->assertSame(600.0, array_sum($trend));
+        $this->assertSame('April', $data['currentMonthLabel']);
+        $this->assertEquals(200, $data['metrics']['salesThisMonth']);
+        $this->assertEquals(40, $data['metrics']['paidThisMonth']);
+    }
+
     private function makeSellInvoice(string $date, float $amount, InvoiceType $type = InvoiceType::SELL): Invoice
     {
         return Invoice::create([
