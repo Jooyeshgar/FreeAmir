@@ -776,6 +776,7 @@ class FiscalYearTransferTest extends TestCase
         $targetPayment = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->sole();
         $this->assertNotNull($targetPayment->document_id);
 
+        $sourceNumber = $invoice->fresh()->number;
         $invoiceCount = Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count();
         $paymentCount = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->count();
         $documentCount = Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count();
@@ -783,7 +784,7 @@ class FiscalYearTransferTest extends TestCase
         $duplicateResult = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
 
         $this->assertFalse($duplicateResult['success']);
-        $this->assertContains(__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $invoice->number]), $duplicateResult['errors']);
+        $this->assertContains(__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $sourceNumber]), $duplicateResult['errors']);
         $this->assertSame($invoiceCount, Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
         $this->assertSame($paymentCount, Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->count());
         $this->assertSame($documentCount, Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
@@ -905,7 +906,7 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($targetCustomer->id, (int) $transferredInvoice->customer_id);
         $this->assertSame(InvoiceStatus::APPROVED, $transferredInvoice->status);
         $this->assertNotNull($transferredInvoice->document->approved_at);
-        $this->assertSame(0, $transferredInvoice->document->transactions()->sum('value'));
+        $this->assertEquals(0, $transferredInvoice->document->transactions()->sum('value'));
         $this->assertDatabaseHas('transactions', [
             'document_id' => $transferredInvoice->document_id,
             'subject_id' => $targetSubject->id,
@@ -931,8 +932,9 @@ class FiscalYearTransferTest extends TestCase
             'customer_id' => $sourceCustomer->id,
             'amount' => 100,
         ]);
+        $sourceNumber = $invoice->fresh()->number;
         $expectedWarning = __('Invoice #:number was transferred as unapproved. :reason', [
-            'number' => $invoice->number,
+            'number' => $sourceNumber,
             'reason' => __('The account side has no accounting subject.'),
         ]);
 
