@@ -1811,9 +1811,9 @@ class InvoiceService
         return $decision;
     }
 
-    public function updateVoidMetadata(Invoice $invoice, string $date, float $number, ?string $title): void
+    public function updateVoidMetadata(Invoice $invoice, string $date, float $number, ?string $title, bool $numberOrderConfirmed): ?string
     {
-        DB::transaction(function () use ($invoice, $date, $number, $title) {
+        return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed): ?string {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->where('invoice_type', InvoiceType::VOID)->lockForUpdate()->findOrFail($invoice->id);
@@ -1845,14 +1845,19 @@ class InvoiceService
                     ]);
                 }
 
-                $orderError = $numbers->orderViolation(InvoiceType::VOID, $number, $date, $fiscalYearId, $invoice->id, $sale->id);
-                if ($orderError !== null) {
-                    throw ValidationException::withMessages(['invoice_number' => $orderError]);
+                $conflict = $numbers->orderConflict(InvoiceType::VOID, $number, $date, $fiscalYearId, $invoice->id, $sale->id);
+                if ($conflict?->type === 'error') {
+                    throw ValidationException::withMessages(['invoice_number' => $conflict->text]);
+                }
+                if ($conflict?->type === 'warning' && ! $numberOrderConfirmed) {
+                    return $conflict->text;
                 }
             }
 
             $invoice->update(['date' => $date, 'number' => $number, 'title' => $title]);
             $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
+
+            return null;
         }, 5);
     }
 

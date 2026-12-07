@@ -11,6 +11,12 @@ use Illuminate\Support\Facades\DB;
 
 class InvoiceNumberService
 {
+    /** Confirmation applies to the submitted type, number, date, and invoice. */
+    public function confirmationToken(string $type, int|string $number, string $date, ?int $invoiceId): string
+    {
+        return hash_hmac('sha256', implode('|', [$type, $number, $date, $invoiceId ?? '']), (string) config('app.key'));
+    }
+
     /** Return the conflict text as a hard error for callers without an interactive confirmation (void, fiscal-year transfer); the text is worded as a warning. */
     public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
     {

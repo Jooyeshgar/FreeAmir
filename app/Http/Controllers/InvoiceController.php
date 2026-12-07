@@ -38,6 +38,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceController extends Controller
@@ -543,12 +544,30 @@ class InvoiceController extends Controller
                 'title' => ['nullable', 'string', 'max:255'],
             ]);
 
-            $this->invoiceService->updateVoidMetadata(
+            $date = jalaliInputToGregorian($validated['date']);
+            $number = (float) $validated['invoice_number'];
+            $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $validated['invoice_number'], $date, $invoice->id);
+            $confirmation = $request->input('confirm_number_order');
+            $confirmed = ! $request->expectsJson() && is_string($confirmation) && hash_equals($token, $confirmation);
+
+            $warning = $this->invoiceService->updateVoidMetadata(
                 $invoice,
-                jalaliInputToGregorian($validated['date']),
-                (float) $validated['invoice_number'],
+                $date,
+                $number,
                 $validated['title'] ?? null,
+                $confirmed,
             );
+
+            if ($warning !== null) {
+                if ($request->expectsJson()) {
+                    throw ValidationException::withMessages(['invoice_number' => $warning]);
+                }
+
+                return redirect()->route('invoices.edit', $invoice)
+                    ->withInput($request->only(['date', 'invoice_number', 'title']))
+                    ->with('number_order_warning', $warning)
+                    ->with('number_order_token', $token);
+            }
 
             return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
         }

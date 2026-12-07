@@ -25,6 +25,8 @@
                 <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
             </div>
         </x-card>
+
+        @include('invoices.partials.number-order-modal')
     </form>
 
     <script type="module">
