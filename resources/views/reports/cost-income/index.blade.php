@@ -19,7 +19,13 @@
                 <div class="flex items-start justify-between gap-2">
                     <div>
                         <h2 class="card-title text-[.875rem] lg:text-base">{{ __('Monthly Income vs Cost') }}</h2>
-                        <p class="text-xs text-base-content/55">{{ __('Select a month on the chart to open its monthly income and expense workbench.') }}</p>
+                        <p class="text-xs text-base-content/55">
+                            @if (app()->isLocale('en'))
+                                Select a chart point to open the workbench for the Jalali month with the most overlap. The tooltip names the destination.
+                            @else
+                                {{ __('Select a month on the chart to open its monthly income and expense workbench.') }}
+                            @endif
+                        </p>
                     </div>
 
                     @if (auth()->user()->can('budgets.store') && auth()->user()->can('budgets.search-subjects'))
@@ -39,7 +45,7 @@
                             ['label' => __('Actual Expense'), 'data' => $monthlyCost, 'backgroundColor' => '#ef4444cc', 'borderColor' => '#ef4444', 'order' => 2],
                             ['label' => __('Forecast Income'), 'data' => $forecastIncome, 'type' => 'line', 'borderColor' => '#2563eb', 'backgroundColor' => '#2563eb', 'tension' => 0.4, 'pointRadius' => 3, 'pointHoverRadius' => 5, 'spanGaps' => true, 'order' => 1, 'datalabels' => ['display' => false]],
                             ['label' => __('Forecast Expense'), 'data' => $forecastExpense, 'type' => 'line', 'borderColor' => '#f59e0b', 'backgroundColor' => '#f59e0b', 'tension' => 0.4, 'pointRadius' => 3, 'pointHoverRadius' => 5, 'spanGaps' => true, 'order' => 1, 'datalabels' => ['display' => false]],
-                        ]" :links="$monthlyBudgetLinks" />
+                        ]" :links="$monthlyBudgetLinks" :link-labels="$monthlyBudgetLinkLabels" />
                     </div>
                 </div>
 

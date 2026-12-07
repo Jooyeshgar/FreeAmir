@@ -40,10 +40,9 @@ class CostIncomeController extends Controller
         $firstDefaultForecastMonth = $fiscalYear === $currentYear ? (int) toEnglish(jdate('n')) : 1;
         $defaultForecastMonths = range($firstDefaultForecastMonth, 12);
         $forecastSubjects = $this->subjectService->buildSubjectTreeFromCollection($this->monthlyBudgetService->selectableSubjects());
-        $monthlyBudgetLinks = array_map(
-            fn (int $month) => route('budgets.index', ['month' => $month]),
-            $forecastChart['jalaliMonths'] ?? array_keys(MonthlyBudgetService::MONTHS),
-        );
+        $jalaliMonths = $forecastChart['jalaliMonths'] ?? [];
+        $monthlyBudgetLinks = array_map(fn (int $month) => route('budgets.index', ['month' => $month]), $jalaliMonths ?: array_keys(MonthlyBudgetService::MONTHS));
+        $monthlyBudgetLinkLabels = array_map(fn (int $month) => "Open the {$forecastMonths[$month]} {$fiscalYear} workbench", $jalaliMonths);
         $monthsWithoutDocuments = collect($forecastChart['labels'])->filter(fn (string $label, int $index) => ($forecastChart['documentCounts'][$index] ?? 0) === 0)->values()->all();
         $monthsWithoutDocumentsLabel = Arr::join($monthsWithoutDocuments, config('app.locale') === 'fa' ? '، ' : ', ', ' '.__('and').' ');
 
@@ -67,6 +66,7 @@ class CostIncomeController extends Controller
             'forecastSubjects' => $forecastSubjects,
             'currency' => config('amir.currency') ?? __('Rial'),
             'monthlyBudgetLinks' => $monthlyBudgetLinks,
+            'monthlyBudgetLinkLabels' => $monthlyBudgetLinkLabels,
             'monthsWithoutDocuments' => $monthsWithoutDocuments,
             'monthsWithoutDocumentsLabel' => $monthsWithoutDocumentsLabel,
             'debtors' => $topCustomers['debtors'],
