@@ -281,12 +281,25 @@ class FiscalYearOverviewService
     public function getMonthlyCost()
     {
         $subject = Subject::find(config('amir.cost'));
+        if (app()->isLocale('en')) {
+            $fiscalYear = FiscalYear::findOrFail(getActiveFiscalYear());
+            $totals = $this->subjectService->sumSubjectByGregorianMonth($subject, $fiscalYear);
+
+            return $this->mapGregorianMonths($fiscalYear, array_map(fn (float $total) => 0.0 - $total, $totals));
+        }
 
         return $this->mapMonths($this->subjectService->sumSubjectWithDateRange($subject));
     }
 
     public function getMonthlyIncome()
     {
+        if (app()->isLocale('en')) {
+            $fiscalYear = FiscalYear::findOrFail(getActiveFiscalYear());
+            $subject = Subject::find(config('amir.income'));
+
+            return $this->mapGregorianMonths($fiscalYear, $this->subjectService->sumSubjectByGregorianMonth($subject, $fiscalYear));
+        }
+
         $incomeSubjectIds = [
             'service_revenue' => config('amir.service_revenue'),
             'sales_revenue' => config('amir.sales_revenue'),
@@ -296,9 +309,7 @@ class FiscalYearOverviewService
         $monthlyIncomes = [];
         foreach ($incomeSubjectIds as $index => $incomeSubjectId) {
             $subject = Subject::find($incomeSubjectId);
-            $monthlyIncomes[$index] = $subject
-                ? $this->mapMonths($this->subjectService->sumSubjectWithDateRange($subject))
-                : $this->mapMonths([]);
+            $monthlyIncomes[$index] = $this->mapMonths($this->subjectService->sumSubjectWithDateRange($subject));
         }
 
         $other_income = [];
@@ -318,41 +329,42 @@ class FiscalYearOverviewService
         $fiscalYear = FiscalYear::findOrFail(getActiveFiscalYear());
         [$startDate, $endDate] = $fiscalYear->range();
 
+        $english = app()->isLocale('en');
         $invoiceItems = \DB::table('invoice_items')
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->select('invoices.date', 'invoice_items.itemable_id', 'invoice_items.quantity_at')
             ->where('invoice_items.itemable_type', Product::class)
+            ->when($english, fn ($query) => $query->where('invoices.fiscal_year_id', $fiscalYear->id))
             ->whereBetween('invoices.date', [$startDate, $endDate])
             ->get();
 
         $latestMonthlyProductsInvoiceItems = [];
         foreach ($invoiceItems as $invoiceItem) {
-            $month = (int) toEnglish(jdate('m', strtotime($invoiceItem->date)));
-            $key = $month.'-'.$invoiceItem->itemable_id;
+            $month = $english ? substr($invoiceItem->date, 0, 7) : (int) toEnglish(jdate('m', strtotime($invoiceItem->date)));
+            $product = $invoiceItem->itemable_id;
 
-            if (! isset($latestMonthlyProductsInvoiceItems[$key]) || $invoiceItem->date > $latestMonthlyProductsInvoiceItems[$key]->date) {
-                $latestMonthlyProductsInvoiceItems[$key] = $invoiceItem;
+            if (! isset($latestMonthlyProductsInvoiceItems[$month][$product]) || $invoiceItem->date > $latestMonthlyProductsInvoiceItems[$month][$product]->date) {
+                $latestMonthlyProductsInvoiceItems[$month][$product] = $invoiceItem;
             }
         }
 
-        $monthlyWarehouse = array_fill(1, 12, 0);
-        foreach ($latestMonthlyProductsInvoiceItems as $latestMonthlyProductInvoiceItem) {
-            $month = (int) toEnglish(jdate('m', strtotime($latestMonthlyProductInvoiceItem->date)));
-            $monthlyWarehouse[$month] += $latestMonthlyProductInvoiceItem->quantity_at;
-        }
+        $monthlyWarehouse = array_map(fn (array $items) => array_sum(array_column($items, 'quantity_at')), $latestMonthlyProductsInvoiceItems);
 
-        return $this->mapMonths($monthlyWarehouse);
+        return $english ? $this->mapGregorianMonths($fiscalYear, $monthlyWarehouse) : $this->mapMonths($monthlyWarehouse);
     }
 
     public function getMonthlyProductsStat()
     {
         $productInventorySubjectIds = Product::pluck('inventory_subject_id')->all();
+        $gregorianFiscalYear = app()->isLocale('en') ? FiscalYear::findOrFail(getActiveFiscalYear()) : null;
         $monthlyProductsStat = [];
 
         foreach ($productInventorySubjectIds as $productInventorySubjectId) {
             $productSubject = Subject::find($productInventorySubjectId);
             if (! is_null($productSubject)) {
-                $monthlyProductsStat[] = $this->subjectService->sumSubjectWithDateRange($productSubject);
+                $monthlyProductsStat[] = $gregorianFiscalYear
+                    ? $this->subjectService->sumSubjectByGregorianMonth($productSubject, $gregorianFiscalYear)
+                    : $this->subjectService->sumSubjectWithDateRange($productSubject);
             }
         }
 
@@ -371,7 +383,9 @@ class FiscalYearOverviewService
             }
         }
 
-        return $this->mapMonths($productsStat);
+        return $gregorianFiscalYear
+            ? $this->mapGregorianMonths($gregorianFiscalYear, $productsStat)
+            : $this->mapMonths($productsStat);
     }
 
     public function balanceForSubjectIds(array $subjectIds, int $duration, bool $inverse = true)
@@ -424,8 +438,8 @@ class FiscalYearOverviewService
             'labels' => array_keys($dailyBalances),
             'datas' => $values,
             'sum' => $runningBalance,
-            'start_date' => jdate('Y/m/d', $startDate->timestamp, tr_num: 'en'),
-            'end_date' => jdate('Y/m/d', $endDate->timestamp, tr_num: 'en'),
+            'start_date' => toEnglish(formatDate($startDate)),
+            'end_date' => toEnglish(formatDate($endDate)),
         ]);
     }
 
@@ -469,6 +483,16 @@ class FiscalYearOverviewService
         asort($bankAccountBalances);
 
         return [$bankAccounts, array_slice($bankAccountBalances, 0, 10, true)];
+    }
+
+    private function mapGregorianMonths(FiscalYear $fiscalYear, array $data): array
+    {
+        $result = [];
+        foreach (ChartCalendar::gregorianMonths(...$fiscalYear->range()) as $key => $label) {
+            $result[$label] = $data[$key] ?? 0;
+        }
+
+        return $result;
     }
 
     private function mapMonths(array $data): array

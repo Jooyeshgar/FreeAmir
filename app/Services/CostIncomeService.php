@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\InvoiceType;
 use App\Models\Customer;
+use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Subject;
 use App\Models\Transaction;
@@ -83,15 +84,17 @@ class CostIncomeService
     }
 
     /**
-     * Monthly income vs cost across the active fiscal year, keyed by Jalali month name.
+     * Monthly income vs cost across the active fiscal year, keyed by displayed month name.
      */
     public function monthlyIncomeAndCost(): array
     {
-        $monthly = $this->monthlyIncomeAndCostByMonth();
+        $fiscalYear = app()->isLocale('en') ? FiscalYear::findOrFail(getActiveFiscalYear()) : null;
+        $months = $fiscalYear ? ChartCalendar::gregorianMonths(...$fiscalYear->range()) : self::MONTHS;
+        $monthly = $this->incomeAndCostForMonths($months, $fiscalYear);
         $income = [];
         $cost = [];
 
-        foreach (self::MONTHS as $number => $name) {
+        foreach ($months as $number => $name) {
             $income[$name] = $monthly['income'][$number];
             $cost[$name] = -1 * $monthly['cost'][$number];
         }
@@ -112,16 +115,22 @@ class CostIncomeService
      */
     public function monthlyIncomeAndCostByMonth(): array
     {
-        $income = array_fill(1, 12, 0);
-        $cost = array_fill(1, 12, 0);
+        return $this->incomeAndCostForMonths(self::MONTHS);
+    }
+
+    private function incomeAndCostForMonths(array $months, ?FiscalYear $gregorianFiscalYear = null): array
+    {
+        $income = $cost = array_fill_keys(array_keys($months), 0);
         $nonPermanentSubjects = Subject::where('is_permanent', false)->whereIsRoot()->get();
 
         foreach ($nonPermanentSubjects as $subject) {
-            $monthly = $this->subjectService->sumApprovedSubjectWithDateRange($subject);
+            $monthly = $gregorianFiscalYear
+                ? $this->subjectService->sumSubjectByGregorianMonth($subject, $gregorianFiscalYear, approvedOnly: true)
+                : $this->subjectService->sumApprovedSubjectWithDateRange($subject);
             $classificationBalance = (float) $this->subjectService->sumSubject($subject, true, false, true);
 
-            foreach (self::MONTHS as $number => $name) {
-                $amount = (int) ($monthly[$number] ?? 0);
+            foreach (array_keys($months) as $number) {
+                $amount = $monthly[$number] ?? 0;
                 $type = $classificationBalance != 0 ? ($classificationBalance < 0 ? 'expense' : 'income') : ($amount < 0 ? 'expense' : 'income');
 
                 if ($type === 'expense') {

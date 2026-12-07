@@ -18,6 +18,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\FiscalYearOverviewService;
 use App\Services\SubjectService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
@@ -227,6 +228,40 @@ class FiscalYearOverviewServiceTest extends TestCase
         $this->assertSame(1000, $this->service()->getMonthlyProductsStat()['آذر']);
     }
 
+    public function test_english_overview_recalculates_financial_totals_and_product_snapshots(): void
+    {
+        app()->setLocale('en');
+        $product = $this->makeProduct();
+        $subjects = [config('amir.income'), config('amir.cost'), $product->inventory_subject_id];
+        foreach ([
+            '2026-03-19' => [1000, -1000, 1000, 1000],
+            '2026-03-25' => [100.25, -40, 20, 10],
+            '2026-04-02' => [200.50, -60, 30, 20],
+            '2026-04-03' => [-10, 5, -5, 25],
+            '2027-03-08' => [50, -20, 10, 30],
+        ] as $date => [$income, $cost, $inventory, $quantity]) {
+            $document = $this->makeDocument($date);
+            foreach (array_combine($subjects, [$income, $cost, $inventory]) as $subject => $amount) {
+                Transaction::create(['value' => $amount, 'subject_id' => $subject, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'monthly chart']);
+            }
+            $this->makeInvoiceItem($this->makeInvoice($date), $product, quantityAt: $quantity);
+        }
+
+        $service = $this->service();
+        $income = $service->getMonthlyIncome();
+        $this->assertCount(13, $income);
+        $this->assertSame(100.25, $income['Mar 2026']);
+        $this->assertSame(190.50, $income['Apr 2026']);
+        $this->assertSame(50.0, $income['Mar 2027']);
+        $this->assertSame(340.75, array_sum($income));
+        $this->assertSame(55.0, $service->getMonthlyCost()['Apr 2026']);
+        $this->assertSame(25.0, $service->getMonthlyProductsStat()['Apr 2026']);
+        $warehouse = $service->getMonthlyWarehouse();
+        $this->assertEquals(10, $warehouse['Mar 2026']);
+        $this->assertEquals(25, $warehouse['Apr 2026']);
+        $this->assertEquals(30, $warehouse['Mar 2027']);
+    }
+
     public function test_monthly_product_stat_excludes_transactions_outside_fiscal_year(): void
     {
         $product = $this->makeProduct();
@@ -258,6 +293,21 @@ class FiscalYearOverviewServiceTest extends TestCase
         $this->assertArrayHasKey('start_date', $data);
         $this->assertArrayHasKey('end_date', $data);
         $this->assertCount(count($data['labels']), $data['datas']);
+    }
+
+    public function test_english_balance_response_uses_gregorian_day_labels_and_bounds(): void
+    {
+        app()->setLocale('en');
+        $this->travelTo(Carbon::parse('2026-04-10 12:00:00'));
+        $subjectId = 1;
+        $document = $this->makeDocument('2026-03-25');
+        Transaction::create(['value' => -500, 'subject_id' => $subjectId, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'credit']);
+
+        $data = $this->balanceData([$subjectId], 4, true);
+
+        $this->assertSame('2026/03/21', $data['start_date']);
+        $this->assertSame('2026/04/10', $data['end_date']);
+        $this->assertSame(500, array_combine($data['labels'], $data['datas'])['2026/03/25']);
     }
 
     public function test_balance_response_can_invert_chart_values(): void

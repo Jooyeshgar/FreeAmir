@@ -3,7 +3,7 @@
 @php
     $convertedLabels = [];
     foreach ($labels as $label) {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $label)) {
+        if (!app()->isLocale('en') && preg_match('/^\d{4}-\d{2}-\d{2}$/', $label)) {
             $parts = explode('-', $label);
             $year = (int) $parts[0];
             $month = (int) $parts[1];

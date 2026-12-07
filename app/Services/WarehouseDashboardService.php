@@ -89,8 +89,9 @@ class WarehouseDashboardService
         $statusFiltered = $this->applyStatusFilter($periodProducts, $belowReorder, $stagnantStandalone, $filters['status'], $stockQuantities);
 
         $topSellers = $this->topSellers($itemsInPeriod, 10);
-        $monthlyMovement = $this->monthlyMovement($itemsInPeriod, $from, $to);
-        $monthlyMovementByCategory = $this->monthlyMovementByCategory($itemsInPeriod, $from, $to, $categoryBuckets);
+        $monthLabels = $this->monthLabels($from, $to);
+        $monthlyMovement = $this->monthlyMovement($itemsInPeriod, $monthLabels);
+        $monthlyMovementByCategory = $this->monthlyMovementByCategory($itemsInPeriod, $monthLabels, $categoryBuckets);
 
         $overallTurnover = $this->turnoverRatio(
             $totalInventoryValue,
@@ -349,9 +350,9 @@ class WarehouseDashboardService
         };
     }
 
-    private function monthlyMovement(Collection $items, Carbon $from, Carbon $to): array
+    private function monthlyMovement(Collection $items, array $monthLabels): array
     {
-        $buckets = $this->monthlyBuckets($from, $to);
+        $buckets = array_fill_keys(array_keys($monthLabels), ['in' => 0.0, 'out' => 0.0]);
 
         foreach ($items as $item) {
             $key = $this->monthKey($item->invoice->date);
@@ -369,27 +370,27 @@ class WarehouseDashboardService
         }
 
         return [
-            'labels' => array_keys($buckets),
+            'labels' => array_values($monthLabels),
             'in' => array_map(fn ($b) => round($b['in'], 2), array_values($buckets)),
             'out' => array_map(fn ($b) => round($b['out'], 2), array_values($buckets)),
         ];
     }
 
-    private function monthlyMovementByCategory(Collection $items, Carbon $from, Carbon $to, Collection $categoryBuckets): array
+    private function monthlyMovementByCategory(Collection $items, array $monthLabels, Collection $categoryBuckets): array
     {
+        $labels = array_values($monthLabels);
         $topCategories = $categoryBuckets->take(5)->pluck('id')->all();
         if (empty($topCategories)) {
-            return ['labels' => array_keys($this->monthlyBuckets($from, $to)), 'datasets' => []];
+            return ['labels' => $labels, 'datasets' => []];
         }
 
-        $monthBuckets = $this->monthlyBuckets($from, $to);
         $datasets = [];
 
         foreach ($topCategories as $groupId) {
             $datasets[$groupId] = [
                 'name' => $categoryBuckets->firstWhere('id', $groupId)['name'],
-                'in' => array_fill_keys(array_keys($monthBuckets), 0.0),
-                'out' => array_fill_keys(array_keys($monthBuckets), 0.0),
+                'in' => array_fill_keys(array_keys($monthLabels), 0.0),
+                'out' => array_fill_keys(array_keys($monthLabels), 0.0),
             ];
         }
 
@@ -404,7 +405,7 @@ class WarehouseDashboardService
             }
 
             $monthKey = $this->monthKey($item->invoice->date);
-            if (! isset($monthBuckets[$monthKey])) {
+            if (! isset($monthLabels[$monthKey])) {
                 continue;
             }
 
@@ -418,7 +419,7 @@ class WarehouseDashboardService
         }
 
         return [
-            'labels' => array_keys($monthBuckets),
+            'labels' => $labels,
             'datasets' => collect($datasets)->map(fn ($d) => [
                 'name' => $d['name'],
                 'in' => array_map(fn ($v) => round($v, 2), array_values($d['in'])),
@@ -427,26 +428,30 @@ class WarehouseDashboardService
         ];
     }
 
-    private function monthlyBuckets(Carbon $from, Carbon $to): array
+    private function monthLabels(Carbon $from, Carbon $to): array
     {
+        if (app()->isLocale('en')) {
+            return ChartCalendar::gregorianMonths($from, $to);
+        }
+
         $cursor = $from->copy()->startOfDay();
         $end = $to->copy()->startOfDay();
-        $buckets = [];
+        $labels = [];
 
         while ($cursor->lte($end)) {
             $key = $this->jalaliMonthKey($cursor);
-            $buckets[$key] ??= ['in' => 0.0, 'out' => 0.0];
+            $labels[$key] = $key;
             $cursor->addDay();
         }
 
-        return $buckets;
+        return $labels;
     }
 
     private function monthKey($date): string
     {
         $carbon = $date instanceof Carbon ? $date : Carbon::parse($date);
 
-        return $this->jalaliMonthKey($carbon);
+        return app()->isLocale('en') ? $carbon->format('Y-m') : $this->jalaliMonthKey($carbon);
     }
 
     private function jalaliMonthKey(Carbon $date): string
@@ -683,10 +688,10 @@ class WarehouseDashboardService
     private function periodLabel(string $period, Carbon $from, Carbon $to): string
     {
         $label = $this->periodOptions()[$period] ?? $period;
-        $fromJ = toEnglish(jdate('Y/m/d', $from->timestamp));
-        $toJ = toEnglish(jdate('Y/m/d', $to->timestamp));
+        $fromLabel = toEnglish(formatDate($from));
+        $toLabel = toEnglish(formatDate($to));
 
-        return $label.' ('.$fromJ.' - '.$toJ.')';
+        return $label.' ('.$fromLabel.' - '.$toLabel.')';
     }
 
     public function report(array $rawFilters = []): array
