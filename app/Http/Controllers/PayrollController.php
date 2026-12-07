@@ -125,7 +125,9 @@ class PayrollController extends Controller
             $this->payrollDashboardQuery($previousYear, $previousMonth, $organizationUnitId)
         );
 
-        $monthlyTrend = $this->monthlyPayrollTrend(clone $yearQuery);
+        $monthlyTrend = app()->isLocale('en')
+            ? $this->payrollService->gregorianTrend($year, $yearQuery->cursor())
+            : $this->monthlyPayrollTrend($yearQuery);
         $metricCards = $this->payrollMetricCards($summary, $previousSummary, $monthlyTrend);
         $departmentCosts = $this->departmentCosts(clone $periodQuery);
         $statusSummaries = $this->payrollStatusSummaries(clone $periodQuery);
