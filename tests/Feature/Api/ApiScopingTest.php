@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\ApiTokenAbilityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Tests\Helpers\SeederHelper;
@@ -37,7 +38,7 @@ class ApiScopingTest extends TestCase
         'products.index', 'products.store',
         'services.index', 'services.store',
         'subjects.index', 'subjects.show',
-        'documents.store', 'documents.show', 'documents.index', 'documents.approve',
+        'documents.store', 'documents.show', 'documents.index', 'documents.approve', 'documents.files.store',
         'configs.index',
     ];
 
@@ -210,6 +211,34 @@ class ApiScopingTest extends TestCase
             [],
             $this->headers()
         )->assertOk()->assertJsonPath('data.status', 'approved');
+    }
+
+    public function test_document_show_returns_subject_id_and_document_files(): void
+    {
+        $document = $this->postJson($this->apiUrl('/documents'), [
+            'title' => 'سند تستی',
+            'date' => now()->toDateString(),
+            'transactions' => [
+                ['subject_id' => 1, 'desc' => 'بدهکار', 'value' => -1000],
+                ['subject_id' => 2, 'desc' => 'بستانکار', 'value' => 1000],
+            ],
+        ], $this->headers())->assertCreated();
+
+        $this->getJson($this->apiUrl("/documents/{$document->json('data.id')}"), $this->headers())
+            ->assertOk()
+            ->assertJsonPath('data.transactions.0.subject_id', 1)
+            ->assertJsonPath('data.transactions.1.subject_id', 2)
+            ->assertJsonCount(0, 'data.document_files');
+
+        $this->postJson($this->apiUrl("/documents/{$document->json('data.id')}/files"), [
+            'file' => UploadedFile::fake()->create('receipt.pdf', 10, 'application/pdf'),
+            'title' => 'رسید',
+        ], $this->headers())->assertCreated();
+
+        $this->getJson($this->apiUrl("/documents/{$document->json('data.id')}"), $this->headers())
+            ->assertOk()
+            ->assertJsonCount(1, 'data.document_files')
+            ->assertJsonPath('data.document_files.0.title', 'رسید');
     }
 
     public function test_customer_store_rejects_duplicate_codes_without_returning_code_details(): void

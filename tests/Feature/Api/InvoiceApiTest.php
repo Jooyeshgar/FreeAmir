@@ -499,4 +499,128 @@ class InvoiceApiTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED->value, (int) $invoice->status);
         $this->assertNull($invoice->approver_id);
     }
+
+    public function test_repeated_approval_keeps_the_original_approver(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $firstHeaders = $this->apiHeaders($this->user, $permissions);
+
+        $secondUser = User::factory()->create();
+        $this->fiscalYear->users()->attach($secondUser);
+        $this->grant($secondUser, $permissions);
+        $secondHeaders = $this->apiHeaders($secondUser, $permissions);
+
+        $invoiceId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload(), $firstHeaders)
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $firstHeaders)
+            ->assertOk()
+            ->assertJsonPath('data.approver_id', $this->user->id);
+
+        $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $secondHeaders)
+            ->assertOk()
+            ->assertJsonPath('data.approver_id', $this->user->id);
+
+        $this->assertSame($this->user->id, (int) DB::table('invoices')->find($invoiceId)->approver_id);
+        $this->assertDatabaseCount('documents', 1);
+    }
+
+    public function test_store_with_approve_requires_confirmation_for_prior_unapproved_buy(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+
+        $firstId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload(), $headers)
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->assertDatabaseCount('documents', 0);
+
+        $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'invoice_number' => 1002,
+            'document_number' => 1002,
+            'approve' => true,
+        ]), $headers)
+            ->assertStatus(409)
+            ->assertJsonPath('needs_confirmation', true)
+            ->assertJsonPath('conflicts.0.type', 'invoice')
+            ->assertJsonPath('conflicts.0.id', $firstId);
+
+        $this->assertDatabaseCount('documents', 0);
+        $this->assertDatabaseCount('invoices', 2);
+
+        $thirdId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'invoice_number' => 1003,
+            'document_number' => 1003,
+            'approve' => true,
+            'confirm' => true,
+        ]), $headers)
+            ->assertCreated()
+            ->assertJsonPath('meta.approved', true)
+            ->json('data.id');
+
+        $this->assertDatabaseCount('documents', 1);
+        $this->assertSame(InvoiceStatus::APPROVED->value, (int) DB::table('invoices')->find($thirdId)->status);
+    }
+
+    public function test_store_accepts_a_jalali_date_in_english_locale(): void
+    {
+        $this->app->setLocale('en');
+
+        $permissions = ['api.access', 'invoices.store'];
+        $this->grant($this->user, $permissions);
+
+        $invoiceId = $this->postJson(
+            $this->apiUrl('/invoices'),
+            $this->invoicePayload(['date' => '1404/08/10']),
+            $this->apiHeaders($this->user, $permissions)
+        )->assertCreated()
+            ->json('data.id');
+
+        $this->assertSame(
+            '2025-11-01',
+            substr((string) DB::table('invoices')->find($invoiceId)->date, 0, 10)
+        );
+    }
+
+    public function test_store_rejects_an_invalid_jalali_date_regardless_of_locale(): void
+    {
+        $permissions = ['api.access', 'invoices.store'];
+        $this->grant($this->user, $permissions);
+
+        foreach (['fa', 'en'] as $locale) {
+            $this->app->setLocale($locale);
+
+            $this->postJson(
+                $this->apiUrl('/invoices'),
+                $this->invoicePayload(['date' => '1404/08/32']),
+                $this->apiHeaders($this->user, $permissions)
+            )->assertStatus(422)
+                ->assertJsonValidationErrors(['date']);
+        }
+
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_store_rejects_a_non_array_invoice_item(): void
+    {
+        $permissions = ['api.access', 'invoices.store'];
+        $this->grant($this->user, $permissions);
+
+        $payload = $this->invoicePayload([
+            'items' => ['product-1'],
+        ]);
+
+        $this->postJson(
+            $this->apiUrl('/invoices'),
+            $payload,
+            $this->apiHeaders($this->user, $permissions)
+        )->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0']);
+
+        $this->assertDatabaseCount('invoices', 0);
+    }
 }
