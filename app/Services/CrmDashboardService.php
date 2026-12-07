@@ -71,7 +71,8 @@ class CrmDashboardService
         $rows = Invoice::query()
             ->whereIn('invoice_type', [InvoiceType::SELL, InvoiceType::RETURN_SELL])
             ->whereIn('status', InvoiceStatus::approvedOrSettled())
-            ->whereBetween('date', [$from, $to])
+            ->where('date', '>=', $from->toDateString())
+            ->where('date', '<', $to->copy()->addDay()->toDateString())
             ->selectRaw('customer_id, invoice_type, SUM(amount) as total')
             ->groupBy('customer_id', 'invoice_type')
             ->get();
@@ -156,7 +157,8 @@ class CrmDashboardService
         return (float) Transaction::query()
             ->whereIn('subject_id', $subjectIds)
             ->where('value', '>', 0)
-            ->whereHas('document', fn ($q) => $q->whereBetween('date', [$from, $to]))
+            ->whereHas('document', fn ($q) => $q->where('date', '>=', $from->toDateString())
+                ->where('date', '<', $to->copy()->addDay()->toDateString()))
             ->sum('value');
     }
 
@@ -285,7 +287,8 @@ class CrmDashboardService
         $rows = Invoice::query()
             ->whereIn('invoice_type', [InvoiceType::SELL, InvoiceType::RETURN_SELL])
             ->whereIn('status', InvoiceStatus::approvedOrSettled())
-            ->whereBetween('date', [$yearStart, $yearEnd])
+            ->where('date', '>=', $yearStart->toDateString())
+            ->where('date', '<', $yearEnd->copy()->addDay()->toDateString())
             ->get(['date', 'amount', 'invoice_type']);
 
         $english = app()->isLocale('en');

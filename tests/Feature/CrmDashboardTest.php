@@ -146,10 +146,17 @@ class CrmDashboardTest extends TestCase
         $this->travelTo(Carbon::parse('2026-04-15 12:00:00', 'Asia/Tehran'));
         FiscalYear::whereKey($this->fiscalYearId)->update(['year' => 1405]);
         $this->makeSellInvoice('2026-03-25', 100);
-        $this->makeSellInvoice('2026-04-02', 200);
+        $aprilInvoice = $this->makeSellInvoice('2026-04-01', 200);
+        $mayInvoice = $this->makeSellInvoice('2026-05-01', 400);
         $this->makeSellInvoice('2027-03-10', 300);
         $this->postToCustomerLedger('2026-03-25', 30);
-        $this->postToCustomerLedger('2026-04-02', 40);
+        $aprilReceipt = $this->postToCustomerLedger('2026-04-01', 40);
+        $mayReceipt = $this->postToCustomerLedger('2026-05-01', 50);
+
+        Invoice::query()->whereKey($aprilInvoice->id)->update(['date' => '2026-04-01']);
+        Invoice::query()->whereKey($mayInvoice->id)->update(['date' => '2026-05-01']);
+        Document::query()->whereKey($aprilReceipt->document_id)->update(['date' => '2026-04-01']);
+        Document::query()->whereKey($mayReceipt->document_id)->update(['date' => '2026-05-01']);
 
         $data = app(CrmDashboardService::class)->dashboard();
         $trend = array_combine($data['salesTrend']['labels'], $data['salesTrend']['values']);
@@ -157,8 +164,9 @@ class CrmDashboardTest extends TestCase
         $this->assertCount(13, $trend);
         $this->assertSame(100.0, $trend['Mar 2026']);
         $this->assertSame(200.0, $trend['Apr 2026']);
+        $this->assertSame(400.0, $trend['May 2026']);
         $this->assertSame(300.0, $trend['Mar 2027']);
-        $this->assertSame(600.0, array_sum($trend));
+        $this->assertSame(1000.0, array_sum($trend));
         $this->assertSame('April', $data['currentMonthLabel']);
         $this->assertEquals(200, $data['metrics']['salesThisMonth']);
         $this->assertEquals(40, $data['metrics']['paidThisMonth']);

@@ -660,21 +660,23 @@ class MonthlyBudgetService
             $this->prefetchedManualBudgetsByMonth = null;
         }
 
+        $chart = app()->isLocale('en') ? $this->gregorianBudgetChart($monthly) : [
+            'labels' => array_values($this->translatedMonths()),
+            'forecastIncome' => $monthly->pluck('forecastIncome')->values()->all(),
+            'forecastExpense' => $monthly->pluck('forecastExpense')->values()->all(),
+            'actualIncome' => $monthly->pluck('actualIncome')->values()->all(),
+            'actualExpense' => $monthly->pluck('actualExpense')->values()->all(),
+            'documentCounts' => $monthly->pluck('documentCount')->values()->all(),
+        ];
+
         return [
             'monthly' => $monthly,
-            'chart' => app()->isLocale('en') ? $this->gregorianBudgetChart($monthly) : [
-                'labels' => array_values($this->translatedMonths()),
-                'forecastIncome' => $monthly->pluck('forecastIncome')->values()->all(),
-                'forecastExpense' => $monthly->pluck('forecastExpense')->values()->all(),
-                'actualIncome' => $monthly->pluck('actualIncome')->values()->all(),
-                'actualExpense' => $monthly->pluck('actualExpense')->values()->all(),
-                'documentCounts' => $monthly->pluck('documentCount')->values()->all(),
-            ],
+            'chart' => $chart,
             'totals' => [
                 'forecastIncome' => (float) $monthly->sum('forecastIncome'),
                 'forecastExpense' => (float) $monthly->sum('forecastExpense'),
-                'actualIncome' => (float) $monthly->where('hasDocuments', true)->sum('actualIncome'),
-                'actualExpense' => (float) $monthly->where('hasDocuments', true)->sum('actualExpense'),
+                'actualIncome' => (float) array_sum($chart['actualIncome']),
+                'actualExpense' => (float) array_sum($chart['actualExpense']),
             ],
         ];
     }

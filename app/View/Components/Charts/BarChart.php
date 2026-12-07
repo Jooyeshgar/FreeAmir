@@ -49,7 +49,8 @@ class BarChart extends Component
         string $negativeColor = 'red',
         ?bool $showLegend = null,
         string $datalabelColor = '#166534',
-        array $links = []
+        array $links = [],
+        public array $linkLabels = [],
     ) {
         $this->datas = $datas;
         $this->datasets = $datasets;
@@ -80,6 +81,7 @@ class BarChart extends Component
             'negativeColor' => $this->negativeColor,
             'datalabelColor' => $this->datalabelColor,
             'links' => $this->links,
+            'linkLabels' => $this->linkLabels,
         ]);
     }
 

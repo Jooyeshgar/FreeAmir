@@ -163,6 +163,29 @@ class CostIncomeDashboardTest extends TestCase
         $this->assertEqualsWithDelta(3720.0, array_sum($response->viewData('forecastIncome')), 0.001);
         $this->assertEqualsWithDelta(1200.0, array_sum($response->viewData('forecastExpense')), 0.001);
         $this->assertSame(route('budgets.index', ['month' => 12]), $response->viewData('monthlyBudgetLinks')[12]);
+        $june = array_search('Jun 2026', array_keys($actualIncome), true);
+        $this->assertSame(route('budgets.index', ['month' => 3]), $response->viewData('monthlyBudgetLinks')[$june]);
+        $response->assertSee('Open the Khordad 1405 workbench')->assertSee('the Jalali month with the most overlap');
+    }
+
+    public function test_english_budget_actual_totals_use_the_same_periods_as_the_chart(): void
+    {
+        app()->setLocale('en');
+        $temporary = $this->nonPermanentSubject('Temporary root', SubjectType::BOTH);
+        $counter = $this->permanentCounterSubject();
+
+        $this->balancedDocument([[$temporary, 100]], '2026-06-20', $counter);
+        $this->balancedDocument([[$temporary, -100]], '2026-06-22', $counter);
+
+        $analysis = app(MonthlyBudgetService::class)->fullYearAnalysis();
+        $chart = $analysis['chart'];
+        $june = array_search('Jun 2026', $chart['labels'], true);
+
+        $this->assertSame(2, $chart['documentCounts'][$june]);
+        $this->assertSame(0.0, $chart['actualIncome'][$june]);
+        $this->assertSame(0.0, $chart['actualExpense'][$june]);
+        $this->assertSame(0.0, $analysis['totals']['actualIncome']);
+        $this->assertSame(0.0, $analysis['totals']['actualExpense']);
     }
 
     public function test_english_budget_chart_includes_leap_esfand_day_thirty_and_stops_before_nowruz(): void

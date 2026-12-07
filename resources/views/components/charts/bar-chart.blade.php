@@ -106,7 +106,8 @@
                             padding: 10,
                             callbacks: {
                                 label: (ctx) =>
-                                    `${ctx.dataset.label ? ctx.dataset.label + ': ' : ''}${ctx.raw.toLocaleString()}`
+                                    `${ctx.dataset.label ? ctx.dataset.label + ': ' : ''}${ctx.raw.toLocaleString()}`,
+                                footer: ([point]) => (@json($linkLabels))[point?.dataIndex] ?? '',
                             }
                         },
                         datalabels: {
