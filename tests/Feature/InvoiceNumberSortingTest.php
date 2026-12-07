@@ -293,13 +293,18 @@ class InvoiceNumberSortingTest extends TestCase
 
     public function test_create_shows_a_persian_warning_and_saves_the_entered_number_only_after_confirmation(): void
     {
+        $this->withoutVite();
         app()->setLocale('fa');
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
-        $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
+        foreach (['invoices.create', 'invoices.store'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $this->invoice(InvoiceType::BUY, 8, '2026-06-10');
         $payload = $this->servicePurchasePayload();
+        config(['amir.inventory' => $this->customer->subject_id, 'amir.cust_subject' => $this->customer->subject_id]);
+        $createUrl = route('invoices.create', ['invoice_type' => 'buy', 'service_buy' => '1']);
 
-        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload)
-            ->assertRedirect('/back')
+        $this->actingAs($this->user)->from($createUrl)->post(route('invoices.store'), $payload)
+            ->assertRedirect($createUrl)
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasNoErrors()
             ->assertSessionHasInput('transactions.0.quantity', 3.0)
@@ -311,7 +316,12 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSessionHas('number_order_warning');
         $this->assertDatabaseMissing('invoices', ['number' => 10]);
 
-        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => session('number_order_token')])
+        $token = session('number_order_token');
+        $this->get($createUrl)->assertOk()
+            ->assertSee('value="'.$token.'"', false)
+            ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
+
+        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => $token])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
 
@@ -354,19 +364,28 @@ class InvoiceNumberSortingTest extends TestCase
 
     public function test_edit_keeps_the_existing_invoice_until_the_new_number_is_confirmed(): void
     {
+        $this->withoutVite();
         app()->setLocale('fa');
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.update'));
+        foreach (['invoices.edit', 'invoices.update'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
         $invoice = $this->invoice(InvoiceType::BUY, 8, '2026-06-05');
         $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
         $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
+        $editUrl = route('invoices.edit', $invoice);
 
-        $this->actingAs($this->user)->from('/back')->put(route('invoices.update', $invoice), $payload)
-            ->assertRedirect('/back')
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), $payload)
+            ->assertRedirect($editUrl)
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasInput('date', $payload['date']);
         $this->assertEquals(8, $invoice->refresh()->number);
 
-        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => session('number_order_token')])
+        $token = session('number_order_token');
+        $this->get($editUrl)->assertOk()
+            ->assertSee('value="'.$token.'"', false)
+            ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
+
+        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => $token])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);

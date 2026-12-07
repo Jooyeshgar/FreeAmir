@@ -58,7 +58,7 @@
                 label_text_class="text-gray-500 text-nowrap"></x-text-input>
         @endif
 
-        <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber($invoice?->number ?? $previousInvoiceNumber + 1) }}' }"
+        <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber(old('invoice_number', $invoice?->number ?? $previousInvoiceNumber + 1)) }}' }"
             title="{{ __('Current Invoice Number') }}" x-model.number="invoice_number" x-bind:name="'invoice_number'"
             placeholder="{{ __('Current Invoice Number') }}" label_text_class="text-gray-500 text-nowrap"
             x-on:input="invoice_number = $store.utils.convertToEnglish($event.target.value);"
