@@ -216,29 +216,173 @@ class ActivityLogService
 
     /**
      * Build the filtered workspace audit-log payload.
-     * Activity-log route permissions grant access to the full history.
      *
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
     public function index(array $filters): array
     {
-        $query = Activity::query();
-        $this->applyFilters($query, $filters);
-
-        $activities = $this->paginateGroupedActivities($query);
+        $fiscalYears = $this->visibleFiscalYears();
+        $scope = new WorkspaceActivityScope($fiscalYears);
+        $metrics = ['total' => 0, 'today' => 0, 'model' => 0, 'request' => 0];
+        $userIds = [];
+        $modelTypes = [];
+        $rows = $fiscalYears->isEmpty() ? [] : $this->visibleHistory($scope, $filters, $metrics, $userIds, $modelTypes);
+        $activities = $this->paginateGroupedActivities($rows, $scope);
         $impersonatedUserIds = $activities->getCollection()
             ->map(fn (Activity $activity) => $activity->details?->get('impersonated_user_id'))->filter()->unique();
 
         return [
             'activities' => $activities,
-            'metrics' => $this->metrics(),
-            'users' => User::query()->whereIn('id', Activity::query()->whereNotNull('user_id')->select('user_id'))->orderBy('name')->get(['id', 'name', 'email']),
+            'metrics' => $metrics,
+            'users' => User::query()->whereIntegerInRaw('id', array_keys($userIds))->orderBy('name')->get(['id', 'name', 'email']),
             'impersonatedUsers' => User::query()->whereIn('id', $impersonatedUserIds)->get(['id', 'name', 'email'])->keyBy('id'),
-            'fiscalYears' => FiscalYear::query()->with('company:id,name')->orderByDesc('year')->get(['id', 'company_id', 'year']),
-            'modelTypes' => $this->availableModelTypes(),
+            'fiscalYears' => $fiscalYears,
+            'modelTypes' => collect(array_keys($modelTypes))->sort()->values(),
             'filters' => $filters,
         ];
+    }
+
+    public function visibleFiscalYears(): Collection
+    {
+        return auth()->user()?->fiscalYears()->with('company:id,name')->orderByDesc('year')
+            ->get(['fiscal_years.id', 'company_id', 'year']) ?? collect();
+    }
+
+    public function restrictDetails(Activity $activity, Collection $fiscalYears): void
+    {
+        $scope = new WorkspaceActivityScope($fiscalYears);
+        $details = $activity->details ?? collect();
+        $visibility = $scope->visibility($activity, $details);
+        abort_if($visibility === null, 404);
+
+        if ($activity->source === 'request') {
+            $activity->setAttribute('details', $scope->restrictRequest($activity, $details, $visibility));
+        }
+    }
+
+    private function visibleHistory(WorkspaceActivityScope $scope, array $filters, array &$metrics, array &$userIds, array &$modelTypes): iterable
+    {
+        $query = Activity::query()->whereIn('source', ['request', 'model'])
+            ->select(['id', 'source', 'user_id', 'model_id', 'model_type', 'created_at'])
+            ->selectRaw($this->historyMetadataSql());
+
+        // Reuse the SQL filters for fully visible records. For a partial request
+        // only its visible model summaries and named route may match text filters.
+        $this->selectFilterMatch($query, 'base_match', array_diff_key($filters, array_flip(['search', 'model_reference', 'model_type', 'fiscal_year_id'])));
+        $this->selectFilterMatch($query, 'text_match', array_intersect_key($filters, array_flip(['search', 'model_reference'])));
+        $today = Carbon::today()->toDateString();
+
+        foreach ($query->toBase()->lazyByIdDesc(500) as $activity) {
+            $activity->details = $this->detailsCollection($activity->details);
+            $models = $this->detailsCollection($activity->models)->sortBy('position')->all();
+            if (count($models) !== (int) $activity->model_count) {
+                continue;
+            }
+            $activity->details->put('models', array_values($models));
+            $visibility = $scope->visibility($activity, $activity->details);
+
+            if ($visibility === null) {
+                continue;
+            }
+
+            $types = $activity->source === 'model'
+                ? array_filter([$activity->model_type])
+                : array_filter(array_column($visibility['models'], 'model_type'));
+
+            $metrics['total']++;
+            $metrics['today'] += substr((string) $activity->created_at, 0, 10) === $today ? 1 : 0;
+            $metrics['model'] += $activity->source === 'model' || $visibility['models'] !== [] ? 1 : 0;
+            $metrics['request'] += $activity->source === 'request' ? 1 : 0;
+            if ($activity->user_id !== null) {
+                $userIds[$activity->user_id] = true;
+            }
+            foreach ($types as $type) {
+                $modelTypes[$type] = true;
+            }
+
+            if (! $activity->base_match
+                || (isset($filters['model_type']) && ! in_array($filters['model_type'], $types, true))
+                || (isset($filters['fiscal_year_id']) && ! in_array((int) $filters['fiscal_year_id'], $visibility['years'], true))
+                || ! ($visibility['partial'] ? $this->matchesVisibleText($activity, $visibility['models'], $filters) : $activity->text_match)) {
+                continue;
+            }
+
+            $activity->visibility = $visibility;
+            $activity->created_at = $activity->created_at ? Carbon::parse($activity->created_at) : null;
+
+            yield $activity;
+        }
+    }
+
+    private function selectFilterMatch(Builder $query, string $alias, array $filters): void
+    {
+        if (array_filter($filters) === []) {
+            $query->selectRaw("1 AS {$alias}");
+
+            return;
+        }
+
+        $matching = Activity::query()->select('id');
+        $this->applyFilters($matching, $filters);
+        $query->selectRaw("activity_log.id IN ({$matching->toSql()}) AS {$alias}", $matching->getBindings());
+    }
+
+    private function matchesVisibleText(object $activity, array $models, array $filters): bool
+    {
+        $references = collect($models)->flatMap(fn (array $model) => array_values(array_intersect_key($model, array_flip(['model_id', 'model_type', 'model_label', 'model_number']))))->filter();
+        $matches = fn (Collection $values, string $needle): bool => $values->contains(
+            fn ($value) => Str::contains((string) $value, trim($needle), ignoreCase: true)
+        );
+        $searchable = $references->concat([$activity->details->get('route')]);
+
+        return (! filled($filters['search'] ?? null) || $matches($searchable, $filters['search']))
+            && (! filled($filters['model_reference'] ?? null) || $matches($references, $filters['model_reference']));
+    }
+
+    private function historyMetadataSql(): string
+    {
+        // Only ownership and display metadata cross the database boundary during the scan.
+        $details = <<<'SQL'
+            JSON_OBJECT(
+                'route', JSON_EXTRACT(details, '$.route'),
+                'fiscal_year_id', JSON_EXTRACT(details, '$.fiscal_year_id'),
+                'fiscal_year_ids', JSON_EXTRACT(details, '$.fiscal_year_ids'),
+                'company_id', JSON_EXTRACT(details, '$.company_id'),
+                'attributes', JSON_OBJECT('fiscal_year_id', COALESCE(JSON_EXTRACT(details, '$.attributes.fiscal_year_id'), JSON_EXTRACT(details, '$.new_data.fiscal_year_id'))),
+                'old', JSON_OBJECT('fiscal_year_id', COALESCE(JSON_EXTRACT(details, '$.old.fiscal_year_id'), JSON_EXTRACT(details, '$.old_data.fiscal_year_id')))
+            ) AS details
+            SQL;
+        $fields = [
+            'model_type' => 'VARCHAR(255)', 'model_id' => 'BIGINT', 'event' => 'VARCHAR(32)',
+            'model_number' => 'VARCHAR(255)', 'model_label' => 'VARCHAR(255)',
+            'fiscal_year_id' => 'BIGINT', 'company_id' => 'BIGINT',
+            'new_year' => 'BIGINT', 'old_year' => 'BIGINT', 'legacy_new_year' => 'BIGINT', 'legacy_old_year' => 'BIGINT',
+        ];
+        $paths = ['new_year' => 'attributes.fiscal_year_id', 'old_year' => 'old.fiscal_year_id',
+            'legacy_new_year' => 'new_data.fiscal_year_id', 'legacy_old_year' => 'old_data.fiscal_year_id'];
+        $sqlite = (new Activity)->getConnection()->getDriverName() === 'sqlite';
+        $position = $sqlite ? 'CAST(entry.key AS INTEGER)' : 'entry.position';
+        $values = [];
+        $columns = ['position FOR ORDINALITY'];
+        foreach ($fields as $field => $sqlType) {
+            $path = $paths[$field] ?? $field;
+            $values[$field] = $sqlite ? "JSON_EXTRACT(entry.value, '$.{$path}')" : "entry.{$field}";
+            $columns[] = "{$field} {$sqlType} PATH '$.{$path}'";
+        }
+        foreach (['attributes' => 'new_year', 'old' => 'old_year'] as $key => $field) {
+            $values[$key] = "JSON_OBJECT('fiscal_year_id', COALESCE({$values[$field]}, {$values['legacy_'.$field]}))";
+            unset($values[$field], $values['legacy_'.$field]);
+        }
+        $values['position'] = $position;
+        $columns = implode(', ', $columns);
+        $entries = $sqlite ? "JSON_EACH(details, '$.models')" : "JSON_TABLE(COALESCE(details, '{}'), '$.models[*]' COLUMNS ({$columns}))";
+        $aggregate = $sqlite ? 'JSON_GROUP_ARRAY' : 'JSON_ARRAYAGG';
+        $values = collect($values)->map(fn (string $value, string $key) => "'{$key}', {$value}")->implode(', ');
+        $length = $sqlite ? 'JSON_ARRAY_LENGTH' : 'JSON_LENGTH';
+
+        return "{$details}, COALESCE({$length}(JSON_EXTRACT(details, '$.models')), 0) AS model_count,
+            (SELECT {$aggregate}(JSON_OBJECT({$values})) FROM {$entries} AS entry) AS models";
     }
 
     /**
@@ -285,21 +429,21 @@ class ActivityLogService
             ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('created_at', '<=', $date));
     }
 
-    private function paginateGroupedActivities(Builder $query): LengthAwarePaginator
+    private function paginateGroupedActivities(iterable $rows, WorkspaceActivityScope $scope): LengthAwarePaginator
     {
         $perPage = 25;
         $page = Paginator::resolveCurrentPage();
         $firstItem = ($page - 1) * $perPage;
         $lastItem = $firstItem + $perPage;
-        $selectedIds = [];
+        $selected = [];
         $groupCount = 0;
         $pendingRequest = null;
         $pendingModels = collect();
 
-        $addGroup = function (Collection $group) use (&$groupCount, $firstItem, $lastItem, &$selectedIds): void {
+        $addGroup = function (Collection $group) use (&$groupCount, $firstItem, $lastItem, &$selected): void {
             if ($groupCount >= $firstItem && $groupCount < $lastItem) {
-                $group->each(function (object $activity) use (&$selectedIds): void {
-                    $selectedIds[] = $activity->id;
+                $group->each(function (object $activity) use (&$selected): void {
+                    $selected[$activity->id] = $activity->visibility;
                 });
             }
 
@@ -339,13 +483,7 @@ class ActivityLogService
             $pendingModels = collect();
         };
 
-        // Group legacy request/model pairs using only their matching metadata.
-        $listingQuery = (clone $query)->select(['id', 'source', 'user_id', 'created_at'])
-            ->selectRaw("JSON_OBJECT('route', JSON_EXTRACT(details, '$.route')) AS details")->toBase();
-
-        foreach ($listingQuery->lazyByIdDesc(500) as $activity) {
-            $activity->details = $this->detailsCollection($activity->details);
-            $activity->created_at = $activity->created_at ? Carbon::parse($activity->created_at) : null;
+        foreach ($rows as $activity) {
             if ($activity->source === 'request') {
                 $flushRequest();
                 $pendingRequest = $activity;
@@ -361,10 +499,22 @@ class ActivityLogService
         }
 
         $flushRequest();
-        $selectedById = (clone $query)->whereIn('id', $selectedIds)
-            ->selectRaw("activity_log.*, CASE WHEN source = 'request' THEN JSON_REMOVE(details, '$.models') ELSE details END AS details")
+        $selectedById = Activity::query()->whereIntegerInRaw('id', array_keys($selected))
+            ->select(['id', 'source', 'user_id', 'action', 'description', 'model_id', 'model_type', 'created_at'])
+            ->selectRaw("CASE WHEN source = 'request' THEN JSON_REMOVE(details, '$.models', '$.request_input') ELSE details END AS details")
             ->with('user:id,name,email')->get()->keyBy('id');
-        $selectedActivities = new EloquentCollection(collect($selectedIds)->map(fn ($id) => $selectedById->get($id))->filter()->all());
+        $selectedActivities = new EloquentCollection(collect($selected)->map(function (array $visibility, int $id) use ($selectedById, $scope) {
+            $activity = $selectedById->get($id);
+            if ($activity?->source === 'request') {
+                $visibility['models'] = array_map(fn (array $model) => array_intersect_key($model, array_flip([
+                    'model_type', 'model_id', 'model_label', 'model_number', 'event',
+                ])), $visibility['models']);
+                $details = $scope->restrictRequest($activity, $activity->details ?? collect(), $visibility);
+                $activity->setAttribute('details', $details);
+            }
+
+            return $activity;
+        })->filter()->values()->all());
 
         return (new LengthAwarePaginator(
             $selectedActivities,
@@ -396,30 +546,6 @@ class ActivityLogService
             && $modelActivity->user_id === $requestActivity->user_id
             && $modelActivity->details?->get('route') === $requestRoute
             && abs(($modelActivity->created_at?->getTimestamp() ?? 0) - ($requestActivity->created_at?->getTimestamp() ?? 0)) <= 10;
-    }
-
-    /**
-     * @return array{total: int, today: int, model: int, request: int}
-     */
-    private function metrics(): array
-    {
-        return [
-            'total' => Activity::query()->count(),
-            'today' => Activity::query()->whereDate('created_at', Carbon::today())->count(),
-            'model' => Activity::query()->where('source', 'model')->count()
-                + Activity::query()->where('source', 'request')->whereJsonLength('details->models', '>', 0)->count(),
-            'request' => Activity::query()->where('source', 'request')->count(),
-        ];
-    }
-
-    private function availableModelTypes(): Collection
-    {
-        $directTypes = Activity::query()->whereNotNull('model_type')->distinct()->pluck('model_type');
-        $aggregatedTypes = Activity::query()->where('source', 'request')->whereNotNull('details')->toBase()
-            ->selectRaw("JSON_EXTRACT(details, '$.model_types') AS model_types")->pluck('model_types')
-            ->flatMap(fn (mixed $types): array => (array) (is_string($types) ? json_decode($types, true) : $types));
-
-        return $directTypes->merge($aggregatedTypes)->filter()->unique()->sort()->values();
     }
 
     /**
