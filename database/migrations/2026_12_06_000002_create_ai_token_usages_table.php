@@ -3,6 +3,8 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
 
 return new class extends Migration
 {
@@ -24,10 +26,15 @@ return new class extends Migration
             $table->index(['user_id', 'usage_date']);
             $table->index(['company_id', 'usage_date']);
         });
+
+        Permission::firstOrCreate(['name' => 'ai.use', 'guard_name' => 'web']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
     public function down(): void
     {
+        Permission::where('name', 'ai.use')->where('guard_name', 'web')->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
         Schema::dropIfExists('ai_token_usages');
     }
 };

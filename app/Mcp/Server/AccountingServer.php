@@ -87,9 +87,6 @@ class AccountingServer extends Server
 
     protected array $tools = self::TOOL_CLASSES;
 
-    /**
-     * @return list<class-string>
-     */
     public static function toolClasses(): array
     {
         return self::TOOL_CLASSES;

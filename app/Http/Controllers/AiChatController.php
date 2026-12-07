@@ -3,11 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Ai\Agents\AccountingAssistantAgent;
-use App\Http\Requests\AiChatStreamRequest;
 use App\Models\FiscalYear;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -29,15 +29,21 @@ class AiChatController extends Controller
         private readonly AiChatLogService $chatLogService,
     ) {}
 
-    public function stream(AiChatStreamRequest $request): StreamedResponse|JsonResponse
+    public function stream(Request $request): StreamedResponse|JsonResponse
     {
+        $user = $request->user();
+        throw_if($user === null, AuthorizationException::class);
+
+        $validated = $request->validate([
+            'message' => ['required', 'string', 'max:4000'],
+        ]);
+
         if (! $this->aiConfigService->isConfigured()) {
             return response()->json([
                 'message' => __('AI assistant is not configured by the administrator yet.'),
             ], 503);
         }
 
-        $user = $request->user();
         $activeFiscalYear = config('active-fiscal-year-id')
             ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
             : null;
@@ -75,7 +81,7 @@ class AiChatController extends Controller
         $this->rateLimitService->hitRateLimit($user, $companyId);
         $runtime = $this->aiConfigService->applyRuntimeConfig();
 
-        $message = trim((string) $request->validated('message'));
+        $message = trim($validated['message']);
         $conversationKey = $this->chatLogService->sessionKey($activeFiscalYear->id);
         $conversationId = (string) $request->session()->get($conversationKey);
         if ($conversationId === '') {
