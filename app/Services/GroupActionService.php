@@ -83,25 +83,18 @@ class GroupActionService
     }
 
     /**
-     * Dependent invoices that would have to be deactivated but were sent to Moadian and so cannot change status.
+     * Dependent invoices whose Moadian submissions will remain after deactivation in Amir.
      */
     public function sentDependentInvoices(Invoice $invoice): Collection
     {
         return collect($this->getConflictingInvoices($invoice))->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApprovedOrSettled() && $conflict->isSentToMoadian())
+            ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApprovedOrSettled() && $conflict->isSentToMoadian())
             ->values();
     }
 
     public function inactivateDependentInvoices(Invoice $invoice): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
-
-        $sent = $this->sentDependentInvoices($invoice);
-        if ($sent->isNotEmpty()) {
-            throw ValidationException::withMessages([
-                'invoice' => [__('Dependent invoices sent to Moadian cannot be deactivated: :numbers', ['numbers' => $sent->pluck('number')->implode(', ')])],
-            ]);
-        }
 
         // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
         $conflictingInvoices = $this->getConflictingInvoices($invoice);
@@ -113,8 +106,20 @@ class GroupActionService
                 ['id', 'desc'],
             ])->values()->all();
 
-        DB::transaction(function () use ($sortedInvoices) {
-            foreach ($sortedInvoices as $conflictInvoice) {
+        DB::transaction(function () use ($invoice, $sortedInvoices) {
+            $reversedInvoiceIds = [];
+
+            foreach ($sortedInvoices as $candidate) {
+                // Match the status change's fiscal-year-before-invoice lock order for external references.
+                if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
+                    InvoiceService::lockExternalReferenceScope((int) $candidate->fiscal_year_id);
+                }
+
+                $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
+                if (! $conflictInvoice->status->isApprovedOrSettled()) {
+                    continue;
+                }
+
                 // First, unapprove all ancillary costs for this invoice
                 foreach ($conflictInvoice->ancillaryCosts as $ancillaryCost) {
                     if ($ancillaryCost->status->isApproved()) {
@@ -134,11 +139,16 @@ class GroupActionService
                 }
 
                 // Then unapprove the invoice itself
-                $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
+                if ($conflictInvoice->is($invoice)) {
+                    $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
+                } else {
+                    $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
+                }
                 $conflictInvoice->status = InvoiceStatus::APPROVED_INACTIVE;
                 $conflictInvoice->save();
+                $reversedInvoiceIds[] = $conflictInvoice->id;
             }
-        });
+        }, 5);
     }
 
     /**
