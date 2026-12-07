@@ -165,6 +165,41 @@ class CostIncomeDashboardTest extends TestCase
         $this->assertSame(route('budgets.index', ['month' => 12]), $response->viewData('monthlyBudgetLinks')[12]);
     }
 
+    public function test_english_budget_chart_includes_leap_esfand_day_thirty_and_stops_before_nowruz(): void
+    {
+        $this->travelTo(Carbon::parse('2025-04-02 12:00:00'));
+        $this->setFiscalYear(1403);
+        $income = $this->nonPermanentSubject('Leap year forecast income', SubjectType::CREDITOR);
+        $counter = $this->permanentCounterSubject();
+        MonthlyBudget::create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'subject_id' => $income->id,
+            'month' => 12,
+            'budget_type' => 'income',
+            'forecast_amount' => '100.01',
+        ]);
+        foreach (['2025-02-28' => 25.25, '2025-03-20' => 74.75, '2025-03-21' => 1000] as $date => $amount) {
+            $document = $this->balancedDocument([[$income, $amount]], $date, $counter);
+            // Match MariaDB DATE storage when running the fixture on SQLite.
+            Document::query()->whereKey($document->id)->update(['date' => $date]);
+        }
+        $this->grant('reports.cost-income');
+
+        $response = $this->actingAs($this->user)->withSession(['locale' => 'en'])->get(route('reports.cost-income'))->assertOk();
+        $actual = $response->viewData('monthlyIncome');
+        $forecast = $response->viewData('forecastIncome');
+
+        $this->assertSame(array_keys($actual), array_keys($forecast));
+        $this->assertSame('Mar 2025', array_key_last($actual));
+        $this->assertSame(25.25, $actual['Feb 2025']);
+        $this->assertSame(74.75, $actual['Mar 2025']);
+        $this->assertSame(100.0, array_sum($actual));
+        // Leap Esfand has 10 days in February and 20 in March.
+        $this->assertSame(33.34, $forecast['Feb 2025']);
+        $this->assertSame(66.67, $forecast['Mar 2025']);
+        $this->assertEqualsWithDelta(100.01, array_sum($forecast), 0.001);
+    }
+
     public function test_missing_document_months_use_the_configured_english_list_separators(): void
     {
         config(['app.locale' => 'en']);

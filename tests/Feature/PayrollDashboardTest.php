@@ -9,6 +9,7 @@ use App\Models\Payroll;
 use App\Models\User;
 use App\Services\PayrollService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -123,6 +124,36 @@ class PayrollDashboardTest extends TestCase
         $this->assertSame(20.0, $trend['Apr 2026']['net']);
         $this->assertSame(3.19, $trend['Mar 2026']['deductions']);
         $this->assertSame(5.81, $trend['Apr 2026']['deductions']);
+    }
+
+    #[TestWith(['2025-02-19 00:00:00', [30.01, 0.0], [0.01, 0.0]])]
+    #[TestWith(['2025-03-20 23:59:59', [0.0, 30.01], [0.0, 0.01]])]
+    #[TestWith(['2025-02-18 23:59:59', [10.0, 20.01], [0.0, 0.01]])]
+    #[TestWith(['2025-03-21 00:00:00', [10.0, 20.01], [0.0, 0.01]])]
+    public function test_english_payroll_treats_the_first_and_last_days_of_leap_esfand_as_inclusive(
+        string $issueDate,
+        array $expectedNet,
+        array $expectedDeductions,
+    ): void {
+        $payroll = new Payroll([
+            'year' => 1403,
+            'month' => 12,
+            'employee_id' => $this->employee->id,
+            'issue_date' => $issueDate,
+            'total_earnings' => '30.02',
+            'net_payment' => '30.01',
+            'total_deductions' => '0.01',
+            'employer_insurance' => '0.00',
+        ]);
+
+        $trend = app(PayrollService::class)->gregorianTrend(1403, [$payroll])->keyBy('label');
+        $february = $trend['Feb 2025'];
+        $march = $trend['Mar 2025'];
+
+        $this->assertSame($expectedNet, [$february['net'], $march['net']]);
+        $this->assertSame($expectedDeductions, [$february['deductions'], $march['deductions']]);
+        $this->assertEqualsWithDelta(30.01, $trend->sum('net'), 0.001);
+        $this->assertEqualsWithDelta(0.01, $trend->sum('deductions'), 0.001);
     }
 
     private function makePayroll(array $overrides = []): Payroll
