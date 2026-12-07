@@ -1823,12 +1823,8 @@ class InvoiceService
             $dateChanged = $date !== $invoice->date->toDateString();
             $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
 
-            // SQLite stores fractional DECIMAL values as doubles, unlike MySQL and MariaDB.
-            if ($numberChanged && $invoice->getConnection()->getDriverName() === 'sqlite'
-                && $number !== InvoiceNumberService::decimalNumber((float) $number)) {
-                throw ValidationException::withMessages([
-                    'invoice_number' => __('This invoice number cannot be stored exactly. Enter a number with fewer digits.'),
-                ]);
+            if ($numberChanged && ($message = MoadianService::invoiceSerialError($number)) !== null) {
+                throw ValidationException::withMessages(['invoice_number' => $message]);
             }
 
             if ($dateChanged) {

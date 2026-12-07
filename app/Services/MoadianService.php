@@ -5,10 +5,14 @@ namespace App\Services;
 use App\DTO\InvoiceStatusDecision;
 use App\Enums\CustomerType;
 use App\Enums\InvoiceType;
+use App\Enums\MoadianStatus;
 use App\Models\Company;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Jooyeshgar\Moadian\Facades\Moadian;
 use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
@@ -18,6 +22,9 @@ use Jooyeshgar\Moadian\Payment;
 
 class MoadianService
 {
+    // The tax ID allocates ten hexadecimal digits to the invoice serial.
+    private const MAX_INVOICE_SERIAL = 0xFFFFFFFFFF;
+
     private string $moadian_username;
 
     private string $taxID;
@@ -27,6 +34,18 @@ class MoadianService
     private Invoice $invoice;
 
     public MoadianInvoice $moadianInvoice;
+
+    public static function invoiceSerialError(int|float|string $number): ?string
+    {
+        if (preg_match('/^\d+(?:\.0{1,2})?$/D', (string) $number)
+            && $number >= 1 && $number <= self::MAX_INVOICE_SERIAL) {
+            return null;
+        }
+
+        return __('Enter a whole invoice number between 1 and :max for Moadian.', [
+            'max' => localizeNumber((string) self::MAX_INVOICE_SERIAL),
+        ]);
+    }
 
     public function testConnection(string $username, string $taxId, string $privateKey, string $certificate): bool
     {
@@ -51,22 +70,22 @@ class MoadianService
 
     public function sendInvoice(Invoice $invoice): bool
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+        $history = null;
+        if ($invoice->invoice_type->isVoid()) {
+            [$invoice, $history, $privateKey, $certificate] = DB::transaction(function () use ($invoice) {
+                $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+                [$privateKey, $certificate] = $this->prepareSubmission($invoice);
 
-        if ($invoice->isSentToMoadian()) {
-            throw ValidationException::withMessages(['invoice' => __('This invoice has already been sent to Moadian and cannot be sent again.')]);
+                // Reserve the payload before the network call. An interrupted send keeps
+                // its unknown status so the invoice cannot diverge from a possible submission.
+                $history = $invoice->moadianHistories()->create(['data' => ['status' => MoadianStatus::UNKNOWN->value]]);
+                $invoice->update(['taxID' => $this->header->taxid]);
+
+                return [$invoice, $history, $privateKey, $certificate];
+            }, 5);
+        } else {
+            [$privateKey, $certificate] = $this->prepareSubmission($invoice);
         }
-
-        $fiscalyear = FiscalYear::find(getActiveFiscalYear());
-        $company = $fiscalyear->company;
-
-        $this->moadian_username = $company->moadian_username;
-        $this->taxID = $company->tax_id;
-
-        $this->moadianData($invoice);
-
-        $privateKey = $company->decryptedPrivateKey();
-        $certificate = $company->decryptedCertificate();
 
         $info = [];
         $sentInvoiceToMoadianWithSuccess = true;
@@ -76,14 +95,51 @@ class MoadianService
             $info = $info->getBody();
             $info = $info['result'][0] ?? $info;
         } catch (\Exception $e) {
+            if ($history !== null && $e instanceof TransferException && ! $e instanceof ClientException) {
+                $history->update(['data' => ['status' => MoadianStatus::UNKNOWN->value, 'error' => $e->getMessage()]]);
+
+                throw ValidationException::withMessages([
+                    'invoice' => __('The Moadian submission result is unknown. Check the submission history.'),
+                ]);
+            }
+
             $sentInvoiceToMoadianWithSuccess = false;
             $info = ['status' => 'FAILED', 'error' => $e->getMessage()];
         }
 
-        $invoice->moadianHistories()->create(['data' => $info]);
-        $invoice->update(['taxID' => $this->header->taxid]);
+        if ($history !== null) {
+            $info = is_array($info) ? $info : [];
+            $status = $info['status'] ?? null;
+            $status = is_string($status) ? MoadianStatus::fromData($status) : null;
+            $info['status'] = ($status ?? MoadianStatus::UNKNOWN)->value;
+            $history->update(['data' => $info]);
+        } else {
+            $invoice->moadianHistories()->create(['data' => $info]);
+            $invoice->update(['taxID' => $this->header->taxid]);
+        }
 
         return $sentInvoiceToMoadianWithSuccess;
+    }
+
+    /** @return array{?string, ?string} */
+    private function prepareSubmission(Invoice $invoice): array
+    {
+        $fiscalYear = app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+
+        if ($invoice->isSentToMoadian()) {
+            throw ValidationException::withMessages(['invoice' => __('This invoice has already been sent to Moadian and cannot be sent again.')]);
+        }
+
+        if ($invoice->invoice_type->isVoid() && ($message = self::invoiceSerialError($invoice->number)) !== null) {
+            throw ValidationException::withMessages(['invoice_number' => $message]);
+        }
+
+        $company = $fiscalYear->company;
+        $this->moadian_username = $company->moadian_username;
+        $this->taxID = $company->tax_id;
+        $this->moadianData($invoice);
+
+        return [$company->decryptedPrivateKey(), $company->decryptedCertificate()];
     }
 
     public function validateSendMoadian(Invoice $invoice): InvoiceStatusDecision
@@ -119,6 +175,10 @@ class MoadianService
         }
 
         if ($invoice->invoice_type === InvoiceType::VOID) {
+            if (($message = self::invoiceSerialError($invoice->number)) !== null) {
+                $decision->addMessage('error', $message);
+            }
+
             $originalInvoice = $invoice->voidedInvoice;
             $originalHasMoadianSuccess = $originalInvoice?->moadianHistories->contains(function ($history) {
                 $data = $history->data;
