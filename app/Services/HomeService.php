@@ -28,8 +28,6 @@ use Spatie\Permission\Models\Role;
 
 class HomeService
 {
-    public const RECENT_ACTIVITY_LIMIT = 10;
-
     public function __construct(private readonly SubjectService $subjectService) {}
 
     /**
@@ -299,7 +297,7 @@ class HomeService
                 ->whereNotNull('approved_at')
                 ->latest('date')
                 ->orderByDesc('id')
-                ->limit(self::RECENT_ACTIVITY_LIMIT)
+                ->limit(6)
                 ->get(['id', 'number', 'title', 'date', 'documentable_id', 'documentable_type'])
                 ->map(fn (Document $document) => [
                     'label' => $document->title ?: __('Document').' #'.$document->number,
@@ -316,7 +314,7 @@ class HomeService
                 ->whereIn('status', InvoiceStatus::approvedOrSettled())
                 ->orderByDesc('date')
                 ->orderByDesc('number')
-                ->limit(self::RECENT_ACTIVITY_LIMIT)
+                ->limit(6)
                 ->get(['id', 'number', 'date', 'invoice_type'])
                 ->map(fn (Invoice $invoice) => [
                     'label' => __('Invoice').' #'.$invoice->number,
@@ -566,7 +564,7 @@ class HomeService
      *
      * @return list<array<string, mixed>>
      */
-    public function employeeRecentRequests(User $user, int $limit = self::RECENT_ACTIVITY_LIMIT): array
+    public function employeeRecentRequests(User $user, int $limit = 6): array
     {
         $employee = $user->employee;
 

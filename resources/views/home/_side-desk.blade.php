@@ -25,7 +25,7 @@
         ->flatten(1)
         ->concat($employeeRecentRequests ?? [])
         ->sortByDesc(fn (array $item) => (string) ($item['date'] ?? ''))
-        ->take(\App\Services\HomeService::RECENT_ACTIVITY_LIMIT)
+        ->take(6)
         ->values();
 
     $invoiceTypeThemes = [
