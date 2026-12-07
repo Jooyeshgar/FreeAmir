@@ -545,8 +545,8 @@ class InvoiceController extends Controller
             ]);
 
             $date = jalaliInputToGregorian($validated['date']);
-            $number = (float) $validated['invoice_number'];
-            $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $validated['invoice_number'], $date, $invoice->id);
+            $number = InvoiceNumberService::decimalNumber($validated['invoice_number']);
+            $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $number, $date, $invoice->id);
             $confirmation = $request->input('confirm_number_order');
             $confirmed = ! $request->expectsJson() && is_string($confirmation) && hash_equals($token, $confirmation);
 

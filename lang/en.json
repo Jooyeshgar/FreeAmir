@@ -3154,6 +3154,8 @@
     "Void Invoice Number": "Void Invoice Number",
     "Void date": "Void date",
     "Void invoice date cannot be earlier than the invoice date.": "Void invoice date cannot be earlier than the invoice date.",
+    "The void invoice date cannot be moved across a recorded inventory movement for any of its products.": "The void invoice date cannot be moved across a recorded inventory movement for any of its products.",
+    "This invoice number cannot be stored exactly. Enter a number with fewer digits.": "This invoice number cannot be stored exactly. Enter a number with fewer digits.",
     "Void invoice is linked to original invoice (:invoice)": "Void invoice is linked to original invoice (:invoice)",
     "Voided": "Voided",
     "Voided Sell": "Voided Sell",

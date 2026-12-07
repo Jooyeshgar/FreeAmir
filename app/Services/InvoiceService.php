@@ -16,6 +16,7 @@ use App\Models\Product;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
 use Closure;
 use Exception;
 use Illuminate\Support\Collection;
@@ -1811,7 +1812,7 @@ class InvoiceService
         return $decision;
     }
 
-    public function updateVoidMetadata(Invoice $invoice, string $date, float $number, ?string $title, bool $numberOrderConfirmed): ?string
+    public function updateVoidMetadata(Invoice $invoice, string $date, string $number, ?string $title, bool $numberOrderConfirmed): ?string
     {
         return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed): ?string {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
@@ -1820,7 +1821,15 @@ class InvoiceService
             abort_if($invoice->isSentToMoadian(), 403);
 
             $dateChanged = $date !== $invoice->date->toDateString();
-            $numberChanged = $number !== (float) $invoice->number;
+            $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
+
+            // SQLite stores fractional DECIMAL values as doubles, unlike MySQL and MariaDB.
+            if ($numberChanged && $invoice->getConnection()->getDriverName() === 'sqlite'
+                && $number !== InvoiceNumberService::decimalNumber((float) $number)) {
+                throw ValidationException::withMessages([
+                    'invoice_number' => __('This invoice number cannot be stored exactly. Enter a number with fewer digits.'),
+                ]);
+            }
 
             if ($dateChanged) {
                 [$start, $end] = $fiscalYear->range();
@@ -1835,6 +1844,10 @@ class InvoiceService
                     throw ValidationException::withMessages([
                         'date' => $sale === null ? __('Voided invoice is not approved') : __('Void invoice date cannot be earlier than the invoice date.'),
                     ]);
+                }
+
+                if ($dateChanged) {
+                    $this->ensureVoidDatePreservesInventoryOrder($invoice, $date);
                 }
 
                 $numbers = app(InvoiceNumberService::class);
@@ -1854,16 +1867,70 @@ class InvoiceService
                 }
             }
 
-            $invoice->update(['date' => $date, 'number' => $number, 'title' => $title]);
+            $invoice->fill(['date' => $date, 'title' => $title]);
+            if ($numberChanged) {
+                $invoice->number = $number;
+            }
+            $invoice->save();
             $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
 
             return null;
         }, 5);
     }
 
+    private function ensureVoidDatePreservesInventoryOrder(Invoice $invoice, string $date): void
+    {
+        $productIds = self::getProductIdsFromInvoice($invoice);
+        if ($productIds === []) {
+            return;
+        }
+
+        $currentDate = $invoice->date->toDateString();
+        $earlier = min($currentDate, $date);
+        $later = max($currentDate, $date);
+        $invoiceId = $invoice->id;
+
+        // Stock and costing replay sort same-day invoices by ID.
+        $crossedInvoice = Invoice::query()
+            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where(fn ($query) => $query->whereDate('date', '>', $earlier)
+                ->orWhere(fn ($sameDay) => $sameDay->whereDate('date', $earlier)->where('id', '>', $invoiceId)))
+            ->where(fn ($query) => $query->whereDate('date', '<', $later)
+                ->orWhere(fn ($sameDay) => $sameDay->whereDate('date', $later)->where('id', '<', $invoiceId)))
+            ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class)->whereIn('itemable_id', $productIds))
+            ->exists();
+
+        if ($crossedInvoice || $this->crossesWarehouseTransfer($invoice, $productIds, $earlier, $later)) {
+            throw ValidationException::withMessages([
+                'date' => __('The void invoice date cannot be moved across a recorded inventory movement for any of its products.'),
+            ]);
+        }
+    }
+
+    private function crossesWarehouseTransfer(Invoice $invoice, array $productIds, string $earlier, string $later): bool
+    {
+        // A transfer records the day only. Lock the same stock rows as warehouse transfers before checking.
+        $warehouseId = $invoice->warehouse_id;
+        WarehouseProductStock::query()
+            ->whereIn('product_id', $productIds)
+            ->when($warehouseId, fn ($query) => $query->where('warehouse_id', $warehouseId))
+            ->orderBy('product_id')->orderBy('warehouse_id')
+            ->lockForUpdate()->get(['id']);
+
+        return WarehouseTransfer::query()
+            ->whereIn('product_id', $productIds)
+            ->whereDate('transferred_at', '>=', $earlier)
+            ->whereDate('transferred_at', '<=', $later)
+            ->when($warehouseId, fn ($query) => $query->where(fn ($warehouses) => $warehouses
+                ->where('from_warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId)))
+            ->lockForUpdate()->first(['id']) !== null;
+    }
+
     private static function voidDocumentTitle(Invoice $invoice): string
     {
-        return mb_substr(__('For Void').' '.($invoice->title ?? (__('Invoice #').(float) $invoice->number)), 0, 255);
+        $number = rtrim(rtrim(InvoiceNumberService::decimalNumber($invoice->number), '0'), '.');
+
+        return mb_substr(__('For Void').' '.($invoice->title ?? (__('Invoice #').$number)), 0, 255);
     }
 
     public function voidInvoice(Invoice $invoice, User $user, string $date, float $number): array

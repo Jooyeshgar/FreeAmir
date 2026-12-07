@@ -3140,6 +3140,8 @@
     "Void Invoice Number": "شماره فاکتور باطل",
     "Void date": "تاریخ باطل",
     "Void invoice date cannot be earlier than the invoice date.": "تاریخ ابطال فاکتور نمی‌تواند زودتر از تاریخ فاکتور باشد.",
+    "The void invoice date cannot be moved across a recorded inventory movement for any of its products.": "تغییر تاریخ فاکتور ابطالی ترتیب گردش ثبت‌شدهٔ یکی از کالاهای آن را تغییر می‌دهد. تاریخ دیگری انتخاب کنید.",
+    "This invoice number cannot be stored exactly. Enter a number with fewer digits.": "این شمارهٔ فاکتور با دقت واردشده قابل ذخیره نیست. شماره‌ای با رقم‌های کمتر وارد کنید.",
     "Void invoice is linked to original invoice (:invoice)": "فاکتور بی اعتبار به فاکتور اصلی پیوند داده می شود (: فاکتور)",
     "Voided": "ابطال شده",
     "Voided Sell": "فروش ابطالی",

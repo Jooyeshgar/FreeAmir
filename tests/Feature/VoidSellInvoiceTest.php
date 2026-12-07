@@ -19,6 +19,7 @@ use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
+use App\Services\WarehouseService;
 use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -220,6 +221,107 @@ class VoidSellInvoiceTest extends TestCase
         $this->from(route('invoices.show', $void))->get($editUrl)->assertRedirect(route('invoices.show', $void));
         $this->put($updateUrl, ['date' => '1405/04/13', 'invoice_number' => 7014])->assertForbidden();
         $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
+    }
+
+    public function test_void_invoice_date_cannot_cross_a_posted_sale_for_the_same_product(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 8, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $laterSale = $this->sell([$this->productItem($product, 5, 180)], true, 7014, '2026-07-04')['invoice'];
+        $laterItem = $laterSale->items()->sole();
+        $this->assertEquals(10, $laterItem->quantity_at);
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/14', 'invoice_number' => '7015', 'title' => 'عنوان اصلاح‌شده',
+        ])->assertSessionHasErrors('date');
+
+        $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
+        $this->assertSame('2026-07-03', $void->document->date->toDateString());
+        $this->assertEquals(10, $laterItem->fresh()->quantity_at);
+        $this->assertEquals(5, $product->fresh()->quantity);
+
+        // Moving onto the same date preserves the ordering because the void has the lower ID.
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/13', 'invoice_number' => '7013',
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+        $this->assertSame('2026-07-04', $void->fresh()->date->toDateString());
+    }
+
+    public function test_void_invoice_date_cannot_move_backward_across_a_purchase_for_the_same_product(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->buy([$this->productItem($product, 10, 300)], true, 7013, '2026-07-04');
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/14', 'invoice_number' => 7014]);
+        $void = $sale->voidInvoice()->firstOrFail();
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12', 'invoice_number' => '7014',
+        ])->assertSessionHasErrors('date');
+
+        $this->assertSame('2026-07-05', $void->fresh()->date->toDateString());
+        $this->assertSame('2026-07-05', $void->document->date->toDateString());
+    }
+
+    public function test_void_invoice_date_cannot_cross_a_transfer_from_its_warehouse(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 8, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $destination = Warehouse::create(['name' => 'انبار دوم', 'code' => 'SECOND']);
+        $this->travelTo(now()->setDate(2026, 7, 4), function () use ($product, $void, $destination) {
+            app(WarehouseService::class)->transfer($product->fresh(), $void->warehouse, $destination, 5);
+        });
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/14', 'invoice_number' => '7013',
+        ])->assertSessionHasErrors('date');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+    }
+
+    public function test_void_invoice_number_near_the_decimal_limit_is_never_rounded(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $otherSale = $this->sell([$this->productItem($product, 4, 180)], true, 7014, '2026-07-03')['invoice'];
+        $this->post(route('invoices.void', $otherSale), ['date' => '1405/04/12', 'invoice_number' => 7015]);
+        $otherVoid = $otherSale->voidInvoice()->firstOrFail();
+        $updateUrl = route('invoices.update', $void);
+        $payload = ['date' => '1405/04/12', 'title' => null];
+        $number = '99999999999999.99';
+        $adjacentNumber = '99999999999999.98';
+
+        if ($void->getConnection()->getDriverName() === 'sqlite') {
+            $this->put($updateUrl, $payload + ['invoice_number' => $number])->assertSessionHasErrors('invoice_number');
+            $this->assertEquals(7013, $void->fresh()->number);
+            $number = '99999999999999.98';
+            $adjacentNumber = '99999999999999.97';
+        }
+
+        $this->put($updateUrl, $payload + ['invoice_number' => $number])
+            ->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $storedNumber = $void->fresh()->number;
+        $this->assertSame($number, is_float($storedNumber) ? sprintf('%.2F', $storedNumber) : $storedNumber);
+        $this->assertSame(__('For Void').' '.__('Invoice #').$number, $void->document->title);
+        $this->get(route('invoices.edit', $void))->assertOk()
+            ->assertSee('value="'.convertToFarsi(str_replace('.', '/', $number)).'"', false);
+
+        $otherUpdateUrl = route('invoices.update', $otherVoid);
+        $this->put($otherUpdateUrl, $payload + ['invoice_number' => $number])->assertSessionHasErrors('invoice_number');
+        $this->put($otherUpdateUrl, $payload + ['invoice_number' => $adjacentNumber])
+            ->assertRedirect(route('invoices.show', $otherVoid))->assertSessionHasNoErrors();
+        $storedAdjacentNumber = $otherVoid->fresh()->number;
+        $this->assertSame($adjacentNumber, is_float($storedAdjacentNumber) ? sprintf('%.2F', $storedAdjacentNumber) : $storedAdjacentNumber);
     }
 
     public function test_void_invoice_edit_confirms_number_order_warnings_before_saving(): void
