@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Ai\Agents\AccountingAssistantAgent;
 use App\Models\FiscalYear;
+use App\Models\User;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
@@ -84,11 +85,11 @@ class AiChatController extends Controller
         $message = trim($validated['message']);
         $conversationKey = $this->chatLogService->sessionKey($activeFiscalYear->id);
         $conversationId = (string) $request->session()->get($conversationKey);
-        if ($conversationId === '' || ! $this->chatLogService->userOwnsConversation($conversationId, $user, $companyId)) {
+        if ($conversationId === '' || ! $this->chatLogService->userOwnsConversation($conversationId, $user, $activeFiscalYear)) {
             $conversationId = $this->chatLogService->newConversationId();
             $request->session()->put($conversationKey, $conversationId);
         }
-        $history = $this->chatLogService->history($conversationId, $user->id, $companyId);
+        $history = $this->chatLogService->history($conversationId, $user->id, $activeFiscalYear);
 
         $agent = new AccountingAssistantAgent(
             user: $user,
@@ -96,7 +97,9 @@ class AiChatController extends Controller
             history: $history,
         );
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamLock): void {
+        $streamId = (string) Str::uuid();
+
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamId, $streamLock): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -152,22 +155,25 @@ class AiChatController extends Controller
                     } elseif ($event instanceof AiStreamError) {
                         $streamFailed = true;
                         report(new \RuntimeException('AI stream error: '.$event->message));
-                        $this->emitSseEvent([
-                            'type' => 'error',
-                            'message' => __('AI assistant failed to respond. Please try again.'),
-                        ]);
                     } elseif ($event instanceof StreamEnd && $event->usage instanceof TextUsage) {
                         $promptTokens += $event->usage->inputTokens;
                         $completionTokens += $event->usage->outputTokens;
                     }
                 }
+            } catch (Throwable $exception) {
+                report($exception);
+                $streamFailed = true;
+            }
 
-                if ($promptTokens + $completionTokens === 0) {
-                    $promptTokens = max(1, (int) ceil(mb_strlen($message) / 4));
-                    $completionTokens = max(1, (int) ceil(mb_strlen($assistantText) / 4));
-                }
+            // Tokens may already have been spent upstream even when the stream fails.
+            if ($promptTokens + $completionTokens === 0) {
+                $promptTokens = max(1, (int) ceil(mb_strlen($message) / 4));
+                $completionTokens = max($streamFailed ? 0 : 1, (int) ceil(mb_strlen($assistantText) / 4));
+            }
 
+            try {
                 $usageRecord = $this->rateLimitService->recordUsage(
+                    streamId: $streamId,
                     user: $user,
                     companyId: $companyId,
                     fiscalYearId: $activeFiscalYear->id,
@@ -176,15 +182,18 @@ class AiChatController extends Controller
                     promptTokens: $promptTokens,
                     completionTokens: $completionTokens,
                 );
+            } catch (Throwable $exception) {
+                report($exception);
+                $streamFailed = true;
+            }
 
+            try {
                 $this->chatLogService->logExchange(
                     $conversationId, $user, $companyId, $activeFiscalYear->id,
                     $message, $assistantText, array_values($toolCalls),
-                    $usageRecord->prompt_tokens, $usageRecord->completion_tokens,
+                    $promptTokens, $completionTokens,
                     failed: $streamFailed,
                 );
-
-                $updatedQuota = $this->rateLimitService->checkQuota($user, $companyId);
 
                 if (! $streamFailed) {
                     $this->emitSseEvent([
@@ -194,48 +203,22 @@ class AiChatController extends Controller
                             'completion_tokens' => $usageRecord->completion_tokens,
                             'total_tokens' => $usageRecord->total_tokens,
                         ],
-                        'quota' => $updatedQuota,
+                        'quota' => $this->rateLimitService->checkQuota($user, $companyId),
                     ]);
                 }
             } catch (Throwable $exception) {
                 report($exception);
+                $streamFailed = true;
+            } finally {
+                $streamLock->release();
+            }
 
-                // Tokens may already have been spent upstream: count what we saw (or an estimate).
-                if ($promptTokens + $completionTokens === 0) {
-                    $promptTokens = max(1, (int) ceil(mb_strlen($message) / 4));
-                    $completionTokens = (int) ceil(mb_strlen($assistantText) / 4);
-                }
-                try {
-                    $this->rateLimitService->recordUsage(
-                        user: $user,
-                        companyId: $companyId,
-                        fiscalYearId: $activeFiscalYear->id,
-                        provider: $runtime['provider'],
-                        model: $runtime['model'],
-                        promptTokens: $promptTokens,
-                        completionTokens: $completionTokens,
-                    );
-                } catch (Throwable $usageException) {
-                    report($usageException);
-                }
-
-                try {
-                    $this->chatLogService->logExchange(
-                        $conversationId, $user, $companyId, $activeFiscalYear->id,
-                        $message, $assistantText, array_values($toolCalls),
-                        $promptTokens, $completionTokens, failed: true,
-                    );
-                } catch (Throwable $logException) {
-                    report($logException);
-                }
-
+            if ($streamFailed) {
                 $this->emitSseEvent([
                     'type' => 'error',
                     'message' => __('AI assistant failed to respond. Please try again.'),
                 ]);
             }
-
-            $streamLock->release();
 
             echo "data: [DONE]\n\n";
             $this->flushOutput();
@@ -259,40 +242,43 @@ class AiChatController extends Controller
 
     public function conversations(Request $request): JsonResponse
     {
-        $companyId = $this->activeCompanyId();
+        $user = $request->user();
+        $fiscalYear = $this->authorizedActiveFiscalYear($user);
+
+        if (! $fiscalYear) {
+            return response()->json(['conversations' => [], 'current' => '']);
+        }
+
+        $current = (string) $request->session()->get($this->chatLogService->sessionKey($fiscalYear->id), '');
 
         return response()->json([
-            'conversations' => $this->chatLogService->recentConversations($request->user(), $companyId)
+            'conversations' => $this->chatLogService->recentConversations($user, $fiscalYear)
                 ->map(fn ($row) => [
                     'id' => $row->conversation_id,
                     'title' => $row->title,
                     'last_at' => formatDateTime($row->last_at),
                 ])->values(),
-            'current' => (string) $request->session()->get($this->chatLogService->sessionKey((int) config('active-fiscal-year-id', 0)), ''),
+            'current' => $current !== '' && $this->chatLogService->userOwnsConversation($current, $user, $fiscalYear)
+                ? $current
+                : '',
         ]);
     }
 
     public function resume(Request $request, string $conversation): JsonResponse
     {
         $user = $request->user();
-        $companyId = $this->activeCompanyId();
-        $fiscalYearId = (int) config('active-fiscal-year-id', 0);
+        $fiscalYear = $this->authorizedActiveFiscalYear($user);
 
-        abort_unless($fiscalYearId > 0 && $this->chatLogService->userOwnsConversation($conversation, $user, $companyId), 404);
+        abort_unless($fiscalYear && $this->chatLogService->userOwnsConversation($conversation, $user, $fiscalYear), 404);
 
-        $request->session()->put($this->chatLogService->sessionKey($fiscalYearId), $conversation);
+        $request->session()->put($this->chatLogService->sessionKey($fiscalYear->id), $conversation);
 
-        return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id, $companyId)]);
+        return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id, $fiscalYear)]);
     }
 
-    /**
-     * The web middleware only sets the active fiscal year, so the company comes from it.
-     */
-    private function activeCompanyId(): int
+    private function authorizedActiveFiscalYear(User $user): ?FiscalYear
     {
-        $fiscalYearId = (int) config('active-fiscal-year-id', 0);
-
-        return $fiscalYearId > 0 ? (int) FiscalYear::query()->whereKey($fiscalYearId)->value('company_id') : 0;
+        return $user->fiscalYears()->find(config('active-fiscal-year-id'));
     }
 
     private function summarizeToolResult(mixed $result, ?string $error): string

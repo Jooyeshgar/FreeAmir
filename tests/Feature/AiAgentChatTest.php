@@ -23,6 +23,7 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
+use App\Services\AiRateLimitService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Cache;
@@ -386,10 +387,11 @@ class AiAgentChatTest extends TestCase
         // Failed/empty turns are shown to the user but never sent to the model.
         $this->assertSame(
             [['role' => 'user', 'content' => 'first question'], ['role' => 'assistant', 'content' => 'first answer']],
-            $service->history($id, $this->user->id, $this->company->id),
+            $service->history($id, $this->user->id, $this->fiscalYear),
         );
-        $this->assertSame([], $service->history($id, $this->user->id + 999, $this->company->id));
-        $this->assertSame([], $service->history($id, $this->user->id, $this->company->id + 999));
+        $this->assertSame([], $service->history($id, $this->user->id + 999, $this->fiscalYear));
+        $otherCompanyYear = FiscalYear::factory()->for(Company::factory())->create();
+        $this->assertSame([], $service->history($id, $this->user->id, $otherCompanyYear));
 
         $this->actingAs($this->user)->withSession([$key => $id])->get(route('home'))
             ->assertOk()
@@ -430,6 +432,96 @@ class AiAgentChatTest extends TestCase
             ->assertJsonPath('messages.0.content', 'my old chat')
             ->assertJsonPath('messages.1.content', 'my old answer')
             ->assertSessionHas($service->sessionKey($this->fiscalYear->id), $mine);
+    }
+
+    public function test_saved_chat_history_uses_the_selected_fiscal_year(): void
+    {
+        $service = app(AiChatLogService::class);
+        $previousYear = FiscalYear::factory()->for($this->company)->create(['year' => 1404]);
+        $this->user->fiscalYears()->attach($previousYear->id);
+
+        $priorChat = $service->newConversationId();
+        $service->logExchange($priorChat, $this->user, $this->company->id, $previousYear->id, 'prior-year chat', 'prior-year answer', [], 1, 1);
+
+        $mixedChat = $service->newConversationId();
+        $service->logExchange($mixedChat, $this->user, $this->company->id, $previousYear->id, 'old title', 'old answer', [], 1, 1);
+        $service->logExchange($mixedChat, $this->user, $this->company->id, $this->fiscalYear->id, 'current title', 'current answer', [], 1, 1);
+
+        $key = $service->sessionKey($this->fiscalYear->id);
+        $this->actingAs($this->user)->withSession([$key => $priorChat])
+            ->getJson(route('ai.chat.conversations'))
+            ->assertOk()
+            ->assertJsonCount(1, 'conversations')
+            ->assertJsonPath('conversations.0.id', $mixedChat)
+            ->assertJsonPath('conversations.0.title', 'current title')
+            ->assertJsonPath('current', '');
+
+        $this->postJson(route('ai.chat.resume', $priorChat))->assertNotFound();
+        $this->postJson(route('ai.chat.resume', $mixedChat))
+            ->assertOk()
+            ->assertJsonCount(2, 'messages')
+            ->assertJsonPath('messages.0.content', 'current title')
+            ->assertJsonPath('messages.1.content', 'current answer');
+
+        $this->assertSame(
+            [['role' => 'user', 'content' => 'current title'], ['role' => 'assistant', 'content' => 'current answer']],
+            $service->history($mixedChat, $this->user->id, $this->fiscalYear),
+        );
+    }
+
+    public function test_resuming_a_long_chat_returns_the_latest_messages_in_order(): void
+    {
+        $service = app(AiChatLogService::class);
+        $id = $service->newConversationId();
+
+        foreach (range(1, 101) as $turn) {
+            $service->logExchange($id, $this->user, $this->company->id, $this->fiscalYear->id, "Question {$turn}", "Answer {$turn}", [], 1, 1);
+        }
+
+        $this->actingAs($this->user)->postJson(route('ai.chat.resume', $id))
+            ->assertOk()
+            ->assertJsonCount(200, 'messages')
+            ->assertJsonPath('messages.0.content', 'Question 2')
+            ->assertJsonPath('messages.1.content', 'Answer 2')
+            ->assertJsonPath('messages.198.content', 'Question 101')
+            ->assertJsonPath('messages.199.content', 'Answer 101');
+    }
+
+    public function test_transcript_failure_records_token_usage_once(): void
+    {
+        $this->enableAiConfig();
+        AccountingAssistantAgent::fake([
+            new TextResponse('An answer', new TextUsage(inputTokens: 10, outputTokens: 5), new Meta('openai', 'gpt-4.1-mini')),
+        ]);
+        $this->partialMock(AiChatLogService::class)
+            ->shouldReceive('logExchange')
+            ->once()
+            ->andThrow(new \RuntimeException('Transcript write failed'));
+
+        $response = $this->actingAs($this->user)
+            ->post(route('ai.chat.stream'), ['message' => 'A question'])
+            ->assertOk();
+        $body = $response->streamedContent();
+
+        $this->assertStringContainsString('"type":"error"', $body);
+        $this->assertStringNotContainsString('"type":"done"', $body);
+        $this->assertDatabaseCount('ai_token_usages', 1);
+        $this->assertDatabaseHas('ai_token_usages', [
+            'user_id' => $this->user->id,
+            'company_id' => $this->company->id,
+            'total_tokens' => 15,
+        ]);
+    }
+
+    public function test_recording_usage_for_the_same_stream_returns_the_original_record(): void
+    {
+        $service = app(AiRateLimitService::class);
+        $streamId = (string) Str::uuid();
+        $record = $service->recordUsage($streamId, $this->user, $this->company->id, $this->fiscalYear->id, 'openai', 'gpt-4.1-mini', 10, 5);
+        $retry = $service->recordUsage($streamId, $this->user, $this->company->id, $this->fiscalYear->id, 'openai', 'gpt-4.1-mini', 10, 5);
+
+        $this->assertSame($record->id, $retry->id);
+        $this->assertDatabaseCount('ai_token_usages', 1);
     }
 
     public function test_requests_per_minute_limit_blocks_burst_requests(): void

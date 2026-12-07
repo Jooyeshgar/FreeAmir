@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AiTokenUsage extends Model
 {
     protected $fillable = [
+        'stream_id',
         'user_id',
         'company_id',
         'fiscal_year_id',

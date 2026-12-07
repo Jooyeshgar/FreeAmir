@@ -7,6 +7,7 @@ use App\Models\AiChatMessage;
 use App\Models\AiConversation;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
+use App\Models\FiscalYear;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -32,9 +33,9 @@ class AiChatLogService
      *
      * @return list<array{role: string, content: string}>
      */
-    public function history(?string $conversationId, int $userId, int $companyId): array
+    public function history(?string $conversationId, int $userId, FiscalYear $fiscalYear): array
     {
-        return $this->visibleMessages($conversationId, $userId, $companyId)
+        return $this->visibleMessages($conversationId, $userId, $fiscalYear)
             ->where('content', '!=', '')
             ->where('status', MessageStatus::Completed->value)
             ->orderByDesc('created_at')
@@ -52,13 +53,15 @@ class AiChatLogService
      *
      * @return list<array{role: string, content: string, tools: list<array{name: string, status: string}>}>
      */
-    public function display(?string $conversationId, int $userId, int $companyId): array
+    public function display(?string $conversationId, int $userId, FiscalYear $fiscalYear): array
     {
-        return $this->visibleMessages($conversationId, $userId, $companyId)
-            ->orderBy('created_at')
-            ->orderBy('id')
+        return $this->visibleMessages($conversationId, $userId, $fiscalYear)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->limit(200)
             ->get()
+            ->reverse()
+            ->values()
             ->map(fn (AiChatMessage $message) => [
                 'role' => $message->role,
                 'content' => $message->content,
@@ -73,32 +76,45 @@ class AiChatLogService
     /**
      * @return Collection<int, object{conversation_id: string, title: string, last_at: string}>
      */
-    public function recentConversations(User $user, int $companyId, int $limit = 15): Collection
+    public function recentConversations(User $user, FiscalYear $fiscalYear, int $limit = 15): Collection
     {
-        return AiConversation::query()
-            ->selectRaw('id as conversation_id, title, updated_at as last_at')
-            ->where('user_id', $user->id)
-            ->where('company_id', $companyId)
-            ->orderByDesc('updated_at')
+        $messages = AiChatMessage::query()
+            ->whereColumn('conversation_id', 'agent_conversations.id')
+            ->where('fiscal_year_id', $fiscalYear->id);
+
+        // Older conversations may contain messages from multiple fiscal years.
+        $title = (clone $messages)->select('content')->where('role', 'user')
+            ->orderBy('created_at')->orderBy('id')->limit(1);
+        $lastAt = $messages->selectRaw('MAX(created_at)');
+
+        return $this->conversationsForYear($user, $fiscalYear)
+            ->selectRaw('id as conversation_id')
+            ->addSelect(['title' => $title, 'last_at' => $lastAt])
+            ->orderByDesc('last_at')
             ->limit($limit)
             ->get()
-            ->each(fn (AiConversation $row) => $row->title = Str::limit($row->title, 70));
+            ->each(fn (AiConversation $row) => $row->title = Str::limit((string) $row->title, 70));
     }
 
-    public function userOwnsConversation(string $conversationId, User $user, int $companyId): bool
+    public function userOwnsConversation(string $conversationId, User $user, FiscalYear $fiscalYear): bool
     {
-        return AiConversation::whereKey($conversationId)
-            ->where('user_id', $user->id)
-            ->where('company_id', $companyId)
-            ->exists();
+        return $this->conversationsForYear($user, $fiscalYear)->whereKey($conversationId)->exists();
     }
 
-    private function visibleMessages(?string $conversationId, int $userId, int $companyId): Builder
+    private function conversationsForYear(User $user, FiscalYear $fiscalYear): Builder
+    {
+        return AiConversation::where('user_id', $user->id)
+            ->where('company_id', $fiscalYear->company_id)
+            ->whereHas('messages', fn (Builder $query) => $query->where('fiscal_year_id', $fiscalYear->id));
+    }
+
+    private function visibleMessages(?string $conversationId, int $userId, FiscalYear $fiscalYear): Builder
     {
         return AiChatMessage::where('conversation_id', $conversationId)
+            ->where('fiscal_year_id', $fiscalYear->id)
             ->whereHas('conversation', fn (Builder $query) => $query
                 ->where('user_id', $userId)
-                ->where('company_id', $companyId));
+                ->where('company_id', $fiscalYear->company_id));
     }
 
     public function newConversationId(): string

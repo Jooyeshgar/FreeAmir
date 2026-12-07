@@ -100,6 +100,7 @@ class AiRateLimitService
     }
 
     public function recordUsage(
+        string $streamId,
         User $user,
         int $companyId,
         ?int $fiscalYearId,
@@ -113,7 +114,7 @@ class AiRateLimitService
         $completionTokens = max(0, $completionTokens);
         $resolvedTotal = $totalTokens !== null ? max(0, $totalTokens) : ($promptTokens + $completionTokens);
 
-        return AiTokenUsage::create([
+        return AiTokenUsage::firstOrCreate(['stream_id' => $streamId], [
             'user_id' => $user->id,
             'company_id' => $companyId,
             'fiscal_year_id' => $fiscalYearId,
