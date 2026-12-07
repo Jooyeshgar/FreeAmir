@@ -24,7 +24,7 @@ class GetInvoicesSummaryTool extends AccountingTool
             'type' => $schema->string()->description('Invoice type filter: all, sell, or buy.')->enum(['all', 'sell', 'buy']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year.')->enum(['current_month', 'previous_month', 'fiscal_year']),
-            'status' => $schema->string()->description('Optional invoice status filter, such as pending, pre_invoice, approved, rejected, or paid; numeric status values are also accepted. Defaults to approved, partially_paid, and paid invoices.'),
+            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription().' Defaults to approved, partially_paid, and paid invoices.'),
             'limit' => $schema->integer()->min(1)->max(50)->description('Maximum number of recent invoices to return (default: 10).'),
             'year' => $schema->integer()->description('Optional four-digit Jalali year. Uses the active fiscal year when omitted.'),
             'fiscal_year_id' => $schema->integer()->description('Optional authorized fiscal year ID.'),
@@ -48,16 +48,16 @@ class GetInvoicesSummaryTool extends AccountingTool
     {
         $filterType = $arguments['type'] ?? 'all';
         $statusFilter = isset($arguments['status']) ? (string) $arguments['status'] : null;
-        $status = $statusFilter !== null ? InvoiceStatus::tryFromName($statusFilter) : null;
-        if ($statusFilter !== null && $status === null) {
-            return $this->error(__('Invalid invoice status.'));
+        $filteredStatuses = $statusFilter !== null ? InvoiceStatus::resolveMany($statusFilter) : null;
+        if ($statusFilter !== null && $filteredStatuses === null) {
+            return $this->error(__('Invalid invoice status.').' '.implode(', ', [...InvoiceStatus::valueNames(), InvoiceStatus::AWAITING_APPROVAL_ALIAS]));
         }
         $limit = isset($arguments['limit']) ? max(1, min(50, (int) $arguments['limit'])) : 10;
         $periodInfo = ContextResolver::resolvePeriod($arguments, $fiscalYear);
         $contextBlock = ContextResolver::getCurrentContext($fiscalYear);
         $currency = $contextBlock['active_fiscal_year']['currency'];
 
-        $statuses = $status !== null ? [$status] : InvoiceStatus::approvedOrSettled();
+        $statuses = $filteredStatuses ?? InvoiceStatus::approvedOrSettled();
         $baseQuery = Invoice::query()->whereIn('status', $statuses);
 
         // If period is scoped to a specific Jalali month

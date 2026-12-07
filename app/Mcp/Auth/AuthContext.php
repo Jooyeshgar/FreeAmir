@@ -10,7 +10,13 @@ class AuthContext
     public function __construct(
         public readonly User $user,
         public readonly array $abilities,
+        public readonly bool $requiresApiAccess = true,
     ) {}
+
+    public static function forWebUser(User $user): self
+    {
+        return new self($user, ['*'], requiresApiAccess: false);
+    }
 
     public function can(string $permission): bool
     {

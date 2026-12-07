@@ -8,6 +8,7 @@ use App\Models\OrgChart;
 use App\Models\User;
 use App\Models\WorkShift;
 use App\Models\WorkSite;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -100,6 +101,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'home',
             'access-super-admin-panel',
             'api.*',
+            'ai.use',
             'change-company',
             'update-global-configs',
             'report',
@@ -112,26 +114,27 @@ class RolesAndPermissionsSeeder extends Seeder
         // where legacy action grants or unrelated wildcard records still exist.
         $permissions = Permission::query()
             ->where('guard_name', 'web')
+            ->where('name', '!=', 'ai.use')
             ->whereIn('name', $this->definePermissions());
 
         $superAdmin = Role::firstOrCreate(['name' => 'Super-Admin', 'guard_name' => 'web']);
-        $superAdmin->syncPermissions((clone $permissions)->get());
+        $this->syncRolePermissions($superAdmin, clone $permissions);
 
         $admin = Role::firstOrCreate(['name' => __('Admin'), 'guard_name' => 'web']);
-        $admin->syncPermissions(
+        $this->syncRolePermissions(
+            $admin,
             (clone $permissions)
                 ->where('name', 'NOT LIKE', 'roles.%')
                 ->where('name', 'NOT LIKE', 'permissions.%')
                 ->where('name', '!=', 'access-super-admin-panel')
                 ->where('name', '!=', 'update-global-configs')
-                ->pluck('name')
-                ->toArray()
         );
 
         $superAdmin->users()->each(fn (User $user) => $user->assignRole($admin));
 
         $accountant = Role::firstOrCreate(['name' => __('Accountant'), 'guard_name' => 'web']);
-        $accountant->syncPermissions(
+        $this->syncRolePermissions(
+            $accountant,
             (clone $permissions)
                 ->where('name', 'NOT LIKE', 'roles.%')
                 ->where('name', 'NOT LIKE', 'permissions.%')
@@ -140,24 +143,22 @@ class RolesAndPermissionsSeeder extends Seeder
                 ->where('name', '!=', 'update-global-configs')
                 ->where('name', 'NOT LIKE', 'api.%')
                 ->where('name', 'NOT LIKE', 'api-tokens.%')
-                ->pluck('name')
-                ->toArray()
         );
 
         $warehouse = Role::firstOrCreate(['name' => __('Warehousekeeper'), 'guard_name' => 'web']);
-        $warehouse->syncPermissions(
+        $this->syncRolePermissions(
+            $warehouse,
             (clone $permissions)
                 ->where(fn ($q) => $q
                     ->where('name', 'LIKE', 'products.%')
                     ->orWhere('name', 'LIKE', 'product-groups.%')
                     ->orWhere('name', 'LIKE', 'warehouse.%')
                     ->orWhere('name', 'LIKE', 'home%'))
-                ->pluck('name')
-                ->toArray()
         );
 
         $seller = Role::firstOrCreate(['name' => __('Seller'), 'guard_name' => 'web']);
-        $seller->syncPermissions(
+        $this->syncRolePermissions(
+            $seller,
             (clone $permissions)
                 ->where(fn ($q) => $q
                     ->where('name', 'LIKE', 'invoices.%')
@@ -166,21 +167,29 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->orWhere('name', 'LIKE', 'customer-groups.%')
                     ->orWhere('name', 'LIKE', 'crm.%')
                     ->orWhereIn('name', ['home', 'home.*']))
-                ->pluck('name')
-                ->toArray()
         );
 
         $employeeRole = Role::firstOrCreate(['name' => __('Employee'), 'guard_name' => 'web']);
-        $employeeRole->syncPermissions(
+        $this->syncRolePermissions(
+            $employeeRole,
             (clone $permissions)
                 ->where(fn ($query) => $query
                     ->where('name', 'LIKE', 'employee-portal.%')
                     ->orWhere('name', '=', 'change-company')
                     ->orWhereIn('name', ['home', 'home.*'])
                     ->orWhere('name', '=', 'attendance.attendance-logs.*'))
-                ->pluck('name')
-                ->toArray()
         );
+    }
+
+    private function syncRolePermissions(Role $role, Builder $permissions): void
+    {
+        $permissionNames = $permissions->pluck('name');
+
+        if ($role->permissions()->where('name', 'ai.use')->exists()) {
+            $permissionNames->push('ai.use');
+        }
+
+        $role->syncPermissions($permissionNames->all());
     }
 
     private function seedDemoUsersAndEmployees(): void

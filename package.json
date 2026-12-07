@@ -19,7 +19,9 @@
         "@majidh1/jalalidatepicker": "^0.9.4",
         "alpinejs": "^3.14.8",
         "chart.js": "^4.5.1",
-        "chartjs-plugin-datalabels": "^2.2.0"
+        "chartjs-plugin-datalabels": "^2.2.0",
+        "dompurify": "^3.5.1",
+        "marked": "^18.4.0"
     },
     "engines": {
         "node": ">=18.0.0"

@@ -21,7 +21,7 @@ class ConfigController extends Controller
             'value' => $case->value,
             'label' => $case->label(),
         ], ConfigTitle::cases());
-        $configs = Config::all();
+        $configs = Config::where('key', '!=', 'ai_api_token')->get();
         $subjects = Subject::all();
 
         return view('configs.index', compact('subjects', 'configs', 'configsTitle'))->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
