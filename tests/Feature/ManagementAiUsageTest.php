@@ -2,10 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Models\AiChatMessage;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
 use App\Models\User;
+use App\Services\AiChatLogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
@@ -48,9 +48,11 @@ class ManagementAiUsageTest extends TestCase
     private function conversation(string $question, string $answer): string
     {
         $id = (string) Str::uuid();
-        $base = ['conversation_id' => $id, 'user_id' => $this->member->id, 'company_id' => $this->company->id];
-        AiChatMessage::create($base + ['role' => 'user', 'content' => $question]);
-        AiChatMessage::create($base + ['role' => 'assistant', 'content' => $answer, 'tools' => [['name' => 'list_invoices', 'arguments' => ['status' => 'unapproved'], 'successful' => true, 'result' => '{"data":[]}']], 'prompt_tokens' => 100, 'completion_tokens' => 20]);
+        app(AiChatLogService::class)->logExchange(
+            $id, $this->member, $this->company->id, null, $question, $answer,
+            [['name' => 'list_invoices', 'arguments' => ['status' => 'unapproved'], 'successful' => true, 'result' => '{"data":[]}']],
+            100, 20,
+        );
 
         return $id;
     }
@@ -87,7 +89,8 @@ class ManagementAiUsageTest extends TestCase
         $this->actingAs($this->admin)->get(route('management.ai-usage.index'))
             ->assertOk()
             ->assertSee('data-conversation-row', false)
-            ->assertSee(route('management.ai-usage.show', $id), false);
+            ->assertSee(route('management.ai-usage.show', $id), false)
+            ->assertSee(localizeNumber('120'));
 
         $this->actingAs($this->admin)->get(route('management.ai-usage.show', $id))
             ->assertOk()

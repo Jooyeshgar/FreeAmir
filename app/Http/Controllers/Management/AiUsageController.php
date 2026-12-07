@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Management;
 
 use App\Http\Controllers\Controller;
-use App\Models\AiChatMessage;
+use App\Models\AiConversation;
 use App\Models\Company;
 use App\Models\User;
 use App\Services\AiChatLogService;
@@ -44,16 +44,19 @@ class AiUsageController extends Controller
     {
         $request->session()->put('interface_mode', 'management');
 
-        $messages = AiChatMessage::with(['user:id,name,email', 'company:id,name'])
-            ->where('conversation_id', $conversation)
+        $storedConversation = AiConversation::with(['user:id,name,email', 'company:id,name'])
+            ->whereNotNull('user_id')
+            ->whereNotNull('company_id')
+            ->findOrFail($conversation);
+
+        $messages = $storedConversation->messages()
+            ->orderBy('created_at')
             ->orderBy('id')
             ->get();
 
-        abort_if($messages->isEmpty(), 404);
-
         return view('super-admin.ai-conversation', [
             'messages' => $messages,
-            'first' => $messages->first(),
+            'conversation' => $storedConversation,
             'promptTokens' => $messages->sum('prompt_tokens'),
             'completionTokens' => $messages->sum('completion_tokens'),
         ]);

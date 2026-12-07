@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Ai\Agents\AccountingAssistantAgent;
 use App\Models\AiChatMessage;
+use App\Models\AiConversation;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
 use App\Models\User;
@@ -11,6 +13,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Laravel\Ai\Enums\MessageStatus;
+use Laravel\Ai\Responses\Data\TextUsage;
 
 class AiChatLogService
 {
@@ -28,17 +32,12 @@ class AiChatLogService
      *
      * @return list<array{role: string, content: string}>
      */
-    public function history(?string $conversationId, int $userId): array
+    public function history(?string $conversationId, int $userId, int $companyId): array
     {
-        if (! $conversationId) {
-            return [];
-        }
-
-        return AiChatMessage::query()
-            ->where('conversation_id', $conversationId)
-            ->where('user_id', $userId)
+        return $this->visibleMessages($conversationId, $userId, $companyId)
             ->where('content', '!=', '')
-            ->where('failed', false)
+            ->where('status', MessageStatus::Completed->value)
+            ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->limit(self::HISTORY_LIMIT)
             ->get(['role', 'content'])
@@ -53,15 +52,10 @@ class AiChatLogService
      *
      * @return list<array{role: string, content: string, tools: list<array{name: string, status: string}>}>
      */
-    public function display(?string $conversationId, int $userId): array
+    public function display(?string $conversationId, int $userId, int $companyId): array
     {
-        if (! $conversationId) {
-            return [];
-        }
-
-        return AiChatMessage::query()
-            ->where('conversation_id', $conversationId)
-            ->where('user_id', $userId)
+        return $this->visibleMessages($conversationId, $userId, $companyId)
+            ->orderBy('created_at')
             ->orderBy('id')
             ->limit(200)
             ->get()
@@ -81,33 +75,30 @@ class AiChatLogService
      */
     public function recentConversations(User $user, int $companyId, int $limit = 15): Collection
     {
-        $rows = AiChatMessage::query()
-            ->selectRaw('conversation_id, MAX(created_at) as last_at')
+        return AiConversation::query()
+            ->selectRaw('id as conversation_id, title, updated_at as last_at')
             ->where('user_id', $user->id)
             ->where('company_id', $companyId)
-            ->groupBy('conversation_id')
-            ->orderByDesc('last_at')
+            ->orderByDesc('updated_at')
             ->limit($limit)
-            ->get();
-
-        $titles = AiChatMessage::whereIn('conversation_id', $rows->pluck('conversation_id'))
-            ->where('role', 'user')
-            ->orderBy('id')
-            ->get(['conversation_id', 'content'])
-            ->unique('conversation_id')
-            ->keyBy('conversation_id');
-
-        return $rows->each(function ($row) use ($titles): void {
-            $row->title = Str::limit((string) ($titles[$row->conversation_id]->content ?? ''), 70);
-        });
+            ->get()
+            ->each(fn (AiConversation $row) => $row->title = Str::limit($row->title, 70));
     }
 
     public function userOwnsConversation(string $conversationId, User $user, int $companyId): bool
     {
-        return AiChatMessage::where('conversation_id', $conversationId)
+        return AiConversation::whereKey($conversationId)
             ->where('user_id', $user->id)
             ->where('company_id', $companyId)
             ->exists();
+    }
+
+    private function visibleMessages(?string $conversationId, int $userId, int $companyId): Builder
+    {
+        return AiChatMessage::where('conversation_id', $conversationId)
+            ->whereHas('conversation', fn (Builder $query) => $query
+                ->where('user_id', $userId)
+                ->where('company_id', $companyId));
     }
 
     public function newConversationId(): string
@@ -132,23 +123,43 @@ class AiChatLogService
         int $completionTokens,
         bool $failed = false,
     ): void {
-        $base = [
-            'conversation_id' => $conversationId,
-            'user_id' => $user->id,
-            'company_id' => $companyId,
-            'fiscal_year_id' => $fiscalYearId,
-        ];
+        DB::transaction(function () use ($conversationId, $user, $companyId, $fiscalYearId, $message, $answer, $tools, $promptTokens, $completionTokens, $failed): void {
+            $conversation = AiConversation::firstOrCreate([
+                'id' => $conversationId,
+                'user_id' => $user->id,
+                'company_id' => $companyId,
+            ], [
+                'participant_type' => $user->getMorphClass(),
+                'participant_id' => $user->id,
+                'title' => mb_substr($message, 0, 100),
+            ]);
 
-        DB::transaction(function () use ($base, $message, $answer, $tools, $promptTokens, $completionTokens, $failed): void {
-            AiChatMessage::create($base + ['role' => 'user', 'content' => $message, 'failed' => $failed]);
-            AiChatMessage::create($base + [
+            $base = [
+                'participant_type' => $conversation->participant_type,
+                'participant_id' => $conversation->participant_id,
+                'fiscal_year_id' => $fiscalYearId,
+                'agent' => AccountingAssistantAgent::class,
+                'attachments' => [],
+                'status' => $failed ? MessageStatus::Failed : MessageStatus::Completed,
+            ];
+
+            $conversation->messages()->create($base + [
+                'id' => (string) Str::uuid7(),
+                'role' => 'user',
+                'content' => $message,
+                'steps' => [],
+                'usage' => [],
+                'meta' => [],
+            ]);
+            $conversation->messages()->create($base + [
+                'id' => (string) Str::uuid7(),
                 'role' => 'assistant',
                 'content' => $answer,
-                'tools' => $tools === [] ? null : array_values($tools),
-                'prompt_tokens' => max(0, $promptTokens),
-                'completion_tokens' => max(0, $completionTokens),
-                'failed' => $failed,
+                'steps' => [['content' => $answer, 'tool_calls' => []]],
+                'usage' => (new TextUsage(max(0, $promptTokens), max(0, $completionTokens)))->toArray(),
+                'meta' => ['freeamir_tools' => array_values($tools)],
             ]);
+            $conversation->touch();
         });
     }
 
@@ -211,25 +222,32 @@ class AiChatLogService
 
     public function conversations(string $range, ?int $companyId, ?int $userId): LengthAwarePaginator
     {
-        $paginator = AiChatMessage::query()
-            ->selectRaw('conversation_id, MIN(user_id) as user_id, MIN(company_id) as company_id, COUNT(*) as messages_count, SUM(prompt_tokens + completion_tokens) as tokens, MIN(created_at) as started_at, MAX(created_at) as last_at')
-            ->when($this->rangeStart($range), fn (Builder $q, string $from) => $q->whereDate('created_at', '>=', $from))
+        $messages = AiChatMessage::query();
+        $grammar = $messages->getQuery()->getGrammar();
+        $inputTokens = $grammar->wrap('usage->input_tokens');
+        $outputTokens = $grammar->wrap('usage->output_tokens');
+        $summary = $messages
+            ->selectRaw("conversation_id, COUNT(*) as messages_count, SUM(COALESCE({$inputTokens}, 0) + COALESCE({$outputTokens}, 0)) as tokens, MIN(created_at) as started_at, MAX(created_at) as last_at")
+            ->when($this->rangeStart($range), fn (Builder $q, string $from) => $q->where('created_at', '>=', $from))
+            ->groupBy('conversation_id')
+            ->toBase();
+
+        $paginator = AiConversation::query()
+            ->select(['agent_conversations.*', 'summary.*'])
+            ->joinSub($summary, 'summary', 'summary.conversation_id', '=', 'agent_conversations.id')
+            ->whereNotNull('user_id')
+            ->whereNotNull('company_id')
             ->when($companyId, fn (Builder $q) => $q->where('company_id', $companyId))
             ->when($userId, fn (Builder $q) => $q->where('user_id', $userId))
-            ->groupBy('conversation_id')
-            ->orderByDesc('last_at')
+            ->with(['user:id,name', 'company:id,name'])
+            ->orderByDesc('summary.last_at')
             ->paginate(20)
             ->withQueryString();
 
-        $ids = $paginator->getCollection()->pluck('conversation_id');
-        $firstMessages = AiChatMessage::whereIn('conversation_id', $ids)->where('role', 'user')->orderBy('id')->get(['conversation_id', 'content'])->unique('conversation_id')->keyBy('conversation_id');
-        $users = User::whereIn('id', $paginator->getCollection()->pluck('user_id'))->get(['id', 'name'])->keyBy('id');
-        $companies = Company::whereIn('id', $paginator->getCollection()->pluck('company_id'))->get(['id', 'name'])->keyBy('id');
-
-        $paginator->getCollection()->each(function ($row) use ($firstMessages, $users, $companies): void {
-            $row->title = Str::limit((string) ($firstMessages[$row->conversation_id]->content ?? ''), 90);
-            $row->user_name = $users[$row->user_id]->name ?? '#'.$row->user_id;
-            $row->company_name = $companies[$row->company_id]->name ?? '#'.$row->company_id;
+        $paginator->getCollection()->each(function (AiConversation $row): void {
+            $row->title = Str::limit($row->title, 90);
+            $row->user_name = $row->user->name ?? '#'.$row->user_id;
+            $row->company_name = $row->company->name ?? '#'.$row->company_id;
         });
 
         return $paginator;

@@ -84,11 +84,11 @@ class AiChatController extends Controller
         $message = trim($validated['message']);
         $conversationKey = $this->chatLogService->sessionKey($activeFiscalYear->id);
         $conversationId = (string) $request->session()->get($conversationKey);
-        if ($conversationId === '') {
+        if ($conversationId === '' || ! $this->chatLogService->userOwnsConversation($conversationId, $user, $companyId)) {
             $conversationId = $this->chatLogService->newConversationId();
             $request->session()->put($conversationKey, $conversationId);
         }
-        $history = $this->chatLogService->history($conversationId, $user->id);
+        $history = $this->chatLogService->history($conversationId, $user->id, $companyId);
 
         $agent = new AccountingAssistantAgent(
             user: $user,
@@ -282,7 +282,7 @@ class AiChatController extends Controller
 
         $request->session()->put($this->chatLogService->sessionKey($fiscalYearId), $conversation);
 
-        return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id)]);
+        return response()->json(['messages' => $this->chatLogService->display($conversation, $user->id, $companyId)]);
     }
 
     /**

@@ -95,7 +95,7 @@ class HomeController extends Controller
             'aiQuota' => $canUseAi && $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
             'aiToolCount' => $canUseAi ? count((new AccountingAssistantAgent(user: $user, activeFiscalYear: $activeFiscalYear))->authorizedToolNames()) : 0,
             'aiHistory' => $canUseAi && $activeFiscalYear
-                ? $this->aiChatLogService->display((string) $request->session()->get($this->aiChatLogService->sessionKey($activeFiscalYear->id), ''), $user->id)
+                ? $this->aiChatLogService->display((string) $request->session()->get($this->aiChatLogService->sessionKey($activeFiscalYear->id), ''), $user->id, $companyId)
                 : [],
             'employeeRecentRequests' => $this->service->employeeRecentRequests($user),
             'activeFiscalYear' => $activeFiscalYear,

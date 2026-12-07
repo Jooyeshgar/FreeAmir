@@ -10,7 +10,7 @@
             <a href="{{ route('management.ai-usage.index') }}" class="text-xs text-primary hover:underline">{{ __('Back to AI Usage') }}</a>
             <h1 class="mt-1 text-2xl font-bold tracking-tight">{{ __('AI Conversation') }}</h1>
             <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                {{ $first->user?->name }} ({{ $first->user?->email }}) — {{ $first->company?->name }} — {{ formatDateTime($first->created_at) }}
+                {{ $conversation->user?->name }} ({{ $conversation->user?->email }}) — {{ $conversation->company?->name }} — {{ formatDateTime($conversation->created_at) }}
             </p>
         </div>
         <div class="flex gap-2 text-xs">

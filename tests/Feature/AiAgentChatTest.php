@@ -27,6 +27,7 @@ use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\TextResponse;
@@ -137,6 +138,16 @@ class AiAgentChatTest extends TestCase
         $this->assertSame('فاکتورهای پیش‌نویس را نشان بده', $messages[0]->content);
         $this->assertSame(1, $messages->pluck('conversation_id')->unique()->count());
         $this->assertSame(165, $messages[1]->prompt_tokens + $messages[1]->completion_tokens);
+        $this->assertDatabaseHas('agent_conversations', [
+            'id' => $messages[0]->conversation_id,
+            'participant_id' => $this->user->id,
+            'company_id' => $this->company->id,
+        ]);
+        $this->assertSame($this->fiscalYear->id, $messages[0]->fiscal_year_id);
+        $this->assertSame(
+            $messages->pluck('content')->all(),
+            app(ConversationStore::class)->getLatestConversationMessages($messages[0]->conversation_id, 2)->pluck('content')->all(),
+        );
     }
 
     public function test_reset_starts_a_new_stored_conversation(): void
@@ -372,9 +383,10 @@ class AiAgentChatTest extends TestCase
         // Failed/empty turns are shown to the user but never sent to the model.
         $this->assertSame(
             [['role' => 'user', 'content' => 'first question'], ['role' => 'assistant', 'content' => 'first answer']],
-            $service->history($id, $this->user->id),
+            $service->history($id, $this->user->id, $this->company->id),
         );
-        $this->assertSame([], $service->history($id, $this->user->id + 999));
+        $this->assertSame([], $service->history($id, $this->user->id + 999, $this->company->id));
+        $this->assertSame([], $service->history($id, $this->user->id, $this->company->id + 999));
 
         $this->actingAs($this->user)->withSession([$key => $id])->get(route('home'))
             ->assertOk()
@@ -397,6 +409,9 @@ class AiAgentChatTest extends TestCase
         $other->givePermissionTo('ai.use');
         $theirs = $service->newConversationId();
         $service->logExchange($theirs, $other, $this->company->id, $this->fiscalYear->id, 'secret chat', 'secret answer', [], 1, 1);
+        $otherCompany = Company::factory()->create();
+        $otherCompanyChat = $service->newConversationId();
+        $service->logExchange($otherCompanyChat, $this->user, $otherCompany->id, null, 'other company chat', 'other company answer', [], 1, 1);
 
         $this->actingAs($this->user)->getJson(route('ai.chat.conversations'))
             ->assertOk()
@@ -405,6 +420,7 @@ class AiAgentChatTest extends TestCase
             ->assertJsonPath('conversations.0.title', 'my old chat');
 
         $this->actingAs($this->user)->postJson(route('ai.chat.resume', $theirs))->assertNotFound();
+        $this->actingAs($this->user)->postJson(route('ai.chat.resume', $otherCompanyChat))->assertNotFound();
 
         $this->actingAs($this->user)->postJson(route('ai.chat.resume', $mine))
             ->assertOk()
