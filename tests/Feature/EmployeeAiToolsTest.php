@@ -20,6 +20,7 @@ use App\Models\WorkShift;
 use App\Models\WorkSite;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Tools\Request as AiToolRequest;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -257,9 +258,11 @@ class EmployeeAiToolsTest extends TestCase
         $home = Role::create(['name' => 'Staff', 'guard_name' => 'web']);
         $home->givePermissionTo(Permission::firstOrCreate(['name' => 'home']));
         $superAdmin = Role::create(['name' => 'Super-Admin', 'guard_name' => 'web']);
-        $migration = require database_path('migrations/2026_12_06_000003_create_ai_use_permission.php');
-        $migration->down();
+        Permission::findByName('ai.use', 'web')->delete();
 
+        // RefreshDatabase already created the usage table. Exercise permission registration for existing roles.
+        Schema::shouldReceive('create')->once()->with('ai_token_usages', \Mockery::type(\Closure::class));
+        $migration = require database_path('migrations/2026_12_06_000002_create_ai_token_usages_table.php');
         $migration->up();
 
         $permission = Permission::findByName('ai.use', 'web');

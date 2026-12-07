@@ -11,6 +11,7 @@ use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Models\AiChatMessage;
+use App\Models\AiConversation;
 use App\Models\AiRateLimit;
 use App\Models\AiTokenUsage;
 use App\Models\Company;
@@ -148,6 +149,8 @@ class AiAgentChatTest extends TestCase
             $messages->pluck('content')->all(),
             app(ConversationStore::class)->getLatestConversationMessages($messages[0]->conversation_id, 2)->pluck('content')->all(),
         );
+        $this->assertDatabaseMissing('activity_log', ['model_type' => AiConversation::class]);
+        $this->assertDatabaseMissing('activity_log', ['model_type' => AiChatMessage::class]);
     }
 
     public function test_reset_starts_a_new_stored_conversation(): void

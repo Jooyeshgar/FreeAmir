@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Activity;
+use App\Models\AiChatMessage;
+use App\Models\AiConversation;
 use App\Models\FiscalYear;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -173,6 +175,11 @@ class ActivityLogService
         $authenticatedUser = $this->requestAuthenticatedUser ?? auth()->user();
 
         if (! config('activitylog.enabled') || ! $authenticatedUser || $model instanceof Activity || ! str_starts_with($model::class, 'App\\Models\\')) {
+            return;
+        }
+
+        // AI transcripts have their own UUID-based log. This activity log uses integer model IDs.
+        if ($model instanceof AiConversation || $model instanceof AiChatMessage) {
             return;
         }
 
