@@ -18,6 +18,7 @@ use App\Models\PersonnelRequest;
 use App\Models\User;
 use App\Models\WorkShift;
 use App\Models\WorkSite;
+use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Ai\Tools\Request as AiToolRequest;
 use Spatie\Permission\Models\Permission;
@@ -249,17 +250,34 @@ class EmployeeAiToolsTest extends TestCase
             ->assertSee('data-home-ai-assistant', false);
     }
 
-    public function test_migration_grants_ai_use_to_existing_roles_that_can_open_home(): void
+    public function test_ai_permission_migration_creates_permission_without_granting_it_to_roles(): void
     {
         $home = Role::create(['name' => 'Staff', 'guard_name' => 'web']);
         $home->givePermissionTo(Permission::firstOrCreate(['name' => 'home']));
-        $other = Role::create(['name' => 'Guest', 'guard_name' => 'web']);
-        Permission::where('name', 'ai.use')->delete();
+        $superAdmin = Role::create(['name' => 'Super-Admin', 'guard_name' => 'web']);
+        $migration = require database_path('migrations/2026_12_06_000003_create_ai_use_permission.php');
+        $migration->down();
 
-        (require database_path('migrations/2026_12_06_000005_grant_ai_use_to_home_roles.php'))->up();
-        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $migration->up();
 
-        $this->assertTrue($home->fresh()->hasPermissionTo('ai.use'));
-        $this->assertFalse($other->fresh()->hasPermissionTo('ai.use'));
+        $permission = Permission::findByName('ai.use', 'web');
+        $this->assertFalse($home->fresh()->hasPermissionTo($permission));
+        $this->assertFalse($superAdmin->fresh()->hasPermissionTo($permission));
+    }
+
+    public function test_role_seeding_preserves_existing_ai_grants_without_creating_new_ones(): void
+    {
+        $seeder = app(RolesAndPermissionsSeeder::class);
+        $seeder->seedPermissionsAndRoles();
+
+        $permission = Permission::findByName('ai.use', 'web');
+        $this->assertSame(0, $permission->roles()->count());
+
+        $admin = Role::findByName(__('Admin'), 'web');
+        $admin->givePermissionTo($permission);
+
+        $seeder->seedPermissionsAndRoles();
+
+        $this->assertSame([$admin->id], $permission->roles()->pluck('roles.id')->all());
     }
 }
