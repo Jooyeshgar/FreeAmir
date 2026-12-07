@@ -297,7 +297,7 @@ class HomeService
                 ->whereNotNull('approved_at')
                 ->latest('date')
                 ->orderByDesc('id')
-                ->limit(6)
+                ->limit(10)
                 ->get(['id', 'number', 'title', 'date', 'documentable_id', 'documentable_type'])
                 ->map(fn (Document $document) => [
                     'label' => $document->title ?: __('Document').' #'.$document->number,
@@ -314,7 +314,7 @@ class HomeService
                 ->whereIn('status', InvoiceStatus::approvedOrSettled())
                 ->orderByDesc('date')
                 ->orderByDesc('number')
-                ->limit(6)
+                ->limit(10)
                 ->get(['id', 'number', 'date', 'invoice_type'])
                 ->map(fn (Invoice $invoice) => [
                     'label' => __('Invoice').' #'.$invoice->number,
@@ -564,7 +564,7 @@ class HomeService
      *
      * @return list<array<string, mixed>>
      */
-    public function employeeRecentRequests(User $user, int $limit = 6): array
+    public function employeeRecentRequests(User $user, int $limit = 10): array
     {
         $employee = $user->employee;
 
