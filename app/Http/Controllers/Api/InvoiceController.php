@@ -11,8 +11,10 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\InvoiceService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -168,7 +170,14 @@ class InvoiceController extends Controller
         $fiscalYearId = getActiveFiscalYear();
         $shouldApprove = $request->boolean('approve');
 
-        $result = DB::transaction(function () use ($request, $validated, $fiscalYearId, $shouldApprove) {
+        // SELL invoices are never approved at creation and beginning-inventory
+        // invoices approve inside the service; every other type follows the
+        // same confirmation gate as the /approve endpoint.
+        $invoiceType = InvoiceType::tryFromName($validated['invoice_type'] ?? null);
+        $approveAtCreation = $shouldApprove && $invoiceType !== null
+            && in_array($invoiceType, [InvoiceType::SELL, InvoiceType::BEGINNING_INVENTORY], true);
+
+        $result = DB::transaction(function () use ($request, $validated, $fiscalYearId, $approveAtCreation) {
             $externalReferenceId = trim((string) ($validated['external_reference_id'] ?? ''));
 
             if ($externalReferenceId !== '') {
@@ -185,12 +194,16 @@ class InvoiceController extends Controller
                 $request->user(),
                 InvoiceService::extractInvoiceData($validated),
                 InvoiceService::mapTransactionsToItems($validated['transactions']),
-                $shouldApprove
+                $approveAtCreation
             );
         });
 
         $invoice = $result['invoice'];
-        $document = $result['document'];
+
+        if ($shouldApprove && ! $approveAtCreation) {
+            $invoice = $this->approveAfterCreation($request, $invoice);
+        }
+
         $invoice->load(['customer', 'items.itemable', 'warehouse']);
 
         return response()->json([
@@ -215,12 +228,47 @@ class InvoiceController extends Controller
             ],
             'meta' => [
                 'approved' => $invoice->status?->valueName() === 'approved',
-                'document_id' => $document?->id,
+                'document_id' => $invoice->document_id,
                 'next_action' => $invoice->status?->valueName() === 'ready_to_approve'
                     ? 'POST /api/companies/{fiscal_year}/invoices/{id}/approve'
                     : null,
             ],
         ], 201);
+    }
+
+    /**
+     * Run the same confirmation gate as the /approve endpoint on a newly
+     * created invoice: without confirmation a 409 is returned and the invoice
+     * stays unposted; with confirmation it is approved like any other status
+     * change.
+     */
+    private function approveAfterCreation(Request $request, Invoice $invoice): Invoice
+    {
+        $decision = app(InvoiceService::class)->getChangeStatusValidation($invoice->load('items'));
+
+        if ($decision->hasErrors()) {
+            return $invoice;
+        }
+
+        if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
+            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+
+            throw new HttpResponseException(response()->json([
+                'message' => $warning?->text ?? __('Please confirm your action.'),
+                'needs_confirmation' => true,
+                'conflicts' => $this->conflictPayload($decision->conflicts),
+            ], 409));
+        }
+
+        auth()->setUser($request->user());
+
+        return DB::transaction(function () use ($invoice, $request) {
+            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved');
+            $invoice->approver_id = $request->user()->id;
+            $invoice->save();
+
+            return $invoice;
+        });
     }
 
     public function approve(Request $request, int $company, int $invoice): JsonResponse
@@ -262,34 +310,15 @@ class InvoiceController extends Controller
             return response()->json([
                 'message' => $warning?->text ?? __('Please confirm your action.'),
                 'needs_confirmation' => true,
-                'conflicts' => $decision->conflicts->map(function ($conflict): array {
-                    if ($conflict instanceof Invoice) {
-                        return [
-                            'type' => 'invoice',
-                            'id' => (int) $conflict->id,
-                            'number' => $conflict->number !== null ? (string) $conflict->number : null,
-                            'invoice_type' => $conflict->invoice_type?->valueName(),
-                        ];
-                    }
-
-                    if ($conflict instanceof Product) {
-                        return [
-                            'type' => 'product',
-                            'id' => (int) $conflict->id,
-                            'code' => $conflict->code !== null ? (string) $conflict->code : null,
-                            'name' => (string) $conflict->name,
-                        ];
-                    }
-
-                    return [
-                        'type' => strtolower(class_basename($conflict)),
-                        'id' => $conflict->id ?? null,
-                    ];
-                })->values()->all(),
+                'conflicts' => $this->conflictPayload($decision->conflicts),
             ], 409);
         }
 
-        $approverId = $status === 'approved' ? $request->user()->id : null;
+        // A repeated approval keeps the original approver instead of
+        // re-crediting the current user for the same posting.
+        $approverId = $status === 'approved'
+            ? ($invoice->approver_id ?? $request->user()->id)
+            : null;
 
         $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $approverId) {
             $invoiceService->changeInvoiceStatus($invoice, $status);
@@ -311,5 +340,33 @@ class InvoiceController extends Controller
                 'approver_id' => $invoice->approver_id,
             ],
         ]);
+    }
+
+    private function conflictPayload(Collection $conflicts): array
+    {
+        return $conflicts->map(function ($conflict): array {
+            if ($conflict instanceof Invoice) {
+                return [
+                    'type' => 'invoice',
+                    'id' => (int) $conflict->id,
+                    'number' => $conflict->number !== null ? (string) $conflict->number : null,
+                    'invoice_type' => $conflict->invoice_type?->valueName(),
+                ];
+            }
+
+            if ($conflict instanceof Product) {
+                return [
+                    'type' => 'product',
+                    'id' => (int) $conflict->id,
+                    'code' => $conflict->code !== null ? (string) $conflict->code : null,
+                    'name' => (string) $conflict->name,
+                ];
+            }
+
+            return [
+                'type' => strtolower(class_basename($conflict)),
+                'id' => $conflict->id ?? null,
+            ];
+        })->values()->all();
     }
 }
