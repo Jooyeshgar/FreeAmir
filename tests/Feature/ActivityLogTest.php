@@ -282,7 +282,7 @@ class ActivityLogTest extends TestCase
         $this->assertDatabaseCount('activity_log', 0);
     }
 
-    public function test_activity_index_does_not_eagerly_load_request_models(): void
+    public function test_activity_index_loads_model_summaries_without_request_changes(): void
     {
         $actor = $this->workspaceUser();
         $yearId = config('active-fiscal-year-id');
@@ -293,14 +293,15 @@ class ActivityLogTest extends TestCase
             'description' => 'POST test',
             'action' => 'post',
             'user_id' => $actor->id,
-            'details' => ['fiscal_year_id' => $yearId, 'route' => 'test', 'models' => [['model_type' => FiscalYear::class, 'model_id' => $yearId]]],
+            'details' => ['fiscal_year_id' => $yearId, 'route' => 'test', 'models' => [['model_type' => FiscalYear::class, 'model_id' => $yearId, 'model_label' => 'Fiscal year summary', 'attributes' => ['name' => 'Deferred change']]]],
         ]);
 
         $result = app(ActivityLogService::class)->index([]);
         $listed = $result['activities']->getCollection()->first();
 
         $this->assertNotNull($listed);
-        $this->assertFalse($listed->details->has('models'));
+        $this->assertSame('Fiscal year summary', $listed->details['models'][0]['model_label']);
+        $this->assertStringNotContainsString('Deferred change', $listed->details->toJson());
     }
 
     public function test_a_write_request_only_keeps_attributes_that_really_changed(): void

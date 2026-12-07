@@ -59,7 +59,8 @@ class ActivityLogController extends Controller
 
     public function details(Activity $activity): JsonResponse
     {
-        abort_unless(in_array($activity->source, ['request', 'model'], true), 404);
+        $fiscalYears = $this->activityLogService->visibleFiscalYears();
+        $this->activityLogService->restrictDetails($activity, $fiscalYears);
 
         $modelType = request()->query('model_type');
         $modelId = request()->query('model_id');
@@ -67,10 +68,11 @@ class ActivityLogController extends Controller
         if ($activity->source === 'request' && filled($modelType) && filled($modelId)) {
             $details = $activity->details ?? collect();
             $models = collect($details->get('models', []))->filter(fn (array $model): bool => ($model['model_type'] ?? null) === $modelType && (string) ($model['model_id'] ?? '') === (string) $modelId)->values();
+            abort_if($models->isEmpty(), 404);
             $activity->setAttribute('details', $details->put('models', $models->all()));
         }
 
-        $row = $this->activityRow($activity->load('user:id,name,email'), FiscalYear::query()->with('company:id,name')->get()->keyBy('id'), collect());
+        $row = $this->activityRow($activity->load('user:id,name,email'), $fiscalYears->keyBy('id'), collect());
 
         return response()->json([
             'html' => view('activity-logs._details', ['activity' => $row])->render(),

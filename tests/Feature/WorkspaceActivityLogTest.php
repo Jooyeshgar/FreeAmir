@@ -87,7 +87,7 @@ class WorkspaceActivityLogTest extends TestCase
         $this->assertSame(31, $data['metrics']['total']);
         $scans = $queries->filter(fn (array $query): bool => str_contains($query['query'], 'activity_log')
             && str_starts_with(strtolower($query['query']), 'select')
-            && ! str_contains($query['query'], 'activity_log.*'));
+            && ! str_contains($query['query'], 'JSON_REMOVE'));
         $this->assertNotEmpty($scans);
         foreach ($scans as $query) {
             $rows = DB::select($query['query'], $query['bindings']);
@@ -140,7 +140,7 @@ class WorkspaceActivityLogTest extends TestCase
             $this->assertCount(25, $data['activities']);
             $this->assertSame(25, $retrieved, 'Only the displayed page should instantiate Activity models.');
             $ownershipQueries = $queries->filter(fn (array $query): bool => preg_match('/from ["`]documents["`]/i', $query['query']) === 1);
-            $this->assertCount(0, $ownershipQueries, 'Activity permissions grant access to the full history without checking each affected model.');
+            $this->assertCount(0, $ownershipQueries, 'History authorization uses the recorded workspace context without loading each affected model.');
         }
     }
 
@@ -199,34 +199,47 @@ class WorkspaceActivityLogTest extends TestCase
         $this->assertEqualsCanonicalizing($activities->slice(1, 2)->pluck('id')->all(), $data['activities']->pluck('id')->all());
     }
 
-    public function test_activity_permissions_expose_all_history_metrics_and_filter_options_without_fiscal_year_assignments(): void
+    public function test_activity_history_scopes_rows_metrics_and_options_to_assigned_years(): void
     {
         $viewer = $this->viewer();
-        $viewer->fiscalYears()->detach();
-        $years = collect([FiscalYear::factory()->create(), FiscalYear::factory()->create()]);
+        $assigned = FiscalYear::factory()->create();
+        $sameCompany = FiscalYear::factory()->create(['company_id' => $assigned->company_id, 'year' => $assigned->year + 1]);
+        $otherCompany = FiscalYear::factory()->create();
+        $viewer->fiscalYears()->sync([$assigned->id]);
         $actor = User::factory()->create();
-        $actor->fiscalYears()->sync([$years->last()->id]);
-        $records = $years->map(fn ($year) => $this->activity($actor, ['fiscal_year_id' => $year->id]));
-        $records->push($this->activity($actor, [], User::class));
+        $outside = User::factory()->create();
+        $visible = $this->activity($actor, ['fiscal_year_id' => $assigned->id]);
+        $hidden = [
+            $this->activity($outside, ['fiscal_year_id' => $sameCompany->id]),
+            $this->activity($outside, ['fiscal_year_id' => $otherCompany->id], Document::class),
+            $this->activity($outside, [], User::class),
+        ];
 
         $this->actingAs($viewer)->get(route('activity-logs.index'))->assertOk()
-            ->assertViewHas('activities', fn ($activities) => $activities->total() === 3)
-            ->assertViewHas('metrics', fn ($metrics) => $metrics === ['total' => 3, 'today' => 3, 'model' => 3, 'request' => 0])
+            ->assertViewHas('activities', fn ($activities) => $activities->pluck('id')->all() === [$visible->id])
+            ->assertViewHas('metrics', fn ($metrics) => $metrics === ['total' => 1, 'today' => 1, 'model' => 1, 'request' => 0])
             ->assertViewHas('users', fn ($users) => $users->pluck('id')->all() === [$actor->id])
-            ->assertViewHas('fiscalYears', fn ($options) => $options->pluck('id')->sort()->values()->all() === $years->pluck('id')->sort()->values()->all())
-            ->assertViewHas('modelTypes', fn ($types) => $types->all() === [FiscalYear::class, User::class]);
-        foreach ($records as $record) {
-            $this->getJson(route('activity-logs.details', $record))->assertOk();
+            ->assertViewHas('fiscalYears', fn ($options) => $options->pluck('id')->all() === [$assigned->id])
+            ->assertViewHas('modelTypes', fn ($types) => $types->all() === [FiscalYear::class]);
+        $this->getJson(route('activity-logs.details', $visible))->assertOk();
+        foreach ($hidden as $record) {
+            $this->getJson(route('activity-logs.details', $record))->assertNotFound();
         }
-        $this->assertDatabaseCount('activity_log', 3);
+
+        $viewer->fiscalYears()->detach();
+        $this->get(route('activity-logs.index'))->assertOk()
+            ->assertViewHas('activities', fn ($activities) => $activities->isEmpty())
+            ->assertViewHas('metrics', fn ($metrics) => $metrics === ['total' => 0, 'today' => 0, 'model' => 0, 'request' => 0]);
+        $this->getJson(route('activity-logs.details', $visible))->assertNotFound();
+        $this->assertDatabaseCount('activity_log', 4);
     }
 
     public function test_filters_use_recorded_context_without_checking_current_model_access(): void
     {
         $viewer = $this->viewer();
-        $viewer->fiscalYears()->detach();
         $first = FiscalYear::factory()->create();
         $second = FiscalYear::factory()->create();
+        $viewer->fiscalYears()->sync([$first->id]);
         $actor = User::factory()->create(['name' => 'History actor']);
         $other = User::factory()->create();
         config(['active-fiscal-year-id' => $second->id]);
@@ -246,47 +259,75 @@ class WorkspaceActivityLogTest extends TestCase
         ] as $filters) {
             $data = app(ActivityLogService::class)->index($filters);
             $this->assertSame([$matching->id], $data['activities']->pluck('id')->all());
-            $this->assertSame(2, $data['metrics']['total']);
+            $this->assertSame(1, $data['metrics']['total']);
         }
         $this->getJson(route('activity-logs.details', $matching))->assertOk();
         $this->assertSame(2, Activity::query()->count());
     }
 
-    public function test_mixed_company_aggregate_details_and_model_types_are_visible(): void
+    public function test_grouped_rows_summarize_only_visible_models_and_defer_changes(): void
     {
         $viewer = $this->viewer();
         $first = FiscalYear::factory()->create();
         $second = FiscalYear::factory()->create();
         $viewer->fiscalYears()->sync([$first->id]);
-        $models = collect([$first, $second])->map(fn ($year) => [
-            'model_type' => FiscalYear::class, 'model_id' => $year->id,
-            'fiscal_year_id' => $year->id, 'event' => 'created',
-            'attributes' => ['year' => $year->year], 'old' => [],
-        ])->all();
+        config(['active-fiscal-year-id' => $first->id]);
+        $document = Document::factory()->create(['fiscal_year_id' => $first->id, 'number' => 501]);
+        $models = [
+            [
+                'model_type' => Document::class, 'model_id' => $document->id,
+                'model_label' => 'Visible document', 'model_number' => 501,
+                'fiscal_year_id' => $first->id, 'event' => 'updated',
+                'attributes' => ['title' => 'Visible change'], 'old' => [],
+            ],
+            [
+                'model_type' => Product::class, 'model_id' => 102,
+                'model_label' => 'Other workspace product',
+                'fiscal_year_id' => $second->id, 'event' => 'updated',
+                'attributes' => ['name' => 'Other workspace change'], 'old' => [],
+            ],
+        ];
         $record = $this->activity($viewer, [
+            'route' => 'documents.update',
+            'fiscal_year_id' => $second->id,
             'fiscal_year_ids' => [$first->id, $second->id],
-            'models' => $models, 'model_types' => [FiscalYear::class],
-            'request_input' => ['name' => 'Complete aggregate history'],
+            'models' => $models, 'model_types' => [Document::class, Product::class],
+            'request_input' => ['name' => 'Other workspace request input'],
+            'path' => '/other-workspace-path',
         ], source: 'request');
         $this->actingAs($viewer);
-        foreach ([[], ['model_type' => FiscalYear::class], ['action' => 'created'], ['fiscal_year_id' => $second->id]] as $filters) {
-            $data = app(ActivityLogService::class)->index($filters);
-            $this->assertSame([$record->id], $data['activities']->pluck('id')->all());
-            $this->assertSame([FiscalYear::class], $data['modelTypes']->all());
-            $this->assertSame(['total' => 1, 'today' => 1, 'model' => 1, 'request' => 1], $data['metrics']);
+
+        $this->get(route('activity-logs.index'))->assertOk()
+            ->assertViewHas('activities', function ($activities) {
+                $row = $activities->first();
+
+                return $activities->total() === 1 && $row['title'] === __('Document')
+                    && $row['titleDetail'] === 'Visible document'
+                    && $row['modelContextLabels']->all() === [__('Document').' #501']
+                    && $row['changes']->isEmpty();
+            })
+            ->assertViewHas('modelTypes', fn ($types) => $types->all() === [Document::class])
+            ->assertSee(route('documents.show', $document), false)
+            ->assertDontSee('Visible change')
+            ->assertDontSee('Other workspace');
+        foreach ([['model_type' => Document::class], ['fiscal_year_id' => $first->id], ['model_reference' => 'Visible document']] as $filters) {
+            $this->assertSame([$record->id], app(ActivityLogService::class)->index($filters)['activities']->pluck('id')->all());
+        }
+        foreach ([['model_type' => Product::class], ['fiscal_year_id' => $second->id], ['model_reference' => 'Other workspace']] as $filters) {
+            $this->assertSame([], app(ActivityLogService::class)->index($filters)['activities']->pluck('id')->all());
         }
         $this->getJson(route('activity-logs.details', $record))->assertOk()
-            ->assertJsonPath('html', fn (string $html): bool => str_contains($html, 'Complete aggregate history'));
-        $this->getJson(route('activity-logs.details', $record).'?model_type='.urlencode(FiscalYear::class).'&model_id='.$second->id)
-            ->assertOk();
+            ->assertJsonPath('html', fn (string $html): bool => str_contains($html, 'Visible change')
+                && ! str_contains($html, 'Other workspace') && ! str_contains($html, 'other-workspace-path'));
+        $this->getJson(route('activity-logs.details', [$record, 'model_type' => Product::class, 'model_id' => 102]))->assertNotFound();
         $this->assertSame($models, $record->fresh()->details['models']);
     }
 
-    public function test_company_and_deleted_model_history_remains_visible_without_access_to_the_affected_company(): void
+    public function test_company_and_deleted_model_history_uses_recorded_ownership(): void
     {
         $viewer = $this->viewer();
-        $viewer->fiscalYears()->detach();
         $year = FiscalYear::factory()->create();
+        $viewer->fiscalYears()->sync([$year->id]);
         $records = collect([
             Activity::create([
                 'source' => 'model', 'user_id' => $viewer->id, 'action' => 'updated',
@@ -304,14 +345,18 @@ class WorkspaceActivityLogTest extends TestCase
         foreach ($records as $record) {
             $this->getJson(route('activity-logs.details', $record))->assertOk();
         }
+        $viewer->fiscalYears()->detach();
+        foreach ($records as $record) {
+            $this->getJson(route('activity-logs.details', $record))->assertNotFound();
+        }
         $this->assertSame(2, Activity::query()->count());
     }
 
-    public function test_context_only_requests_filter_by_either_year_after_access_is_removed(): void
+    public function test_context_only_requests_require_access_to_all_recorded_years(): void
     {
         $viewer = $this->viewer();
         $years = collect([FiscalYear::factory()->create(), FiscalYear::factory()->create()]);
-        $viewer->fiscalYears()->detach();
+        $viewer->fiscalYears()->sync($years->pluck('id')->all());
         $record = $this->activity($viewer, ['fiscal_year_ids' => $years->pluck('id')->all()], source: 'request');
         $this->actingAs($viewer);
         foreach ($years as $year) {
@@ -319,6 +364,11 @@ class WorkspaceActivityLogTest extends TestCase
                 ->assertViewHas('activities', fn ($activities) => $activities->total() === 1);
         }
         $this->getJson(route('activity-logs.details', $record))->assertOk();
+
+        $viewer->fiscalYears()->detach($years->last());
+        $this->get(route('activity-logs.index'))->assertOk()
+            ->assertViewHas('activities', fn ($activities) => $activities->isEmpty());
+        $this->getJson(route('activity-logs.details', $record))->assertNotFound();
     }
 
     public function test_page_and_details_require_their_respective_permissions(): void
