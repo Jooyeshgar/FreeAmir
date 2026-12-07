@@ -1,6 +1,7 @@
 {
     "Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.": "انبار فاکتور :number در سال مالی مقصد وجود ندارد. گزینه ایجاد وابستگی‌های ناموجود را فعال کنید یا ابتدا انبار را بسازید.",
     "Invoice #:number was transferred as unapproved. :reason": "فاکتور شماره :number به‌صورت تأییدنشده منتقل شد. :reason",
+    "Invoice #:number has already been transferred to the target fiscal year.": "فاکتور شماره :number قبلاً به سال مالی مقصد منتقل شده است.",
     "Ancillary cost #:number was transferred as unapproved. :reason": "هزینه جانبی شماره :number به‌صورت تأییدنشده منتقل شد. :reason",
     "Payment #:number was transferred without an accounting document. :reason": "پرداخت شماره :number بدون سند حسابداری منتقل شد. :reason",
     "All invoices": "همه فاکتورها",

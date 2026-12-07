@@ -100,6 +100,18 @@ class FiscalYearTransferService
                 $target = FiscalYear::whereKey($targetFiscalYearId)->lockForUpdate()->firstOrFail();
                 app(FiscalYearMutationGuard::class)->ensureOpen($target);
 
+                $alreadyTransferred = Invoice::withoutGlobalScope(FiscalYearScope::class)
+                    ->where('fiscal_year_id', $targetFiscalYearId)
+                    ->where('transferred_from_invoice_id', $invoice->id)
+                    ->exists();
+
+                if ($alreadyTransferred) {
+                    return [
+                        'success' => false,
+                        'errors' => [__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $invoice->number])],
+                    ];
+                }
+
                 return self::_executeInvoiceChainTransfer($invoice, $targetFiscalYearId, $user, $transferDependencies);
             });
         } catch (ValidationException $exception) {
@@ -671,6 +683,7 @@ class FiscalYearTransferService
         $productMapping = [];
         $serviceMapping = [];
         $missingCustomer = null;
+        $customerNeedingSubject = null;
         $missingProducts = [];
         $missingServices = [];
 
@@ -679,6 +692,11 @@ class FiscalYearTransferService
 
             if ($targetCustomer) {
                 $customerId = $targetCustomer->id;
+                if ($transferDependencies
+                    && self::_customerAccountingSubject($invoice->customer)
+                    && ! self::_customerAccountingSubject($targetCustomer)) {
+                    $customerNeedingSubject = $invoice->customer;
+                }
             } elseif ($transferDependencies) {
                 $missingCustomer = $invoice->customer;
             } else {
@@ -718,6 +736,7 @@ class FiscalYearTransferService
             'valid' => empty($errors),
             'errors' => $errors,
             'customer_id' => $customerId,
+            'customer_needing_subject' => $customerNeedingSubject,
             'product_mapping' => $productMapping,
             'service_mapping' => $serviceMapping,
             'missing_customer' => $missingCustomer,
@@ -772,8 +791,9 @@ class FiscalYearTransferService
 
     private static function _materializeInvoiceDependencies(array $validation, int $targetFiscalYearId): array
     {
-        if ($validation['customer_id'] === null && $validation['missing_customer']) {
-            $validation['customer_id'] = self::_findOrCreateCustomerInTarget($validation['missing_customer'], $targetFiscalYearId)->id;
+        $customerToMaterialize = $validation['missing_customer'] ?? $validation['customer_needing_subject'];
+        if ($customerToMaterialize) {
+            $validation['customer_id'] = self::_findOrCreateCustomerInTarget($customerToMaterialize, $targetFiscalYearId)->id;
         }
 
         foreach ($validation['missing_products'] as $sourceId => $product) {
@@ -802,16 +822,19 @@ class FiscalYearTransferService
 
     private static function _findOrCreateCustomerInTarget(Customer $source, int $targetFiscalYearId): Customer
     {
+        $sourceSubject = self::_customerAccountingSubject($source);
         $existing = Customer::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('name', $source->name)->first();
 
         if ($existing) {
-            return $existing;
-        }
+            if (! self::_customerAccountingSubject($existing) && $sourceSubject) {
+                $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $targetFiscalYearId);
+                $subject->subjectable()->associate($existing);
+                $subject->save();
+                $existing->updateQuietly(['subject_id' => $subject->id]);
+                $existing->setRelation('subject', $subject);
+            }
 
-        $source->loadMissing('subject');
-        $sourceSubject = $source->subject;
-        if (! $sourceSubject && $source->subject_id) {
-            $sourceSubject = Subject::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $source->fiscal_year_id)->find($source->subject_id);
+            return $existing;
         }
 
         $customer = new Customer;
@@ -839,6 +862,23 @@ class FiscalYearTransferService
         }
 
         return $customer;
+    }
+
+    private static function _customerAccountingSubject(Customer $customer): ?Subject
+    {
+        $subject = Subject::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $customer->fiscal_year_id)
+            ->where('subjectable_type', $customer->getMorphClass())
+            ->where('subjectable_id', $customer->id)
+            ->first();
+
+        if ($subject || ! $customer->subject_id) {
+            return $subject;
+        }
+
+        return Subject::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $customer->fiscal_year_id)
+            ->find($customer->subject_id);
     }
 
     private static function _findOrCreateProductInTarget(Product $source, int $targetFiscalYearId): Product
