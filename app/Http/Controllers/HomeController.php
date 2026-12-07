@@ -101,7 +101,7 @@ class HomeController extends Controller
             'activeFiscalYear' => $activeFiscalYear,
         ];
 
-        if ($canFinancial) {
+        if ($canUseAi && ($canFinancial || $canSales)) {
             $quickAccessAreas = collect([
                 'accounting' => $canFinancial,
                 'sales' => $canSales,

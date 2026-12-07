@@ -10,12 +10,12 @@
             @php
                 $sideDesk = trim(view('home._side-desk', get_defined_vars())->render());
             @endphp
-            <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-                <div @class(['lg:col-span-12' => $sideDesk === '', 'lg:col-span-7 xl:col-span-8' => $sideDesk !== ''])>
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div @class(['lg:grid', 'lg:col-span-12' => $sideDesk === '', 'lg:col-span-7 xl:col-span-8' => $sideDesk !== ''])>
                     @include('home._ai-assistant')
                 </div>
                 @if ($sideDesk !== '')
-                    <div class="lg:col-span-5 xl:col-span-4">{!! $sideDesk !!}</div>
+                    <div class="lg:col-span-5 lg:grid xl:col-span-4">{!! $sideDesk !!}</div>
                 @endif
             </div>
         @endcan

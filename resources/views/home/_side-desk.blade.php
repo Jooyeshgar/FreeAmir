@@ -25,7 +25,7 @@
         ->flatten(1)
         ->concat($employeeRecentRequests ?? [])
         ->sortByDesc(fn (array $item) => (string) ($item['date'] ?? ''))
-        ->take(4)
+        ->take(\App\Services\HomeService::RECENT_ACTIVITY_LIMIT)
         ->values();
 
     $invoiceTypeThemes = [
@@ -43,7 +43,7 @@
 @endphp
 
 @if ($deskActions->isNotEmpty() || $recentActivity->isNotEmpty())
-<aside class="space-y-4" aria-label="{{ __('Operational Side Desk') }}" data-home-side-desk>
+<aside class="flex flex-col gap-4 lg:[&>section:last-child]:grow" aria-label="{{ __('Operational Side Desk') }}" data-home-side-desk>
     @if ($deskActions->isNotEmpty())
         <section class="rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm">
             <div class="mb-3 flex items-center justify-between gap-2">
@@ -63,12 +63,12 @@
     @endif
 
     @if ($recentActivity->isNotEmpty())
-        <section class="rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm">
-            <div class="mb-3 flex items-center justify-between gap-2">
+        <section class="flex flex-col rounded-3xl border border-base-300 bg-base-100 p-4 shadow-sm">
+            <div class="mb-3 flex shrink-0 items-center justify-between gap-2">
                 <h2 class="text-sm font-bold text-base-content">{{ __('Recent Operational Activity') }}</h2>
                 <span class="text-xs text-base-content/60">{{ __('Latest records') }}</span>
             </div>
-            <div class="divide-y divide-base-300 text-xs">
+            <div class="max-h-80 grow divide-y divide-base-300 overflow-y-auto text-xs lg:min-h-48 lg:max-h-none lg:[contain:size]">
                 @foreach ($recentActivity as $item)
                     <div class="flex items-center justify-between gap-2 py-2.5" data-side-activity>
                         <div class="min-w-0">

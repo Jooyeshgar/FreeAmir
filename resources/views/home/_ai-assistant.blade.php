@@ -25,7 +25,7 @@
         'isRtl' => app()->isLocale('fa'),
     ]))"
     @ai-assistant-prompt.window="sendPrompt($event.detail)"
-    class="overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-sm">
+    class="flex flex-col overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-sm">
     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 px-4 py-3 sm:px-5">
         <div class="flex items-center gap-3 min-w-0">
             <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -102,7 +102,7 @@
             </span>
         </div>
 
-        <div x-ref="messagesBox" class="max-h-[460px] min-h-[340px] space-y-3 overflow-y-auto p-4 sm:p-5">
+        <div x-ref="messagesBox" class="max-h-[460px] min-h-[340px] grow space-y-3 overflow-y-auto p-4 sm:p-5">
             <template x-if="messages.length === 0">
                 <div class="rounded-2xl border border-dashed border-base-300 bg-base-200/30 p-5 text-center text-xs text-base-content/65 sm:text-sm">
                     {{ __('Ask a question or request an accounting, invoice, cheque, customer, or inventory action.') }}
@@ -150,7 +150,7 @@
 
         <div x-show="errorMessage" x-cloak class="border-t border-error/30 bg-error/10 px-4 py-2 text-xs text-error" x-text="errorMessage"></div>
 
-        <form @submit.prevent="submitForm()" class="flex items-center gap-2 border-t border-base-300 bg-base-100 p-3 sm:px-4">
+        <form @submit.prevent="submitForm()" class="mt-auto flex items-center gap-2 border-t border-base-300 bg-base-100 p-3 sm:px-4">
             <input type="text" x-model="input" :disabled="streaming"
                 placeholder="{{ __('Type your accounting question or task...') }}"
                 class="input input-bordered flex-1 bg-base-200/40 text-sm">

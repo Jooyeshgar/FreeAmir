@@ -216,6 +216,28 @@ class HomeServiceChartTest extends TestCase
         $this->assertSame(route('invoices.show', $invoice), $data['sales']->first()['href']);
     }
 
+    public function test_side_desk_shows_the_ten_latest_eligible_records_for_a_sales_user(): void
+    {
+        $invoices = collect(range(1, 12))->map(fn (int $day) => $this->makeInvoice(
+            jalali_to_gregorian(1405, 2, $day, '-'),
+            InvoiceType::SELL,
+            InvoiceStatus::APPROVED,
+        ));
+        $unapproved = $this->makeInvoice(jalali_to_gregorian(1405, 2, 13, '-'), InvoiceType::SELL, InvoiceStatus::UNAPPROVED);
+        $document = $this->makeDocument(jalali_to_gregorian(1405, 2, 13, '-'));
+        $document->update(['approved_at' => $document->date]);
+
+        $this->signInWith(['ai.use', 'invoices.index']);
+        $invoiceLink = fn (Invoice $invoice) => 'href="'.route('invoices.show', $invoice).'"';
+        $response = $this->get(route('home'))->assertOk()
+            ->assertSeeInOrder($invoices->reverse()->take(10)->map($invoiceLink)->all(), false)
+            ->assertDontSee($invoiceLink($invoices->first()), false)
+            ->assertDontSee($invoiceLink($unapproved), false)
+            ->assertDontSee('href="'.route('documents.show', $document).'"', false);
+
+        $this->assertSame(10, substr_count($response->getContent(), 'data-side-activity'));
+    }
+
     public function test_seller_sees_only_role_specific_quick_links(): void
     {
         $this->signInWith(['home.summary', 'invoices.index', 'invoices.create', 'customers.create', 'crm.dashboard', 'ancillary-costs.index']);
