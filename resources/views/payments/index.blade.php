@@ -1,5 +1,5 @@
 <x-app-layout :title="__('Payments')">
-    <div class="space-y-4">
+    <div class="space-y-4 card bg-base-100 shadow-xl p-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-2">
                 <h1 class="text-xl font-bold text-base-content">{{ __('Payments') }}</h1>
@@ -10,7 +10,7 @@
             @endcan
         </div>
 
-        <div class="overflow-x-auto rounded-box bg-base-100 shadow">
+        <div class="overflow-x-auto bg-base-100">
             <table class="table table-sm w-full">
                 <thead>
                     <tr>
