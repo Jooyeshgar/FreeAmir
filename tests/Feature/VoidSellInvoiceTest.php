@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
 use App\Services\WarehouseService;
@@ -349,7 +350,10 @@ class VoidSellInvoiceTest extends TestCase
 
             $this->assertTrue(app(MoadianService::class)->sendInvoice($pending));
             $saved = $pending->fresh();
-            $this->assertEquals($numbers[$pending->id], $saved->number);
+            $this->assertSame(
+                InvoiceNumberService::decimalNumber($numbers[$pending->id]),
+                InvoiceNumberService::decimalNumber($saved->number),
+            );
             $this->assertSame($payload['title'], $saved->title);
             $this->assertSame('2026-07-03', $saved->date->toDateString());
             $this->assertSame('SUCCESS', $saved->moadianHistories()->sole()->data['status']);
