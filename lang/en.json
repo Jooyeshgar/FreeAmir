@@ -1157,6 +1157,8 @@
     "Failed to open ZIP archive.": "Failed to open ZIP archive.",
     "Failed to read JSON file from ZIP archive.": "Failed to read JSON file from ZIP archive.",
     "Failed to send invoice to Moadian. Please try again.": "Failed to send invoice to Moadian. Please try again.",
+    "The Moadian submission could not start. No invoice was sent; you can edit it or retry.": "The Moadian submission could not start. No invoice was sent; you can edit it or retry.",
+    "The Moadian submission result is still pending. Check again later.": "The Moadian submission result is still pending. Check again later.",
     "Farsi": "Farsi",
     "Farvardin": "Farvardin",
     "Father Name": "Father Name",

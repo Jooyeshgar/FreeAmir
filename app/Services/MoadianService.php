@@ -19,6 +19,7 @@ use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
 use Jooyeshgar\Moadian\InvoiceHeader;
 use Jooyeshgar\Moadian\InvoiceItem;
 use Jooyeshgar\Moadian\Payment;
+use Psr\Http\Client\RequestExceptionInterface;
 
 class MoadianService
 {
@@ -76,9 +77,13 @@ class MoadianService
                 $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
                 [$privateKey, $certificate] = $this->prepareSubmission($invoice);
 
-                // Reserve the payload before the network call. An interrupted send keeps
-                // its unknown status so the invoice cannot diverge from a possible submission.
-                $history = $invoice->moadianHistories()->create(['data' => ['status' => MoadianStatus::UNKNOWN->value]]);
+                // Reserve the payload before the network call.
+                // An interrupted invoice POST stays pending and can be resolved later by its tax ID.
+                $history = $invoice->moadianHistories()->create(['data' => [
+                    'status' => MoadianStatus::UNKNOWN->value,
+                    'taxID' => $this->header->taxid,
+                    'submissionPending' => true,
+                ]]);
                 $invoice->update(['taxID' => $this->header->taxid]);
 
                 return [$invoice, $history, $privateKey, $certificate];
@@ -95,8 +100,23 @@ class MoadianService
             $info = $info->getBody();
             $info = $info['result'][0] ?? $info;
         } catch (\Exception $e) {
+            if ($history !== null && $this->isBeforeInvoiceDispatch($e)) {
+                $history->update(['data' => [
+                    'status' => MoadianStatus::FAILED->value,
+                    'taxID' => $this->header->taxid,
+                    'error' => $e->getMessage(),
+                ]]);
+
+                throw ValidationException::withMessages([
+                    'invoice' => __('The Moadian submission could not start. No invoice was sent; you can edit it or retry.'),
+                ]);
+            }
+
             if ($history !== null && $e instanceof TransferException && ! $e instanceof ClientException) {
-                $history->update(['data' => ['status' => MoadianStatus::UNKNOWN->value, 'error' => $e->getMessage()]]);
+                $history->update(['data' => array_merge($history->data, [
+                    'status' => MoadianStatus::UNKNOWN->value,
+                    'error' => $e->getMessage(),
+                ])]);
 
                 throw ValidationException::withMessages([
                     'invoice' => __('The Moadian submission result is unknown. Check the submission history.'),
@@ -111,7 +131,16 @@ class MoadianService
             $info = is_array($info) ? $info : [];
             $status = $info['status'] ?? null;
             $status = is_string($status) ? MoadianStatus::fromData($status) : null;
-            $info['status'] = ($status ?? MoadianStatus::UNKNOWN)->value;
+            $status ??= MoadianStatus::UNKNOWN;
+            $info['status'] = $status->value;
+
+            if ($status === MoadianStatus::UNKNOWN) {
+                $info['taxID'] = $history->data['taxID'] ?? $this->header->taxid;
+                $info['submissionPending'] = true;
+            } else {
+                unset($info['submissionPending']);
+            }
+
             $history->update(['data' => $info]);
         } else {
             $invoice->moadianHistories()->create(['data' => $info]);
@@ -200,13 +229,17 @@ class MoadianService
         return $decision;
     }
 
-    public function moadianStatus(string $referenceNumber, Invoice $invoice): array
+    public function moadianStatus(?string $referenceNumber, Invoice $invoice): array
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $fiscalYear = FiscalYear::with('company')->findOrFail($invoice->fiscal_year_id);
         $company = $fiscalYear->company;
         $client = $this->clientFor($company);
+
+        if (blank($referenceNumber)) {
+            return $this->resolvePendingSubmission($client, $invoice);
+        }
 
         try {
             $response = $client->inquiryByReferenceNumbers($referenceNumber);
@@ -224,6 +257,87 @@ class MoadianService
         $invoice->moadianHistories()->create(['data' => $statusData]);
 
         return $statusData;
+    }
+
+    private function resolvePendingSubmission(\Jooyeshgar\Moadian\Moadian $client, Invoice $invoice): array
+    {
+        $history = $invoice->latestMoadianHistory;
+
+        if (! $invoice->hasPendingMoadianSubmission() || ! $history) {
+            return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true];
+        }
+
+        $taxID = $history->data['taxID'] ?? $invoice->taxID;
+
+        if (blank($taxID)) {
+            return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true];
+        }
+
+        try {
+            $response = $client->inquiryInvoiceStatus($taxID);
+            $statusData = $response->isSuccessful()
+                ? $this->firstInquiryResult($response->getBody())
+                : [];
+        } catch (\Exception) {
+            $statusData = [];
+        }
+
+        $status = is_string($statusData['status'] ?? null)
+            ? MoadianStatus::fromData($statusData['status'])
+            : null;
+
+        if (! in_array($status, [MoadianStatus::SUCCESS, MoadianStatus::FAILED], true)) {
+            return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true, 'taxID' => $taxID];
+        }
+
+        $statusData['status'] = $status->value;
+        $statusData['taxID'] = $taxID;
+        unset($statusData['submissionPending']);
+
+        // Resolve the reservation itself so a stale UNKNOWN row cannot keep the
+        // invoice locked after Moadian has returned a definitive result.
+        $history->update(['data' => $statusData]);
+
+        return $statusData + ['resolved' => true];
+    }
+
+    private function firstInquiryResult(mixed $body): array
+    {
+        if (! is_array($body)) {
+            return [];
+        }
+
+        $result = $body['result'] ?? $body;
+
+        if (! is_array($result)) {
+            return [];
+        }
+
+        if (array_is_list($result)) {
+            $result = $result[0] ?? [];
+        }
+
+        if (! is_array($result)) {
+            return [];
+        }
+
+        if (! isset($result['status']) && is_array($result['data'] ?? null)) {
+            $result = $result['data'][0] ?? $result['data'];
+        }
+
+        return is_array($result) ? $result : [];
+    }
+
+    private function isBeforeInvoiceDispatch(\Exception $exception): bool
+    {
+        if (! $exception instanceof RequestExceptionInterface) {
+            return false;
+        }
+
+        $request = $exception->getRequest();
+        $path = rtrim($request->getUri()->getPath(), '/');
+
+        return $request->getMethod() !== 'POST' || basename($path) !== 'invoice';
     }
 
     private function moadianData(Invoice $invoice): void

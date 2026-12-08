@@ -361,7 +361,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertNotSame($sentTaxIds[0], $sentTaxIds[1]);
     }
 
-    public function test_void_moadian_timeout_keeps_the_invoice_read_only(): void
+    public function test_void_moadian_preflight_timeout_does_not_lock_the_invoice_and_can_be_retried(): void
     {
         $this->configureMoadian();
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.send-moadian'));
@@ -372,9 +372,90 @@ class VoidSellInvoiceTest extends TestCase
         $void = $sale->voidInvoice()->firstOrFail();
         $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
 
-        $client = Mockery::mock();
-        Moadian::shouldReceive('for')->once()->andReturn($client);
-        $client->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException('Timed out', new Request('POST', '/')));
+        $preflightClient = Mockery::mock();
+        $retryClient = Mockery::mock();
+        Moadian::shouldReceive('for')->twice()->andReturn($preflightClient, $retryClient);
+        $preflightClient->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException(
+            'Timed out before invoice submission',
+            new Request('GET', '/requestsmanager/api/v2/server-information'),
+        ));
+        $retryClient->shouldReceive('sendInvoice')->once()->andReturn(new class
+        {
+            public function getBody(): array
+            {
+                return ['result' => [['status' => 'SUCCESS', 'referenceNumber' => 'retry-reference']]];
+            }
+        });
+
+        $sendUrl = route('invoices.send-moadian', $void);
+        $this->post($sendUrl)->assertSessionHasErrors('invoice');
+        $this->assertSame('FAILED', $void->moadianHistories()->sole()->data['status']);
+        $this->assertFalse($void->fresh()->isSentToMoadian());
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12',
+            'invoice_number' => '7014',
+            'title' => 'قابل ویرایش پس از خطای پیش‌ارسال',
+        ])->assertSessionHasNoErrors();
+
+        $this->post($sendUrl)->assertSessionHasNoErrors();
+        $this->assertSame('SUCCESS', $void->moadianHistories()->latest('id')->firstOrFail()->data['status']);
+    }
+
+    public function test_void_moadian_post_timeout_can_be_resolved_by_tax_id(): void
+    {
+        $this->configureMoadian();
+        $this->user->givePermissionTo([
+            Permission::findOrCreate('invoices.send-moadian'),
+            Permission::findOrCreate('invoices.moadian-check-status'),
+        ]);
+        $product = $this->createProduct(['sstid' => '1234567890123']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $sendClient = Mockery::mock();
+        $inquiryClient = Mockery::mock();
+        $resolvedClient = Mockery::mock();
+        Moadian::shouldReceive('for')->times(3)->andReturn($sendClient, $inquiryClient, $resolvedClient);
+        $sendClient->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException(
+            'Timed out after invoice submission started',
+            new Request('POST', '/requestsmanager/api/v2/invoice'),
+        ));
+        $inquiryClient->shouldReceive('inquiryInvoiceStatus')->once()->andReturnUsing(function (string $taxID) use ($void) {
+            $this->assertSame($void->fresh()->taxID, $taxID);
+
+            return new class
+            {
+                public function isSuccessful(): bool
+                {
+                    return true;
+                }
+
+                public function getBody(): array
+                {
+                    return ['result' => [['status' => 'UNKNOWN']]];
+                }
+            };
+        });
+        $resolvedClient->shouldReceive('inquiryInvoiceStatus')->once()->andReturnUsing(function (string $taxID) use ($void) {
+            $this->assertSame($void->fresh()->taxID, $taxID);
+
+            return new class
+            {
+                public function isSuccessful(): bool
+                {
+                    return true;
+                }
+
+                public function getBody(): array
+                {
+                    return ['result' => [['status' => 'FAILED']]];
+                }
+            };
+        });
 
         $sendUrl = route('invoices.send-moadian', $void);
         $updateUrl = route('invoices.update', $void);
@@ -388,11 +469,31 @@ class VoidSellInvoiceTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->post($sendUrl)->assertSessionHasErrors('invoice');
-        $this->assertSame('UNKNOWN', $void->moadianHistories()->sole()->data['status']);
-        $this->assertNotNull($void->fresh()->taxID);
+        $pendingHistory = $void->moadianHistories()->sole();
+        $this->assertSame('UNKNOWN', $pendingHistory->data['status']);
+        $this->assertTrue($pendingHistory->data['submissionPending']);
+        $this->assertSame($void->fresh()->taxID, $pendingHistory->data['taxID']);
+        $this->assertTrue($void->fresh()->hasPendingMoadianSubmission());
         $this->post($sendUrl)->assertSessionHasErrors();
         $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
             ->assertForbidden();
+
+        $historyUrl = route('invoices.moadian-histories.show', $void);
+        $checkStatusUrl = route('invoices.moadian-check-status', $void);
+        $this->get($historyUrl)->assertOk()->assertSee($checkStatusUrl, false);
+        $this->post($checkStatusUrl)->assertSessionHas('error');
+        $this->assertTrue($void->fresh()->hasPendingMoadianSubmission());
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
+            ->assertForbidden();
+
+        $this->post($checkStatusUrl)->assertSessionHas('success');
+        $resolvedHistory = $void->moadianHistories()->sole();
+        $this->assertSame('FAILED', $resolvedHistory->data['status']);
+        $this->assertArrayNotHasKey('submissionPending', $resolvedHistory->data);
+        $this->assertFalse($void->fresh()->hasPendingMoadianSubmission());
+        $this->assertFalse($void->fresh()->isSentToMoadian());
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
+            ->assertSessionHasNoErrors();
     }
 
     private function configureMoadian(): void
