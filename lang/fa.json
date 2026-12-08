@@ -652,6 +652,7 @@
     "Company assignment": "تخصیص شرکت",
     "Company backup file imported successfully.": "فایل پشتیبان شرکت با موفقیت وارد شد.",
     "Customer ID :customer_id has no imported mapping.": "برای شناسه مشتری :customer_id نگاشت واردشده‌ای وجود ندارد.",
+    "Customer / Supplier": "مشتری / تأمین‌کننده",
     "Fiscal year import failed: :error": "ورود سال مالی ناموفق بود: :error",
     "Invoice with ID :id, number :number, and document_id :document_id could not be imported: :error": "فاکتور با شناسه :id، شماره :number و document_id برابر :document_id وارد نشد: :error",
     "Company created successfully.": "شرکت با موفقیت ایجاد شد.",

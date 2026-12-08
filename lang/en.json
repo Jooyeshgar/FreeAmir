@@ -655,6 +655,7 @@
     "Company assignment": "Company assignment",
     "Company backup file imported successfully.": "Company backup file imported successfully.",
     "Customer ID :customer_id has no imported mapping.": "Customer ID :customer_id has no imported mapping.",
+    "Customer / Supplier": "Customer / Supplier",
     "Fiscal year import failed: :error": "Fiscal year import failed: :error",
     "Invoice with ID :id, number :number, and document_id :document_id could not be imported: :error": "Invoice with ID :id, number :number, and document_id :document_id could not be imported: :error",
     "Company created successfully.": "Company created successfully.",
