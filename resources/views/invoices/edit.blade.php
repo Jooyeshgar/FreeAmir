@@ -1,7 +1,12 @@
 <x-app-layout title="{{ $isBeginningInventory ? __('Edit Beginning Inventory') : __('Edit Invoice') }} #{{ formatDocumentNumber($invoice->number) }}">
     @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
     <div>
-        <form action="{{ route('invoices.update', $invoice) }}" method="POST" @if ($moadianEdit) onsubmit='return confirm(@js(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.')))' @endif>
+        <form action="{{ route('invoices.update', $invoice) }}" method="POST"
+            @if ($moadianEdit)
+                data-moadian-edit-confirmation="{{ __('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.') }}"
+                onsubmit="return confirm(this.dataset.moadianEditConfirmation)"
+            @endif
+        >
             @csrf
             @method('PUT')
             <div class="card-body">

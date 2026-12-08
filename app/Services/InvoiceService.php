@@ -248,7 +248,13 @@ class InvoiceService
         // replacement in one transaction so warehouse stock cannot be doubled.
         if ($approved && $wasApproved) {
             $handledApprovedEdit = true;
-            DB::transaction(function () use ($invoice, $invoiceData, $items, $buildResult, $oldItems, $originalStatus, $extensionPersister, &$createdDocument) {
+            DB::transaction(function () use ($invoice, $invoiceData, $items, $buildResult, $oldItems, $originalStatus, $canEditSentToMoadian, $extensionPersister, &$createdDocument) {
+                if ($canEditSentToMoadian && (int) $invoiceData['customer_id'] !== (int) $invoice->customer_id && $invoice->payments()->exists()) {
+                    throw ValidationException::withMessages([
+                        'customer_id' => __('The customer cannot be changed while the invoice has payments.'),
+                    ]);
+                }
+
                 $replacement = clone $invoice;
                 $replacement->fill($invoiceData);
                 $replacement->setRelation('items', collect($items)->map(fn ($item) => new InvoiceItem([

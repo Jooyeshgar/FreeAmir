@@ -133,8 +133,9 @@ class StoreInvoiceRequest extends FormRequest
             $transactions = $this->input('transactions', []);
             $invoiceType = $this->effectiveInvoiceType();
             $inputDate = $this->input('date');
-            $invoice = $this->route('invoice');
-            $isApproved = ($this->has('approve') && auth()->user()?->can('invoices.approve')) || ($invoice?->status->isApprovedOrSettled() && InvoiceService::canEditSentToMoadian($invoice, auth()->user()));
+            $invoice = $this->routeInvoice();
+            $isApproved = $this->has('approve')
+                || ($invoice?->status->isApprovedOrSettled() && InvoiceService::canEditSentToMoadian($invoice, $this->user()));
 
             if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
                 $numbers = app(InvoiceNumberService::class);

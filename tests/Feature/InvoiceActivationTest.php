@@ -118,7 +118,7 @@ class InvoiceActivationTest extends TestCase
             $editUrl = route('invoices.edit', $invoice);
             $this->get($editUrl)->assertOk()
                 ->assertSeeText('This invoice has already been sent to Moadian. Changes made here will be saved in FreeAmir only. The submitted version and Moadian history will not change.')
-                ->assertSee('return confirm(', false)
+                ->assertSee('onsubmit="return confirm(this.dataset.moadianEditConfirmation)"', false)
                 ->assertSee('Save these changes in FreeAmir only?', false);
 
             $this->get(route('invoices.show', $invoice))->assertOk()->assertSee($editUrl, false);
@@ -188,6 +188,19 @@ class InvoiceActivationTest extends TestCase
         $oldInvoiceDocumentId = $invoice->document_id;
         $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 2, 125);
 
+        $otherCustomer = Customer::factory()->withGroup($this->customer->group)->withSubject()->create([
+            'fiscal_year_id' => $this->fiscalYearId,
+        ]);
+        $this->put(route('invoices.update', $invoice), array_replace($payload, ['customer_id' => $otherCustomer->id]))
+            ->assertSessionHasErrors('customer_id');
+        $this->assertSame($this->customer->id, $invoice->fresh()->customer_id);
+        $this->assertSame($oldInvoiceDocumentId, $invoice->fresh()->document_id);
+        $this->assertEqualsWithDelta(9, (float) $product->fresh()->quantity, 0.001);
+
+        $excessStock = $this->moadianInvoiceUpdatePayload($invoice, $product, 11, 125);
+        $this->put(route('invoices.update', $invoice), $excessStock)
+            ->assertSessionHasErrors('transactions.0.quantity');
+
         $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
 
         $updated = $invoice->fresh(['document.transactions', 'items', 'payments', 'moadianHistories']);
@@ -233,9 +246,10 @@ class InvoiceActivationTest extends TestCase
 
     public function test_moadian_edit_permission_is_seeded_but_not_inherited_from_invoice_roles(): void
     {
+        $permission = Permission::findByName('moadian.edit-sent-invoices', 'web');
+
         app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
 
-        $permission = Permission::query()->where('name', 'moadian.edit-sent-invoices')->firstOrFail();
         $this->assertTrue(Role::findByName('Super-Admin', 'web')->hasPermissionTo($permission));
 
         foreach ([__('Admin'), __('Accountant'), __('Seller')] as $roleName) {

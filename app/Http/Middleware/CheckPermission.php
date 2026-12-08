@@ -2,7 +2,6 @@
 
 namespace App\Http\Middleware;
 
-use App\Models\Invoice;
 use App\Services\InvoiceService;
 use Closure;
 use Illuminate\Http\Request;

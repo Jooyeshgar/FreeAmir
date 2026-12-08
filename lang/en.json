@@ -3830,6 +3830,7 @@
     "Full access": "Full access",
     "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.": "The token gets every permission you have, including invoice approval and abilities added later. It never exceeds your own permissions.",
     "Editing is not allowed for invoices sent to Moadian.": "Editing is not allowed for invoices sent to Moadian.",
+    "The customer cannot be changed while the invoice has payments.": "The customer cannot be changed while the invoice has payments.",
     "This invoice has already been sent to Moadian. Changes made here will be saved in FreeAmir only. The submitted version and Moadian history will not change.": "This invoice has already been sent to Moadian. Changes made here will be saved in FreeAmir only. The submitted version and Moadian history will not change.",
     "Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.": "Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.",
     "moadian.edit-sent-invoices": "Edit Moadian-sent invoices",
