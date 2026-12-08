@@ -807,7 +807,7 @@ class FiscalYearTransferTest extends TestCase
         $response = $this->post(route('invoices.transfer', $invoice), ['target_fiscal_year_id' => $this->target->id]);
 
         $expectedError = __('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
-            'source' => $invoice->number,
+            'source' => $invoice->fresh()->number,
             'target' => $targetInvoice->number,
         ]);
         $response->assertRedirect(route('invoices.show', $invoice))
@@ -884,7 +884,7 @@ class FiscalYearTransferTest extends TestCase
 
         $this->assertFalse($result['success']);
         $this->assertSame([__('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
-            'source' => $original->number,
+            'source' => $original->fresh()->number,
             'target' => $targetOriginal->number,
         ])], $result['errors']);
         $this->assertSame([$targetOriginal->id], $this->targetInvoices()->modelKeys());
