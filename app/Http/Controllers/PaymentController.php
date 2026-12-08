@@ -37,7 +37,7 @@ class PaymentController extends Controller
         $items = $entries->getCollection();
         $paymentIds = $items->where('item_type', 'payment')->pluck('item_id');
         $chequeIds = $items->where('item_type', 'cheque')->pluck('item_id');
-        $payments = Payment::with(['invoice.customer', 'settlementSubjectRelation', 'document', 'cheque'])
+        $payments = Payment::with(['invoice.customer', 'payer', 'settlementSubjectRelation', 'document', 'cheque'])
             ->whereKey($paymentIds)->get()->keyBy('id');
         $cheques = Cheque::with(['customer', 'bankAccount.bank'])->whereKey($chequeIds)->get()->keyBy('id');
 

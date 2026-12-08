@@ -47,9 +47,27 @@ class CoreNavigationTest extends TestCase
 
         self::assertSame('core.management.hr-organization', $this->find($nodes, 'core.management.hr-organization.payrolls')->parent);
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
-        $payments = $this->find($nodes, 'core.accounting.payments');
-        self::assertSame('core.accounting', $payments->parent);
-        self::assertSame('payments.index', $payments->route);
+        $invoiceChildren = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->parent === 'core.invoices'));
+        $invoiceChildIds = array_column($invoiceChildren, 'id');
+        $payments = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->route === 'payments.index'));
+        self::assertSame(['core.invoices.payments'], array_column($payments, 'id'));
+        self::assertSame(
+            ['core.invoices.payments', 'core.invoices.add-customer'],
+            array_slice($invoiceChildIds, array_search('core.invoices.payments', $invoiceChildIds, true), 2),
+        );
+    }
+
+    public function test_payments_permission_alone_shows_the_payments_menu(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('payments.index', 'web'));
+        $this->actingAs($user);
+
+        $html = Blade::render('<ul><x-menu /></ul>');
+
+        self::assertStringContainsString(__('Invoices'), $html);
+        self::assertStringContainsString(route('payments.index'), $html);
+        self::assertStringNotContainsString(__('Accounting'), $html);
     }
 
     public function test_portal_and_report_children_keep_the_original_menu_order(): void

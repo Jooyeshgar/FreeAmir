@@ -167,7 +167,9 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(PaymentStatus::PENDING, $payment->status);
         $this->assertNull($payment->document_id);
         $this->assertSame(0.0, $this->paymentService->paidAmount($invoice));
-        $this->get(route('payments.index'))->assertOk()->assertSeeText(PaymentStatus::PENDING->label());
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-warning">'.e(PaymentStatus::PENDING->label()), false)
+            ->assertSee('badge-ghost whitespace-nowrap">'.e(__('No accounting document')), false);
 
         $approve = route('payments.change-status', [$payment, 'approve']);
         $this->post($approve)->assertForbidden();
@@ -178,6 +180,8 @@ class InvoicePaymentTest extends TestCase
         $this->assertNotNull($payment->document->approved_at);
         $this->assertEqualsWithDelta(0, $payment->document->transactions()->sum('value'), 0.001);
         $this->assertSame(500.0, $this->paymentService->paidAmount($invoice));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-success">'.e(PaymentStatus::APPROVED->label()), false);
 
         $documentId = $payment->document_id;
         foreach (['documents.destroy', 'documents.change-status'] as $permission) {
@@ -189,6 +193,8 @@ class InvoicePaymentTest extends TestCase
         $this->assertDatabaseMissing('documents', ['id' => $documentId]);
         $this->assertSame(PaymentStatus::UNAPPROVED, $payment->fresh()->status);
         $this->assertSame(0.0, $this->paymentService->paidAmount($invoice));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-error">'.e(PaymentStatus::UNAPPROVED->label()), false);
     }
 
     public function test_invoice_reapproval_restores_only_payments_reversed_with_it(): void
@@ -241,11 +247,19 @@ class InvoicePaymentTest extends TestCase
         ]);
         $this->paymentService->createPayment($this->user, $invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
 
+        $customerHref = 'href="'.route('customers.show', $this->customer).'"';
         $this->get(route('payments.index'))->assertOk()
             ->assertViewHas('entries', fn ($entries) => $entries->total() === 3)
             ->assertSee(route('cheques.show', $cheques[0]), false)
             ->assertSee(route('cheques.show', $cheques[1]), false)
-            ->assertDontSee(route('cheques.show', $cheques[2]), false);
+            ->assertDontSee(route('cheques.show', $cheques[2]), false)
+            ->assertSeeText($this->customer->name)
+            ->assertDontSee($customerHref, false)
+            ->assertSee('badge-primary">'.e(ChequeType::REGISTERED->label()), false);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('customers.show'));
+        $response = $this->get(route('payments.index'))->assertOk();
+        $this->assertSame(3, substr_count($response->getContent(), $customerHref));
     }
 
     public function test_partial_payment_posts_balanced_document_and_updates_status(): void

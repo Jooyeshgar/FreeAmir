@@ -26,9 +26,14 @@
                 </thead>
                 <tbody>
                     @forelse ($entries as $entry)
-                        @php($item = $entry['item'])
+                        @php
+                            $item = $entry['item'];
+                            $isPayment = $entry['type'] === 'payment';
+                            $customer = $isPayment ? ($item->invoice?->customer ?? $item->payer) : $item->customer;
+                            $status = $isPayment ? ($item->cheque?->status ?? $item->status) : $item->status;
+                        @endphp
                         <tr class="hover:bg-base-200">
-                            @if ($entry['type'] === 'payment')
+                            @if ($isPayment)
                                 <td>{{ $item->date ? formatDate($item->date) : '—' }}</td>
                                 <td>
                                     {{ $item->cheque_id ? __('Cheque payment') : __('Invoice payment') }}
@@ -42,14 +47,24 @@
                                         —
                                     @endif
                                 </td>
-                                <td>{{ $item->invoice?->customer?->name ?? $item->payer?->name ?? '—' }}</td>
-                                <td class="text-right">{{ formatNumber((float) $item->amount) }}</td>
-                                <td>
-                                    <span class="badge badge-sm badge-outline">
-                                        {{ $item->cheque?->status?->label() ?? $item->status->label() }}
-                                    </span>
-                                </td>
-                                <td>
+                            @else
+                                <td>{{ formatDate($item->write_date) }}</td>
+                                <td>{{ __('Independent cheque') }}</td>
+                                <td>—</td>
+                            @endif
+                            <td>
+                                @if ($customer && auth()->user()->can('customers.show'))
+                                    <a class="link link-primary" href="{{ route('customers.show', $customer) }}">{{ $customer->name }}</a>
+                                @else
+                                    {{ $customer?->name ?? '—' }}
+                                @endif
+                            </td>
+                            <td class="text-right">{{ formatNumber((float) $item->amount) }}</td>
+                            <td>
+                                <span class="badge badge-sm badge-soft whitespace-nowrap badge-{{ $status->color() }}">{{ $status->label() }}</span>
+                            </td>
+                            <td class="whitespace-nowrap">
+                                @if ($isPayment)
                                     @if ($item->document)
                                         @can('documents.show')
                                             <a class="link" href="{{ route('documents.show', $item->document) }}">{{ formatDocumentNumber($item->document->number) }}</a>
@@ -57,9 +72,13 @@
                                             {{ formatDocumentNumber($item->document->number) }}
                                         @endcan
                                     @else
-                                        <span class="badge badge-sm badge-ghost">{{ __('No accounting document') }}</span>
+                                        <span class="badge badge-sm badge-ghost whitespace-nowrap">{{ __('No accounting document') }}</span>
                                     @endif
-                                </td>
+                                @else
+                                    —
+                                @endif
+                            </td>
+                            @if ($isPayment)
                                 <td>
                                     @if ($item->cheque)
                                         @can('cheques.show')
@@ -95,13 +114,6 @@
                                     @endif
                                 </td>
                             @else
-                                <td>{{ formatDate($item->write_date) }}</td>
-                                <td>{{ __('Independent cheque') }}</td>
-                                <td>—</td>
-                                <td>{{ $item->customer?->name ?? '—' }}</td>
-                                <td class="text-right">{{ formatNumber((float) $item->amount) }}</td>
-                                <td><span class="badge badge-sm badge-outline">{{ $item->status->label() }}</span></td>
-                                <td>—</td>
                                 <td>
                                     @can('cheques.show')
                                         <a class="btn btn-xs btn-outline" href="{{ route('cheques.show', $item) }}">{{ __('Manage in Cheques') }}</a>

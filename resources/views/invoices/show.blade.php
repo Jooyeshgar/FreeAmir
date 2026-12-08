@@ -768,7 +768,7 @@
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ formatNumber((float) $payment->amount) }}
                                         </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ formatNumber((float) $payment->bank_service_fee) }}</td>
-                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
+                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 whitespace-nowrap">
                                             @if ($payment->document)
                                                 @can('documents.show')
                                                     <a class="link"
@@ -784,7 +784,10 @@
                                             @endif
                                         </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
-                                            <span class="badge badge-sm badge-outline">{{ $payment->cheque?->status?->label() ?? $payment->status->label() }}</span>
+                                            @php
+                                                $status = $payment->cheque?->status ?? $payment->status;
+                                            @endphp
+                                            <span class="badge badge-sm badge-soft whitespace-nowrap badge-{{ $status->color() }}">{{ $status->label() }}</span>
                                         </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ $payment->description ?? '—' }}</td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">

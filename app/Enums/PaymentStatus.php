@@ -18,4 +18,13 @@ enum PaymentStatus: int
             self::UNAPPROVED => __('Payment unapproved'),
         };
     }
+
+    public function color(): string
+    {
+        return match ($this) {
+            self::PENDING => 'warning',
+            self::APPROVED => 'success',
+            self::UNAPPROVED => 'error',
+        };
+    }
 }
