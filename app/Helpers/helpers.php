@@ -90,8 +90,16 @@ function formatCompactCurrency(int|float|string $amount, ?string $currency = nul
     return formatCompactCurrencyParts($amount, $currency)['formatted'];
 }
 
-function formatDocumentNumber(float $number)
+function formatDocumentNumber(int|float|string $number)
 {
+    if (is_string($number) && preg_match('/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/D', $number)) {
+        [$whole, $fraction] = explode('.', $number, 2) + [1 => ''];
+        $formatted = (int) $fraction === 0 ? (string) (int) $whole : $whole.'/'.str_pad($fraction, 2, '0');
+
+        return convertToFarsi($formatted);
+    }
+
+    $number = (float) $number;
     if (floor($number) == $number) {
         return convertToFarsi(intval($number));
     }

@@ -38,6 +38,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceController extends Controller
@@ -453,7 +454,7 @@ class InvoiceController extends Controller
         }
 
         if ($invoice->invoice_type->isVoid()) {
-            return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
+            return view('invoices.edit-void', compact('invoice'));
         }
 
         $invoice->load('customer', 'document.transactions', 'items'); // Eager load relationships
@@ -526,12 +527,52 @@ class InvoiceController extends Controller
      *
      * @return RedirectResponse
      */
-    public function update(StoreInvoiceRequest $request, Invoice $invoice)
+    public function update(Request $request, Invoice $invoice)
     {
         if ($invoice->invoice_type->isVoid()) {
-            return redirect()->back()->with('error', __('Editing is not allowed for void invoices.'));
+            abort_if($invoice->isSentToMoadian(), 403);
+
+            if (is_scalar($request->input('invoice_number'))) {
+                $request->merge([
+                    'invoice_number' => str_replace(['/', '٫'], '.', toEnglish((string) $request->input('invoice_number'))),
+                ]);
+            }
+
+            $validated = $request->validate([
+                'date' => ['required', 'string'],
+                'invoice_number' => ['required', 'regex:/^\d{1,14}(?:\.\d{1,2})?$/D', 'numeric', 'gt:0'],
+                'title' => ['nullable', 'string', 'max:255'],
+            ]);
+
+            $date = jalaliInputToGregorian($validated['date']);
+            $number = InvoiceNumberService::decimalNumber($validated['invoice_number']);
+            $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $number, $date, $invoice->id);
+            $confirmation = $request->input('confirm_number_order');
+            $confirmed = ! $request->expectsJson() && is_string($confirmation) && hash_equals($token, $confirmation);
+
+            $warning = $this->invoiceService->updateVoidMetadata(
+                $invoice,
+                $date,
+                $number,
+                $validated['title'] ?? null,
+                $confirmed,
+            );
+
+            if ($warning !== null) {
+                if ($request->expectsJson()) {
+                    throw ValidationException::withMessages(['invoice_number' => $warning]);
+                }
+
+                return redirect()->route('invoices.edit', $invoice)
+                    ->withInput($request->only(['date', 'invoice_number', 'title']))
+                    ->with('number_order_warning', $warning)
+                    ->with('number_order_token', $token);
+            }
+
+            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
         }
 
+        $request = app(StoreInvoiceRequest::class);
         $validated = $request->validated();
         $extensionPayloads = $this->validatedExtensionPayloads($request, $invoice);
         $invoiceData = InvoiceService::extractInvoiceData($validated);

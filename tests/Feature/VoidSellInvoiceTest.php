@@ -17,11 +17,21 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
+use App\Services\WarehouseService;
 use Cookie;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Jooyeshgar\Moadian\Facades\Moadian;
+use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
+use Jooyeshgar\Moadian\Moadian as MoadianClient;
+use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\InvoiceTestHelper;
@@ -57,6 +67,8 @@ class VoidSellInvoiceTest extends TestCase
             Permission::firstOrCreate(['name' => 'invoices.void']),
             Permission::firstOrCreate(['name' => 'invoices.void-form']),
             Permission::firstOrCreate(['name' => 'invoices.show']),
+            Permission::firstOrCreate(['name' => 'invoices.edit']),
+            Permission::firstOrCreate(['name' => 'invoices.update']),
             Permission::firstOrCreate(['name' => 'products.show']),
             Permission::firstOrCreate(['name' => 'products.update']),
             Permission::firstOrCreate(['name' => 'products.recalculate-quantity']),
@@ -146,6 +158,432 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertEqualsWithDelta(100, $product->average_cost, 0.01);
         $this->assertTrue($voidInvoice->voidedInvoice()->exists());
+    }
+
+    public function test_void_invoice_edit_updates_metadata_without_reposting(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        $document = $void->document;
+        $items = $void->items()->orderBy('id')->get()->toArray();
+        $transactions = $document->transactions()->orderBy('id')->get()->toArray();
+        $stock = WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray();
+        $productBeforeEdit = $product->fresh()->only(['quantity', 'average_cost']);
+
+        $this->get(route('invoices.show', $void))->assertOk()->assertSee(route('invoices.edit', $void), false);
+        $this->get(route('invoices.edit', $void))->assertOk()
+            ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertDontSee('name="warehouse_id"', false);
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '۱۴۰۵/۰۴/۱۳',
+            'invoice_number' => '۷۰۱۴',
+            'title' => 'عنوان اصلاح‌شده',
+            'returned_invoice_id' => null,
+            'invoice_type' => 'sell',
+            'transactions' => [],
+            'amount' => 0,
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $edited = $void->fresh();
+        $this->assertSame('2026-07-04', $edited->date->toDateString());
+        $this->assertEquals(7014, $edited->number);
+        $this->assertSame('عنوان اصلاح‌شده', $edited->title);
+        $this->assertSame($void->only(['document_id', 'returned_invoice_id', 'invoice_type', 'status', 'amount', 'warehouse_id']),
+            $edited->only(['document_id', 'returned_invoice_id', 'invoice_type', 'status', 'amount', 'warehouse_id']));
+        $this->assertSame('2026-07-04', $document->fresh()->date->toDateString());
+        $this->assertSame(__('For Void').' عنوان اصلاح‌شده', $document->fresh()->title);
+        $this->assertSame($items, $edited->items()->orderBy('id')->get()->toArray());
+        $this->assertSame($transactions, $document->transactions()->orderBy('id')->get()->toArray());
+        $this->assertSame($productBeforeEdit, $product->fresh()->only(['quantity', 'average_cost']));
+        $this->assertSame($stock, WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray());
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/13',
+            'invoice_number' => '7015',
+            'title' => '',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertNull($void->fresh()->title);
+        $this->assertSame(__('For Void').' '.__('Invoice #').'7015', $document->fresh()->title);
+    }
+
+    public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        $updateUrl = route('invoices.update', $void);
+        $editUrl = route('invoices.edit', $void);
+
+        $this->put($updateUrl, ['date' => '1405/04/10', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1405/07/31', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1406/01/01', 'invoice_number' => 7013])->assertSessionHasErrors('date');
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7012])->assertSessionHasErrors('invoice_number');
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7011])->assertSessionHas('number_order_warning');
+
+        MoadianHistory::create(['invoice_id' => $void->id, 'data' => ['status' => 'SUCCESS']]);
+        $this->from(route('invoices.show', $void))->get($editUrl)->assertRedirect(route('invoices.show', $void));
+        $this->put($updateUrl, ['date' => '1405/04/13', 'invoice_number' => 7014])->assertForbidden();
+        $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
+    }
+
+    public function test_void_invoice_date_cannot_cross_a_posted_sale_for_the_same_product(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 8, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $laterSale = $this->sell([$this->productItem($product, 5, 180)], true, 7014, '2026-07-04')['invoice'];
+        $laterItem = $laterSale->items()->sole();
+        $this->assertEquals(10, $laterItem->quantity_at);
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/14', 'invoice_number' => '7015', 'title' => 'عنوان اصلاح‌شده',
+        ])->assertSessionHasErrors('date');
+
+        $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
+        $this->assertSame('2026-07-03', $void->document->date->toDateString());
+        $this->assertEquals(10, $laterItem->fresh()->quantity_at);
+        $this->assertEquals(5, $product->fresh()->quantity);
+
+        // Moving onto the same date preserves the ordering because the void has the lower ID.
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/13', 'invoice_number' => '7013',
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+        $this->assertSame('2026-07-04', $void->fresh()->date->toDateString());
+    }
+
+    public function test_void_invoice_date_cannot_move_backward_across_a_purchase_for_the_same_product(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->buy([$this->productItem($product, 10, 300)], true, 7013, '2026-07-04');
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/14', 'invoice_number' => 7014]);
+        $void = $sale->voidInvoice()->firstOrFail();
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12', 'invoice_number' => '7014',
+        ])->assertSessionHasErrors('date');
+
+        $this->assertSame('2026-07-05', $void->fresh()->date->toDateString());
+        $this->assertSame('2026-07-05', $void->document->date->toDateString());
+    }
+
+    public function test_void_invoice_date_cannot_cross_a_transfer_from_its_warehouse(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 8, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $destination = Warehouse::create(['name' => 'انبار دوم', 'code' => 'SECOND']);
+        $this->travelTo(now()->setDate(2026, 7, 4), function () use ($product, $void, $destination) {
+            app(WarehouseService::class)->transfer($product->fresh(), $void->warehouse, $destination, 5);
+        });
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/14', 'invoice_number' => '7013',
+        ])->assertSessionHasErrors('date');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+    }
+
+    public function test_void_edit_and_moadian_send_preserve_distinct_whole_serials(): void
+    {
+        $this->configureMoadian();
+        $product = $this->createProduct(['sstid' => '1234567890123']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $otherSale = $this->sell([$this->productItem($product, 4, 180)], true, 7014, '2026-07-03')['invoice'];
+        $this->post(route('invoices.void', $otherSale), ['date' => '1405/04/12', 'invoice_number' => 7015]);
+        $otherVoid = $otherSale->voidInvoice()->firstOrFail();
+
+        $payload = ['date' => '1405/04/12', 'title' => 'شماره اصلاح‌شده'];
+        foreach (['7015.25', '۷۰۱۵/۵۰', '1099511627776'] as $invalid) {
+            $this->put(route('invoices.update', $void), $payload + ['invoice_number' => $invalid])
+                ->assertSessionHasErrors('invoice_number');
+        }
+        $this->assertEquals(7013, $void->fresh()->number);
+
+        $numbers = [$void->id => '1099511627775', $otherVoid->id => '1099511627774'];
+        $this->put(route('invoices.update', $void), $payload + ['invoice_number' => $numbers[$void->id]])
+            ->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', $otherVoid), $payload + ['invoice_number' => $numbers[$void->id]])
+            ->assertSessionHasErrors('invoice_number');
+        $this->put(route('invoices.update', $otherVoid), $payload + ['invoice_number' => $numbers[$otherVoid->id]])
+            ->assertRedirect(route('invoices.show', $otherVoid))->assertSessionHasNoErrors();
+        $this->assertSame(__('For Void').' '.$payload['title'], $void->document->title);
+
+        $sentTaxIds = [];
+        foreach ([$void, $otherVoid] as $pending) {
+            $client = Mockery::mock();
+            Moadian::shouldReceive('for')->once()->andReturn($client);
+            $client->shouldReceive('sendInvoice')->once()->andReturnUsing(function (MoadianInvoice $submitted) use ($pending, $numbers, &$sentTaxIds) {
+                $saved = $pending->fresh();
+                $taxId = $submitted->toArray()['header']['taxid'];
+                $this->assertSame($taxId, $saved->taxID);
+                $this->assertSame(dechex((int) $numbers[$pending->id]), strtolower(substr($taxId, 11, 10)));
+                $this->assertSame('UNKNOWN', $saved->moadianHistories()->sole()->data['status']);
+
+                $this->put(route('invoices.update', $pending), [
+                    'date' => '1405/04/13',
+                    'invoice_number' => '7016',
+                    'title' => 'ویرایش هم‌زمان',
+                ])->assertForbidden();
+
+                $sentTaxIds[] = $taxId;
+
+                return new class
+                {
+                    public function getBody(): array
+                    {
+                        return ['result' => [['status' => 'SUCCESS', 'referenceNumber' => 'test-reference']]];
+                    }
+                };
+            });
+
+            $this->assertTrue(app(MoadianService::class)->sendInvoice($pending));
+            $saved = $pending->fresh();
+            $this->assertSame(
+                InvoiceNumberService::decimalNumber($numbers[$pending->id]),
+                InvoiceNumberService::decimalNumber($saved->number),
+            );
+            $this->assertSame($payload['title'], $saved->title);
+            $this->assertSame('2026-07-03', $saved->date->toDateString());
+            $this->assertSame('SUCCESS', $saved->moadianHistories()->sole()->data['status']);
+        }
+        $this->assertNotSame($sentTaxIds[0], $sentTaxIds[1]);
+    }
+
+    public function test_void_moadian_preflight_timeout_does_not_lock_the_invoice_and_can_be_retried(): void
+    {
+        $this->configureMoadian();
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.send-moadian'));
+        $product = $this->createProduct(['sstid' => '1234567890123']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $preflightClient = Mockery::mock();
+        $retryClient = Mockery::mock();
+        Moadian::shouldReceive('for')->twice()->andReturn($preflightClient, $retryClient);
+        $preflightClient->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException(
+            'Timed out before invoice submission',
+            new Request('GET', '/requestsmanager/api/v2/server-information'),
+        ));
+        $retryClient->shouldReceive('sendInvoice')->once()->andReturn(new class
+        {
+            public function getBody(): array
+            {
+                return ['result' => [['status' => 'SUCCESS', 'referenceNumber' => 'retry-reference']]];
+            }
+        });
+
+        $sendUrl = route('invoices.send-moadian', $void);
+        $this->post($sendUrl)->assertSessionHasErrors('invoice');
+        $this->assertSame('FAILED', $void->moadianHistories()->sole()->data['status']);
+        $this->assertFalse($void->fresh()->isSentToMoadian());
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12',
+            'invoice_number' => '7014',
+            'title' => 'قابل ویرایش پس از خطای پیش‌ارسال',
+        ])->assertSessionHasNoErrors();
+
+        $this->post($sendUrl)->assertSessionHasNoErrors();
+        $this->assertSame('SUCCESS', $void->moadianHistories()->latest('id')->firstOrFail()->data['status']);
+    }
+
+    #[DataProvider('pendingMoadianHistoryCases')]
+    public function test_void_moadian_post_timeout_can_be_resolved_by_tax_id(bool $hasPriorReference, bool $hasLaterStatusCheck): void
+    {
+        $this->configureMoadian();
+        $this->user->givePermissionTo([
+            Permission::findOrCreate('invoices.send-moadian'),
+            Permission::findOrCreate('invoices.moadian-check-status'),
+            Permission::findOrCreate('invoices.moadian-histories.show'),
+        ]);
+        $this->user->fiscalYears()->syncWithoutDetaching([$this->fiscalYearId]);
+        $product = $this->createProduct(['sstid' => '1234567890123']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $sendClient = Mockery::mock(MoadianClient::class);
+        $inquiryClient = Mockery::mock(MoadianClient::class);
+        $resolvedClient = Mockery::mock(MoadianClient::class);
+        Moadian::shouldReceive('for')->times(3)->andReturn($sendClient, $inquiryClient, $resolvedClient);
+        $sendClient->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException(
+            'Timed out after invoice submission started',
+            new Request('POST', '/requestsmanager/api/v2/invoice'),
+        ));
+        $inquiryClient->shouldReceive('inquiryInvoiceStatus')->once()->andReturnUsing(function (string $taxID) use ($void) {
+            $this->assertSame($void->fresh()->taxID, $taxID);
+
+            return new class
+            {
+                public function isSuccessful(): bool
+                {
+                    return true;
+                }
+
+                public function getBody(): array
+                {
+                    return ['result' => [['status' => 'UNKNOWN']]];
+                }
+            };
+        });
+        $resolvedClient->shouldReceive('inquiryInvoiceStatus')->once()->andReturnUsing(function (string $taxID) use ($void) {
+            $this->assertSame($void->fresh()->taxID, $taxID);
+
+            return new class
+            {
+                public function isSuccessful(): bool
+                {
+                    return true;
+                }
+
+                public function getBody(): array
+                {
+                    return ['result' => [['status' => 'FAILED']]];
+                }
+            };
+        });
+
+        $sendUrl = route('invoices.send-moadian', $void);
+        $updateUrl = route('invoices.update', $void);
+        $void->update(['number' => '7013.50']);
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => '۷۰۱۳/۵۰', 'title' => 'عنوان اصلاح‌شده'])
+            ->assertSessionHasNoErrors();
+        $this->assertEquals(7013.5, $void->fresh()->number);
+        $this->post($sendUrl)->assertSessionHasErrors();
+        $this->assertFalse($void->moadianHistories()->exists());
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7013])
+            ->assertSessionHasNoErrors();
+
+        $previousAttempt = ['status' => 'FAILED', 'referenceNumber' => 'earlier-reference'];
+        if ($hasPriorReference) {
+            $void->moadianHistories()->create(['data' => $previousAttempt]);
+        }
+
+        $this->post($sendUrl)->assertSessionHasErrors('invoice');
+        $pendingHistory = $void->moadianHistories()->latest('id')->firstOrFail();
+        $this->assertSame('UNKNOWN', $pendingHistory->data['status']);
+        $this->assertTrue($pendingHistory->data['submissionPending']);
+        $this->assertSame($void->fresh()->taxID, $pendingHistory->data['taxID']);
+
+        if ($hasLaterStatusCheck) {
+            // Older code could append a status check for the previous reference after the retry timed out.
+            $void->moadianHistories()->create(['data' => $previousAttempt]);
+        }
+
+        $otherHistories = $void->moadianHistories()->whereKeyNot($pendingHistory->id)->pluck('data', 'id')->all();
+        $this->assertTrue($void->fresh()->hasPendingMoadianSubmission());
+        $this->post($sendUrl)->assertSessionHasErrors();
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
+            ->assertForbidden();
+
+        $historyUrl = route('invoices.moadian-histories.show', $void);
+        $checkStatusUrl = route('invoices.moadian-check-status', $void);
+        $this->get($historyUrl)->assertOk()->assertSee($checkStatusUrl, false);
+        $this->post($checkStatusUrl)->assertSessionHas('error');
+        $this->assertTrue($void->fresh()->hasPendingMoadianSubmission());
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
+            ->assertForbidden();
+
+        $this->post($checkStatusUrl)->assertSessionHas('success');
+        $resolvedHistory = $pendingHistory->fresh();
+        $this->assertSame('FAILED', $resolvedHistory->data['status']);
+        $this->assertSame($pendingHistory->data['taxID'], $resolvedHistory->data['taxID']);
+        $this->assertArrayNotHasKey('submissionPending', $resolvedHistory->data);
+        $this->assertSame($otherHistories, $void->moadianHistories()->whereKeyNot($pendingHistory->id)->pluck('data', 'id')->all());
+        $this->assertFalse($void->fresh()->hasPendingMoadianSubmission());
+        $this->assertFalse($void->fresh()->isSentToMoadian());
+        $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
+            ->assertSessionHasNoErrors();
+    }
+
+    public static function pendingMoadianHistoryCases(): array
+    {
+        return [
+            'first submission' => [false, false],
+            'retry after a referenced attempt' => [true, false],
+            'retry followed by a check of the old reference' => [true, true],
+        ];
+    }
+
+    private function configureMoadian(): void
+    {
+        Storage::fake();
+        Storage::put('key.pem', 'fake private key');
+        Storage::put('certificate.pem', 'fake certificate');
+        FiscalYear::findOrFail($this->fiscalYearId)->company->update([
+            'moadian_username' => 'ABC123',
+            'tax_id' => '12345678901234',
+            'private_key_path' => 'key.pem',
+            'certificate_path' => 'certificate.pem',
+        ]);
+    }
+
+    public function test_void_invoice_edit_confirms_number_order_warnings_before_saving(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 1, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 100, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sale), ['date' => '1405/04/12', 'invoice_number' => 112]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $otherProduct = $this->createProduct();
+        $this->buy([$this->productItem($otherProduct, 10, 100)], true, 2, '2026-07-01');
+        $otherSale = $this->sell([$this->productItem($otherProduct, 4, 180)], true, 1513, '2026-07-04')['invoice'];
+
+        $payload = ['date' => '۱۴۰۵/۰۴/۱۴', 'invoice_number' => '۱۱۲', 'title' => 'عنوان اصلاح‌شده'];
+        $editUrl = route('invoices.edit', $void);
+        $updateUrl = route('invoices.update', $void);
+        $showUrl = route('invoices.show', $void);
+
+        $this->from($editUrl)->put($updateUrl, $payload)
+            ->assertRedirect($editUrl)
+            ->assertSessionHas('number_order_warning')
+            ->assertSessionHasInput('date', $payload['date'])
+            ->assertSessionHasInput('title', $payload['title']);
+        $token = session('number_order_token');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+        $this->assertSame('2026-07-03', $void->document->date->toDateString());
+
+        $this->get($editUrl)->assertOk()
+            ->assertSee('role="alertdialog"', false)
+            ->assertSee('value="'.$token.'"', false);
+
+        $this->from($editUrl)->put($updateUrl, array_replace($payload, [
+            'date' => '1405/04/15',
+            'confirm_number_order' => $token,
+        ]))->assertRedirect($editUrl)->assertSessionHas('number_order_warning');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+
+        $history = MoadianHistory::create(['invoice_id' => $otherSale->id, 'data' => ['status' => 'SUCCESS']]);
+        $this->from($editUrl)->put($updateUrl, $payload + ['confirm_number_order' => $token])
+            ->assertRedirect($editUrl)
+            ->assertSessionHasErrors('invoice_number')
+            ->assertSessionMissing('number_order_warning');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+        $history->delete();
+
+        $this->put($updateUrl, $payload + ['confirm_number_order' => $token])
+            ->assertRedirect($showUrl)->assertSessionHasNoErrors();
+        $this->assertSame('2026-07-05', $void->fresh()->date->toDateString());
+        $this->assertSame('2026-07-05', $void->document->fresh()->date->toDateString());
     }
 
     public function test_void_invoice_keeps_original_sell_cost_snapshot_on_items(): void
