@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CustomerType;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
 use App\Models\Subject;
+use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
@@ -527,6 +529,68 @@ class CustomerTest extends TestCase
             'name' => 'Updated Name',
             'email' => 'updated@example.com',
         ]);
+    }
+
+    public function test_changing_customer_type_preserves_its_group_after_a_validation_error(): void
+    {
+        CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $this->customer->update(['type' => CustomerType::INDIVIDUAL]);
+        $subject = $this->customer->subject;
+        $editUrl = route('customers.edit', $this->customer);
+        $updateUrl = route('customers.update', $this->customer);
+        $data = [
+            'group_id' => $this->customerGroup->id,
+            'subject_code' => substr($subject->code, -3),
+            'type' => CustomerType::LEGAL_ENTITY->valueName(),
+        ];
+
+        $this->actingAs($this->user)->from($editUrl)->put($updateUrl, $data)
+            ->assertRedirect($editUrl)->assertSessionHasErrors('name');
+
+        $edit = $this->get($editUrl)->assertOk();
+        $this->assertSame(1, preg_match('/<select name="group_id"[^>]*>(.*?)<\/select>/s', $edit->getContent(), $groupSelect));
+        $this->assertSame(1, preg_match_all('/<option value="([^"]+)" selected>/', $groupSelect[1], $selectedGroups));
+        $this->assertSame([(string) $this->customerGroup->id], $selectedGroups[1]);
+
+        $this->put($updateUrl, $data + ['name' => 'Updated Customer'])
+            ->assertRedirect(route('customers.index'))->assertSessionHasNoErrors();
+
+        $this->customer->refresh();
+        $this->assertSame(CustomerType::LEGAL_ENTITY, $this->customer->type);
+        $this->assertSame($this->customerGroup->id, $this->customer->group_id);
+        $this->assertSame($subject->id, $this->customer->subject_id);
+        $this->assertSame($subject->code, $this->customer->subject->code);
+    }
+
+    public function test_changing_customer_group_allocates_a_free_code_and_preserves_its_transactions(): void
+    {
+        $newGroup = CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $otherCustomer = Customer::factory()->withGroup($newGroup)->withSubject()
+            ->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $originalSubject = $this->customer->subject;
+        $originalSubject->update(['code' => $this->customerGroup->subject->code.'999']);
+        $occupiedCode = $newGroup->subject->code.'999';
+        $otherSubject = $otherCustomer->subject;
+        $otherSubject->update(['code' => $occupiedCode]);
+        $transaction = Transaction::factory()->create(['subject_id' => $originalSubject->id]);
+
+        $this->actingAs($this->user)->put(route('customers.update', $this->customer), [
+            'name' => 'Moved Customer',
+            'group_id' => $newGroup->id,
+            'subject_code' => substr($originalSubject->code, -3),
+            'type' => CustomerType::INDIVIDUAL->valueName(),
+        ])->assertRedirect(route('customers.index'))->assertSessionHasNoErrors();
+
+        $this->customer->refresh();
+        $originalSubject->refresh();
+        $this->assertSame($newGroup->id, $this->customer->group_id);
+        $this->assertSame($originalSubject->id, $this->customer->subject_id);
+        $this->assertTrue($this->customer->subject->is($originalSubject));
+        $this->assertSame($newGroup->subject_id, $originalSubject->parent_id);
+        $this->assertSame($newGroup->subject->code.'001', $originalSubject->code);
+        $this->assertSame($originalSubject->id, $transaction->refresh()->subject_id);
+        $this->assertSame($occupiedCode, $otherSubject->refresh()->code);
+        $this->assertTrue($otherCustomer->fresh()->subject->is($otherSubject));
     }
 
     public function test_it_can_update_a_customer_with_its_current_subject_code_without_creating_a_subject_without_syncing_subject_name_with_customer_name(): void

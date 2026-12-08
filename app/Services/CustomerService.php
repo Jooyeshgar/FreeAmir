@@ -36,6 +36,9 @@ class CustomerService
             unset($data['subject_code']);
 
             $customer->fill($data);
+            if ($customer->isDirty('group_id')) {
+                $customer->unsetRelation('group');
+            }
             $customer->save();
 
             $this->syncSubject($customer, $subjectCode);
@@ -93,7 +96,22 @@ class CustomerService
                 $belongsToCustomer = $existingSubject->subjectable_type === $customer->getMorphClass()
                     && (int) $existingSubject->subjectable_id === (int) $customer->id;
 
-                if ($existingSubject->subjectable_type !== null && ! $belongsToCustomer) {
+                if ($existingSubject->subjectable_type === null || $belongsToCustomer) {
+                    if (! $subject || $subject->isNot($existingSubject)) {
+                        $this->detachSubject($subject, $customer);
+                        $subject = $existingSubject;
+                    }
+
+                    if ($belongsToCustomer && $subject->name !== $targetName) {
+                        $subject = $this->subjectService->editSubject($subject, ['name' => $targetName]);
+                    }
+
+                    $this->associateSubject($subject, $customer);
+
+                    return;
+                }
+
+                if (! $subject || (int) $subject->parent_id === $parentId) {
                     throw ValidationException::withMessages([
                         'subject_code' => __('Subject code :code is already linked to another record.', [
                             'code' => formatCode($resolvedCode),
@@ -101,18 +119,8 @@ class CustomerService
                     ]);
                 }
 
-                if (! $subject || $subject->isNot($existingSubject)) {
-                    $this->detachSubject($subject, $customer);
-                    $subject = $existingSubject;
-                }
-
-                if ($belongsToCustomer && $subject->name !== $targetName) {
-                    $subject = $this->subjectService->editSubject($subject, ['name' => $targetName]);
-                }
-
-                $this->associateSubject($subject, $customer);
-
-                return;
+                // Let the move allocate a code while keeping the customer's existing subject.
+                $resolvedCode = null;
             }
         }
 

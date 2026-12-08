@@ -513,7 +513,7 @@ class SubjectService
                 $childPart = substr($lastChild->code, -3);
                 $next = (int) $childPart + 1;
                 if ($next > 999) {
-                    throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
+                    return $this->findAvailableChildCode($parentCode, $fiscalYearId);
                 }
 
                 $code = $parentCode.str_pad($next, 3, '0', STR_PAD_LEFT);
@@ -524,7 +524,7 @@ class SubjectService
                     while (Subject::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->where('code', $code)->exists()) {
                         $next++;
                         if ($next > 999) {
-                            throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
+                            return $this->findAvailableChildCode($parentCode, $fiscalYearId);
                         }
                         $code = $parentCode.str_pad($next, 3, '0', STR_PAD_LEFT);
                     }
@@ -552,6 +552,23 @@ class SubjectService
         }
 
         return str_pad($next, 3, '0', STR_PAD_LEFT);
+    }
+
+    private function findAvailableChildCode(string $parentCode, int $fiscalYearId): string
+    {
+        $usedCodes = Subject::withoutGlobalScopes()
+            ->where('fiscal_year_id', $fiscalYearId)
+            ->where('code', 'like', $parentCode.'___')
+            ->pluck('code')->flip();
+
+        for ($number = 1; $number <= 999; $number++) {
+            $code = $parentCode.str_pad($number, 3, '0', STR_PAD_LEFT);
+            if (! $usedCodes->has($code)) {
+                return $code;
+            }
+        }
+
+        throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
     }
 
     private function syncSubjectableSubjectId(Subject $subject): void
