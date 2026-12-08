@@ -19,7 +19,7 @@ class UpdateCustomerTool extends CustomerWriteTool
 {
     protected string $name = 'update_customer';
 
-    protected string $description = 'Update the identity or contact details of an existing customer in the selected authorized open fiscal year. Provide customer_id and the fields to change. To convert an individual to a legal entity, set type to legal_entity and supply its national ID (personal_code), economic_code, registration_number, and company telephone (phone) when available. Omitted fields keep their values. Send null to clear a nullable field.';
+    protected string $description = 'Update the identity or contact details of an existing customer in the selected authorized open fiscal year. Provide customer_id and the fields to change. To convert an individual to a legal entity, set type to legal_entity and supply its national ID (personal_code), economic_code, registration_number, and company_phone when available. Omitted fields keep their values. Send null to clear a nullable field.';
 
     protected array $permissionGroups = [['customers.update']];
 

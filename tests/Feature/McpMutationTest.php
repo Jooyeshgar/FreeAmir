@@ -127,6 +127,7 @@ class McpMutationTest extends TestCase
             'economic_code' => '001234567890',
             'registration_number' => '00123',
             'phone' => '02112345678',
+            'company_phone' => '02612345678',
             'address' => 'تهران، کوچه دوم - پلاک ۳',
             'description' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
         ]);
@@ -134,12 +135,14 @@ class McpMutationTest extends TestCase
         self::assertSame('legal_entity', $result['type']);
         self::assertSame('001234567890', $result['economic_code']);
         self::assertSame('00123', $result['registration_number']);
+        self::assertSame('02612345678', $result['company_phone']);
         $this->assertDatabaseHas('customers', [
             'id' => $result['id'],
             'personal_code' => '00123456789',
             'ecnmcs_code' => '001234567890',
             'registration_number' => '00123',
             'phone' => '02112345678',
+            'company_phone' => '02612345678',
             'address' => 'تهران، کوچه دوم - پلاک ۳',
             'desc' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
         ]);
@@ -153,6 +156,8 @@ class McpMutationTest extends TestCase
         ])['customer'];
         self::assertSame('001234567890', $customer['economic_code']);
         self::assertSame('00123', $customer['registration_number']);
+        self::assertSame('02112345678', $customer['phone']);
+        self::assertSame('02612345678', $customer['company_phone']);
     }
 
     public function test_converts_existing_customer_to_legal_entity_and_preserves_omitted_fields(): void
@@ -164,7 +169,7 @@ class McpMutationTest extends TestCase
             'rep_via_email' => true,
         ]);
         $result = $this->created('update_customer', $this->arguments('update_customer') + [
-            'phone' => '02112345678',
+            'company_phone' => '02612345678',
             'personal_code' => '00123456789',
             'economic_code' => '001234567890',
             'registration_number' => '00123',
@@ -174,6 +179,7 @@ class McpMutationTest extends TestCase
 
         self::assertSame('legal_entity', $result['type']);
         self::assertSame('001234567890', $result['economic_code']);
+        self::assertSame('02612345678', $result['company_phone']);
         self::assertSame($this->customer->subject_id, $result['subject_id']);
         $this->assertDatabaseHas('customers', [
             'id' => $this->customer->id,
@@ -182,6 +188,7 @@ class McpMutationTest extends TestCase
             'ecnmcs_code' => '001234567890',
             'registration_number' => '00123',
             'phone' => '02112345678',
+            'company_phone' => '02612345678',
             'address' => 'تهران، کوچه دوم - پلاک ۳',
             'desc' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
             'email' => 'original@example.com',
@@ -195,7 +202,17 @@ class McpMutationTest extends TestCase
         ]);
         self::assertNull($result['registration_number']);
         self::assertSame('001234567890', $result['economic_code']);
+        self::assertSame('02612345678', $result['company_phone']);
         self::assertNull($this->customer->fresh()->registration_number);
+
+        $result = $this->created('update_customer', [
+            'fiscal_year_id' => $this->year->id,
+            'customer_id' => $this->customer->id,
+            'company_phone' => null,
+        ]);
+        self::assertNull($result['company_phone']);
+        self::assertSame('02112345678', $result['phone']);
+        self::assertNull($this->customer->fresh()->company_phone);
     }
 
     public function test_customer_update_rejects_duplicate_phone_and_customer_from_another_assigned_year(): void

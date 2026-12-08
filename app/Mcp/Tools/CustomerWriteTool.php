@@ -11,6 +11,7 @@ abstract class CustomerWriteTool extends AccountingTool
 
     private const PROFILE_FIELDS = [
         'phone' => 15,
+        'company_phone' => 15,
         'mobile' => 15,
         'email' => 64,
         'personal_code' => 15,
@@ -28,7 +29,8 @@ abstract class CustomerWriteTool extends AccountingTool
             $fields[$field] = $schema->string()->max($limit)->nullable();
         }
 
-        $fields['phone']->description('Landline digits, including the company telephone for a legal entity.');
+        $fields['phone']->description('Customer contact landline digits.');
+        $fields['company_phone']->description('Company telephone digits, stored separately from phone.');
         $fields['personal_code']->description('Personal ID, or the national ID of a legal entity.');
         $fields['economic_code']->description('Economic code for the customer.');
         $fields['registration_number']->description('Company registration number.');
@@ -70,6 +72,7 @@ abstract class CustomerWriteTool extends AccountingTool
             'group_id' => $customer->group_id,
             'type' => $customer->type?->valueName(),
             'phone' => $customer->phone,
+            'company_phone' => $customer->company_phone,
             'mobile' => $customer->mobile,
             'email' => $customer->email,
             'personal_code' => $customer->personal_code,

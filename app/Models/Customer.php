@@ -16,6 +16,7 @@ class Customer extends Model
         'name',
         'subject_id',
         'phone',
+        'company_phone',
         'mobile',
         'fax',
         'address',

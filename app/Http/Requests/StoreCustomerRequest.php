@@ -72,6 +72,7 @@ class StoreCustomerRequest extends FormRequest
                     ->where('fiscal_year_id', getActiveFiscalYear())
                     ->ignore($customerId),
             ],
+            'company_phone' => ['nullable', 'string', 'max:15', 'regex:/\A[0-9]+\z/'],
             'mobile' => [
                 'nullable',
                 'string',

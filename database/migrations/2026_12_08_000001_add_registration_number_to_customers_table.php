@@ -10,6 +10,7 @@ return new class extends Migration
     {
         Schema::table('customers', function (Blueprint $table) {
             $table->string('registration_number', 20)->nullable();
+            $table->string('company_phone', 15)->nullable();
         });
     }
 
@@ -17,6 +18,7 @@ return new class extends Migration
     {
         Schema::table('customers', function (Blueprint $table) {
             $table->dropColumn('registration_number');
+            $table->dropColumn('company_phone');
         });
     }
 };

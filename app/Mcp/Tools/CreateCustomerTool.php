@@ -15,7 +15,7 @@ class CreateCustomerTool extends CustomerWriteTool
 {
     protected string $name = 'create_customer';
 
-    protected string $description = 'Create a customer or account party in the selected authorized open fiscal year. For a legal entity, use type legal_entity and provide its national ID (personal_code), economic_code, registration_number, and company telephone (phone) when available.';
+    protected string $description = 'Create a customer or account party in the selected authorized open fiscal year. For a legal entity, use type legal_entity and provide its national ID (personal_code), economic_code, registration_number, and company_phone when available.';
 
     protected array $permissionGroups = [['customers.store']];
 

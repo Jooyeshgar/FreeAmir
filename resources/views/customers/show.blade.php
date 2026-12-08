@@ -117,6 +117,15 @@
                 {{-- Secondary contact details, compact stacked fields --}}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 rounded-xl bg-base-100 border border-base-300 p-4">
                     <div class="border-b border-base-200/70 pb-2">
+                        <div class="text-xs text-gray-500 mb-0.5">{{ __('Company Phone') }}</div>
+                        @if (filled($customer->company_phone))
+                            <a href="tel:{{ $customer->company_phone }}" class="block font-semibold link link-hover text-right" dir="ltr">{{ $customer->company_phone }}</a>
+                        @else
+                            <div class="font-semibold">-</div>
+                        @endif
+                    </div>
+
+                    <div class="border-b border-base-200/70 pb-2">
                         <div class="text-xs text-gray-500 mb-0.5">{{ __('Email') }}</div>
                         @if ($customer->email)
                             <a href="mailto:{{ $customer->email }}" class="block font-semibold link link-hover truncate text-right" dir="ltr">{{ $customer->email }}</a>
@@ -181,6 +190,11 @@
                         <div class="border-b border-base-200/70 pb-2">
                             <div class="text-xs text-gray-500 mb-0.5">{{ __('Economic code') }}</div>
                             <div class="font-semibold text-right" dir="ltr">{{ $customer->ecnmcs_code ?? '-' }}</div>
+                        </div>
+
+                        <div class="border-b border-base-200/70 pb-2">
+                            <div class="text-xs text-gray-500 mb-0.5">{{ __('Registration number') }}</div>
+                            <div class="font-semibold text-right" dir="ltr">{{ $customer->registration_number ?? '-' }}</div>
                         </div>
 
                         <div class="border-b border-base-200/70 pb-2">
