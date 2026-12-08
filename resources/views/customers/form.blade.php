@@ -1,6 +1,6 @@
 @php
     $customer = $customer ?? null;
-    $groupHint = '<a class="link text-blue-500" href="' . route('customer-groups.create') . '">' . __('Create new group') . '</a>';
+    $selectedGroup = old('group_id', $customer?->group_id);
 @endphp
 
 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-6">
@@ -9,8 +9,21 @@
             <div class="text-sm font-semibold text-gray-600 mb-3">{{ __('Identity Information') }}</div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 ">
                 <div>
-                    <x-select title="{{ __('Account Plan Group') }}" name="group_id" id="group_id"
-                        :options="$groups->pluck('name', 'id')" :selected="old('group_id', $customer->group_id ?? null)" :hint="$groupHint" />
+                    <fieldset class="w-full">
+                        <label for="group_id" class="label">{{ __('Account Plan Group') }}</label>
+                        <select name="group_id" id="group_id" class="select w-full">
+                            @foreach ($groups as $group)
+                                <option value="{{ $group->id }}" @selected($selectedGroup === $group->id || $selectedGroup === (string) $group->id)>{{ $group->name }}</option>
+                            @endforeach
+                        </select>
+                        @error('group_id')
+                            <span class="label text-xs text-rose-700">{{ $message }}</span>
+                        @else
+                            <div class="label">
+                                <a class="link text-blue-500 text-xs" href="{{ route('customer-groups.create') }}">{{ __('Create new group') }}</a>
+                            </div>
+                        @enderror
+                    </fieldset>
                 </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
