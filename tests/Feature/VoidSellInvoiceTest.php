@@ -29,7 +29,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Jooyeshgar\Moadian\Facades\Moadian;
 use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
+use Jooyeshgar\Moadian\Moadian as MoadianClient;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\InvoiceTestHelper;
@@ -402,7 +404,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame('SUCCESS', $void->moadianHistories()->latest('id')->firstOrFail()->data['status']);
     }
 
-    public function test_void_moadian_post_timeout_can_be_resolved_by_tax_id(): void
+    #[DataProvider('pendingMoadianHistoryCases')]
+    public function test_void_moadian_post_timeout_can_be_resolved_by_tax_id(bool $hasPriorReference, bool $hasLaterStatusCheck): void
     {
         $this->configureMoadian();
         $this->user->givePermissionTo([
@@ -418,9 +421,9 @@ class VoidSellInvoiceTest extends TestCase
         $void = $sale->voidInvoice()->firstOrFail();
         $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
 
-        $sendClient = Mockery::mock();
-        $inquiryClient = Mockery::mock();
-        $resolvedClient = Mockery::mock();
+        $sendClient = Mockery::mock(MoadianClient::class);
+        $inquiryClient = Mockery::mock(MoadianClient::class);
+        $resolvedClient = Mockery::mock(MoadianClient::class);
         Moadian::shouldReceive('for')->times(3)->andReturn($sendClient, $inquiryClient, $resolvedClient);
         $sendClient->shouldReceive('sendInvoice')->once()->andThrow(new ConnectException(
             'Timed out after invoice submission started',
@@ -470,11 +473,23 @@ class VoidSellInvoiceTest extends TestCase
         $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7013])
             ->assertSessionHasNoErrors();
 
+        $previousAttempt = ['status' => 'FAILED', 'referenceNumber' => 'earlier-reference'];
+        if ($hasPriorReference) {
+            $void->moadianHistories()->create(['data' => $previousAttempt]);
+        }
+
         $this->post($sendUrl)->assertSessionHasErrors('invoice');
-        $pendingHistory = $void->moadianHistories()->sole();
+        $pendingHistory = $void->moadianHistories()->latest('id')->firstOrFail();
         $this->assertSame('UNKNOWN', $pendingHistory->data['status']);
         $this->assertTrue($pendingHistory->data['submissionPending']);
         $this->assertSame($void->fresh()->taxID, $pendingHistory->data['taxID']);
+
+        if ($hasLaterStatusCheck) {
+            // Older code could append a status check for the previous reference after the retry timed out.
+            $void->moadianHistories()->create(['data' => $previousAttempt]);
+        }
+
+        $otherHistories = $void->moadianHistories()->whereKeyNot($pendingHistory->id)->pluck('data', 'id')->all();
         $this->assertTrue($void->fresh()->hasPendingMoadianSubmission());
         $this->post($sendUrl)->assertSessionHasErrors();
         $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
@@ -489,13 +504,24 @@ class VoidSellInvoiceTest extends TestCase
             ->assertForbidden();
 
         $this->post($checkStatusUrl)->assertSessionHas('success');
-        $resolvedHistory = $void->moadianHistories()->sole();
+        $resolvedHistory = $pendingHistory->fresh();
         $this->assertSame('FAILED', $resolvedHistory->data['status']);
+        $this->assertSame($pendingHistory->data['taxID'], $resolvedHistory->data['taxID']);
         $this->assertArrayNotHasKey('submissionPending', $resolvedHistory->data);
+        $this->assertSame($otherHistories, $void->moadianHistories()->whereKeyNot($pendingHistory->id)->pluck('data', 'id')->all());
         $this->assertFalse($void->fresh()->hasPendingMoadianSubmission());
         $this->assertFalse($void->fresh()->isSentToMoadian());
         $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7014])
             ->assertSessionHasNoErrors();
+    }
+
+    public static function pendingMoadianHistoryCases(): array
+    {
+        return [
+            'first submission' => [false, false],
+            'retry after a referenced attempt' => [true, false],
+            'retry followed by a check of the old reference' => [true, true],
+        ];
     }
 
     private function configureMoadian(): void

@@ -9,6 +9,7 @@ use App\Enums\MoadianStatus;
 use App\Models\Company;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use App\Models\MoadianHistory;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\TransferException;
 use Illuminate\Support\Carbon;
@@ -238,8 +239,13 @@ class MoadianService
         $company = $fiscalYear->company;
         $client = $this->clientFor($company);
 
+        $pendingHistory = $invoice->pendingMoadianHistory();
+        if ($pendingHistory !== null) {
+            return $this->resolvePendingSubmission($client, $pendingHistory, $invoice->taxID);
+        }
+
         if (blank($referenceNumber)) {
-            return $this->resolvePendingSubmission($client, $invoice);
+            return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true];
         }
 
         try {
@@ -260,15 +266,9 @@ class MoadianService
         return $statusData;
     }
 
-    private function resolvePendingSubmission(\Jooyeshgar\Moadian\Moadian $client, Invoice $invoice): array
+    private function resolvePendingSubmission(\Jooyeshgar\Moadian\Moadian $client, MoadianHistory $history, ?string $invoiceTaxID): array
     {
-        $history = $invoice->latestMoadianHistory;
-
-        if (! $invoice->hasPendingMoadianSubmission() || ! $history) {
-            return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true];
-        }
-
-        $taxID = $history->data['taxID'] ?? $invoice->taxID;
+        $taxID = $history->data['taxID'] ?? $invoiceTaxID;
 
         if (blank($taxID)) {
             return ['status' => MoadianStatus::UNKNOWN->value, 'pending' => true];
