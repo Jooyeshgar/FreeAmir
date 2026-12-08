@@ -25,6 +25,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -186,6 +187,15 @@ class InvoiceActivationTest extends TestCase
         $paymentBefore = $invoice->payments()->sole();
         $paymentDocumentId = $paymentBefore->document_id;
         $oldInvoiceDocumentId = $invoice->document_id;
+        $disk = Storage::fake('public');
+        $attachment = $invoice->document->documentFiles()->create([
+            'user_id' => $this->user->id,
+            'title' => 'Supporting evidence',
+            'name' => 'receipt.txt',
+            'path' => 'documents/'.$oldInvoiceDocumentId.'/receipt.txt',
+        ]);
+        $disk->put($attachment->path, 'Original accounting attachment');
+        $originalTransactionIds = $invoice->document->transactions()->pluck('id');
         $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 2, 125);
 
         $otherCustomer = Customer::factory()->withGroup($this->customer->group)->withSubject()->create([
@@ -210,7 +220,10 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(250, (float) $updated->amount, 0.001);
         $this->assertEqualsWithDelta(8, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(8, (float) $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
-        $this->assertNotSame($oldInvoiceDocumentId, $updated->document_id);
+        $this->assertSame($oldInvoiceDocumentId, $updated->document_id);
+        $this->assertSame($attachment->id, $updated->document->documentFiles()->sole()->id);
+        $this->assertSame('Original accounting attachment', $disk->get($attachment->path));
+        $this->assertTrue($updated->document->transactions()->whereIn('id', $originalTransactionIds)->doesntExist());
         $this->assertEqualsWithDelta(0, (float) $updated->document->transactions()->sum('value'), 0.001);
         $this->assertSame($paymentBefore->id, $paymentAfter->id);
         $this->assertSame($paymentDocumentId, $paymentAfter->document_id);
@@ -242,6 +255,80 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(9, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(0, (float) $updated->document->transactions()->sum('value'), 0.001);
         $this->assertCount(1, $updated->moadianHistories);
+    }
+
+    public function test_moadian_sale_edit_cannot_reduce_sale_below_total_posted_returns(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $sale = $this->sell([$this->productItem($product, 4, 150)])['invoice'];
+        $firstReturn = $this->returnSell([$this->productItem($product, 2, 150)], $sale->id)['invoice'];
+        $secondReturn = $this->returnSell([$this->productItem($product, 1, 150)], $sale->id)['invoice'];
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->grantMoadianInvoiceEditPermission();
+        $before = $this->accountingAndInventoryState();
+        $updateUrl = route('invoices.update', $sale);
+
+        $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
+            ->assertSessionHasErrors('transactions');
+
+        $this->assertSame($before, $this->accountingAndInventoryState());
+        $this->assertEquals(4, $sale->items()->sole()->quantity);
+        $this->assertSame(InvoiceStatus::APPROVED, $firstReturn->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $secondReturn->fresh()->status);
+
+        $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 3, 150))
+            ->assertSessionHas('success');
+        $this->assertEquals(3, $sale->items()->sole()->quantity);
+    }
+
+    public function test_moadian_return_edit_applies_only_the_net_stock_change(): void
+    {
+        $product = $this->createProduct(['quantity' => 4, 'average_cost' => 80, 'oversell' => false]);
+        $sale = $this->sell([$this->productItem($product, 4, 150)], date: now()->subDays(2)->toDateString())['invoice'];
+        $return = $this->returnSell([$this->productItem($product, 2, 150)], $sale->id, date: now()->subDay()->toDateString())['invoice'];
+        $this->sell([$this->productItem($product, 2, 150)]);
+        $return->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->grantMoadianInvoiceEditPermission();
+        $updateUrl = route('invoices.update', $return);
+        $quantityAt = $return->items()->sole()->quantity_at;
+        $warehouseCost = $product->warehouseStocks()->sole()->average_cost;
+        $this->assertEquals(0, $product->fresh()->quantity);
+
+        $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 2, 150))
+            ->assertSessionHas('success');
+        $this->assertSame('Updated Moadian invoice', $return->fresh()->title);
+        $this->assertEquals(0, $product->fresh()->quantity);
+        $this->assertEquals(0, $product->warehouseStocks()->sole()->quantity);
+        $this->assertSame($warehouseCost, $product->warehouseStocks()->sole()->average_cost);
+        $this->assertSame($quantityAt, $return->items()->sole()->quantity_at);
+
+        $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 3, 150))
+            ->assertSessionHas('success');
+        $this->assertEquals(1, $product->fresh()->quantity);
+        $this->assertEquals(1, $product->warehouseStocks()->sole()->quantity);
+        $this->assertEquals(80, $product->warehouseStocks()->sole()->average_cost);
+        $this->assertEquals(0, $return->fresh()->document->transactions()->sum('value'));
+
+        $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 1, 150))
+            ->assertSessionHasErrors('quantity');
+        $this->assertEquals(3, $return->items()->sole()->quantity);
+        $this->assertEquals(1, $product->fresh()->quantity);
+        $this->assertEquals(1, $product->warehouseStocks()->sole()->quantity);
+    }
+
+    public function test_moadian_edit_only_user_returns_to_the_edit_page_after_saving(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $sale = $this->sell([$this->productItem($product, 3, 150)])['invoice'];
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->user->syncPermissions([Permission::findOrCreate('moadian.edit-sent-invoices')]);
+
+        $this->followingRedirects()
+            ->put(route('invoices.update', $sale), $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
+            ->assertOk()
+            ->assertSeeText('Invoice updated successfully.');
+
+        $this->assertEquals(2, $sale->items()->sole()->quantity);
     }
 
     public function test_moadian_edit_permission_is_seeded_but_not_inherited_from_invoice_roles(): void

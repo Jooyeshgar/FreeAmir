@@ -196,6 +196,20 @@ class DocumentService
         });
     }
 
+    public static function rebuildInvoicePosting(User $user, Document $document, array $data, array $transactions): void
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen($document);
+
+        DB::transaction(function () use ($user, $document, $data, $transactions) {
+            $document->update(['date' => $data['date'], 'title' => $data['title']]);
+            app(ActivityLogService::class)->deleteModels(Transaction::where('document_id', $document->id));
+            foreach ($transactions as $transaction) {
+                self::createTransaction($document, $transaction);
+            }
+            self::approveDocument($user, $document);
+        });
+    }
+
     private static function normalizeDecimal(string|int|float $value): string
     {
         $value = (string) $value;

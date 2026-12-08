@@ -165,7 +165,43 @@ class ProductService
         }
     }
 
-    private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false): void
+    public static function replaceSalesReturnStock(Invoice $original, Invoice $replacement): void
+    {
+        $changes = [];
+
+        foreach ([[$original, -1], [$replacement, 1]] as [$invoice, $direction]) {
+            foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
+                $quantity = (float) $item->quantity * $direction;
+                $change = $changes[$item->itemable_id][$invoice->warehouse_id] ?? ['quantity' => 0, 'value' => 0];
+                $changes[$item->itemable_id][$invoice->warehouse_id] = [
+                    'quantity' => $change['quantity'] + $quantity,
+                    'value' => $change['value'] + $quantity * self::invoiceItemIncomingUnitCost($invoice, $item),
+                ];
+            }
+        }
+
+        ksort($changes);
+        foreach ($changes as $productId => $warehouses) {
+            $product = Product::findOrFail($productId);
+            ksort($warehouses);
+            $productDelta = 0.0;
+
+            foreach ($warehouses as $warehouseId => $change) {
+                if ($change['quantity'] == 0 && $change['value'] == 0) {
+                    continue;
+                }
+
+                self::adjustForInvoice($product, (int) $warehouseId, $change['quantity'], true, valueDelta: $change['value']);
+                $productDelta += $change['quantity'];
+            }
+
+            if ($productDelta != 0) {
+                $product->increment('quantity', $productDelta);
+            }
+        }
+    }
+
+    private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false, ?float $valueDelta = null): void
     {
         $warehouse = $warehouseId ? Warehouse::findOrFail($warehouseId) : null;
         if (! $warehouse) {
@@ -195,7 +231,9 @@ class ProductService
             $delta *= -1;
         }
 
-        if (! $product->oversell && (float) $stock->quantity + $delta < 0) {
+        $quantityBefore = (float) $stock->quantity;
+        $quantityAfter = $quantityBefore + $delta;
+        if (! $product->oversell && $quantityAfter < 0) {
             throw ValidationException::withMessages([
                 'quantity' => __('The selected warehouse does not have enough stock for product :name (code: :code).', [
                     'name' => $product->name,
@@ -204,7 +242,12 @@ class ProductService
             ]);
         }
 
-        $stock->quantity = (float) $stock->quantity + $delta;
+        if ($valueDelta !== null) {
+            $value = $quantityBefore * (float) $stock->average_cost + $valueDelta;
+            $stock->average_cost = $quantityAfter > 0 ? max(0.0, $value / $quantityAfter) : 0;
+        }
+
+        $stock->quantity = $quantityAfter;
         $stock->save();
     }
 

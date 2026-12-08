@@ -590,6 +590,10 @@ class InvoiceController extends Controller
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
 
+        if ($canEditSentToMoadian && ! $request->user()->canAny(['invoices.index', 'invoices.*'])) {
+            return redirect()->route('invoices.edit', $result['invoice'])->with($msgType, $msg);
+        }
+
         $isServiceBuy = in_array($result['invoice']->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_BUY]) && $result['invoice']->items->where('itemable_type', Product::class)->isEmpty();
 
         $redirect = $result['invoice']->invoice_type->isBeginningInventory()
