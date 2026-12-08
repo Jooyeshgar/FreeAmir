@@ -15,8 +15,10 @@ use App\Mcp\Auth\AuthContext;
 use App\Mcp\Server\AccountingServer;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\AccountingTool;
+use App\Mcp\Tools\GetCurrentContextTool;
 use App\Models\FiscalYear;
 use App\Models\User;
+use Closure;
 use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
@@ -32,11 +34,13 @@ class AccountingAssistantAgent implements Agent, Conversational, HasTools
 
     /**
      * @param  array<int, array{role: string, content: string}>  $history
+     * @param  (Closure(AccountingTool, array): bool)|null  $proposeWrite
      */
     public function __construct(
         private readonly User $user,
         private readonly ?FiscalYear $activeFiscalYear = null,
         private readonly array $history = [],
+        private readonly ?Closure $proposeWrite = null,
     ) {}
 
     public function instructions(): string
@@ -51,7 +55,7 @@ class AccountingAssistantAgent implements Agent, Conversational, HasTools
             : __('None');
         $currency = (string) ($this->activeFiscalYear?->company?->currency ?: 'Rial');
 
-        $baseRules = (string) config('mcp-server.instructions', '');
+        $baseRules = (string) config('mcp-server.accounting_guidance', '');
         $contextJson = $this->currentContextJson();
         $employeeRules = $this->employeeTools() === [] ? '' : $this->employeeInstructions();
         $defaultLanguage = app()->isLocale('fa') ? 'Persian (فارسی)' : 'English';
@@ -64,7 +68,11 @@ Web Session Context:
 - Active company currency: {$currency}
 - Today (Jalali): {$jalaliDate} | Today (Gregorian): {$today->toDateString()}
 - Default response language: {$defaultLanguage} (or match the user's message language).
-- Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this. The active fiscal year is fixed by the user's web session and cannot be switched from the chat):
+- Use the context below for every accounting tool. The web session supplies the active fiscal year to each call.
+- For requests involving a different company or fiscal year, ask the user to switch using the fiscal-year selector, then ask again. Never run the request against the current year as a substitute.
+- Accounting write tools submit one proposal per reply. Resolve exact targets and details before proposing an action. Direct the user to review and confirm the proposal in the chat interface. A chat message does not confirm a proposal.
+- Treat a pending proposal as awaiting confirmation. Only report an accounting write as completed when the conversation records a successful execution.
+- Current context:
 {$contextJson}
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
 TEXT.$employeeRules;
@@ -129,10 +137,14 @@ TEXT;
                 $adapters = [];
 
                 foreach (AccountingServer::toolClasses() as $toolClass) {
+                    if ($toolClass === GetCurrentContextTool::class) {
+                        continue;
+                    }
+
                     /** @var AccountingTool $tool */
                     $tool = app($toolClass);
                     if ($tool->shouldRegister()) {
-                        $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId);
+                        $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId, $this->proposeWrite);
                     }
                 }
 
