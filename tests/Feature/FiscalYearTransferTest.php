@@ -1158,7 +1158,7 @@ class FiscalYearTransferTest extends TestCase
 
         $transferredInvoice = Invoice::sole();
         $this->assertSame(InvoiceStatus::APPROVED, $transferredInvoice->status);
-        $this->assertSame(0, $transferredInvoice->document->transactions()->sum('value'));
+        $this->assertEquals(0, $transferredInvoice->document->transactions()->sum('value'));
         $this->assertEquals(100, $transferredInvoice->document->transactions()->where('subject_id', $targetRevenueSubject->id)->sole()->value);
         $this->assertEquals(-100, $transferredInvoice->document->transactions()->where('subject_id', $customerSubject->id)->sole()->value);
     }
