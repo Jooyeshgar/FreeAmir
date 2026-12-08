@@ -15,7 +15,7 @@
 | خرید خدمت | [فاکتور خرید خدمت](purchases/buy-service/buy-service.md) |
 | برگشت تمام یا بخشی از فروش/خرید | [برگشت از فروش](sells/return-sell/return-sell.md) و [برگشت از خرید](purchases/return-buy/return-buy.md) |
 | خنثی‌کردن کامل فروش تأیید‌شده | [ابطال فاکتور فروش](sells/void/void.md) |
-| ثبت دریافت/پرداخت و سند آن | [پرداخت فاکتور](sells/sell/invoice-payments.md) |
+| ثبت دریافت/پرداخت و سند آن | [پرداخت فاکتور](payments/payments.md) |
 | غیرفعال‌کردن فاکتور تأییدشده یا فعال‌سازی دوباره از جزئیات | [فعال‌سازی و غیرفعال‌سازی فاکتور](inactive/inactive.md) |
 | حمل، بیمه و هزینهٔ مرتبط با خرید | [هزینهٔ جانبی خرید](purchases/ancillary-costs/ancillary-costs.md) |
 | راه‌اندازی ارسال مالیاتی | [سامانه مودیان](sells/moadian-histories/how-to-use-moadian.md) |
@@ -38,7 +38,8 @@
    - [هزینه‌های جانبی](purchases/ancillary-costs/ancillary-costs.md)
 4. [موجودی ابتدای دوره](beginning-inventory/beginning-inventory.md)
 5. [فعال‌سازی فاکتورهای تأییدشده غیرفعال](inactive/inactive.md)
-6. [افزودن مشتری](../customers/customers/customers.md) — همان راهنمای مشتریان؛ یک مسیر راهنمای تکراری ایجاد نشده است.
+6. [پرداخت‌ها](payments/payments.md)
+7. [افزودن مشتری](../customers/customers/customers.md) — همان راهنمای مشتریان؛ یک مسیر راهنمای تکراری ایجاد نشده است.
 
 ## پیش‌نیاز‌ها
 

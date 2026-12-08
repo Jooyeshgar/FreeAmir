@@ -702,7 +702,7 @@
             <div>
                 <div class="divider text-sm md:text-base lg:text-lg whitespace-nowrap font-semibold">
                     {{ __('Payments') }}
-                    <x-user-guide-link source="invoices/sells/sell/invoice-payments.md" />
+                    <x-user-guide-link source="invoices/payments/payments.md" />
                 </div>
                 <div class="grid [&>*]:min-w-0 grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                     <div class="card bg-base-200 shadow">

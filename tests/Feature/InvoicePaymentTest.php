@@ -174,14 +174,20 @@ class InvoicePaymentTest extends TestCase
         $approve = route('payments.change-status', [$payment, 'approve']);
         $this->post($approve)->assertForbidden();
         $this->user->givePermissionTo(Permission::findOrCreate('payments.change-status'));
-        $this->post($approve)->assertSessionHas('success');
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('action="'.$approve.'"', false)
+            ->assertSee('action="'.route('payments.change-status', [$payment, 'reject']).'"', false);
+        $this->post($approve, ['return_to' => 'payments'])
+            ->assertRedirect(route('payments.index'))
+            ->assertSessionHas('success');
         $payment->refresh();
         $this->assertSame(PaymentStatus::APPROVED, $payment->status);
         $this->assertNotNull($payment->document->approved_at);
         $this->assertEqualsWithDelta(0, $payment->document->transactions()->sum('value'), 0.001);
         $this->assertSame(500.0, $this->paymentService->paidAmount($invoice));
         $this->get(route('payments.index'))->assertOk()
-            ->assertSee('badge-success">'.e(PaymentStatus::APPROVED->label()), false);
+            ->assertSee('badge-success">'.e(PaymentStatus::APPROVED->label()), false)
+            ->assertSeeText(__('Payment approved successfully.'));
 
         $documentId = $payment->document_id;
         foreach (['documents.destroy', 'documents.change-status'] as $permission) {
