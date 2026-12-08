@@ -449,7 +449,7 @@ class InvoiceController extends Controller
      */
     public function edit(Invoice $invoice)
     {
-        if ($invoice->isSentToMoadian()) {
+        if ($invoice->isSentToMoadian() && ! InvoiceService::canEditSentToMoadian($invoice, auth()->user())) {
             return redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'));
         }
 
@@ -582,15 +582,17 @@ class InvoiceController extends Controller
             return redirect()->route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName()])->with('error', __('Invoice has associated approved ancillary costs and cannot be edited.'));
         }
 
-        $approved = false;
-        if ($request->has('approve')) {
-            $approved = true;
-            auth()->user()->can('invoices.approve');
-        }
+        $approved = $request->has('approve') && auth()->user()->can('invoices.approve');
+        $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
+        $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApprovedOrSettled());
 
-        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approved, $this->extensionPersister($extensionPayloads));
+        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian);
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
+
+        if ($canEditSentToMoadian && ! $request->user()->canAny(['invoices.index', 'invoices.*'])) {
+            return redirect()->route('invoices.edit', $result['invoice'])->with($msgType, $msg);
+        }
 
         $isServiceBuy = in_array($result['invoice']->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_BUY]) && $result['invoice']->items->where('itemable_type', Product::class)->isEmpty();
 
