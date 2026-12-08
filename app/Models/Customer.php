@@ -22,6 +22,7 @@ class Customer extends Model
         'postal_code',
         'email',
         'ecnmcs_code',
+        'registration_number',
         'personal_code',
         'web_page',
         'responsible',

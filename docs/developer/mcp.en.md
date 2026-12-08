@@ -47,7 +47,7 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 
 | Tool Name | Description | Required Permissions / Abilities |
 |---|---|---|
-| `get_current_context` | Calendar context, active fiscal year, and accessible fiscal years | A supported report/read permission (including `bank-accounts.index` + `bank-accounts.show` or `transactions.index`) or one of `customers.store`, `products.store`, `invoices.store`, `invoices.approve` |
+| `get_current_context` | Calendar context, active fiscal year, and accessible fiscal years | A supported report/read permission (including `bank-accounts.index` + `bank-accounts.show` or `transactions.index`) or one of `customers.store`, `customers.update`, `products.store`, `invoices.store`, `invoices.approve` |
 | `get_profit_loss` | P&L calculation, income, cost, and profit margin | `reports.cost-income`, `reports.result`, or (`reports.company-overview` + `documents.show`) |
 | `get_financial_summary` | Overall financial totals and top income/expense subjects | `reports.trial-balance`, `reports.ledger`, or (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
@@ -64,6 +64,7 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 | `list_subjects` | Chart of accounts with code and balance, searchable by name or code | `subjects.index` + `reports.trial-balance` |
 | `get_subject_ledger` | Ledger / turnover of one account for a date range with running balance | `transactions.index`, or (`reports.ledger` + `reports.result`) |
 | `create_customer` | Customer/counterparty and its accounting subject | `customers.store` |
+| `update_customer` | Edit a customer’s identity and contact details | `customers.update` |
 | `create_product` | Product, pricing, category and accounting subjects | `products.store` |
 | `create_invoice` | Unapproved sales/purchase invoice with line items (and optional registered extensions) | `invoices.store` |
 | `approve_invoice` | Explicitly approve a draft/unapproved invoice (posts accounting document and stock) | `invoices.approve` |
@@ -154,7 +155,7 @@ Searches and paginates customers in the selected fiscal year.
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
 
 ### 11. `get_customer`
-Retrieves full profile details and ledger balance for one customer by ID.
+Retrieves full profile details and ledger balance for one customer by ID. The profile includes `economic_code` (also available as `ecnmcs_code`) and `registration_number`.
 - **Arguments:**
   - `customer_id`: Customer ID (required).
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
@@ -165,7 +166,9 @@ Retrieves full profile details and ledger balance for one customer by ID.
 
 The creation tools require an explicit `fiscal_year_id` assigned to the token owner and reject closed years. Referenced groups, customers, warehouses and items must belong to that same year. Each creation permission is required on both the user and the API token. `get_current_context` exposes `customer_groups`, `product_groups`, and `warehouses` for discovery.
 
-- `create_customer`: required `fiscal_year_id` and `name`. Optional `group_id` (defaults to the first customer group), `type` (defaults to `individual`), `phone`, `mobile`, `email`, `personal_code`, `postal_code`, `address`, `description`, `subject_code`.
+- `create_customer`: required `fiscal_year_id` and `name`. Optional `group_id` (defaults to the first customer group), `type` (defaults to `individual`), `phone`, `mobile`, `email`, `personal_code`, `economic_code`, `registration_number`, `postal_code`, `address`, `description`, `subject_code`. For `type: "legal_entity"`, send the national ID in `personal_code` and the company telephone in `phone`.
+- `update_customer`: pass `fiscal_year_id`, `customer_id`, and at least one of `name`, `type`, `phone`, `mobile`, `email`, `personal_code`, `economic_code`, `registration_number`, `postal_code`, `address`, or `description`. The user and token both need `customers.update`. Omit fields to keep their values or pass `null` to clear optional text fields. Use `type: "legal_entity"` to convert an individual customer.
+- Both customer tools accept punctuation such as the Persian comma and hyphen in `address` (up to 100 characters) and `description` (up to 150 characters). Economic and registration codes are strings of up to 20 characters each.
 - `create_product`: required `fiscal_year_id` and `name`. Optional `group_id` (defaults to the first product group), `oversell` (defaults to `false`), `code` (a string of up to 20 digits, generated when omitted), `quantity_warning`, `selling_price`, `vat`, `location`, `description`. Prices use the selected fiscal year company currency. Initial stock is zero.
 - Reconciliation helpers: `list_invoices` and `get_invoice` return `external_reference_id`; `list_invoices` accepts `external_reference_id` (exact match) and `include_items` (line items per invoice), and `get_invoice` can look up by `external_reference_id`. `get_current_context` includes `company_name` for every fiscal year. Products carry an optional `external_sku` (max 100 chars) set via `create_product`/`update_product` and readable/searchable via `list_products` (`external_sku` filter or `query`) and `get_product`. `update_invoice` only changes the external reference; item edits are not supported over MCP.
 - `create_invoice`: required `fiscal_year_id`, `invoice_type` (`sell` or `buy`), `customer_id`, `items` (1–500 lines). Optional `warehouse_id` (defaults to the first warehouse), `number` (defaults to the next consecutive number), `external_reference_id` (max 100 chars, e.g. `fnirsi:FN-180625`, checked under a fiscal-year transaction lock to prevent duplicate active invoices while allowing reuse after rejection or voiding; preserved when the invoice is edited from the web form), `title`, `description`, `subtraction`. The Gregorian `date` must fall within the selected fiscal year. You may omit it if today falls within that year.

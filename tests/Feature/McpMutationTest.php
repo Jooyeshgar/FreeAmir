@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CustomerType;
 use App\Enums\InvoiceStatus;
 use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
@@ -69,10 +70,10 @@ class McpMutationTest extends TestCase
         $this->customer = Customer::factory()->withGroup($this->customerGroup)->withSubject()->create();
         $this->product = Product::factory()->withGroup($this->productGroup)->withSubjects()->create(['quantity' => 0]);
         $this->warehouse = Warehouse::create(['name' => 'Main', 'code' => 'MAIN']);
-        foreach (['api.access', 'customers.store', 'products.store', 'invoices.store'] as $permission) {
+        foreach (['api.access', 'customers.store', 'customers.update', 'products.store', 'invoices.store'] as $permission) {
             $this->user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
         }
-        $this->token = $this->user->createToken('MCP writer', ['customers.store', 'products.store', 'invoices.store'])->plainTextToken;
+        $this->token = $this->user->createToken('MCP writer', ['customers.store', 'customers.update', 'products.store', 'invoices.store'])->plainTextToken;
         app('auth')->forgetGuards();
     }
 
@@ -80,6 +81,7 @@ class McpMutationTest extends TestCase
     {
         return ['fiscal_year_id' => $this->year->id] + match ($tool) {
             'create_customer' => ['name' => 'MCP Customer', 'group_id' => $this->customerGroup->id, 'type' => 'individual'],
+            'update_customer' => ['customer_id' => $this->customer->id, 'type' => 'legal_entity'],
             'create_product' => ['name' => 'MCP Product', 'group_id' => $this->productGroup->id, 'oversell' => false, 'selling_price' => 125.5],
             'create_invoice' => [
                 'invoice_type' => 'sell', 'customer_id' => $this->customer->id, 'warehouse_id' => $this->warehouse->id,
@@ -113,6 +115,104 @@ class McpMutationTest extends TestCase
         self::assertSame('mcp@example.com', $result['email']);
         self::assertSame($this->customerGroup->subject_id, $customer->subject->parent_id);
         self::assertSame($customer->subject_id, $result['subject_id']);
+    }
+
+    public function test_creates_legal_customer_with_registration_details_and_persian_punctuation(): void
+    {
+        $result = $this->created('create_customer', [
+            'fiscal_year_id' => $this->year->id,
+            'name' => 'شرکت آزمایشی',
+            'type' => 'legal_entity',
+            'personal_code' => '00123456789',
+            'economic_code' => '001234567890',
+            'registration_number' => '00123',
+            'phone' => '02112345678',
+            'address' => 'تهران، کوچه دوم - پلاک ۳',
+            'description' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
+        ]);
+
+        self::assertSame('legal_entity', $result['type']);
+        self::assertSame('001234567890', $result['economic_code']);
+        self::assertSame('00123', $result['registration_number']);
+        $this->assertDatabaseHas('customers', [
+            'id' => $result['id'],
+            'personal_code' => '00123456789',
+            'ecnmcs_code' => '001234567890',
+            'registration_number' => '00123',
+            'phone' => '02112345678',
+            'address' => 'تهران، کوچه دوم - پلاک ۳',
+            'desc' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
+        ]);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('customers.show', 'web'));
+        $this->token = $this->user->createToken('MCP customer reader', ['customers.show'])->plainTextToken;
+        app('auth')->forgetGuards();
+        $customer = $this->created('get_customer', [
+            'fiscal_year_id' => $this->year->id,
+            'customer_id' => $result['id'],
+        ])['customer'];
+        self::assertSame('001234567890', $customer['economic_code']);
+        self::assertSame('00123', $customer['registration_number']);
+    }
+
+    public function test_converts_existing_customer_to_legal_entity_and_preserves_omitted_fields(): void
+    {
+        $this->customer->update([
+            'type' => CustomerType::INDIVIDUAL,
+            'phone' => '02112345678',
+            'email' => 'original@example.com',
+            'rep_via_email' => true,
+        ]);
+        $result = $this->created('update_customer', $this->arguments('update_customer') + [
+            'phone' => '02112345678',
+            'personal_code' => '00123456789',
+            'economic_code' => '001234567890',
+            'registration_number' => '00123',
+            'address' => 'تهران، کوچه دوم - پلاک ۳',
+            'description' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
+        ]);
+
+        self::assertSame('legal_entity', $result['type']);
+        self::assertSame('001234567890', $result['economic_code']);
+        self::assertSame($this->customer->subject_id, $result['subject_id']);
+        $this->assertDatabaseHas('customers', [
+            'id' => $this->customer->id,
+            'type' => CustomerType::LEGAL_ENTITY->value,
+            'personal_code' => '00123456789',
+            'ecnmcs_code' => '001234567890',
+            'registration_number' => '00123',
+            'phone' => '02112345678',
+            'address' => 'تهران، کوچه دوم - پلاک ۳',
+            'desc' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
+            'email' => 'original@example.com',
+            'rep_via_email' => true,
+        ]);
+
+        $result = $this->created('update_customer', [
+            'fiscal_year_id' => $this->year->id,
+            'customer_id' => $this->customer->id,
+            'registration_number' => null,
+        ]);
+        self::assertNull($result['registration_number']);
+        self::assertSame('001234567890', $result['economic_code']);
+        self::assertNull($this->customer->fresh()->registration_number);
+    }
+
+    public function test_customer_update_rejects_duplicate_phone_and_customer_from_another_assigned_year(): void
+    {
+        $otherYear = FiscalYear::factory()->create();
+        $this->user->fiscalYears()->attach($otherYear);
+        $foreignCustomer = Customer::create(['name' => 'Foreign', 'fiscal_year_id' => $otherYear->id]);
+        $this->customer->update(['type' => CustomerType::INDIVIDUAL]);
+        Customer::create(['name' => 'Other customer', 'phone' => '02112345678', 'fiscal_year_id' => $this->year->id]);
+
+        $this->callTool('update_customer', $this->arguments('update_customer') + [
+            'phone' => '02112345678',
+        ])->assertOk()->assertJsonPath('result.isError', true);
+        $this->callTool('update_customer', array_replace($this->arguments('update_customer'), [
+            'customer_id' => $foreignCustomer->id,
+        ]))->assertOk()->assertJsonPath('result.isError', true);
+        self::assertSame(CustomerType::INDIVIDUAL, $this->customer->fresh()->type);
     }
 
     public function test_creates_customer_with_default_group_and_default_type(): void
@@ -298,7 +398,7 @@ class McpMutationTest extends TestCase
     {
         $response = $this->withToken($this->token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk();
         $tools = collect($response->json('result.tools'))->keyBy('name');
-        foreach (['create_customer', 'create_product', 'create_invoice'] as $tool) {
+        foreach (['create_customer', 'update_customer', 'create_product', 'create_invoice'] as $tool) {
             self::assertFalse($tools[$tool]['annotations']['readOnlyHint']);
             self::assertFalse($tools[$tool]['inputSchema']['additionalProperties']);
         }
@@ -309,6 +409,7 @@ class McpMutationTest extends TestCase
     }
 
     #[TestWith(['create_customer', 'customers.store'])]
+    #[TestWith(['update_customer', 'customers.update'])]
     #[TestWith(['create_product', 'products.store'])]
     #[TestWith(['create_invoice', 'invoices.store'])]
     public function test_missing_user_or_token_permission_prevents_mutation(string $tool, string $permission): void
@@ -325,6 +426,7 @@ class McpMutationTest extends TestCase
     }
 
     #[TestWith(['create_customer'])]
+    #[TestWith(['update_customer'])]
     #[TestWith(['create_product'])]
     #[TestWith(['create_invoice'])]
     public function test_closed_and_unassigned_fiscal_years_prevent_mutations(string $tool): void
@@ -343,6 +445,7 @@ class McpMutationTest extends TestCase
     }
 
     #[TestWith(['create_customer'])]
+    #[TestWith(['update_customer'])]
     #[TestWith(['create_product'])]
     #[TestWith(['create_invoice'])]
     public function test_explicit_year_is_required_and_approval_fields_are_rejected(string $tool): void
