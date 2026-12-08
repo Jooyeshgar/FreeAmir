@@ -4,7 +4,7 @@
 
 This page maps the invoice workflows. Each invoice type and related action has its own guide.
 
-> **Key distinction:** Saving an invoice, approving it and creating its accounting document, recording a payment, creating the payment document, and sending it to Moadian are five separate steps.
+> A regular payment starts as **Pending**. Approving the payment creates its accounting document.
 
 ## Which guide should I read?
 

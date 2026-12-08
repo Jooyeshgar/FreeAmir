@@ -18,7 +18,7 @@ Created under **Accounting → Create Document**. The accountant enters the titl
 
 ### Automatic or linked document
 
-During operations such as recording an invoice or payment, or issuing or receiving a cheque, the relevant service can create a document and its accounting entries. Invoices and cheques use the document's polymorphic relationship to the originating entity; a payment also stores the generated document's ID on its payment record. The technical details of the relationship therefore differ by operation.
+During operations such as approving an invoice or a regular payment, or issuing or receiving a cheque, the relevant service can create a document and its accounting entries. Invoices and cheques use the document's polymorphic relationship to the originating entity; a payment also stores the generated document's ID on its payment record. The technical details of the relationship therefore differ by operation.
 
 On a document's detail page, supported source types such as invoices or ancillary costs display a badge and a link to the source beside the document's status; related invoice details may also appear farther down the page. Some sources, such as payments or cheque events, may not have a direct link on this page. Another clear indication is a message such as “The document is linked to an operation and cannot be edited,” or a similar message, when you choose **Edit** or **Delete**. The title and entry descriptions also usually identify the origin. To correct such a document, return to the source operation because the document cannot be modified directly.
 

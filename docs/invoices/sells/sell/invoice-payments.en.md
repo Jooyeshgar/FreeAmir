@@ -1,67 +1,21 @@
 # Invoice payments
 
-Recording a payment, creating its accounting document, and reaching settled status are related but separate. Creating an invoice does not pay it; a recorded payment does not necessarily create a cash or bank accounting movement until its payment document is created.
+Open **Accounting → Payments** to see invoice payments and independent cheques for the active fiscal year. A cheque linked to an invoice appears on its invoice payment row. To act on a cheque, select **Manage in Cheques** and follow the [cheque guide](../../../accounting/cheque-management/cheques.en.md).
 
-## Invoices that can be paid
+## Record and review a regular payment
 
-Payments are processed only for approved, partially settled, or settled invoices. A new payment is not accepted for a fully settled invoice.
+1. Open an approved invoice with an outstanding balance and select **Record Payment**.
+2. Enter a positive amount and choose a settlement account. Leave the date blank to use today's date. To record a bank service fee, first configure the fee expense account for the active fiscal year.
+3. Save the payment and check its status on the invoice or the Payments page.
 
-The payment amount must be numeric, greater than zero, and no more than the unpaid balance. The payment date is required, Jalali, and within the active fiscal year.
+| Status | Effect on the invoice and accounts |
+|---|---|
+| Pending | The payment awaits review. It has no accounting document and does not count toward the paid amount. |
+| Approved | The payment has a balanced, approved accounting document and counts toward the paid amount. |
+| Not approved | The payment was rejected or its approval was cancelled. The record remains without an active accounting document and does not count toward the paid amount. |
 
-## Payment methods
+Use **Approve**, **Reject**, or **Unapprove** with the separate payment status permission. For example, recording a payment of 400 against an invoice for 1,000 leaves the outstanding balance at 1,000 until approval. After approval, it drops to 600. Check the payment document number and balance separately from the invoice document.
 
-### Cash
+## Unapprove an invoice
 
-Enter the amount, date, and cash account or subject.
-
-### Bank
-
-Enter the amount, date, and bank-account subject.
-
-### Cheque
-
-The following are required:
-
-- Payment amount and date.
-- A 16-digit Sayad number.
-- Due date.
-- Bank name, at most 100 characters.
-- Branch, at most 200 characters.
-
-The issuer name is optional and at most 255 characters. The payment description is optional and at most 500 characters.
-
-## Steps
-
-1. Open the invoice.
-2. Select **Record Payment**.
-3. Enter amount and date.
-4. Select the method and complete its additional fields.
-5. Save the payment.
-6. If needed, run **Create Payment Document** for that payment.
-
-## Settlement status
-
-The app compares total payments with the final invoice amount:
-
-- Less than the invoice amount: **partially settled**.
-- Equal to the invoice amount: **settled**.
-
-Deleting a payment recalculates the status from the remaining payments.
-
-## Payment document
-
-No more than one document is created for each payment.
-
-- Sales: debit cash or bank and credit the counterparty.
-- Purchases: debit the counterparty and credit cash or bank.
-
-The payment document is separate from the invoice document. Check both individually.
-
-## Accountant's checklist
-
-- [ ] The amount does not exceed the balance.
-- [ ] The date is within the active fiscal year.
-- [ ] Cash, bank, or cheque details are correct.
-- [ ] Settlement status agrees with total payments.
-- [ ] The payment document exists and balances.
-- [ ] The customer or supplier balance is correct.
+If the invoice has approved regular payments, read the warning and confirm the action. The app removes those payment documents and sets their payments to **Not approved**. Approving the invoice again restores the documents for the payments reversed in this step. Pending payments, payments rejected earlier, and the cheque workflow stay as they were.
