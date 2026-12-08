@@ -112,11 +112,55 @@ class FiscalYearTransferService
                     ];
                 }
 
+                $legacyTransferError = self::_legacyInvoiceTransferError($invoice, $targetFiscalYearId);
+                if ($legacyTransferError !== null) {
+                    return ['success' => false, 'errors' => [$legacyTransferError]];
+                }
+
                 return self::_executeInvoiceChainTransfer($invoice, $targetFiscalYearId, $user, $transferDependencies);
             });
         } catch (ValidationException $exception) {
             return ['success' => false, 'errors' => array_merge(...array_values($exception->errors()))];
         }
+    }
+
+    private static function _legacyInvoiceTransferError(Invoice $source, int $targetFiscalYearId): ?string
+    {
+        $untrackedInvoices = Invoice::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $targetFiscalYearId)
+            ->where('invoice_type', self::_invoiceTypeValue($source->invoice_type))
+            ->whereNull('transferred_from_invoice_id');
+
+        if ($source->isSentToMoadian() && filled($source->taxID)) {
+            if ((clone $untrackedInvoices)->where('taxID', $source->taxID)->exists()) {
+                return __('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $source->number]);
+            }
+
+            $untrackedInvoices->where(fn ($query) => $query->whereNull('taxID')->orWhere('taxID', ''));
+        }
+
+        // Legacy copies could be renumbered. Compare fields copied across years without assuming they identify the same invoice.
+        $candidate = $untrackedInvoices
+            ->whereDate('date', $source->date->toDateString())
+            ->where('amount', $source->amount)
+            ->where('vat', $source->vat)
+            ->where('subtraction', $source->subtraction);
+
+        $sourceCustomerName = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => $source->customer?->name);
+        if ($sourceCustomerName === null) {
+            $candidate->whereNull('customer_id');
+        } else {
+            $candidate->whereHas('customer', fn ($query) => $query->withoutGlobalScope(FiscalYearScope::class)
+                ->where('fiscal_year_id', $targetFiscalYearId)
+                ->where('name', $sourceCustomerName));
+        }
+
+        $candidateNumber = $candidate->orderBy('id')->value('number');
+
+        return $candidateNumber === null ? null : __('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
+            'source' => $source->number,
+            'target' => $candidateNumber,
+        ]);
     }
 
     /**
@@ -663,6 +707,11 @@ class FiscalYearTransferService
             return ['needed' => false, 'errors' => [], 'exists' => true, 'target' => $existing, 'source' => $source, 'validation' => null];
         }
 
+        $legacyTransferError = self::_legacyInvoiceTransferError($source, $targetFiscalYearId);
+        if ($legacyTransferError !== null) {
+            return ['needed' => false, 'errors' => [$legacyTransferError]];
+        }
+
         self::_loadInvoiceTransferRelations($source);
         $validation = self::_validateInvoiceDependencies($source, $targetFiscalYearId, $transferDependencies);
 
@@ -858,18 +907,7 @@ class FiscalYearTransferService
 
     private static function _attachCustomerSubjectInTarget(Customer $customer, Subject $sourceSubject): void
     {
-        $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $customer->fiscal_year_id);
-        $hasLegacyCustomerLink = Customer::withoutGlobalScope(FiscalYearScope::class)
-            ->where('fiscal_year_id', $customer->fiscal_year_id)
-            ->where('subject_id', $subject->id)
-            ->whereKeyNot($customer->id)
-            ->exists();
-
-        if ($subject->subjectable_type !== null || $subject->subjectable_id !== null || $hasLegacyCustomerLink) {
-            throw ValidationException::withMessages([
-                'subject_code' => __('Subject code :code is already linked to another record.', ['code' => $subject->formattedCode()]),
-            ]);
-        }
+        $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $customer->fiscal_year_id, requireNewSubject: true);
 
         $subject->subjectable()->associate($customer);
         $subject->save();
@@ -1053,13 +1091,20 @@ class FiscalYearTransferService
         return $targetGroup;
     }
 
-    private static function _findOrCreateSubjectInTarget(Subject $sourceSubject, int $targetFiscalYearId): Subject
+    private static function _findOrCreateSubjectInTarget(Subject $sourceSubject, int $targetFiscalYearId, bool $requireNewSubject = false): Subject
     {
         $chain = self::_buildAncestorChain($sourceSubject);
         $lastInTarget = null;
 
         foreach ($chain as $ancestor) {
             $inTarget = Subject::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('code', $ancestor->code)->first();
+
+            // A subject can be used by another account even if its polymorphic owner is empty.
+            if ($inTarget && $requireNewSubject && $ancestor->is($sourceSubject)) {
+                throw ValidationException::withMessages([
+                    'subject_code' => __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', ['code' => $inTarget->formattedCode()]),
+                ]);
+            }
 
             if (! $inTarget) {
                 $inTarget = new Subject;

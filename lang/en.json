@@ -2,6 +2,8 @@
     "Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.": "Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.",
     "Invoice #:number was transferred as unapproved. :reason": "Invoice #:number was transferred as unapproved. :reason",
     "Invoice #:number has already been transferred to the target fiscal year.": "Invoice #:number has already been transferred to the target fiscal year.",
+    "Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.": "Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.",
+    "Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.": "Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.",
     "Ancillary cost #:number was transferred as unapproved. :reason": "Ancillary cost #:number was transferred as unapproved. :reason",
     "Payment #:number was transferred without an accounting document. :reason": "Payment #:number was transferred without an accounting document. :reason",
     "All invoices": "All invoices",
