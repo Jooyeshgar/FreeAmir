@@ -25,6 +25,20 @@ use Illuminate\Validation\ValidationException;
 
 class InvoiceService
 {
+    public static function canEditSentToMoadian(?Invoice $invoice, ?User $user = null): bool
+    {
+        return $invoice !== null && $user !== null && self::isEligibleForMoadianEdit($invoice) && $user->can('moadian.edit-sent-invoices');
+    }
+
+    public static function isEligibleForMoadianEdit(Invoice $invoice): bool
+    {
+        if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_SELL], true) || ! $invoice->isSentToMoadian()) {
+            return false;
+        }
+
+        return $invoice->relationLoaded('voidInvoice') ? $invoice->getRelation('voidInvoice') === null : ! $invoice->voidInvoice()->exists();
+    }
+
     /**
      * Create a document, its transactions, an invoice and invoice items.
      * The document and transactions are generated automatically from invoice data.
@@ -194,13 +208,14 @@ class InvoiceService
      *
      * @throws ValidationException
      */
-    public static function updateInvoice(int $invoiceId, array $invoiceData, array $items = [], bool $approved = false, ?Closure $extensionPersister = null): array
+    public static function updateInvoice(int $invoiceId, array $invoiceData, array $items = [], bool $approved = false, ?Closure $extensionPersister = null, bool $allowSentToMoadian = false): array
     {
         app(FiscalYearMutationGuard::class)->ensureOpen(Invoice::withoutGlobalScopes()->findOrFail($invoiceId));
 
         $invoice = Invoice::findOrFail($invoiceId);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
-        if ($invoice->isSentToMoadian()) {
+        $canEditSentToMoadian = $allowSentToMoadian && self::canEditSentToMoadian($invoice, auth()->user());
+        if ($invoice->isSentToMoadian() && ! $canEditSentToMoadian) {
             throw ValidationException::withMessages(['invoice' => __('Editing is not allowed for invoices sent to Moadian.')]);
         }
 
@@ -217,6 +232,7 @@ class InvoiceService
         }
 
         $wasApproved = $invoice->status->isApprovedOrSettled();
+        $originalStatus = $invoice->status;
         $oldItems = $wasApproved ? $invoice->items->toArray() : [];
 
         $invoiceData = self::normalizeInvoiceData($invoiceData);
@@ -232,7 +248,7 @@ class InvoiceService
         // replacement in one transaction so warehouse stock cannot be doubled.
         if ($approved && $wasApproved) {
             $handledApprovedEdit = true;
-            DB::transaction(function () use ($invoice, $invoiceData, $items, $buildResult, $oldItems, $extensionPersister, &$createdDocument) {
+            DB::transaction(function () use ($invoice, $invoiceData, $items, $buildResult, $oldItems, $originalStatus, $extensionPersister, &$createdDocument) {
                 $replacement = clone $invoice;
                 $replacement->fill($invoiceData);
                 $replacement->setRelation('items', collect($items)->map(fn ($item) => new InvoiceItem([
@@ -261,7 +277,7 @@ class InvoiceService
                 $createdDocument = self::createDocumentFromInvoiceItems(auth()->user(), $invoice);
                 $invoice->update([
                     ...$invoiceData,
-                    'status' => InvoiceStatus::APPROVED,
+                    'status' => $originalStatus,
                     'document_id' => $createdDocument->id,
                 ]);
 
@@ -271,6 +287,7 @@ class InvoiceService
                 CostOfGoodsService::updateProductsAverageCost($invoice);
                 ProductService::updateWarehouseAverageCosts($invoice);
                 self::syncCOGAfterForInvoiceItems($invoice);
+                app(PaymentService::class)->syncInvoiceStatus($invoice);
 
                 if ($extensionPersister !== null) {
                     $extensionPersister($invoice);

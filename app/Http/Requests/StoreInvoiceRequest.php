@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Service;
 use App\Models\WarehouseProductStock;
 use App\Services\InvoiceNumberService;
+use App\Services\InvoiceService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -31,8 +32,13 @@ class StoreInvoiceRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        // Adjust permission if you have a policy/ability; keep permissive for now
-        return auth()->check() && ! $this->routeInvoice()?->isSentToMoadian();
+        if (! auth()->check()) {
+            return false;
+        }
+
+        $invoice = $this->routeInvoice();
+
+        return ! $invoice?->isSentToMoadian() || InvoiceService::canEditSentToMoadian($invoice, auth()->user());
     }
 
     protected function failedAuthorization(): void
@@ -128,7 +134,7 @@ class StoreInvoiceRequest extends FormRequest
             $invoiceType = $this->effectiveInvoiceType();
             $inputDate = $this->input('date');
             $invoice = $this->route('invoice');
-            $isApproved = $this->has('approve');
+            $isApproved = ($this->has('approve') && auth()->user()?->can('invoices.approve')) || ($invoice->status?->isApprovedOrSettled() && InvoiceService::canEditSentToMoadian($invoice, auth()->user()));
 
             if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
                 $numbers = app(InvoiceNumberService::class);

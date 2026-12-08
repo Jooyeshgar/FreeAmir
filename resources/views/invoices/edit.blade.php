@@ -1,6 +1,7 @@
 <x-app-layout title="{{ $isBeginningInventory ? __('Edit Beginning Inventory') : __('Edit Invoice') }} #{{ formatDocumentNumber($invoice->number) }}">
+    @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
     <div>
-        <form action="{{ route('invoices.update', $invoice) }}" method="POST">
+        <form action="{{ route('invoices.update', $invoice) }}" method="POST" @if ($moadianEdit) onsubmit='return confirm(@js(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.')))' @endif>
             @csrf
             @method('PUT')
             <div class="card-body">
@@ -14,6 +15,11 @@
                     @endif
                 </h2>
                 <x-show-message-bags />
+                @if ($moadianEdit)
+                    <div role="alert" class="alert alert-warning mb-4">
+                        {{ __('This invoice has already been sent to Moadian. Changes made here will be saved in FreeAmir only. The submitted version and Moadian history will not change.') }}
+                    </div>
+                @endif
                 @include('invoices.partials.number-order-modal')
 
                 @php($extensionSlot = 'invoice.edit.fields')

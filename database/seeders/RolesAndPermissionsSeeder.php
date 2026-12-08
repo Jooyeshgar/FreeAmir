@@ -102,6 +102,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'access-super-admin-panel',
             'api.*',
             'ai.use',
+            'moadian.edit-sent-invoices',
             'change-company',
             'update-global-configs',
             'report',
@@ -128,6 +129,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 ->where('name', 'NOT LIKE', 'permissions.%')
                 ->where('name', '!=', 'access-super-admin-panel')
                 ->where('name', '!=', 'update-global-configs')
+                ->where('name', '!=', 'moadian.edit-sent-invoices')
         );
 
         $superAdmin->users()->each(fn (User $user) => $user->assignRole($admin));
@@ -143,6 +145,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 ->where('name', '!=', 'update-global-configs')
                 ->where('name', 'NOT LIKE', 'api.%')
                 ->where('name', 'NOT LIKE', 'api-tokens.%')
+                ->where('name', '!=', 'moadian.edit-sent-invoices')
         );
 
         $warehouse = Role::firstOrCreate(['name' => __('Warehousekeeper'), 'guard_name' => 'web']);
@@ -167,6 +170,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->orWhere('name', 'LIKE', 'customer-groups.%')
                     ->orWhere('name', 'LIKE', 'crm.%')
                     ->orWhereIn('name', ['home', 'home.*']))
+                ->where('name', '!=', 'moadian.edit-sent-invoices')
         );
 
         $employeeRole = Role::firstOrCreate(['name' => __('Employee'), 'guard_name' => 'web']);

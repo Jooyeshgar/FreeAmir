@@ -1256,6 +1256,15 @@
                         $isSellWorkflow = $invoice->invoice_type === App\Enums\InvoiceType::SELL;
                         $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
                         $isSentToMoadian = $invoice->isSentToMoadian();
+                        $canEditMoadianInvoice = \App\Services\InvoiceService::canEditSentToMoadian($invoice, auth()->user());
+                        $editDisabled = $fiscalYearClosed
+                            || ($isSentToMoadian && !$canEditMoadianInvoice)
+                            || (!$invoice->invoice_type->isVoid() && $invoice->status->isApprovedOrSettled() && !$canEditMoadianInvoice);
+                        $editDisabledMessage = $fiscalYearClosed
+                            ? $fiscalYearClosedMessage
+                            : ($isSentToMoadian && !$canEditMoadianInvoice
+                                ? __('Editing is not allowed for invoices sent to Moadian.')
+                                : __('Editing is not allowed for approved invoices.'));
                         $canApprove =
                             ($isSentToMoadian && !$invoice->status->isApprovedOrSettled()) ||
                             (!$isSellWorkflow && $invoice->status->isPending()) ||
@@ -1420,7 +1429,7 @@
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$isSentToMoadian && ($invoice->invoice_type->isVoid() || !$invoice->status->isApprovedOrSettled()))
+                    @if (!$editDisabled)
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">
@@ -1431,7 +1440,7 @@
                         </a>
                     @else
                         <span class="tooltip"
-                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($isSentToMoadian ? __('Editing is not allowed for invoices sent to Moadian.') : __('Editing is not allowed for approved invoices.')) }}">
+                            data-tip="{{ $editDisabledMessage }}">
                             <button class="btn btn-sm lg:btn-md btn-primary gap-2 btn-disabled cursor-not-allowed">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                     viewBox="0 0 24 24" stroke="currentColor">

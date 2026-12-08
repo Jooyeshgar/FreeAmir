@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Invoice;
+use App\Services\InvoiceService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -30,10 +32,12 @@ class CheckPermission
             ? preg_replace('/\.[^.]+$/', '.*', $routeName)
             : "{$routeName}.*";
         $user = $request->user();
+        $canEditSentInvoice = in_array($routeName, ['invoices.edit', 'invoices.update'], true) && InvoiceService::canEditSentToMoadian($request->route('invoice'), $user);
 
         if (
             ! $user->can($routeName) &&
-            ! $user->can($wildcardPermission)
+            ! $user->can($wildcardPermission) &&
+            ! $canEditSentInvoice
         ) {
             throw UnauthorizedException::forPermissions([$wildcardPermission]);
         }
