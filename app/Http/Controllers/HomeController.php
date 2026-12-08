@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Ai\Agents\AccountingAssistantAgent;
 use App\Models\FiscalYear;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
