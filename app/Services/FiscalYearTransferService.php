@@ -827,11 +827,7 @@ class FiscalYearTransferService
 
         if ($existing) {
             if (! self::_customerAccountingSubject($existing) && $sourceSubject) {
-                $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $targetFiscalYearId);
-                $subject->subjectable()->associate($existing);
-                $subject->save();
-                $existing->updateQuietly(['subject_id' => $subject->id]);
-                $existing->setRelation('subject', $subject);
+                self::_attachCustomerSubjectInTarget($existing, $sourceSubject);
             }
 
             return $existing;
@@ -854,14 +850,31 @@ class FiscalYearTransferService
         self::_withActiveFiscalYear($targetFiscalYearId, fn () => $customer->saveQuietly());
 
         if ($sourceSubject) {
-            $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $targetFiscalYearId);
-            $subject->subjectable()->associate($customer);
-            $subject->save();
-            $customer->updateQuietly(['subject_id' => $subject->id]);
-            $customer->setRelation('subject', $subject);
+            self::_attachCustomerSubjectInTarget($customer, $sourceSubject);
         }
 
         return $customer;
+    }
+
+    private static function _attachCustomerSubjectInTarget(Customer $customer, Subject $sourceSubject): void
+    {
+        $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $customer->fiscal_year_id);
+        $hasLegacyCustomerLink = Customer::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $customer->fiscal_year_id)
+            ->where('subject_id', $subject->id)
+            ->whereKeyNot($customer->id)
+            ->exists();
+
+        if ($subject->subjectable_type !== null || $subject->subjectable_id !== null || $hasLegacyCustomerLink) {
+            throw ValidationException::withMessages([
+                'subject_code' => __('Subject code :code is already linked to another record.', ['code' => $subject->formattedCode()]),
+            ]);
+        }
+
+        $subject->subjectable()->associate($customer);
+        $subject->save();
+        $customer->updateQuietly(['subject_id' => $subject->id]);
+        $customer->setRelation('subject', $subject);
     }
 
     private static function _customerAccountingSubject(Customer $customer): ?Subject

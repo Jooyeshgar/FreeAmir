@@ -919,6 +919,59 @@ class FiscalYearTransferTest extends TestCase
         ]);
     }
 
+    #[DataProvider('customerSubjectCollisionCases')]
+    public function test_invoice_transfer_rejects_a_customer_subject_code_already_in_use(bool $hasTargetCustomer, bool $hasMorphOwner): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->recordTransferPayment($invoice, 40);
+        $sourceSubject = $sourceCustomer->subject()->sole();
+
+        if ($hasTargetCustomer) {
+            $this->makeCustomer($this->target, $sourceCustomer->name);
+        }
+        $otherCustomer = $this->makeCustomer($this->target, 'Other customer');
+        $occupiedSubject = $this->makeSubject($this->target, $sourceSubject->code, $otherCustomer->name);
+        if ($hasMorphOwner) {
+            $otherCustomer->subject()->save($occupiedSubject);
+        }
+        $otherCustomer->updateQuietly(['subject_id' => $occupiedSubject->id]);
+
+        $response = $this->post(route('invoices.transfer', $invoice), [
+            'target_fiscal_year_id' => $this->target->id,
+            'transfer_dependencies' => true,
+        ]);
+
+        $expectedError = __('Subject code :code is already linked to another record.', [
+            'code' => $occupiedSubject->formattedCode(),
+        ]);
+        $response->assertRedirect(route('invoices.show', $invoice))
+            ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
+        $this->activate($this->target);
+        $this->assertSame($occupiedSubject->id, (int) $otherCustomer->fresh()->subject_id);
+        $this->assertSame($hasMorphOwner ? $otherCustomer->getMorphClass() : null, $occupiedSubject->fresh()->subjectable_type);
+        $this->assertEquals($hasMorphOwner ? $otherCustomer->id : null, $occupiedSubject->fresh()->subjectable_id);
+        $this->assertSame(1, Subject::count());
+        $this->assertSame(0, Customer::where('name', $sourceCustomer->name)->whereNotNull('subject_id')->count());
+        $this->assertSame($hasTargetCustomer ? 2 : 1, Customer::count());
+        $this->assertSame(0, Invoice::count());
+        $this->assertSame(1, Payment::count());
+        $this->assertSame(0, Document::count());
+    }
+
+    public static function customerSubjectCollisionCases(): array
+    {
+        return [
+            'existing customer and occupied subject' => [true, true],
+            'legacy subject link' => [true, false],
+            'new customer and occupied subject' => [false, true],
+        ];
+    }
+
     public function test_invoice_transfer_without_dependencies_keeps_missing_customer_subject_and_warns(): void
     {
         $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
