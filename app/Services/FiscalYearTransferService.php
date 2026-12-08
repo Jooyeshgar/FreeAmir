@@ -927,9 +927,47 @@ class FiscalYearTransferService
             return $subject;
         }
 
-        return Subject::withoutGlobalScope(FiscalYearScope::class)
+        $legacySubject = Subject::withoutGlobalScope(FiscalYearScope::class)
             ->where('fiscal_year_id', $customer->fiscal_year_id)
             ->find($customer->subject_id);
+
+        if (! $legacySubject || $legacySubject->subjectable_type !== null || $legacySubject->subjectable_id !== null) {
+            return null;
+        }
+
+        $linkedToAnotherCustomer = DB::table('customers')->where('subject_id', $legacySubject->id)->where('id', '<>', $customer->id)->exists();
+
+        if ($linkedToAnotherCustomer || self::_subjectIsUsedByAnotherAccountingEntity($legacySubject)) {
+            return null;
+        }
+
+        return $legacySubject;
+    }
+
+    private static function _subjectIsUsedByAnotherAccountingEntity(Subject $subject): bool
+    {
+        $subjectReferences = [
+            'products' => ['income_subject_id', 'sales_returns_subject_id', 'cogs_subject_id', 'inventory_subject_id'],
+            'product_groups' => ['income_subject_id', 'sales_returns_subject_id', 'cogs_subject_id', 'inventory_subject_id'],
+            'services' => ['subject_id', 'cogs_subject_id', 'sales_returns_subject_id'],
+            'service_groups' => ['subject_id', 'cogs_subject_id', 'sales_returns_subject_id'],
+            'customer_groups' => ['subject_id'],
+            'bank_accounts' => ['subject_id'],
+            'payments' => ['settlement_subject_id'],
+        ];
+
+        foreach ($subjectReferences as $table => $columns) {
+            $query = DB::table($table)->where($columns[0], $subject->id);
+            foreach (array_slice($columns, 1) as $column) {
+                $query->orWhere($column, $subject->id);
+            }
+
+            if ($query->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function _findOrCreateProductInTarget(Product $source, int $targetFiscalYearId): Product

@@ -1119,6 +1119,50 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(-100, $targetInvoice->document->transactions()->where('subject_id', $targetCustomerSubject->id)->sole()->value);
     }
 
+    public function test_invoice_transfer_repairs_a_legacy_customer_link_to_a_service_revenue_subject(): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $sourceCustomerSubject = $this->makeSubject($this->source, '700001', 'ACME');
+        $sourceCustomer->subject()->save($sourceCustomerSubject);
+        $sourceCustomer->updateQuietly(['subject_id' => $sourceCustomerSubject->id]);
+
+        $sourceService = $this->makeService($this->source, 'Consulting', 'S1');
+        $sourceServiceSubject = $this->makeSubject($this->source, '800001', 'Consulting revenue');
+        $sourceService->update(['subject_id' => $sourceServiceSubject->id]);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $targetService = $this->makeService($this->target, 'Consulting', 'S1');
+        $targetRevenueSubject = $this->makeSubject($this->target, '800001', 'Consulting revenue');
+        $targetService->update(['subject_id' => $targetRevenueSubject->id]);
+        $targetCustomer->updateQuietly(['subject_id' => $targetRevenueSubject->id]);
+
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->addServiceItem($invoice, $sourceService);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user, true);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->activate($this->target);
+
+        $transferredCustomer = Customer::findOrFail($targetCustomer->id);
+        $customerSubject = $transferredCustomer->subject;
+        $this->assertNotNull($customerSubject);
+        $this->assertSame($sourceCustomerSubject->code, $customerSubject->code);
+        $this->assertNotSame($targetRevenueSubject->id, $customerSubject->id);
+        $this->assertSame($customerSubject->id, $transferredCustomer->subject_id);
+        $this->assertSame($targetRevenueSubject->id, $targetService->fresh()->subject_id);
+
+        $transferredInvoice = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $transferredInvoice->status);
+        $this->assertSame(0, $transferredInvoice->document->transactions()->sum('value'));
+        $this->assertEquals(100, $transferredInvoice->document->transactions()->where('subject_id', $targetRevenueSubject->id)->sole()->value);
+        $this->assertEquals(-100, $transferredInvoice->document->transactions()->where('subject_id', $customerSubject->id)->sole()->value);
+    }
+
     public function test_invoice_transfer_without_dependencies_keeps_missing_customer_subject_and_warns(): void
     {
         $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
