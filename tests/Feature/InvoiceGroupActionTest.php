@@ -21,6 +21,7 @@ use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Spatie\Permission\Models\Permission;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
 
@@ -219,8 +220,20 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $sellInv->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
 
-        $groupActionService = app(GroupActionService::class);
-        $groupActionService->inactivateDependentInvoices($this->findInvoice($buyInv2->id));
+        $this->withoutVite();
+        $this->user->givePermissionTo([
+            Permission::findOrCreate('invoices.conflicts'),
+            Permission::findOrCreate('invoices.group-action'),
+        ]);
+        $action = route('invoices.group-action', $buyInv2);
+        $conflicts = route('invoices.conflicts', $buyInv2);
+        $this->post($action)->assertRedirect($conflicts)
+            ->assertSessionHas('warning')->assertSessionHas('confirm_payment_reversal', true);
+        $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertNotNull($sellInv->payments()->sole()->document_id);
+        $this->get($conflicts)->assertOk()->assertSee('name="confirm_payment_reversal"', false);
+        $this->post($action, ['confirm_payment_reversal' => true])->assertRedirect(route('invoices.show', $buyInv2));
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED_INACTIVE);
@@ -228,7 +241,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertInvoiceStatus($returnBuyInv->id, InvoiceStatus::APPROVED_INACTIVE);
         $this->assertInvoiceStatus($returnSellInv->id, InvoiceStatus::APPROVED_INACTIVE);
 
-        $groupActionService->approveInactiveInvoices();
+        app(GroupActionService::class)->approveInactiveInvoices();
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);

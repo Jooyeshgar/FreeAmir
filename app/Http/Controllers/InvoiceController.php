@@ -978,14 +978,18 @@ class InvoiceController extends Controller
         return view('invoices.conflicts.more', compact('invoice', 'conflicts', 'type'));
     }
 
-    public function groupAction(Invoice $invoice)
+    public function groupAction(Request $request, Invoice $invoice)
     {
         if ($invoice->isSentToMoadian()) {
             return redirect()->route('invoices.conflicts', $invoice)
                 ->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
         }
 
-        $this->groupActionService->inactivateDependentInvoices($invoice);
+        if (! $this->groupActionService->inactivateDependentInvoices($invoice, $request->boolean('confirm_payment_reversal'))) {
+            return redirect()->route('invoices.conflicts', $invoice)
+                ->with('warning', __('Resolving these conflicts will cancel approval of the affected invoices’ approved normal payments and remove their accounting documents. Please confirm this action.'))
+                ->with('confirm_payment_reversal', true);
+        }
 
         return redirect()->route('invoices.show', $invoice);
     }

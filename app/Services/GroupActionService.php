@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Models\AncillaryCost;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Product;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -92,7 +94,8 @@ class GroupActionService
             ->values();
     }
 
-    public function inactivateDependentInvoices(Invoice $invoice): void
+    /** Return false when payment reversal needs confirmation before any invoice is changed. */
+    public function inactivateDependentInvoices(Invoice $invoice, bool $confirmPaymentReversal = false): bool
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
@@ -106,9 +109,8 @@ class GroupActionService
                 ['id', 'desc'],
             ])->values()->all();
 
-        DB::transaction(function () use ($invoice, $sortedInvoices) {
-            $reversedInvoiceIds = [];
-
+        return DB::transaction(function () use ($invoice, $sortedInvoices, $confirmPaymentReversal) {
+            $lockedInvoices = collect();
             foreach ($sortedInvoices as $candidate) {
                 // Match the status change's fiscal-year-before-invoice lock order for external references.
                 if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
@@ -116,10 +118,20 @@ class GroupActionService
                 }
 
                 $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
-                if (! $conflictInvoice->status->isApprovedOrSettled()) {
-                    continue;
+                if ($conflictInvoice->status->isApprovedOrSettled()) {
+                    $lockedInvoices->push($conflictInvoice);
                 }
+            }
 
+            // Payment approval takes the invoice lock, so the warning covers every payment this action can reverse.
+            if (! $confirmPaymentReversal && Payment::whereIn('invoice_id', $lockedInvoices->pluck('id'))
+                ->where('status', PaymentStatus::APPROVED)->whereNull('cheque_id')->whereNotNull('document_id')
+                ->lockForUpdate()->first(['id'])) {
+                return false;
+            }
+
+            $reversedInvoiceIds = [];
+            foreach ($lockedInvoices as $conflictInvoice) {
                 // First, unapprove all ancillary costs for this invoice
                 foreach ($conflictInvoice->ancillaryCosts as $ancillaryCost) {
                     if ($ancillaryCost->status->isApproved()) {
@@ -148,6 +160,8 @@ class GroupActionService
                 $conflictInvoice->save();
                 $reversedInvoiceIds[] = $conflictInvoice->id;
             }
+
+            return true;
         }, 5);
     }
 

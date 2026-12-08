@@ -548,7 +548,7 @@ class BeginningInventoryTest extends TestCase
         $opening = $this->createBeginningInventory($product, 10, $this->mainWarehouse, 300, false, 1, '2026-01-01');
         $oldDocumentIds = [$buy->document_id, $sale->document_id, $ancillary->document_id, ...$buy->payments()->pluck('document_id'), ...$sale->payments()->pluck('document_id')];
 
-        app(GroupActionService::class)->inactivateDependentInvoices($opening);
+        app(GroupActionService::class)->inactivateDependentInvoices($opening, confirmPaymentReversal: true);
         // The opening was a draft; group deactivation must not invent approval history.
         $this->assertSame(InvoiceStatus::PENDING, $opening->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $buy->fresh()->status);
@@ -566,7 +566,7 @@ class BeginningInventoryTest extends TestCase
         $this->assertRebuiltOpeningWorkflow($product, $buy, $sale, $ancillary, 215, 16);
 
         // The same workflow supports correction of an already posted opening.
-        app(GroupActionService::class)->inactivateDependentInvoices($opening->fresh());
+        app(GroupActionService::class)->inactivateDependentInvoices($opening->fresh(), confirmPaymentReversal: true);
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $opening->fresh()->status);
         InvoiceService::updateInvoice($opening->id, [
             ...$this->invoiceData($this->mainWarehouse, 1), 'date' => '2026-01-01',
