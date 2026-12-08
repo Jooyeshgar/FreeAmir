@@ -19,6 +19,7 @@ use Jooyeshgar\Moadian\Invoice as MoadianInvoice;
 use Jooyeshgar\Moadian\InvoiceHeader;
 use Jooyeshgar\Moadian\InvoiceItem;
 use Jooyeshgar\Moadian\Payment;
+use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Client\RequestExceptionInterface;
 
 class MoadianService
@@ -330,7 +331,7 @@ class MoadianService
 
     private function isBeforeInvoiceDispatch(\Exception $exception): bool
     {
-        if (! $exception instanceof RequestExceptionInterface) {
+        if (! $exception instanceof RequestExceptionInterface && ! $exception instanceof NetworkExceptionInterface) {
             return false;
         }
 

@@ -408,6 +408,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->user->givePermissionTo([
             Permission::findOrCreate('invoices.send-moadian'),
             Permission::findOrCreate('invoices.moadian-check-status'),
+            Permission::findOrCreate('invoices.moadian-histories.show'),
         ]);
         $product = $this->createProduct(['sstid' => '1234567890123']);
         $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
