@@ -160,6 +160,9 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('cheques/{cheque}/transition/{action}', [Controllers\ChequeController::class, 'transition'])->name('cheques.transition');
     Route::resource('cheques', Controllers\ChequeController::class);
 
+    Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
+    Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
+
     Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');
     Route::get('invoices/search/{invoice_type}', [Controllers\InvoiceController::class, 'search'])->name('invoices.search');
@@ -203,8 +206,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('invoices/{invoice}/payments/cheque', [Controllers\PaymentController::class, 'storeCheque'])->name('invoices.payments.store-cheque');
     Route::put('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'update'])->name('invoices.payments.update');
     Route::delete('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'destroy'])->name('invoices.payments.destroy');
-    Route::post('invoices/{invoice}/payments/{payment}/document', [Controllers\PaymentController::class, 'createDocument'])->name('invoices.payments.create-document');
-    Route::delete('invoices/{invoice}/payments/{payment}/document', [Controllers\PaymentController::class, 'destroyDocument'])->name('invoices.payments.destroy-document');
     Route::post('invoices/{invoice}/transfer', [Controllers\InvoiceController::class, 'transfer'])->name('invoices.transfer');
     Route::group(['prefix' => 'management'], function () {
         Route::post('companies/{fiscalYear}/test-moadian-connection', [Controllers\CompanyController::class, 'testMoadianConnection'])->name('companies.test-moadian-connection');

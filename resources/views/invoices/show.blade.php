@@ -700,7 +700,10 @@
             @endif
 
             <div>
-                <div class="divider text-sm md:text-base lg:text-lg whitespace-nowrap font-semibold">{{ __('Payments') }}</div>
+                <div class="divider text-sm md:text-base lg:text-lg whitespace-nowrap font-semibold">
+                    {{ __('Payments') }}
+                    <x-user-guide-link source="invoices/sells/sell/invoice-payments.md" />
+                </div>
                 <div class="grid [&>*]:min-w-0 grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                     <div class="card bg-base-200 shadow">
                         <div class="card-body p-4">
@@ -736,6 +739,7 @@
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ __('Amount') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ __('Bank service fee') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Doc Number') }}</th>
+                                    <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Status') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Description') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Action') }}</th>
                                 </tr>
@@ -757,7 +761,6 @@
                                                 <div class="text-xs opacity-60">
                                                     {{ __('Cheque serial') }}: {{ localizeNumber($payment->cheque->serial) ?: '—' }}
                                                 </div>
-                                                <span class="badge badge-outline badge-sm ms-1">{{ $payment->cheque->status->label() }}</span>
                                             @else
                                                 {{ $payment->settlementSubject()?->fullname() ?? '—' }}
                                             @endif
@@ -780,31 +783,38 @@
                                                     class="badge badge-sm badge-ghost whitespace-nowrap">{{ __('No accounting document') }}</span>
                                             @endif
                                         </td>
+                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
+                                            <span class="badge badge-sm badge-outline">{{ $payment->cheque?->status?->label() ?? $payment->status->label() }}</span>
+                                        </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ $payment->description ?? '—' }}</td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
                                             <div class="flex flex-wrap gap-2 items-center whitespace-nowrap">
-                                                @if ($payment->document && !$payment->cheque_id)
-                                                    @can('invoices.payments.destroy-document')
-                                                        <form class="m-0" method="POST"
-                                                            action="{{ route('invoices.payments.destroy-document', [$invoice, $payment]) }}"
-                                                            onsubmit="return confirm('{{ __('Remove this payment\'s accounting document? The payment will be kept but will no longer count toward the paid amount.') }}')">
+                                                @if (!$payment->cheque_id && auth()->user()->can('payments.change-status'))
+                                                    @if ($payment->status === \App\Enums\PaymentStatus::APPROVED)
+                                                        <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'unapprove']) }}"
+                                                            onsubmit="return confirm('{{ __('Unapprove this payment? Its record will remain without an active accounting document.') }}')">
                                                             @csrf
-                                                            @method('DELETE')
                                                             <button type="submit" @disabled($fiscalYearClosed)
                                                                 class="btn btn-xs btn-warning {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
-                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Remove Document') }}</button>
+                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Unapprove') }}</button>
                                                         </form>
-                                                    @endcan
-                                                @elseif (!$payment->cheque_id && $payment->settlement_subject_id)
-                                                    @can('invoices.payments.create-document')
-                                                        <form class="m-0" method="POST"
-                                                            action="{{ route('invoices.payments.create-document', [$invoice, $payment]) }}">
+                                                    @else
+                                                        <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'approve']) }}">
                                                             @csrf
                                                             <button type="submit" @disabled($fiscalYearClosed)
                                                                 class="btn btn-xs btn-success {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
-                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Create Document') }}</button>
+                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Approve') }}</button>
                                                         </form>
-                                                    @endcan
+                                                        @if ($payment->status === \App\Enums\PaymentStatus::PENDING)
+                                                            <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'reject']) }}"
+                                                                onsubmit="return confirm('{{ __('Reject this payment? Its record will remain and will not count toward the paid amount.') }}')">
+                                                                @csrf
+                                                                <button type="submit" @disabled($fiscalYearClosed)
+                                                                    class="btn btn-xs btn-outline btn-error {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
+                                                                    title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Reject') }}</button>
+                                                            </form>
+                                                        @endif
+                                                    @endif
                                                 @endif
 
                                                 @if ($payment->cheque)
@@ -1270,11 +1280,10 @@
                             (!$isSellWorkflow && $invoice->status->isPending()) ||
                             $invoice->status->isReadyToApprove() ||
                             $invoice->status->isUnapproved();
-                        // Settled invoices are shown as disabled in the list and cannot
-                        // change status until their payments are removed.
-                        $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
+                        $canUnapprove = !$isSentToMoadian && $invoice->status->isApprovedOrSettled();
                         $canToggleActivation = !$isSentToMoadian && ($invoice->status->isApproved() || $invoice->status->isApprovedInactive());
                         $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
+                        $requiresPaymentConfirmation = $canUnapprove && $hasApprovedPayments;
                         $originalHasMoadianSuccess = !$invoice->invoice_type->isVoid() ||
                             ($invoice->voidedInvoice?->moadianHistories->contains(function ($history) {
                                 $data = $history->data;
@@ -1392,9 +1401,9 @@
                                 </span>
                             @else
                                 @if ($canToggleActivation)
-                                    <form action="{{ $canUnapprove ? route('invoices.approve', $invoice) : route('invoices.change-status', [$invoice, 'approved']) }}{{ $changeStatusValidation->hasWarning() ? '?confirm=1' : '' }}"
-                                        method="POST" class="inline-block {{ $changeStatusValidation->hasWarning() ? 'change-status-form' : '' }}"
-                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}">
+                                    <form action="{{ $invoice->status->isApproved() ? route('invoices.approve', $invoice) : route('invoices.change-status', [$invoice, 'approved']) }}{{ ($changeStatusValidation->hasWarning() || $requiresPaymentConfirmation) ? '?confirm=1' : '' }}"
+                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning() || $requiresPaymentConfirmation) ? 'change-status-form' : '' }}"
+                                        data-confirm-message="{{ $requiresPaymentConfirmation ? __('Unapproving this invoice will set its approved normal payments to unapproved and remove their accounting documents. Payment records remain; pending payments and cheques are unchanged. Please confirm this action.') : __('This invoice has warnings for change its status, are you sure to change status?') }}">
                                         @csrf
                                         <button type="submit" data-tip="{{ $changeStatusValidation->toText() }}"
                                             class="btn btn-sm lg:btn-md inline-flex {{ $canUnapprove ? 'btn-warning' : 'btn-success' }} {{ $changeStatusValidation->hasWarning() ? 'btn-outline' : '' }}">
@@ -1404,9 +1413,9 @@
                                 @endif
 
                                 @if ($canChangeStatus)
-                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($changeStatusValidation->hasWarning() || $isSettled) ? '?confirm=1' : '' }}"
-                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning() || $isSettled) ? 'change-status-form' : '' }}"
-                                        data-confirm-message="{{ $isSettled ? __('Deactivating this paid or partially paid invoice will remove its payment accounting documents while keeping the payment records. Are you sure?') : __('This invoice has warnings for change its status, are you sure to change status?') }}">
+                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($changeStatusValidation->hasWarning() || $requiresPaymentConfirmation) ? '?confirm=1' : '' }}"
+                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning() || $requiresPaymentConfirmation) ? 'change-status-form' : '' }}"
+                                        data-confirm-message="{{ $requiresPaymentConfirmation ? __('Unapproving this invoice will set its approved normal payments to unapproved and remove their accounting documents. Payment records remain; pending payments and cheques are unchanged. Please confirm this action.') : __('This invoice has warnings for change its status, are you sure to change status?') }}">
                                         @csrf
                                         <button type="submit" x-data="{}"
                                             data-tip="{{ $changeStatusValidation->toText() }}"

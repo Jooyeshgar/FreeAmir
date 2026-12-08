@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DTO\InvoiceStatusDecision;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\AncillaryCost;
 use App\Models\Cheque;
@@ -886,8 +887,8 @@ class InvoiceService
                 default => null,
             };
 
-            if ($reactivating) {
-                $this->restoreInactiveInvoiceRelations($invoice);
+            if ($status === 'approved') {
+                $this->restoreInvoiceRelations($invoice, $user ?? auth()->user());
             }
         }, 5);
 
@@ -937,10 +938,9 @@ class InvoiceService
         self::assertBeginningInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
         $invoice->status = InvoiceStatus::UNAPPROVED;
 
-        foreach ($invoice->payments()->whereNotNull('document_id')->get() as $payment) {
-            if (! $payment->cheque_id) {
-                app(PaymentService::class)->removePaymentDocument($payment);
-            }
+        foreach ($invoice->payments()->where('status', PaymentStatus::APPROVED)
+            ->whereNull('cheque_id')->whereNotNull('document_id')->get() as $payment) {
+            app(PaymentService::class)->unapprovePayment($payment, becauseInvoiceWasUnapproved: true);
         }
 
         if ($invoice->document) {
@@ -969,7 +969,7 @@ class InvoiceService
     }
 
     /** Restore the costs and payments reversed by single or bulk deactivation. */
-    private function restoreInactiveInvoiceRelations(Invoice $invoice): void
+    private function restoreInvoiceRelations(Invoice $invoice, User $user): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
@@ -987,8 +987,9 @@ class InvoiceService
         }
 
         $paymentService = app(PaymentService::class);
-        foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->get() as $payment) {
-            $decision = $paymentService->createPaymentDocument(auth()->user(), $payment->fresh('invoice'));
+        foreach ($invoice->payments()->where('status', PaymentStatus::UNAPPROVED)
+            ->whereNotNull('invoice_unapproved_at')->whereNull('cheque_id')->orderBy('id')->get() as $payment) {
+            $decision = $paymentService->approvePayment($user, $payment);
             if ($decision->hasErrors()) {
                 throw ValidationException::withMessages([
                     'payment' => $decision->messages->map(fn ($message) => __('Invoice #:invoice_number: Payment #:id cannot be restored due to: :reason', [

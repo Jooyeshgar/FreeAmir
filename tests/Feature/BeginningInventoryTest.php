@@ -542,6 +542,7 @@ class BeginningInventoryTest extends TestCase
                 'subject_id' => $cash->id,
             ]);
             $this->assertFalse($decision->hasErrors(), $decision->toText());
+            $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
             $this->assertSame(InvoiceStatus::PAID, $invoice->fresh()->status);
         }
         $opening = $this->createBeginningInventory($product, 10, $this->mainWarehouse, 300, false, 1, '2026-01-01');

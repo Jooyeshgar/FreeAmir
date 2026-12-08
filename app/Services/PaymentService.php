@@ -6,6 +6,7 @@ use App\DTO\InvoiceStatusDecision;
 use App\Enums\ChequeType;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Models\Cheque;
 use App\Models\Config;
 use App\Models\Document;
@@ -32,7 +33,10 @@ class PaymentService
 
     public function paidAmount(Invoice $invoice, ?Payment $except = null): float
     {
-        return (float) $invoice->payments()->whereNotNull('document_id')->when($except, fn ($query) => $query->where('id', '!=', $except->id))->sum('amount');
+        return (float) $invoice->payments()->whereNotNull('document_id')
+            ->where(fn ($query) => $query->where('status', PaymentStatus::APPROVED)->orWhereNotNull('cheque_id'))
+            ->when($except, fn ($query) => $query->where('id', '!=', $except->id))
+            ->sum('amount');
     }
 
     public function payableAmount(Invoice $invoice): float
@@ -49,7 +53,7 @@ class PaymentService
         return max($this->payableAmount($invoice) - $this->paidAmount($invoice, $except), 0.0);
     }
 
-    public function validateInvoicePayment(Invoice $invoice, array $data = [], ?Payment $except = null): InvoiceStatusDecision
+    public function validateInvoicePayment(Invoice $invoice, array $data = [], ?Payment $except = null, bool $allowOverpayment = false): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
@@ -58,7 +62,7 @@ class PaymentService
             $decision->addMessage('error', __('The invoice must be approved before recording a payment.'));
         }
 
-        if ($this->remainingAmount($invoice, $except) <= 0) {
+        if (! $allowOverpayment && $this->remainingAmount($invoice, $except) <= 0) {
             $decision->addMessage('error', __('This invoice is fully paid.'));
         }
 
@@ -81,17 +85,18 @@ class PaymentService
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         return DB::transaction(function () use ($user, $invoice, $data) {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
             $decision = $this->validateInvoicePayment($invoice, $data);
             if ($decision->hasErrors()) {
                 return $decision;
             }
 
-            $subjectId = (int) $data['subject_id'];
             $date = $data['date'] ?? now()->toDateString();
             $fee = round((float) ($data['bank_service_fee'] ?? 0), 2);
-            $document = $this->paymentDocument($user, $invoice, $subjectId, $data['amount'], $date, $fee);
+            $subjectId = (int) $data['subject_id'];
 
-            $payment = Payment::create([
+            Payment::create([
                 'invoice_id' => $invoice->id,
                 'payer_id' => $invoice->customer_id,
                 'amount' => $data['amount'],
@@ -99,14 +104,11 @@ class PaymentService
                 'date' => $date,
                 'description' => $data['description'] ?? null,
                 'reference_number' => $data['reference_number'] ?? null,
-                'document_id' => $document->id,
+                'document_id' => null,
                 'settlement_subject_id' => $subjectId,
                 'creator_id' => $user->id,
+                'status' => PaymentStatus::PENDING,
             ]);
-
-            DocumentService::syncDocumentable($document, $payment);
-
-            $this->syncInvoiceStatus($invoice);
 
             return $decision;
         });
@@ -115,8 +117,8 @@ class PaymentService
     public function updatePayment(User $user, Payment $payment, array $data): InvoiceStatusDecision
     {
         return DB::transaction(function () use ($user, $payment, $data) {
-            $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
+            $payment = $invoice->payments()->lockForUpdate()->findOrFail($payment->id);
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
             if ($payment->cheque_id) {
@@ -180,6 +182,8 @@ class PaymentService
             'document_id' => $document->id,
             'settlement_subject_id' => $settlementSubjectId,
             'creator_id' => $user->id,
+            'status' => PaymentStatus::APPROVED,
+            'invoice_unapproved_at' => null,
         ];
 
         if ($payment) {
@@ -334,33 +338,21 @@ class PaymentService
 
     public function removePaymentDocument(Payment $payment): void
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($payment);
-
-        DB::transaction(function () use ($payment) {
-            if ($payment->cheque_id) {
-                throw ValidationException::withMessages([
-                    'payment' => __('A cheque payment document is managed through the cheque lifecycle.'),
-                ]);
-            }
-
-            $invoice = $payment->invoice;
-            if ($payment->document) {
-                DocumentService::deleteDocument($payment->document_id);
-                $payment->document_id = null;
-                $payment->save();
-            }
-
-            if ($invoice) {
-                $this->syncInvoiceStatus($invoice);
-            }
-        });
+        $this->unapprovePayment($payment);
     }
 
     public function createPaymentDocument(User $user, Payment $payment): InvoiceStatusDecision
     {
+        return $this->approvePayment($user, $payment);
+    }
+
+    public function approvePayment(User $user, Payment $payment): InvoiceStatusDecision
+    {
         app(FiscalYearMutationGuard::class)->ensureOpen($payment);
 
         return DB::transaction(function () use ($user, $payment) {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
+            $payment = $invoice->payments()->lockForUpdate()->findOrFail($payment->id);
             $decision = new InvoiceStatusDecision;
 
             if ($payment->document_id) {
@@ -375,10 +367,10 @@ class PaymentService
                 return $decision;
             }
 
-            $invoice = $payment->invoice;
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
             $settlementSubjectId = (int) $payment->settlement_subject_id;
 
-            if (! $invoice || ! $settlementSubjectId) {
+            if (! $settlementSubjectId) {
                 $decision->addMessage('error', __('Cannot create a payment document without a settlement account.'));
 
                 return $decision;
@@ -388,7 +380,7 @@ class PaymentService
                 'amount' => (float) $payment->amount,
                 'subject_id' => $settlementSubjectId,
                 'bank_service_fee' => (float) $payment->bank_service_fee,
-            ], $payment);
+            ], $payment, $payment->invoice_unapproved_at !== null);
             if ($decision->hasErrors()) {
                 return $decision;
             }
@@ -396,6 +388,8 @@ class PaymentService
             $document = $this->paymentDocument($user, $invoice, $settlementSubjectId, (float) $payment->amount, $payment->date?->toDateString(), (float) $payment->bank_service_fee);
 
             $payment->document_id = $document->id;
+            $payment->status = PaymentStatus::APPROVED;
+            $payment->invoice_unapproved_at = null;
             $payment->save();
 
             DocumentService::syncDocumentable($document, $payment);
@@ -403,6 +397,41 @@ class PaymentService
             $this->syncInvoiceStatus($invoice);
 
             return $decision;
+        });
+    }
+
+    public function unapprovePayment(Payment $payment, bool $becauseInvoiceWasUnapproved = false, ?PaymentStatus $expectedStatus = null): void
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen($payment);
+
+        DB::transaction(function () use ($payment, $becauseInvoiceWasUnapproved, $expectedStatus) {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
+            $payment = $invoice->payments()->lockForUpdate()->findOrFail($payment->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            if ($payment->cheque_id) {
+                throw ValidationException::withMessages([
+                    'payment' => __('A cheque payment document is managed through the cheque lifecycle.'),
+                ]);
+            }
+
+            if ($expectedStatus !== null && $payment->status !== $expectedStatus) {
+                throw ValidationException::withMessages(['payment' => __('Invalid status action.')]);
+            }
+
+            $documentId = $payment->document_id;
+            if ($documentId) {
+                $payment->settlement_subject_id ??= $payment->settlementSubject()?->id;
+                DocumentService::deleteDocument((int) $documentId);
+            }
+
+            $payment->document_id = null;
+            $payment->status = PaymentStatus::UNAPPROVED;
+            $payment->invoice_unapproved_at = $becauseInvoiceWasUnapproved ? now() : null;
+            $payment->save();
+
+            if (! $becauseInvoiceWasUnapproved) {
+                $this->syncInvoiceStatus($invoice);
+            }
         });
     }
 }

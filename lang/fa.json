@@ -4016,5 +4016,21 @@
     "Invalid invoice type.": "نوع فاکتور نامعتبر است.",
     "No invoices found in fiscal year :year.": "در سال مالی :year فاکتوری پیدا نشد.",
     "Found :total matching invoices (showing page :page of :last_page).": "تعداد :total فاکتور مطابق با شرایط پیدا شد (صفحه :page از :last_page).",
-    "Milliseconds": "میلی‌ثانیه"
+    "Milliseconds": "میلی‌ثانیه",
+    "Payment awaiting approval": "در انتظار",
+    "Payment approved": "تأیید شده",
+    "Payment unapproved": "تأیید نشده",
+    "Payment approved successfully.": "پرداخت با موفقیت تأیید شد.",
+    "Payment rejected successfully.": "پرداخت با موفقیت رد شد.",
+    "Payment approval cancelled successfully.": "تأیید پرداخت با موفقیت لغو شد.",
+    "Payment recorded successfully; it is awaiting approval.": "پرداخت با موفقیت ثبت شد و در انتظار تأیید است.",
+    "Invoice payment": "پرداخت فاکتور",
+    "Cheque payment": "پرداخت با چک",
+    "Independent cheque": "چک مستقل",
+    "Manage in Cheques": "مدیریت در بخش چک‌ها",
+    "Manage this accounting document through the payment status.": "این سند حسابداری را از طریق وضعیت پرداخت مدیریت کنید.",
+    "No payments found.": "پرداختی یافت نشد.",
+    "Reject this payment? Its record will remain and will not count toward the paid amount.": "این پرداخت رد شود؟ رکورد آن باقی می‌ماند و در مبلغ پرداخت‌شده محاسبه نمی‌شود.",
+    "Unapprove this payment? Its record will remain without an active accounting document.": "تأیید این پرداخت لغو شود؟ رکورد پرداخت باقی می‌ماند اما سند حسابداری فعال نخواهد داشت.",
+    "Unapproving this invoice will set its approved normal payments to unapproved and remove their accounting documents. Payment records remain; pending payments and cheques are unchanged. Please confirm this action.": "با لغو تأیید این فاکتور، پرداخت‌های عادی تأییدشده تأییدنشده می‌شوند و سندهای حسابداری آن‌ها حذف می‌شود. رکورد پرداخت‌ها باقی می‌ماند؛ پرداخت‌های در انتظار و گردش چک تغییری نمی‌کنند. این اقدام را تأیید کنید."
 }

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
 use App\Models\Config;
@@ -349,6 +350,9 @@ class FiscalYearTransferService
             $newPayment->creator_id = $user->id;
             $newPayment->cheque_id = null;
             $newPayment->document_id = null;
+            if ($payment->document_id) {
+                $newPayment->status = PaymentStatus::UNAPPROVED;
+            }
             $newPayment->save();
 
             if (! $targetInvoice->status->isApprovedOrSettled() || ! $payment->document) {
@@ -361,7 +365,7 @@ class FiscalYearTransferService
                     DB::transaction(function () use ($payment, $targetFiscalYearId, $user, $newPayment) {
                         $newDocument = self::_transferDocumentOnly($payment->document, $targetFiscalYearId, $user, $newPayment->id, Payment::class);
                         DocumentService::changeDocumentStatus($newDocument, $user, 'approved');
-                        $newPayment->update(['document_id' => $newDocument->id]);
+                        $newPayment->update(['document_id' => $newDocument->id, 'status' => PaymentStatus::APPROVED]);
                     });
 
                     continue;

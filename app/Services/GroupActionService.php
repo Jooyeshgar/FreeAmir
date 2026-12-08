@@ -64,7 +64,7 @@ class GroupActionService
                     $this->ancillaryCostService->changeAncillaryCostStatus($ancillaryCost, 'approve');
                 }
 
-                foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->get() as $payment) {
+                foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->whereNotNull('invoice_unapproved_at')->get() as $payment) {
                     $decision = $this->paymentService->createPaymentDocument(auth()->user(), $payment->fresh('invoice'));
                     if ($decision->hasErrors()) {
                         throw ValidationException::withMessages([

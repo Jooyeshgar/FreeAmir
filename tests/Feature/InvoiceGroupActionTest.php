@@ -216,6 +216,7 @@ class InvoiceGroupActionTest extends TestCase
         ]);
 
         $this->assertFalse($paymentDecision->hasErrors());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $sellInv->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
 
         $groupActionService = app(GroupActionService::class);

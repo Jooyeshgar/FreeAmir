@@ -798,8 +798,9 @@ class InvoiceActivationTest extends TestCase
                 'subject_id' => $cashSubject->id,
             ]);
             $this->assertFalse($decision->hasErrors(), $decision->toText());
+            $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
             $payment = $invoice->payments()->sole();
-            $oldPaymentDocumentId = $payment->document_id;
+            $oldPaymentDocumentId = $payment->fresh()->document_id;
             $this->assertNotNull($oldPaymentDocumentId);
         }
         $this->assertSame($expectedStatus, $invoice->fresh()->status);
@@ -1196,6 +1197,7 @@ class InvoiceActivationTest extends TestCase
             'amount' => 100, 'subject_id' => $cashSubject->id,
         ]);
         $this->assertFalse($decision->hasErrors(), $decision->toText());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
         // Settled invoices use the existing dependency flow to retain payments.
         app(GroupActionService::class)->inactivateDependentInvoices($invoice->fresh('items'));
         if (! $reactivate) {

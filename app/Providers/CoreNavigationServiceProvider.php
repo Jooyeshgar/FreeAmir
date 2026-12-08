@@ -61,9 +61,10 @@ class CoreNavigationServiceProvider extends ServiceProvider
         $link('core.invoices.inactive', 'Activate Confirmed Invoices', 'invoices.inactive', 'core.invoices', 500, ['invoices.inactive']);
         $link('core.invoices.add-customer', 'Add Customer', 'customers.create', 'core.invoices', 600, ['customers.create']);
 
-        $group('core.accounting', 'Accounting', null, 400, ['documents.index', 'documents.create', 'cheques.index']);
+        $group('core.accounting', 'Accounting', null, 400, ['documents.index', 'documents.create', 'payments.index', 'cheques.index']);
         $link('core.accounting.create-document', 'Create Document', 'documents.create', 'core.accounting', 100, ['documents.create']);
         $link('core.accounting.documents', 'Document List', 'documents.index', 'core.accounting', 200, ['documents.index']);
+        $link('core.accounting.payments', 'Payments', 'payments.index', 'core.accounting', 250, ['payments.index']);
         $link('core.accounting.cheques', 'Cheque Management', 'cheques.index', 'core.accounting', 300, ['cheques.index']);
 
         $group('core.reports', 'Reports', null, 500, [

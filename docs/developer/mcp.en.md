@@ -53,7 +53,7 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `list_invoices` | Search and paginate invoices by number, title, type, status, customer, or date | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `get_invoice` | Full details, line items, and payments for one invoice by ID or number | `invoices.show` (`customers.index` needed to expose customer names) |
-| `create_invoice_payment` | Record a bank or cash payment and post its approved payment document | `invoices.payments.store` |
+| `create_invoice_payment` | Record a bank or cash payment awaiting approval | `invoices.payments.store` |
 | `get_customer_balance` | Customer balance, debtor/creditor status, and contact details | `customers.show` |
 | `list_customers` | Search and paginate customers by name, phone, mobile, code, ID, or group | `customers.index` or `customers.show` |
 | `get_customer` | Full profile details and ledger balance for one customer by ID | `customers.show` |
