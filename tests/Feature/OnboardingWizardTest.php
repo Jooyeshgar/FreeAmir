@@ -110,6 +110,10 @@ class OnboardingWizardTest extends TestCase
 
         $this->postJson(route('home.onboarding.dismiss'))->assertOk();
         $this->get($inventoryUrl)->assertOk();
+        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'inventory');
+        $this->get(route('onboarding.wizard', ['step' => 'partners']))
+            ->assertOk()
+            ->assertViewHas('activeStep', 'partners');
 
         Product::factory()->create();
 
@@ -118,8 +122,7 @@ class OnboardingWizardTest extends TestCase
         $this->get(route('onboarding.wizard', ['step' => 'done']))->assertRedirect(route('home'));
         $this->assertNull(app(OnboardingService::class)->forUser($this->user));
 
-        $this->withSession(['onboarding_wizard_prompt' => true])
-            ->get(route('home'))
+        $this->get(route('home'))
             ->assertOk()
             ->assertDontSee('data-onboarding-checklist', false)
             ->assertDontSee('data-header-onboarding-wizard-link', false)
@@ -367,16 +370,5 @@ class OnboardingWizardTest extends TestCase
 
         $response->assertRedirect();
         $this->assertDatabaseMissing('subjects', ['name' => 'شریک سال بسته']);
-    }
-
-    public function test_home_renders_wizard_prompt_banner_when_flashed(): void
-    {
-        $this->actingAs($this->user)
-            ->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id)
-            ->withSession(['onboarding_wizard_prompt' => true])
-            ->get(route('home'))
-            ->assertOk()
-            ->assertSee('data-onboarding-checklist', false)
-            ->assertDontSee('data-company-onboarding-prompt', false);
     }
 }

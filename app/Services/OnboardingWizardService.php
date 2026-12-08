@@ -195,7 +195,8 @@ class OnboardingWizardService
             $openingDocument,
         );
         $stepKeys = [...array_column($steps, 'key'), 'done'];
-        $activeStep = in_array($requestedStep, $stepKeys, true) ? $requestedStep : $stepKeys[0];
+        $firstPendingStep = collect($steps)->firstWhere('completed', false);
+        $activeStep = in_array($requestedStep, $stepKeys, true) ? $requestedStep : ($firstPendingStep['key'] ?? 'done');
         $completedCount = collect($steps)->where('completed', true)->count();
         $totalCount = count($steps);
 

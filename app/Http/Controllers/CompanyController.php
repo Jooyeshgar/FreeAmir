@@ -191,8 +191,7 @@ class CompanyController extends Controller
             Cookie::queue('active-fiscal-year-id', $fiscalYear->id, 362 * 24 * 60);
 
             return redirect()->route('home')
-                ->with('success', __('Company created successfully.'))
-                ->with('onboarding_wizard_prompt', true);
+                ->with('success', __('Company created successfully.'));
         } catch (\Throwable $e) {
             Log::error('Registered user company initialization failed.', [
                 'creator_id' => $request->user()->id,

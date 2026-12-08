@@ -955,7 +955,15 @@ class AuthLifecycleTest extends TestCase
 
         $this->assertTrue($user->fresh()->can('home'));
         $this->assertTrue($user->fresh()->can('documents.show'));
-        $this->withCookie('active-fiscal-year-id', (string) $fiscalYear->id)->get(route('home'))->assertOk();
+        $response->assertCookie('active-fiscal-year-id', (string) $fiscalYear->id);
+
+        $this->withCookie('active-fiscal-year-id', (string) $fiscalYear->id)
+            ->get(route('home'))
+            ->assertOk()
+            ->assertSee('data-onboarding-checklist', false)
+            ->assertSee('data-header-onboarding-wizard-link', false);
+
+        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'banks');
     }
 
     public function test_user_can_request_a_password_reset_email_and_reset_their_password(): void
