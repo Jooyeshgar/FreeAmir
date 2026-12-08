@@ -410,6 +410,7 @@ class VoidSellInvoiceTest extends TestCase
             Permission::findOrCreate('invoices.moadian-check-status'),
             Permission::findOrCreate('invoices.moadian-histories.show'),
         ]);
+        $this->user->fiscalYears()->syncWithoutDetaching([$this->fiscalYearId]);
         $product = $this->createProduct(['sstid' => '1234567890123']);
         $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
         $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
