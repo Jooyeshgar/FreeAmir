@@ -4,7 +4,7 @@
 
 This page maps the invoice workflows. Each invoice type and related action has its own guide.
 
-> **Key distinction:** Saving an invoice, approving it and creating its accounting document, recording a payment, creating the payment document, and sending it to Moadian are five separate steps.
+> A regular payment starts as **Pending**. Approving the payment creates its accounting document.
 
 ## Which guide should I read?
 
@@ -15,7 +15,7 @@ This page maps the invoice workflows. Each invoice type and related action has i
 | Buy services | [Service purchase invoice](purchases/buy-service/buy-service.en.md) |
 | Return all or part of a sale or purchase | [Sales returns](sells/return-sell/return-sell.en.md) and [purchase returns](purchases/return-buy/return-buy.en.md) |
 | Fully reverse an approved sale | [Void a sales invoice](sells/void/void.en.md) |
-| Record a receipt or payment and its document | [Invoice payments](sells/sell/invoice-payments.en.md) |
+| Record a receipt or payment and its document | [Invoice payments](payments/payments.en.md) |
 | Allocate freight, insurance, or another purchase cost | [Ancillary purchase costs](purchases/ancillary-costs/ancillary-costs.en.md) |
 | Set up tax submission | [How to use Moadian](sells/moadian-histories/how-to-use-moadian.en.md) |
 | Transfer an invoice or close a year | [Fiscal-year operations](../management/system/companies/fiscal-year-operations.en.md) |
@@ -37,7 +37,8 @@ This page maps the invoice workflows. Each invoice type and related action has i
    - [Ancillary Cost List](purchases/ancillary-costs/ancillary-costs.en.md)
 4. [Beginning Inventory](beginning-inventory/beginning-inventory.en.md)
 5. [Activate Confirmed Invoices](inactive/inactive.en.md)
-6. [Add Customer](../customers/customers/customers.en.md) — the same canonical customer guide; no duplicate route guide is needed.
+6. [Payments](payments/payments.en.md)
+7. [Add Customer](../customers/customers/customers.en.md) — the same canonical customer guide; no duplicate route guide is needed.
 
 ## Before you start
 

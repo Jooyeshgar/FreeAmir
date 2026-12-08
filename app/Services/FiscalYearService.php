@@ -16,6 +16,7 @@ use App\Enums\EmployeeNationality;
 use App\Enums\FiscalYearSection;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Enums\PayrollElementCalcType;
 use App\Enums\PayrollElementCategory;
 use App\Enums\PayrollElementSystemCode;
@@ -2738,6 +2739,11 @@ class FiscalYearService
             $newPayment->payer_id = $oldPayerId !== null ? ($customerMapping[$oldPayerId] ?? null) : null;
             $newPayment->document_id = $oldDocumentId !== null ? ($documentMapping[$oldDocumentId] ?? null) : null;
             $newPayment->settlement_subject_id = $oldSubjectId !== null ? ($subjectMapping[$oldSubjectId] ?? null) : null;
+            if ($newPayment->document_id !== null) {
+                $newPayment->status = PaymentStatus::APPROVED;
+            } elseif ($oldDocumentId !== null || ! isset($paymentData['status'])) {
+                $newPayment->status = PaymentStatus::UNAPPROVED;
+            }
             $newPayment->save();
 
             $mapping[$paymentData['id']] = $newPayment->id;

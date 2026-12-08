@@ -52,8 +52,11 @@
                 <div class="px-4 py-2 text-left">
                     <form method="POST" action="{{ route('invoices.group-action', $invoice) }}">
                         @csrf
+                        @if (session('confirm_payment_reversal'))
+                            <input type="hidden" name="confirm_payment_reversal" value="1">
+                        @endif
                         <button type="submit" class="btn btn-primary {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
-                            @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">{{ $invoice->status->isApprovedOrSettled() ? __('Resolve conflicts and deactivate invoice') : __('Delete All Documents') }}</button>
+                            @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">{{ session('confirm_payment_reversal') ? __('Confirm') : ($invoice->status->isApprovedOrSettled() ? __('Resolve conflicts and deactivate invoice') : __('Delete All Documents')) }}</button>
                     </form>
                 </div>
             @endif

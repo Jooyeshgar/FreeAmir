@@ -905,6 +905,7 @@ class FiscalYearTransferTest extends TestCase
             'amount' => $amount, 'subject_id' => $cash->id, 'bank_service_fee' => $fee,
         ]);
         $this->assertFalse($decision->hasErrors(), $decision->toText());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
     }
 
     public function test_invoice_transfer_can_create_missing_dependencies_and_recreate_their_subject_trees(): void
@@ -1518,6 +1519,7 @@ class FiscalYearTransferTest extends TestCase
         $cash = $this->makeSubject($this->source, '100001', 'Cash account', $cashRoot);
         $paymentService = app(PaymentService::class);
         $paymentService->createPayment($this->user, $invoice, ['amount' => $amount, 'subject_id' => $cash->id]);
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertSame($status, $invoice->fresh()->status);
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
@@ -1737,6 +1739,7 @@ class FiscalYearTransferTest extends TestCase
             'date' => '2023-06-03',
         ]);
         $this->assertFalse($payment->hasErrors(), $payment->toText());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $postedReturn->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertSame($status, $postedReturn->fresh()->status);
 
         $stock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();

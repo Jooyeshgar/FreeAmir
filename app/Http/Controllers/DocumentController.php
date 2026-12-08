@@ -6,6 +6,7 @@ use App\Http\Requests\StoreTransactionRequest;
 use App\Models\CommercialLedgerExport;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Payment;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Services\DocumentImportExport\DocumentImportExportService;
@@ -304,6 +305,7 @@ class DocumentController extends Controller
     {
         $this->fiscalYearMutationGuard->ensureOpen();
 
+        $this->ensureDocumentIsNotAnOrdinaryPayment(Document::findOrFail($documentId));
         DocumentService::deleteDocument($documentId);
 
         return redirect()->route('documents.index')->with('success', __('Document deleted successfully.'));
@@ -478,10 +480,20 @@ class DocumentController extends Controller
     {
         $this->fiscalYearMutationGuard->ensureOpen();
 
+        $this->ensureDocumentIsNotAnOrdinaryPayment($document);
         $status = $document->approved_at ? 'unapproved' : 'approved';
         DocumentService::changeDocumentStatus($document, $request->user(), $status);
 
         return redirect()->route('documents.index')->with('success', __('Document status changed successfully.'));
+    }
+
+    private function ensureDocumentIsNotAnOrdinaryPayment(Document $document): void
+    {
+        abort_if(
+            Payment::where('document_id', $document->id)->whereNull('cheque_id')->exists(),
+            403,
+            __('Manage this accounting document through the payment status.')
+        );
     }
 
     public function approveAll(Request $request)

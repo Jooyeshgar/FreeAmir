@@ -42,7 +42,7 @@ class CoreNavigationServiceProvider extends ServiceProvider
 
         $group('core.invoices', 'Invoices', null, 300, [
             'invoices.dashboard', 'invoices.all', 'invoices.index', 'invoices.inactive', 'customers.create',
-            'ancillary-costs.index', 'invoices.moadian-histories.index',
+            'ancillary-costs.index', 'invoices.moadian-histories.index', 'payments.index',
         ]);
         $link('core.invoices.dashboard', 'Invoice Dashboard', 'invoices.dashboard', 'core.invoices', 100, ['invoices.dashboard']);
         $link('core.invoices.all', 'All invoices', 'invoices.all', 'core.invoices', 150, ['invoices.all']);
@@ -59,6 +59,7 @@ class CoreNavigationServiceProvider extends ServiceProvider
         $link('core.invoices.purchases.ancillary-costs', 'Ancillary Cost List', 'ancillary-costs.index', 'core.invoices.purchases', 500, ['ancillary-costs.index']);
         $link('core.invoices.beginning-inventory', 'Beginning Inventory', 'invoices.index', 'core.invoices', 400, ['invoices.index'], ['invoice_type' => 'beginning_inventory']);
         $link('core.invoices.inactive', 'Activate Confirmed Invoices', 'invoices.inactive', 'core.invoices', 500, ['invoices.inactive']);
+        $link('core.invoices.payments', 'Payments', 'payments.index', 'core.invoices', 550, ['payments.index']);
         $link('core.invoices.add-customer', 'Add Customer', 'customers.create', 'core.invoices', 600, ['customers.create']);
 
         $group('core.accounting', 'Accounting', null, 400, ['documents.index', 'documents.create', 'cheques.index']);

@@ -55,7 +55,7 @@ php artisan mcp:serve
 | `get_invoices_summary` | خلاصه فروش و خرید، تفکیک ۱۲ ماهه و فاکتورهای اخیر | `invoices.index` یا `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |
 | `list_invoices` | جستجو و فهرست صفحه‌بندی‌شده فاکتورها بر اساس شماره، عنوان، نوع، وضعیت، مشتری یا تاریخ | `invoices.index` یا `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |
 | `get_invoice` | جزئیات، اقلام و پرداخت‌های یک فاکتور با شناسه یا شماره فاکتور | `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |
-| `create_invoice_payment` | ثبت دریافت یا پرداخت وجه فاکتور از طریق بانک یا صندوق و صدور سند تأییدشدهٔ پرداخت | `invoices.payments.store` |
+| `create_invoice_payment` | ثبت دریافت یا پرداخت وجه فاکتور از طریق بانک یا صندوق در وضعیت «در انتظار» | `invoices.payments.store` |
 | `get_customer_balance` | استعلام مانده حساب، بدهکار/بستانکار و مشخصات طرف‌حساب | `customers.show` |
 | `list_customers` | جستجو و فهرست صفحه‌بندی‌شده مشتریان بر اساس نام، تلفن، موبایل، کد ملی، شناسه یا گروه | `customers.index` یا `customers.show` |
 | `get_customer` | جزئیات کامل پروفایل و مانده حساب یک مشتری با شناسه | `customers.show` |

@@ -3,18 +3,56 @@
 namespace App\Http\Controllers;
 
 use App\Enums\ChequeType;
+use App\Enums\PaymentStatus;
 use App\Models\Cheque;
+use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Services\ChequeService;
 use App\Services\PaymentService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
 class PaymentController extends Controller
 {
     public function __construct(private readonly PaymentService $paymentService, private readonly ChequeService $chequeService) {}
+
+    public function index()
+    {
+        $invoicePayments = DB::table('payments')
+            ->join('invoices', 'invoices.id', '=', 'payments.invoice_id')
+            ->where('invoices.fiscal_year_id', getActiveFiscalYear())
+            ->selectRaw("'payment' as item_type, payments.id as item_id, payments.date as item_date");
+
+        $independentCheques = DB::table('cheques')
+            ->where('cheques.fiscal_year_id', getActiveFiscalYear())
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('payments')
+                ->whereColumn('payments.cheque_id', 'cheques.id')->whereNotNull('payments.invoice_id'))
+            ->selectRaw("'cheque' as item_type, cheques.id as item_id, cheques.write_date as item_date");
+
+        $entries = DB::query()->fromSub($invoicePayments->unionAll($independentCheques), 'payment_items')
+            ->orderByDesc('item_date')->orderByDesc('item_id')->paginate(20)->withQueryString();
+        $items = $entries->getCollection();
+        $paymentIds = $items->where('item_type', 'payment')->pluck('item_id');
+        $chequeIds = $items->where('item_type', 'cheque')->pluck('item_id');
+        $payments = Payment::with(['invoice.customer', 'payer', 'settlementSubjectRelation', 'document', 'cheque'])
+            ->whereKey($paymentIds)->get()->keyBy('id');
+        $cheques = Cheque::with(['customer', 'bankAccount.bank'])->whereKey($chequeIds)->get()->keyBy('id');
+
+        $entries->setCollection($items->map(fn ($entry) => [
+            'type' => $entry->item_type,
+            'item' => $entry->item_type === 'payment'
+                ? $payments->get($entry->item_id)
+                : $cheques->get($entry->item_id),
+        ])->filter(fn (array $entry) => $entry['item'] !== null)->values());
+
+        return view('payments.index', [
+            'entries' => $entries,
+            'fiscalYearClosed' => FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false,
+        ]);
+    }
 
     public function searchSubjects(Request $request, Invoice $invoice)
     {
@@ -56,7 +94,7 @@ class PaymentController extends Controller
             return redirect()->back()->with('error', $decision->messages->pluck('text')->all());
         }
 
-        return redirect()->route('invoices.show', $invoice)->with('success', __('Payment recorded successfully.'));
+        return redirect()->route('invoices.show', $invoice)->with('success', __('Payment recorded successfully; it is awaiting approval.'));
     }
 
     public function update(Request $request, Invoice $invoice, Payment $payment)
@@ -174,23 +212,34 @@ class PaymentController extends Controller
         return redirect()->route('invoices.show', $invoice)->with('success', __('Payment removed successfully.'));
     }
 
-    public function createDocument(Request $request, Invoice $invoice, Payment $payment)
+    public function changeStatus(Request $request, Payment $payment, string $action)
     {
-        abort_unless($payment->invoice_id === $invoice->id, 404);
+        $invoice = $payment->invoice;
+        abort_unless($invoice, 404);
+        $redirect = fn () => $request->input('return_to') === 'payments'
+            ? redirect()->route('payments.index')
+            : redirect()->route('invoices.show', $invoice);
 
-        $decision = $this->paymentService->createPaymentDocument($request->user(), $payment);
-        if ($decision->hasErrors()) {
-            return redirect()->route('invoices.show', $invoice)->with('error', $decision->messages->pluck('text')->all());
+        if ($payment->cheque_id) {
+            return $redirect()->with('error', __('A cheque payment document is managed through the cheque lifecycle.'));
         }
 
-        return redirect()->route('invoices.show', $invoice)->with('success', __('Payment document created successfully.'));
-    }
+        if ($action === 'approve') {
+            $decision = $this->paymentService->approvePayment($request->user(), $payment);
+            if ($decision->hasErrors()) {
+                return $redirect()->with('error', $decision->messages->pluck('text')->all());
+            }
 
-    public function destroyDocument(Invoice $invoice, Payment $payment)
-    {
-        abort_unless($payment->invoice_id === $invoice->id, 404);
-        $this->paymentService->removePaymentDocument($payment);
+            return $redirect()->with('success', __('Payment approved successfully.'));
+        }
 
-        return redirect()->route('invoices.show', $invoice)->with('success', __('Payment document removed successfully.'));
+        abort_unless(in_array($action, ['reject', 'unapprove'], true), 404);
+        $this->paymentService->unapprovePayment($payment, expectedStatus: $action === 'reject'
+            ? PaymentStatus::PENDING
+            : PaymentStatus::APPROVED);
+
+        return $redirect()->with('success', $action === 'reject'
+            ? __('Payment rejected successfully.')
+            : __('Payment approval cancelled successfully.'));
     }
 }

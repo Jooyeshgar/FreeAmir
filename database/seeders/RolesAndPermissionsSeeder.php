@@ -91,6 +91,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports',
             'commercial-ledgers',
             'api-tokens',
+            'payments.index',
+            'payments.change-status',
             'home',
             'employee-portal',
             'employee-portal.personnel-requests',
