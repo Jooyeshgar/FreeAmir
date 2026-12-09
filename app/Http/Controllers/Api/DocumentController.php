@@ -231,6 +231,7 @@ class DocumentController extends Controller
             'status' => $document->approved_at ? 'approved' : 'unapproved',
             'approved_at' => $document->approved_at?->format('Y-m-d'),
             'is_automatic' => $document->documentable_id !== null,
+            'creator_id' => $document->creator_id,
             'total_debit' => $totalDebit,
             'total_credit' => $totalCredit,
             'is_balanced' => round($totalDebit - $totalCredit, 2) == 0,
@@ -240,6 +241,7 @@ class DocumentController extends Controller
         if ($withFiles) {
             $files = $document->documentFiles->map(fn ($f) => [
                 'id' => $f->id,
+                'document_id' => $f->document_id,
                 'title' => $f->title,
                 'name' => $f->name,
                 'created_at' => $f->created_at,

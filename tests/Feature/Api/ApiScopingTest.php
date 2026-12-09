@@ -228,6 +228,7 @@ class ApiScopingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.transactions.0.subject_id', 1)
             ->assertJsonPath('data.transactions.1.subject_id', 2)
+            ->assertJsonPath('data.creator_id', $this->user->id)
             ->assertJsonCount(0, 'data.document_files');
 
         $this->postJson($this->apiUrl("/documents/{$document->json('data.id')}/files"), [
@@ -238,7 +239,8 @@ class ApiScopingTest extends TestCase
         $this->getJson($this->apiUrl("/documents/{$document->json('data.id')}"), $this->headers())
             ->assertOk()
             ->assertJsonCount(1, 'data.document_files')
-            ->assertJsonPath('data.document_files.0.title', 'رسید');
+            ->assertJsonPath('data.document_files.0.title', 'رسید')
+            ->assertJsonPath('data.document_files.0.document_id', $document->json('data.id'));
     }
 
     public function test_customer_store_rejects_duplicate_codes_without_returning_code_details(): void
