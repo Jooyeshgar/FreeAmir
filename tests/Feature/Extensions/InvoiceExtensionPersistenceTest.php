@@ -143,8 +143,7 @@ class InvoiceExtensionPersistenceTest extends TestCase
         });
         $before = $this->snapshot();
         $this->extension->fail = true;
-        $warehouse = Warehouse::factory()->create();
-        $this->assertExtensionFailure(fn () => app(InvoiceService::class)->voidInvoice($invoice->fresh(), $this->user, '2026-08-11', 2, $warehouse->id));
+        $this->assertExtensionFailure(fn () => app(InvoiceService::class)->voidInvoice($invoice->fresh(), $this->user, '2026-08-11', 2));
         self::assertSame($before, $this->snapshot());
         self::assertSame([], $this->extension->persisted);
 

@@ -131,6 +131,35 @@ class InvoiceActivationTest extends TestCase
         $this->delete(route('invoices.destroy', $invoice))->assertForbidden();
     }
 
+    public function test_moadian_edit_permission_does_not_cover_failed_only_or_void_invoices_or_invoice_wildcards(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+        $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $showUrl = route('invoices.show', $invoice);
+        $editUrl = route('invoices.edit', $invoice);
+
+        $this->user->revokePermissionTo(['invoices.edit', 'invoices.update', 'invoices.approve']);
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->from($showUrl)->get($editUrl)->assertRedirect($showUrl)
+            ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
+
+        $this->user->revokePermissionTo('invoices.*');
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+        $failedInvoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
+        $failedInvoice->moadianHistories()->create(['data' => ['status' => 'FAILED']]);
+        $this->get(route('invoices.edit', $failedInvoice))->assertForbidden();
+
+        $voided = (new InvoiceService)->voidInvoice(
+            $this->sell([$this->productItem($product, 1, 150)])['invoice'],
+            $this->user,
+            now()->addDay()->toDateString(),
+            ++$this->nextInvoiceNumber
+        )['invoice'];
+        $voided->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->get(route('invoices.edit', $voided))->assertForbidden();
+    }
+
     public function test_sent_invoice_edits_require_moadian_permission_and_failed_only_invoices_require_regular_permissions(): void
     {
         $product = $this->createProduct(['quantity' => 10]);

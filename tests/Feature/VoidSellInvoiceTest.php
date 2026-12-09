@@ -573,7 +573,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
         $history = $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']])->fresh()->getAttributes();
 
-        $this->get(route('invoices.edit', $void))->assertOk()->assertSee(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.'));
+        $this->get(route('invoices.edit', $void))->assertOk()->assertSee('Save these changes in FreeAmir only?');
 
         $this->put(route('invoices.update', $void), [
             'date' => '1405/04/12',
