@@ -107,6 +107,16 @@ class Invoice extends Model
         return null;
     }
 
+    public function hasPendingMoadianSubmission(): bool
+    {
+        return $this->pendingMoadianHistory() !== null;
+    }
+
+    public function pendingMoadianHistory(): ?MoadianHistory
+    {
+        return $this->moadianHistories()->where('data->submissionPending', true)->where('data->status', MoadianStatus::UNKNOWN->value)->latest('id')->first();
+    }
+
     public function moadianHistories()
     {
         return $this->hasMany(MoadianHistory::class, 'invoice_id');

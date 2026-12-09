@@ -14,6 +14,7 @@ use App\Models\Payment;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\ApiTokenAbilityService;
+use App\Services\PaymentService;
 use App\Services\SubjectService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -72,10 +73,13 @@ class McpInvoicePaymentTest extends TestCase
             'description' => 'دریافت از مشتری',
             'reference_number' => 'bank-42',
         ]));
-        $this->assertSame('partially_paid', $partial['status']);
-        $this->assertSame(InvoiceStatus::PARTIALLY_PAID, $invoice->fresh()->status);
+        $this->assertSame('approved', $partial['status']);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
 
         $payment = $invoice->payments()->sole();
+        $this->assertNull($payment->document_id);
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $payment)->hasErrors());
+        $payment->refresh();
         $this->assertNotNull($payment->document->approved_at);
         $this->assertSame($this->user->id, $payment->creator_id);
         $this->assertTrue($payment->document->documentable->is($payment));
@@ -94,7 +98,8 @@ class McpInvoicePaymentTest extends TestCase
             ...$this->paymentArguments($invoice),
             'amount' => 59.75,
         ]));
-        $this->assertSame('paid', $full['status']);
+        $this->assertSame('partially_paid', $full['status']);
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertSame(InvoiceStatus::PAID, $invoice->fresh()->status);
         $this->callTool('create_invoice_payment', $this->paymentArguments($invoice))->assertOk()
             ->assertJsonPath('result.isError', true);
@@ -187,7 +192,7 @@ class McpInvoicePaymentTest extends TestCase
                 ...$this->paymentArguments($invoice), 'subject_id' => $settlement->id,
             ]));
 
-            $this->assertSame('paid', $payment['status']);
+            $this->assertSame('approved', $payment['status']);
             $this->assertSame($settlement->id, $invoice->payments()->sole()->settlement_subject_id);
         }
     }

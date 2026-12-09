@@ -14,17 +14,20 @@ use App\Models\PersonnelRequest;
 use App\Models\PublicHoliday;
 use App\Services\AttendanceService;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\PersonnelRequestService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class EmployeePortalController extends Controller
 {
     private const FLEXIBLE_TIME_REGEX = '/^(\d{1,2}):(\d{1,2})$/';
 
-    public function __construct(private readonly AttendanceService $attendanceService) {}
+    public function __construct(
+        private readonly AttendanceService $attendanceService,
+        private readonly PersonnelRequestService $personnelRequestService,
+    ) {}
 
     /**
      * Return the employee record for the currently authenticated user.
@@ -47,33 +50,10 @@ class EmployeePortalController extends Controller
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $validated['start_time'] = $this->normalizeFlexibleTime($validated['start_time'], 'start_time');
-        $validated['end_time'] = $this->normalizeFlexibleTime($validated['end_time'], 'end_time');
+        $validated['start_time'] = $this->personnelRequestService->normalizeFlexibleTime($validated['start_time'], 'start_time');
+        $validated['end_time'] = $this->personnelRequestService->normalizeFlexibleTime($validated['end_time'], 'end_time');
 
         return $validated;
-    }
-
-    /**
-     * Normalize flexible time inputs like 7:3 to 07:03.
-     */
-    private function normalizeFlexibleTime(string $time, string $field): string
-    {
-        if (! preg_match(self::FLEXIBLE_TIME_REGEX, $time, $matches)) {
-            throw ValidationException::withMessages([
-                $field => __('The :attribute format is invalid.', ['attribute' => $field]),
-            ]);
-        }
-
-        $hour = (int) $matches[1];
-        $minute = (int) $matches[2];
-
-        if ($hour > 23 || $minute > 59) {
-            throw ValidationException::withMessages([
-                $field => __('The :attribute format is invalid.', ['attribute' => $field]),
-            ]);
-        }
-
-        return sprintf('%02d:%02d', $hour, $minute);
     }
 
     public function employeeShow(): View
@@ -388,35 +368,14 @@ class EmployeePortalController extends Controller
 
         $validated = $this->validatePersonnelRequestInput($request);
 
-        $gregorianDate = convertToGregorian($validated['request_date']);
-        $gregorianDate = str_replace('/', '-', $gregorianDate);
-
-        $startDatetime = $gregorianDate.' '.$validated['start_time'];
-        $endDatetime = $gregorianDate.' '.$validated['end_time'];
-
-        if (strtotime($endDatetime) < strtotime($startDatetime)) {
-            throw ValidationException::withMessages([
-                'end_time' => __('End time must be after or equal to start time.'),
-            ]);
-        }
-
-        $this->attendanceService->validateHourlyLeaveWithinShift(
+        $this->personnelRequestService->create(
             $employee,
             PersonnelRequestType::fromName($validated['request_type']),
-            $gregorianDate,
+            str_replace('/', '-', convertToGregorian($validated['request_date'])),
             $validated['start_time'],
             $validated['end_time'],
+            $validated['reason'] ?? null,
         );
-
-        PersonnelRequest::create([
-            'employee_id' => $employee->id,
-            'fiscal_year_id' => getActiveFiscalYear(),
-            'request_type' => PersonnelRequestType::fromName($validated['request_type']),
-            'start_date' => $startDatetime,
-            'end_date' => $endDatetime,
-            'reason' => $validated['reason'] ?? null,
-            'status' => PersonnelRequestStatus::PENDING,
-        ]);
 
         $tab = $request->get('tab', 'leaves');
 
@@ -479,52 +438,21 @@ class EmployeePortalController extends Controller
      */
     public function updatePersonnelRequest(Request $request, PersonnelRequest $personnelRequest): RedirectResponse
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($personnelRequest);
-
-        if (! $personnelRequest->status?->isPending()) {
-            throw ValidationException::withMessages([
-                'status' => __('Only pending requests can be edited.'),
-            ]);
-        }
-
         $employee = $this->currentEmployee();
-
-        if ($personnelRequest->employee_id !== $employee->id) {
-            throw ValidationException::withMessages([
-                'employee_id' => __('Invalid employee_id.'),
-            ]);
-        }
 
         $this->applyDailyRequestShiftTimes($request, $employee);
 
         $validated = $this->validatePersonnelRequestInput($request);
 
-        $gregorianDate = convertToGregorian($validated['request_date']);
-        $gregorianDate = str_replace('/', '-', $gregorianDate);
-
-        $startDatetime = $gregorianDate.' '.$validated['start_time'];
-        $endDatetime = $gregorianDate.' '.$validated['end_time'];
-
-        if (strtotime($endDatetime) < strtotime($startDatetime)) {
-            throw ValidationException::withMessages([
-                'end_time' => __('End time must be after or equal to start time.'),
-            ]);
-        }
-
-        $this->attendanceService->validateHourlyLeaveWithinShift(
+        $this->personnelRequestService->update(
             $employee,
+            $personnelRequest,
             PersonnelRequestType::fromName($validated['request_type']),
-            $gregorianDate,
+            str_replace('/', '-', convertToGregorian($validated['request_date'])),
             $validated['start_time'],
             $validated['end_time'],
+            $validated['reason'] ?? null,
         );
-
-        $personnelRequest->update([
-            'request_type' => PersonnelRequestType::fromName($validated['request_type']),
-            'start_date' => $startDatetime,
-            'end_date' => $endDatetime,
-            'reason' => $validated['reason'] ?? null,
-        ]);
 
         $tab = $request->get('tab', 'leaves');
 
@@ -534,23 +462,7 @@ class EmployeePortalController extends Controller
 
     public function destroyPersonnelRequest(Request $request, PersonnelRequest $personnelRequest): RedirectResponse
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($personnelRequest);
-
-        if (! $personnelRequest->status?->isPending()) {
-            throw ValidationException::withMessages([
-                'status' => __('Only pending requests can be deleted.'),
-            ]);
-        }
-
-        $employee = $this->currentEmployee();
-
-        if ($personnelRequest->employee_id !== $employee->id) {
-            throw ValidationException::withMessages([
-                'employee_id' => __('Invalid employee_id.'),
-            ]);
-        }
-
-        $personnelRequest->delete();
+        $this->personnelRequestService->delete($this->currentEmployee(), $personnelRequest);
 
         $tab = $request->get('tab', 'leaves');
 

@@ -41,6 +41,13 @@ Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-featur
         ->middleware('permission:access-super-admin-panel|activity-logs.details')
         ->whereNumber('activity')->name('management.activity-logs.details');
     Route::get('/settings', [Controllers\AboutController::class, 'index'])->name('management.settings');
+    Route::get('/ai-settings', [Controllers\Management\AiSettingsController::class, 'index'])->name('management.ai-settings.index');
+    Route::put('/ai-settings', [Controllers\Management\AiSettingsController::class, 'update'])->name('management.ai-settings.update');
+    Route::get('/ai-usage', [Controllers\Management\AiUsageController::class, 'index'])->name('management.ai-usage.index');
+    Route::get('/ai-usage/conversations/{conversation}', [Controllers\Management\AiUsageController::class, 'show'])->whereUuid('conversation')->name('management.ai-usage.show');
+    Route::post('/ai-settings/test', [Controllers\Management\AiSettingsController::class, 'testConnection'])->name('management.ai-settings.test');
+    Route::post('/ai-settings/rate-limits', [Controllers\Management\AiSettingsController::class, 'storeRateLimit'])->name('management.ai-settings.rate-limits.store');
+    Route::delete('/ai-settings/rate-limits/{aiRateLimit}', [Controllers\Management\AiSettingsController::class, 'destroyRateLimit'])->name('management.ai-settings.rate-limits.destroy');
     Route::get('/users/{user}', [Controllers\Management\UserController::class, 'show'])->whereNumber('user')->name('users.show');
     Route::post('/users/{user}/verify', [Controllers\Management\UserController::class, 'verify'])->name('users.verify');
 
@@ -76,6 +83,16 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::delete('api-tokens/{tokenId}', [Controllers\ApiTokenController::class, 'destroy'])->name('api-tokens.destroy');
 
     Route::get('change-company/{company}', [Controllers\CompanyController::class, 'setActiveCompany'])->name('change-company');
+});
+
+Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->group(function () {
+    Route::post('/ai/chat/stream', [Controllers\AiChatController::class, 'stream'])->name('ai.chat.stream');
+    Route::get('/ai/chat/conversations', [Controllers\AiChatController::class, 'conversations'])->name('ai.chat.conversations');
+    Route::post('/ai/chat/conversations/{conversation}/resume', [Controllers\AiChatController::class, 'resume'])->whereUuid('conversation')->name('ai.chat.resume');
+    Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
+});
+
+Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabled:email_verification', 'fiscal-year-open']], function () {
 
     Route::group(['prefix' => 'backups', 'as' => 'backups.'], function () {
         Route::get('/create', [Controllers\BackupController::class, 'create'])->name('create');
@@ -143,6 +160,9 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('cheques/{cheque}/transition/{action}', [Controllers\ChequeController::class, 'transition'])->name('cheques.transition');
     Route::resource('cheques', Controllers\ChequeController::class);
 
+    Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
+    Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
+
     Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');
     Route::get('invoices/search/{invoice_type}', [Controllers\InvoiceController::class, 'search'])->name('invoices.search');
@@ -186,8 +206,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('invoices/{invoice}/payments/cheque', [Controllers\PaymentController::class, 'storeCheque'])->name('invoices.payments.store-cheque');
     Route::put('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'update'])->name('invoices.payments.update');
     Route::delete('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'destroy'])->name('invoices.payments.destroy');
-    Route::post('invoices/{invoice}/payments/{payment}/document', [Controllers\PaymentController::class, 'createDocument'])->name('invoices.payments.create-document');
-    Route::delete('invoices/{invoice}/payments/{payment}/document', [Controllers\PaymentController::class, 'destroyDocument'])->name('invoices.payments.destroy-document');
     Route::post('invoices/{invoice}/transfer', [Controllers\InvoiceController::class, 'transfer'])->name('invoices.transfer');
     Route::group(['prefix' => 'management'], function () {
         Route::post('companies/{fiscalYear}/test-moadian-connection', [Controllers\CompanyController::class, 'testMoadianConnection'])->name('companies.test-moadian-connection');

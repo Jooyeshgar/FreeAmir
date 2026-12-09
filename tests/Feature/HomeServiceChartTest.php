@@ -216,6 +216,28 @@ class HomeServiceChartTest extends TestCase
         $this->assertSame(route('invoices.show', $invoice), $data['sales']->first()['href']);
     }
 
+    public function test_side_desk_shows_the_six_latest_eligible_records_for_a_sales_user(): void
+    {
+        $invoices = collect(range(1, 12))->map(fn (int $day) => $this->makeInvoice(
+            jalali_to_gregorian(1405, 2, $day, '-'),
+            InvoiceType::SELL,
+            InvoiceStatus::APPROVED,
+        ));
+        $unapproved = $this->makeInvoice(jalali_to_gregorian(1405, 2, 13, '-'), InvoiceType::SELL, InvoiceStatus::UNAPPROVED);
+        $document = $this->makeDocument(jalali_to_gregorian(1405, 2, 13, '-'));
+        $document->update(['approved_at' => $document->date]);
+
+        $this->signInWith(['ai.use', 'invoices.index']);
+        $invoiceLink = fn (Invoice $invoice) => 'href="'.route('invoices.show', $invoice).'"';
+        $response = $this->get(route('home'))->assertOk()
+            ->assertSeeInOrder($invoices->reverse()->take(6)->map($invoiceLink)->all(), false)
+            ->assertDontSee($invoiceLink($invoices[5]), false)
+            ->assertDontSee($invoiceLink($unapproved), false)
+            ->assertDontSee('href="'.route('documents.show', $document).'"', false);
+
+        $this->assertSame(6, substr_count($response->getContent(), 'data-side-activity'));
+    }
+
     public function test_seller_sees_only_role_specific_quick_links(): void
     {
         $this->signInWith(['home.summary', 'invoices.index', 'invoices.create', 'customers.create', 'crm.dashboard', 'ancillary-costs.index']);
@@ -235,10 +257,10 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="crm-dashboard"', false)
             ->assertSee('data-home-area="ancillary-costs"', false)
             ->assertSee(route('invoices.index', ['invoice_type' => 'buy']), false)
-            ->assertSee('data-private-metric="sales"', false)
-            ->assertSee('data-private-metric="purchases"', false)
-            ->assertSee('data-private-metric="average_sales"', false)
-            ->assertSee('data-private-metric="average_purchases"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="draft-invoices"', false)
+            ->assertDontSee('data-operational-card="low-stock-products"', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="accounting"', false)
             ->assertDontSee('data-home-area="sales"', false)
             ->assertDontSee('data-home-area="inventory"', false)
@@ -262,13 +284,12 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="inventory-report"', false)
             ->assertSee('data-home-area="import-products-link"', false)
             ->assertSee('data-home-area="export-products-link"', false)
-            ->assertSee('data-private-metric="inventory"', false)
-            ->assertSee('data-private-metric="inventory_retail"', false)
-            ->assertSee('data-private-metric="inventory_average_cost"', false)
-            ->assertSee('data-private-metric="inventory_average_price"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="low-stock-products"', false)
+            ->assertDontSee('data-operational-card="draft-invoices"', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="inventory"', false)
-            ->assertDontSee('data-home-area="sales"', false)
-            ->assertDontSee('data-private-metric="sales"', false);
+            ->assertDontSee('data-home-area="sales"', false);
     }
 
     public function test_services_only_user_receives_service_quick_links(): void
@@ -397,16 +418,18 @@ class HomeServiceChartTest extends TestCase
         $response->assertOk()
             ->assertViewHas('homeVariant', 'accounting')
             ->assertSee('data-home-variant="accounting"', false)
-            ->assertSee('data-home-area="accounting"', false)
-            ->assertSee('data-home-area="sales"', false)
+            ->assertDontSee('data-home-area="accounting"', false)
+            ->assertDontSee('data-home-area="sales"', false)
             ->assertDontSee('data-home-area="inventory"', false)
             ->assertDontSee('data-home-area="services"', false)
             ->assertDontSee('data-home-area="crm"', false)
-            ->assertSee('data-private-metric="profit"', false)
-            ->assertSee('data-private-metric="expenses"', false)
-            ->assertSee('data-private-metric="sales"', false)
-            ->assertSee('data-private-metric="purchases"', false)
-            ->assertSee('data-private-metric="inventory"', false);
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertSee('data-operational-card="unapproved-documents"', false)
+            ->assertSee('data-operational-card="draft-invoices"', false)
+            ->assertSee('data-operational-card="low-stock-products"', false)
+            ->assertSee(route('documents.index', ['status' => 'unapproved']), false)
+            ->assertSee(route('products.index', ['need_order' => 1]), false)
+            ->assertDontSee('data-private-metric=', false);
     }
 
     public function test_mixed_business_permissions_are_combined_but_personal_portal_is_hidden(): void
@@ -470,10 +493,8 @@ class HomeServiceChartTest extends TestCase
             ->assertSee('data-home-area="employee-monthly-attendance"', false)
             ->assertSee('data-home-area="employee-payroll"', false)
             ->assertSee('data-home-area="employee-requests"', false)
-            ->assertSee('data-private-metric="employee_net_payment"', false)
-            ->assertSee('data-private-metric="employee_earnings"', false)
-            ->assertSee('data-private-metric="employee_deductions"', false)
-            ->assertSee('data-private-metric="employee_tax"', false)
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertDontSee('data-private-metric=', false)
             ->assertDontSee('data-home-area="employee"', false);
     }
 
@@ -483,7 +504,11 @@ class HomeServiceChartTest extends TestCase
         $privateAmount = 987654321;
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::SELL, amount: $privateAmount);
 
-        $this->get(route('home'))->assertOk()->assertSee('••••••', false)->assertDontSee(formatNumber($privateAmount), false);
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('data-home-ai-assistant', false)
+            ->assertDontSee('data-private-metric=', false)
+            ->assertDontSee(formatNumber($privateAmount), false);
     }
 
     public function test_each_private_summary_metric_is_fetched_independently(): void
@@ -648,7 +673,7 @@ class HomeServiceChartTest extends TestCase
         $user = User::factory()->create();
         FiscalYear::find($this->fiscalYearId)->users()->attach($user);
 
-        $permissionModels = collect(['home', ...$permissions])->unique()->map(fn (string $name) => Permission::firstOrCreate(['name' => $name]));
+        $permissionModels = collect(['home', 'ai.use', ...$permissions])->unique()->map(fn (string $name) => Permission::firstOrCreate(['name' => $name]));
 
         $user->givePermissionTo($permissionModels);
         $this->actingAs($user);

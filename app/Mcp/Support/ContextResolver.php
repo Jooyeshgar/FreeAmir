@@ -86,7 +86,7 @@ class ContextResolver
                 ->merge(Config::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYear->id)->get());
             config(['amir' => []]);
             foreach ($settings as $setting) {
-                if ($setting->value !== null) {
+                if ($setting->key !== 'ai_api_token' && $setting->value !== null) {
                     self::applySetting($setting->key, $setting->value);
                 }
             }

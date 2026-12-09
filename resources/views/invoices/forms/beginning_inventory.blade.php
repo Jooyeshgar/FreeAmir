@@ -11,7 +11,7 @@
                 label_text_class="text-gray-500" label_class="w-full"></x-text-input>
         </div>
         <div>
-            <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber($invoice?->number ?? $previousInvoiceNumber + 1) }}' }"
+            <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber(old('invoice_number', $invoice?->number ?? $previousInvoiceNumber + 1)) }}' }"
                 title="{{ __('Current Invoice Number') }}" x-model.number="invoice_number" x-bind:name="'invoice_number'"
                 placeholder="{{ __('Current Invoice Number') }}" label_text_class="text-gray-500 text-nowrap"
                 label_class="w-full"

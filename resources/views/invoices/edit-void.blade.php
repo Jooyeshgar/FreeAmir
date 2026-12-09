@@ -1,0 +1,35 @@
+<x-app-layout :title="__('Edit invoice')">
+    <form action="{{ route('invoices.update', $invoice) }}" method="POST" class="card-body">
+        @csrf
+        @method('PUT')
+
+        <h2 class="card-title">
+            {{ __('Edit invoice') }} {{ $invoice->invoice_type->label() }}
+            <a href="{{ route('invoices.show', $invoice) }}" class="link">#{{ formatDocumentNumber($invoice->number) }}</a>
+        </h2>
+
+        <x-show-message-bags />
+
+        <x-card class="rounded-2xl w-full" class_body="p-4">
+            <div class="grid grid-cols-1 gap-2 md:grid-cols-3">
+                <x-text-input data-jdp title="{{ __('Void date') }}" input_name="date" required
+                    input_value="{{ old('date', convertToJalali($invoice->date, true)) }}" />
+                <x-text-input title="{{ __('Void Invoice Number') }}" input_name="invoice_number" required
+                    input_value="{{ old('invoice_number', formatDocumentNumber($invoice->number)) }}" />
+                <x-text-input title="{{ __('Title') }}" input_name="title" maxlength="255"
+                    input_value="{{ old('title', $invoice->title) }}" />
+            </div>
+
+            <div class="card-actions mt-4 justify-start sm:justify-end">
+                <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-ghost">{{ __('Back') }}</a>
+                <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
+            </div>
+        </x-card>
+
+        @include('invoices.partials.number-order-modal')
+    </form>
+
+    <script type="module">
+        jalaliDatepicker.startWatch();
+    </script>
+</x-app-layout>

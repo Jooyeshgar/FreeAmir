@@ -83,7 +83,7 @@ The sales payment document is separate from the invoice document:
 - Debit: cash or bank.
 - Credit: the customer's account.
 
-See the [invoice payments guide](invoice-payments.en.md) for details.
+See the [invoice payments guide](../../payments/payments.en.md) for details.
 
 ## Submit to Moadian
 

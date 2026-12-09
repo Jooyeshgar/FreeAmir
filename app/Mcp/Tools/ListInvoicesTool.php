@@ -28,7 +28,7 @@ class ListInvoicesTool extends AccountingTool
             'type' => $schema->string()->description('Optional invoice type filter: buy, sell, return_buy, return_sell, void, or beginning_inventory.')->enum(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'beginning_inventory']),
             'external_reference_id' => $schema->string()->max(100)->description('Optional exact external reference ID filter (e.g. "fnirsi:FN-180625").'),
             'include_items' => $schema->boolean()->description('Include line items for each invoice (default: false).'),
-            'status' => $schema->string()->description('Optional invoice status filter (e.g. pending, pre_invoice, approved, rejected, partially_paid, paid; numeric status values are also accepted).'),
+            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription()),
             'customer_id' => $schema->integer()->min(1)->description('Optional customer ID filter.'),
             'date_from' => $schema->string()->description('Optional Gregorian start date (YYYY-MM-DD).'),
             'date_to' => $schema->string()->description('Optional Gregorian end date (YYYY-MM-DD).'),
@@ -70,15 +70,18 @@ class ListInvoicesTool extends AccountingTool
             return $this->error(__('Invalid invoice type.'));
         }
 
-        $invoiceStatus = isset($arguments['status']) ? InvoiceStatus::tryFromName((string) $arguments['status']) : null;
-        if (isset($arguments['status']) && $invoiceStatus === null) {
-            return $this->error(__('Invalid invoice status.'));
+        $invoiceStatuses = null;
+        if (isset($arguments['status'])) {
+            $invoiceStatuses = InvoiceStatus::resolveMany((string) $arguments['status']);
+            if ($invoiceStatuses === null) {
+                return $this->error(__('Invalid invoice status.').' '.implode(', ', [...InvoiceStatus::valueNames(), InvoiceStatus::AWAITING_APPROVAL_ALIAS]));
+            }
         }
 
         $paginator = InvoiceService::searchQuery([
             'q' => $arguments['query'] ?? '',
             'invoice_type' => $invoiceType,
-            'status' => $invoiceStatus,
+            'status' => $invoiceStatuses,
             'customer_id' => $arguments['customer_id'] ?? null,
             'date_from' => $arguments['date_from'] ?? null,
             'date_to' => $arguments['date_to'] ?? null,

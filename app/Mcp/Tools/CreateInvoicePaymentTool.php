@@ -20,7 +20,7 @@ class CreateInvoicePaymentTool extends AccountingTool
 {
     protected string $name = 'create_invoice_payment';
 
-    protected string $description = 'Record a cash or bank payment for an eligible invoice in the selected authorized open fiscal year. The approved payment document is posted in the same operation and the invoice status is updated. Only call when the user explicitly asks to record a payment. Retrying can record a duplicate payment. Before retrying, verify the invoice payments with get_invoice, which requires invoices.show. Grant both invoices.payments.store and invoices.show when creating a restricted payment token.';
+    protected string $description = 'Record a cash or bank payment for an eligible invoice in the selected authorized open fiscal year. The payment awaits approval before it posts an accounting document or contributes to the paid amount. Only call when the user explicitly asks to record a payment. Retrying can record a duplicate payment. Before retrying, verify the invoice payments with get_invoice, which requires invoices.show. Grant both invoices.payments.store and invoices.show when creating a restricted payment token.';
 
     protected bool $readOnlyHint = false;
 
@@ -95,7 +95,7 @@ class CreateInvoicePaymentTool extends AccountingTool
                 'invoice_id' => $invoice->id,
                 'fiscal_year_id' => $fiscalYear->id,
                 'status' => $invoice->status->valueName(),
-                'message' => __('Payment recorded successfully.'),
+                'message' => __('Payment recorded successfully; it is awaiting approval.'),
             ]);
         });
     }

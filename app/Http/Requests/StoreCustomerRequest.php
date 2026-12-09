@@ -30,6 +30,27 @@ class StoreCustomerRequest extends FormRequest
     {
         /** @var Customer|null $customer */
         $customer = $this->route('customer');
+
+        return [
+            ...self::profileRules($customer, $this->input('group_id')),
+            'fax' => 'nullable|string',
+            'web_page' => 'nullable|max:50|string|regex:/^[\w\d\s]*$/u',
+            'responsible' => 'nullable|string|max:50',
+            'connector' => 'nullable|string|max:50',
+            'group_id' => 'required|exists:customer_groups,id|integer',
+            'subject_code' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]+$/'],
+            'rep_via_email' => 'boolean',
+            'acc_name_1' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
+            'acc_no_1' => 'nullable|string|max:30|regex:/^[\w\d\s]*$/u',
+            'acc_bank_1' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
+            'acc_name_2' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
+            'acc_no_2' => 'nullable|string|max:30|regex:/^[\w\d\s]*$/u',
+            'acc_bank_2' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
+        ];
+    }
+
+    public static function profileRules(?Customer $customer, mixed $groupId): array
+    {
         $customerId = $customer?->id;
 
         return [
@@ -39,7 +60,7 @@ class StoreCustomerRequest extends FormRequest
                 'string',
                 'regex:/^[\w\d\s]*$/u',
                 Rule::unique('customers', 'name')
-                    ->where('group_id', $this->input('group_id'))
+                    ->where('group_id', $groupId)
                     ->ignore($customerId),
             ],
             'phone' => [
@@ -51,6 +72,7 @@ class StoreCustomerRequest extends FormRequest
                     ->where('fiscal_year_id', getActiveFiscalYear())
                     ->ignore($customerId),
             ],
+            'company_phone' => ['nullable', 'string', 'max:15', 'regex:/\A[0-9]+\z/'],
             'mobile' => [
                 'nullable',
                 'string',
@@ -60,25 +82,13 @@ class StoreCustomerRequest extends FormRequest
                     ->where('fiscal_year_id', getActiveFiscalYear())
                     ->ignore($customerId),
             ],
-            'fax' => 'nullable|string',
-            'address' => 'nullable|max:100|string|regex:/^[\w\d\s]*$/u',
+            'address' => 'nullable|string|max:100',
             'postal_code' => 'nullable|string|max:15',
             'email' => 'nullable|email|max:64',
             'ecnmcs_code' => 'nullable|string|max:20',
+            'registration_number' => 'nullable|string|max:20',
             'personal_code' => 'nullable|string|max:15',
-            'web_page' => 'nullable|max:50|string|regex:/^[\w\d\s]*$/u',
-            'responsible' => 'nullable|string|max:50',
-            'connector' => 'nullable|string|max:50',
-            'group_id' => 'required|exists:customer_groups,id|integer',
-            'subject_code' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]+$/'],
-            'desc' => 'nullable|max:150|string|regex:/^[\w\d\s]*$/u',
-            'rep_via_email' => 'boolean',
-            'acc_name_1' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
-            'acc_no_1' => 'nullable|string|max:30|regex:/^[\w\d\s]*$/u',
-            'acc_bank_1' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
-            'acc_name_2' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
-            'acc_no_2' => 'nullable|string|max:30|regex:/^[\w\d\s]*$/u',
-            'acc_bank_2' => 'nullable|string|max:50|regex:/^[\w\d\s]*$/u',
+            'desc' => 'nullable|string|max:150',
             'type' => ['required', Rule::in(CustomerType::valueNames())],
         ];
     }

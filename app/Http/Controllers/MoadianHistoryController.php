@@ -58,10 +58,11 @@ class MoadianHistoryController extends Controller
         $moadianHistories = $query->latest()->paginate(30)->withQueryString();
 
         $referenceNumber = $invoice->moadianReferenceNumber();
+        $canCheckStatus = $referenceNumber || $invoice->hasPendingMoadianSubmission();
 
         $fiscalYearClosed = $invoice->fiscalYear?->isClosed() ?? false;
 
-        return view('moadian-histories.show', compact('moadianHistories', 'invoice', 'latestHistoryStatus', 'referenceNumber', 'fiscalYearClosed'));
+        return view('moadian-histories.show', compact('moadianHistories', 'invoice', 'latestHistoryStatus', 'referenceNumber', 'canCheckStatus', 'fiscalYearClosed'));
     }
 
     public function checkStatus(Invoice $invoice): RedirectResponse
@@ -70,13 +71,17 @@ class MoadianHistoryController extends Controller
         abort_unless($hasAccess, 403);
         $referenceNumber = $invoice->moadianReferenceNumber();
 
-        if (! $referenceNumber) {
+        if (! $referenceNumber && ! $invoice->hasPendingMoadianSubmission()) {
             return redirect()->back()->with('error', __('No reference number available to check status.'));
         }
 
         $statusData = $this->moadianService->moadianStatus($referenceNumber, $invoice);
 
-        if (strtoupper($statusData['status'] ?? '') === 'FAILED') {
+        if ($statusData['pending'] ?? false) {
+            return redirect()->back()->with('error', __('The Moadian submission result is still pending. Check again later.'));
+        }
+
+        if (strtoupper($statusData['status'] ?? '') === 'FAILED' && ! ($statusData['resolved'] ?? false)) {
             return redirect()->back()->with('error', __('Failed to check status from Moadian. Please try again.'));
         }
 

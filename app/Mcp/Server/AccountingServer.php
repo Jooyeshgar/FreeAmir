@@ -34,6 +34,7 @@ use App\Mcp\Tools\ListDocumentsTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
 use App\Mcp\Tools\ListSubjectsTool;
+use App\Mcp\Tools\UpdateCustomerTool;
 use App\Mcp\Tools\UpdateDocumentTool;
 use App\Mcp\Tools\UpdateInvoiceTool;
 use App\Mcp\Tools\UpdateProductTool;
@@ -49,7 +50,7 @@ class AccountingServer extends Server
 
     protected array $capabilities = [self::CAPABILITY_TOOLS => ['listChanged' => false]];
 
-    protected array $tools = [
+    private const TOOL_CLASSES = [
         GetCurrentContextTool::class,
         GetProfitLossTool::class,
         GetFinancialSummaryTool::class,
@@ -72,6 +73,7 @@ class AccountingServer extends Server
         ListChequebooksTool::class,
         ListActivityLogsTool::class,
         CreateCustomerTool::class,
+        UpdateCustomerTool::class,
         CreateProductTool::class,
         CreateInvoiceTool::class,
         CreateInvoicePaymentTool::class,
@@ -84,6 +86,13 @@ class AccountingServer extends Server
         UpdateInvoiceTool::class,
         UpdateProductTool::class,
     ];
+
+    protected array $tools = self::TOOL_CLASSES;
+
+    public static function toolClasses(): array
+    {
+        return self::TOOL_CLASSES;
+    }
 
     private ?string $token = null;
 

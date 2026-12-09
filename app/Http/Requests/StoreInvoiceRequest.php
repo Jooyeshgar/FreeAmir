@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Service;
 use App\Models\WarehouseProductStock;
 use App\Services\InvoiceNumberService;
+use App\Services\InvoiceService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -31,8 +32,13 @@ class StoreInvoiceRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        // Adjust permission if you have a policy/ability; keep permissive for now
-        return auth()->check() && ! $this->routeInvoice()?->isSentToMoadian();
+        if (! auth()->check()) {
+            return false;
+        }
+
+        $invoice = $this->routeInvoice();
+
+        return ! $invoice?->isSentToMoadian() || InvoiceService::canEditSentToMoadian($invoice, auth()->user());
     }
 
     protected function failedAuthorization(): void
@@ -127,11 +133,13 @@ class StoreInvoiceRequest extends FormRequest
             $transactions = $this->input('transactions', []);
             $invoiceType = $this->effectiveInvoiceType();
             $inputDate = $this->input('date');
-            $invoice = $this->route('invoice');
-            $isApproved = $this->has('approve');
+            $invoice = $this->routeInvoice();
+            $isApproved = $this->has('approve')
+                || ($invoice?->status->isApprovedOrSettled() && InvoiceService::canEditSentToMoadian($invoice, $this->user()));
 
             if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
-                $conflict = app(InvoiceNumberService::class)->orderConflict(
+                $numbers = app(InvoiceNumberService::class);
+                $conflict = $numbers->orderConflict(
                     $invoiceType,
                     (int) $this->input('invoice_number'),
                     (string) $inputDate,
@@ -139,7 +147,7 @@ class StoreInvoiceRequest extends FormRequest
                     $invoice instanceof Invoice ? $invoice->id : null,
                 );
                 if ($conflict?->type === 'warning' && $this->canConfirmNumberOrder()) {
-                    $token = $this->numberOrderToken((string) $invoiceType, (int) $this->input('invoice_number'), (string) $inputDate, $invoice instanceof Invoice ? $invoice->id : null);
+                    $token = $numbers->confirmationToken((string) $invoiceType, (int) $this->input('invoice_number'), (string) $inputDate, $invoice instanceof Invoice ? $invoice->id : null);
                     if (! hash_equals($token, (string) $this->input('confirm_number_order'))) {
                         $this->numberOrderWarning = $conflict->text;
                         $this->numberOrderToken = $token;
@@ -365,12 +373,6 @@ class StoreInvoiceRequest extends FormRequest
                 ->with('number_order_token', $this->numberOrderToken)
                 ->with('number_order_approve', $this->has('approve')));
         }
-    }
-
-    /** Confirmation is valid only for the exact type, number, date and invoice that were warned about. */
-    private function numberOrderToken(string $type, int $number, string $date, ?int $invoiceId): string
-    {
-        return hash_hmac('sha256', implode('|', [$type, $number, $date, $invoiceId ?? '']), (string) config('app.key'));
     }
 
     private function canConfirmNumberOrder(): bool

@@ -764,6 +764,132 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame('Bank fees', Subject::findOrFail($targetConfig->value)->name);
     }
 
+    public function test_invoice_transfer_rejects_a_duplicate_without_creating_more_invoices_payments_or_documents(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 40);
+
+        $firstResult = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertTrue($firstResult['success'], json_encode($firstResult));
+        $targetInvoice = Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->sole();
+        $targetPayment = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->sole();
+        $this->assertNotNull($targetPayment->document_id);
+
+        $sourceNumber = $invoice->fresh()->number;
+        $invoiceCount = Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count();
+        $paymentCount = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->count();
+        $documentCount = Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count();
+
+        $duplicateResult = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertFalse($duplicateResult['success']);
+        $this->assertContains(__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $sourceNumber]), $duplicateResult['errors']);
+        $this->assertSame($invoiceCount, Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
+        $this->assertSame($paymentCount, Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->count());
+        $this->assertSame($documentCount, Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
+    }
+
+    public function test_invoice_transfer_blocks_retry_of_a_renumbered_legacy_copy_with_a_payment(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 40);
+        $firstResult = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+        $this->assertTrue($firstResult['success'], json_encode($firstResult));
+
+        $targetInvoice = Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->sole();
+        $this->assertNotEquals($invoice->number, $targetInvoice->number);
+        $targetInvoice->forceFill(['transferred_from_invoice_id' => null])->saveQuietly();
+        $payment = Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->sole();
+        $this->assertNotNull($payment->document_id);
+        $documentCount = Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count();
+
+        $response = $this->post(route('invoices.transfer', $invoice), ['target_fiscal_year_id' => $this->target->id]);
+
+        $expectedError = __('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
+            'source' => $invoice->fresh()->number,
+            'target' => $targetInvoice->number,
+        ]);
+        $response->assertRedirect(route('invoices.show', $invoice))
+            ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
+        $this->assertSame(1, Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
+        $this->assertSame($payment->id, Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->sole()->id);
+        $this->assertSame($documentCount, Document::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
+    }
+
+    public function test_invoice_transfer_allows_a_same_number_invoice_with_different_amount_in_target(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $targetCustomer = Customer::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->sole();
+        $this->makeInvoice($this->target, [
+            'number' => $invoice->number,
+            'date' => $invoice->date,
+            'invoice_type' => $invoice->invoice_type,
+            'customer_id' => $targetCustomer->id,
+            'amount' => 999,
+        ]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame(2, Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
+    }
+
+    public function test_sent_invoice_transfer_recognizes_a_legacy_copy_by_tax_id(): void
+    {
+        [$invoice] = $this->makeSentSaleForTransfer();
+        $existing = $this->makeInvoice($this->target, [
+            'number' => $invoice->number,
+            'invoice_type' => $invoice->invoice_type,
+            'taxID' => $invoice->taxID,
+        ]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame([__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $invoice->number])], $result['errors']);
+        $this->assertSame([$existing->id], $this->targetInvoices()->modelKeys());
+    }
+
+    public function test_sent_invoice_transfer_allows_a_matching_invoice_with_a_different_tax_id(): void
+    {
+        [$invoice] = $this->makeSentSaleForTransfer();
+        $targetCustomer = Customer::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->sole();
+        $this->makeInvoice($this->target, [
+            'number' => 1,
+            'date' => $invoice->date,
+            'invoice_type' => $invoice->invoice_type,
+            'customer_id' => $targetCustomer->id,
+            'amount' => $invoice->amount,
+            'taxID' => 'different-tax-id',
+        ]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertCount(2, $this->targetInvoices());
+    }
+
+    public function test_return_transfer_does_not_create_another_copy_of_a_renumbered_legacy_original(): void
+    {
+        [$original] = $this->makeSaleForTransfer();
+        $result = FiscalYearTransferService::transferInvoice($original, $this->target->id, $this->user);
+        $this->assertTrue($result['success'], json_encode($result));
+        $targetOriginal = $this->targetInvoices()->sole();
+        $this->assertNotEquals($original->number, $targetOriginal->number);
+        $targetOriginal->forceFill(['transferred_from_invoice_id' => null])->saveQuietly();
+        $return = $this->makeReturnForTransfer($original, '2023-06-02');
+
+        $result = FiscalYearTransferService::transferInvoice($return, $this->target->id, $this->user);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame([__('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
+            'source' => $original->fresh()->number,
+            'target' => $targetOriginal->number,
+        ])], $result['errors']);
+        $this->assertSame([$targetOriginal->id], $this->targetInvoices()->modelKeys());
+    }
+
     private function recordTransferPayment(Invoice $invoice, int $amount, int $fee = 0): void
     {
         $this->setTransferCustomerSubject($invoice->customer);
@@ -779,6 +905,7 @@ class FiscalYearTransferTest extends TestCase
             'amount' => $amount, 'subject_id' => $cash->id, 'bank_service_fee' => $fee,
         ]);
         $this->assertFalse($decision->hasErrors(), $decision->toText());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
     }
 
     public function test_invoice_transfer_can_create_missing_dependencies_and_recreate_their_subject_trees(): void
@@ -837,6 +964,235 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($targetCustomer->id, (int) $targetCustomerSubject->subjectable_id);
         $this->assertDatabaseHas('subjects', ['fiscal_year_id' => $this->target->id, 'code' => '800001', 'name' => 'Widget']);
         $this->assertDatabaseHas('subjects', ['fiscal_year_id' => $this->target->id, 'code' => '900001', 'name' => 'Consulting']);
+    }
+
+    public function test_invoice_transfer_attaches_source_subject_to_existing_target_customer_when_dependencies_are_enabled(): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $sourceRoot = $this->makeSubject($this->source, '700', 'Customers');
+        $sourceSubject = $this->makeSubject($this->source, '700001', 'ACME', $sourceRoot);
+        $sourceSubject->subjectable()->associate($sourceCustomer);
+        $sourceSubject->save();
+        $sourceCustomer->updateQuietly(['subject_id' => $sourceSubject->id]);
+
+        $sourceService = $this->makeService($this->source, 'Consulting', 'S1');
+        $sourceService->update(['subject_id' => $this->makeSubject($this->source, '800001', 'Consulting revenue')->id]);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $targetService = $this->makeService($this->target, 'Consulting', 'S2');
+        $targetRevenueSubject = $this->makeSubject($this->target, '800001', 'Consulting revenue');
+        $targetService->update(['subject_id' => $targetRevenueSubject->id]);
+        $this->assertSame($targetRevenueSubject->id, (int) Service::withoutGlobalScopes()->findOrFail($targetService->id)->subject_id);
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->addServiceItem($invoice, $sourceService);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user, true);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertEmpty($result['warnings'], json_encode($result));
+        $this->activate($this->target);
+        $targetCustomer = Customer::findOrFail($targetCustomer->id);
+        $targetSubject = $targetCustomer->subject;
+        $this->assertNotNull($targetSubject);
+        $this->assertSame($sourceSubject->code, $targetSubject->code);
+        $this->assertSame($targetCustomer->id, (int) $targetSubject->subjectable_id);
+        $this->assertSame($targetCustomer->subject_id, $targetSubject->id);
+        $targetRoot = Subject::where('code', $sourceRoot->code)->sole();
+        $this->assertSame((int) $targetRoot->id, (int) $targetSubject->parent_id);
+        $transferredInvoice = Invoice::sole();
+        $this->assertSame($targetCustomer->id, (int) $transferredInvoice->customer_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $transferredInvoice->status);
+        $this->assertNotNull($transferredInvoice->document->approved_at);
+        $this->assertEquals(0, $transferredInvoice->document->transactions()->sum('value'));
+        $this->assertDatabaseHas('transactions', [
+            'document_id' => $transferredInvoice->document_id,
+            'subject_id' => $targetSubject->id,
+            'value' => -100,
+        ]);
+        $this->assertDatabaseHas('transactions', [
+            'document_id' => $transferredInvoice->document_id,
+            'subject_id' => $targetRevenueSubject->id,
+            'value' => 100,
+        ]);
+    }
+
+    #[DataProvider('customerSubjectCollisionCases')]
+    public function test_invoice_transfer_rejects_a_customer_subject_code_already_in_use(bool $hasTargetCustomer, bool $hasMorphOwner): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->recordTransferPayment($invoice, 40);
+        $sourceSubject = $sourceCustomer->subject()->sole();
+
+        if ($hasTargetCustomer) {
+            $this->makeCustomer($this->target, $sourceCustomer->name);
+        }
+        $otherCustomer = $this->makeCustomer($this->target, 'Other customer');
+        $occupiedSubject = $this->makeSubject($this->target, $sourceSubject->code, $otherCustomer->name);
+        if ($hasMorphOwner) {
+            $otherCustomer->subject()->save($occupiedSubject);
+        }
+        $otherCustomer->updateQuietly(['subject_id' => $occupiedSubject->id]);
+
+        $response = $this->post(route('invoices.transfer', $invoice), [
+            'target_fiscal_year_id' => $this->target->id,
+            'transfer_dependencies' => true,
+        ]);
+
+        $expectedError = __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', [
+            'code' => $occupiedSubject->formattedCode(),
+        ]);
+        $response->assertRedirect(route('invoices.show', $invoice))
+            ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
+        $this->activate($this->target);
+        $this->assertSame($occupiedSubject->id, (int) $otherCustomer->fresh()->subject_id);
+        $this->assertSame($hasMorphOwner ? $otherCustomer->getMorphClass() : null, $occupiedSubject->fresh()->subjectable_type);
+        $this->assertEquals($hasMorphOwner ? $otherCustomer->id : null, $occupiedSubject->fresh()->subjectable_id);
+        $this->assertSame(1, Subject::count());
+        $this->assertSame(0, Customer::where('name', $sourceCustomer->name)->whereNotNull('subject_id')->count());
+        $this->assertSame($hasTargetCustomer ? 2 : 1, Customer::count());
+        $this->assertSame(0, Invoice::count());
+        $this->assertSame(1, Payment::count());
+        $this->assertSame(0, Document::count());
+    }
+
+    public static function customerSubjectCollisionCases(): array
+    {
+        return [
+            'existing customer and occupied subject' => [true, true],
+            'legacy subject link' => [true, false],
+            'new customer and occupied subject' => [false, true],
+        ];
+    }
+
+    public function test_invoice_transfer_keeps_service_revenue_subject_separate_from_customer(): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $sourceSubject = $this->makeSubject($this->source, '700001', 'ACME');
+        $sourceCustomer->subject()->save($sourceSubject);
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $targetRevenueSubject = $this->makeSubject($this->target, $sourceSubject->code, 'Consulting revenue');
+        $sourceService = $this->makeService($this->source, 'Consulting', 'S1');
+        $targetService = $this->makeService($this->target, 'Consulting', 'S1');
+        $targetService->update(['subject_id' => $targetRevenueSubject->id]);
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->addServiceItem($invoice, $sourceService);
+
+        $response = $this->post(route('invoices.transfer', $invoice), [
+            'target_fiscal_year_id' => $this->target->id,
+            'transfer_dependencies' => true,
+        ]);
+
+        $expectedError = __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', [
+            'code' => $targetRevenueSubject->formattedCode(),
+        ]);
+        $response->assertRedirect(route('invoices.show', $invoice))
+            ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
+        $this->activate($this->target);
+        $this->assertNull($targetCustomer->fresh()->subject_id);
+        $this->assertNull($targetRevenueSubject->fresh()->subjectable_type);
+        $this->assertSame($targetRevenueSubject->id, (int) $targetService->fresh()->subject_id);
+        $this->assertSame(0, Invoice::count());
+        $this->assertSame(0, Document::count());
+
+        $targetCustomerSubject = $this->makeSubject($this->target, '700002', 'ACME');
+        $targetCustomer->subject()->save($targetCustomerSubject);
+        $this->activate($this->source);
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user, true);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->activate($this->target);
+        $targetInvoice = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $targetInvoice->status);
+        $this->assertEquals(100, $targetInvoice->document->transactions()->where('subject_id', $targetRevenueSubject->id)->sole()->value);
+        $this->assertEquals(-100, $targetInvoice->document->transactions()->where('subject_id', $targetCustomerSubject->id)->sole()->value);
+    }
+
+    public function test_invoice_transfer_repairs_a_legacy_customer_link_to_a_service_revenue_subject(): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $sourceCustomerSubject = $this->makeSubject($this->source, '700001', 'ACME');
+        $sourceCustomer->subject()->save($sourceCustomerSubject);
+        $sourceCustomer->updateQuietly(['subject_id' => $sourceCustomerSubject->id]);
+
+        $sourceService = $this->makeService($this->source, 'Consulting', 'S1');
+        $sourceServiceSubject = $this->makeSubject($this->source, '800001', 'Consulting revenue');
+        $sourceService->update(['subject_id' => $sourceServiceSubject->id]);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $targetService = $this->makeService($this->target, 'Consulting', 'S1');
+        $targetRevenueSubject = $this->makeSubject($this->target, '800001', 'Consulting revenue');
+        $targetService->update(['subject_id' => $targetRevenueSubject->id]);
+        $targetCustomer->updateQuietly(['subject_id' => $targetRevenueSubject->id]);
+
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'invoice_type' => InvoiceType::SELL,
+            'amount' => 100,
+        ]);
+        $this->addServiceItem($invoice, $sourceService);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user, true);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->activate($this->target);
+
+        $transferredCustomer = Customer::findOrFail($targetCustomer->id);
+        $customerSubject = $transferredCustomer->subject;
+        $this->assertNotNull($customerSubject);
+        $this->assertSame($sourceCustomerSubject->code, $customerSubject->code);
+        $this->assertNotSame($targetRevenueSubject->id, $customerSubject->id);
+        $this->assertSame($customerSubject->id, $transferredCustomer->subject_id);
+        $this->assertSame($targetRevenueSubject->id, $targetService->fresh()->subject_id);
+
+        $transferredInvoice = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $transferredInvoice->status);
+        $this->assertEquals(0, $transferredInvoice->document->transactions()->sum('value'));
+        $this->assertEquals(100, $transferredInvoice->document->transactions()->where('subject_id', $targetRevenueSubject->id)->sole()->value);
+        $this->assertEquals(-100, $transferredInvoice->document->transactions()->where('subject_id', $customerSubject->id)->sole()->value);
+    }
+
+    public function test_invoice_transfer_without_dependencies_keeps_missing_customer_subject_and_warns(): void
+    {
+        $sourceCustomer = $this->makeCustomer($this->source, 'ACME');
+        $sourceSubject = $this->makeSubject($this->source, '700001', 'ACME');
+        $sourceSubject->subjectable()->associate($sourceCustomer);
+        $sourceSubject->save();
+        $sourceCustomer->updateQuietly(['subject_id' => $sourceSubject->id]);
+
+        $targetCustomer = $this->makeCustomer($this->target, 'ACME');
+        $invoice = $this->makeInvoice($this->source, [
+            'customer_id' => $sourceCustomer->id,
+            'amount' => 100,
+        ]);
+        $sourceNumber = $invoice->fresh()->number;
+        $expectedWarning = __('Invoice #:number was transferred as unapproved. :reason', [
+            'number' => $sourceNumber,
+            'reason' => __('The account side has no accounting subject.'),
+        ]);
+
+        $response = $this->post(route('invoices.transfer', $invoice), ['target_fiscal_year_id' => $this->target->id]);
+
+        $response->assertSessionHas('success')->assertSessionHas('warning', [$expectedWarning]);
+        $this->activate($this->target);
+        $targetInvoice = Invoice::sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $targetInvoice->status);
+        $this->assertNull($targetInvoice->document_id);
+        $this->assertNull(Customer::findOrFail($targetCustomer->id)->subject_id);
+        $this->assertSame(0, Subject::count());
+        $this->assertSame(0, Document::count());
     }
 
     public function test_invoice_transfer_reuses_target_product_with_same_external_sku(): void
@@ -1163,6 +1519,7 @@ class FiscalYearTransferTest extends TestCase
         $cash = $this->makeSubject($this->source, '100001', 'Cash account', $cashRoot);
         $paymentService = app(PaymentService::class);
         $paymentService->createPayment($this->user, $invoice, ['amount' => $amount, 'subject_id' => $cash->id]);
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertSame($status, $invoice->fresh()->status);
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
@@ -1382,6 +1739,7 @@ class FiscalYearTransferTest extends TestCase
             'date' => '2023-06-03',
         ]);
         $this->assertFalse($payment->hasErrors(), $payment->toText());
+        $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $postedReturn->payments()->latest('id')->firstOrFail())->hasErrors());
         $this->assertSame($status, $postedReturn->fresh()->status);
 
         $stock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();

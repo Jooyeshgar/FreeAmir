@@ -40,6 +40,10 @@ class ConfigLoader
 
     private function apply(Config $config): void
     {
+        if ($config->key === 'ai_api_token') {
+            return;
+        }
+
         config(['amir.'.$config->key => $config->value]);
 
         if ($config->key === 'app_activity_logger_enabled') {

@@ -37,7 +37,7 @@ On the invoice page, paying by cheque opens a dialog. Saving creates a cheque an
 - The cheque counterparty must match the invoice counterparty.
 - Amount cannot exceed the invoice's unpaid balance.
 
-See [Invoice Payments](../../invoices/sells/sell/invoice-payments.en.md) and the [invoice guides](../../invoices/README.en.md).
+See [Invoice Payments](../../invoices/payments/payments.en.md) and the [invoice guides](../../invoices/README.en.md).
 
 ## Statuses and lifecycle events
 

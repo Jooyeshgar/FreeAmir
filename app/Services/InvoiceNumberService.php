@@ -6,11 +6,29 @@ use App\DTO\DomainValidationMessage;
 use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class InvoiceNumberService
 {
+    public static function decimalNumber(int|float|string $number): string
+    {
+        if (is_float($number)) {
+            return sprintf('%.2F', $number);
+        }
+
+        [$whole, $fraction] = explode('.', (string) $number, 2) + [1 => ''];
+
+        return (string) (int) $whole.'.'.str_pad($fraction, 2, '0');
+    }
+
+    /** Confirmation applies to the submitted type, number, date, and invoice. */
+    public function confirmationToken(string $type, int|string $number, string $date, ?int $invoiceId): string
+    {
+        return hash_hmac('sha256', implode('|', [$type, $number, $date, $invoiceId ?? '']), (string) config('app.key'));
+    }
+
     /** Return the conflict text as a hard error for callers without an interactive confirmation (void, fiscal-year transfer); the text is worded as a warning. */
     public function orderViolation(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?string
     {
@@ -26,7 +44,7 @@ class InvoiceNumberService
      * Purchases (buy, return_buy) and sales (sell, return_sell) are separate sequences; a void belongs to the sequence of the invoice it references.
      * Conflicts with invoices sent to Moadian are blocking; other conflicts can be confirmed in the invoice form.
      */
-    public function orderConflict(InvoiceType|string $type, int|float $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?DomainValidationMessage
+    public function orderConflict(InvoiceType|string $type, int|float|string $number, string $date, ?int $fiscalYearId = null, ?int $exceptInvoiceId = null, ?int $returnedInvoiceId = null): ?DomainValidationMessage
     {
         $type = $type instanceof InvoiceType ? $type : InvoiceType::fromName($type);
         $referenceType = $type === InvoiceType::VOID ? Invoice::withoutGlobalScopes()->find($returnedInvoiceId)?->invoice_type : $type;
@@ -40,10 +58,11 @@ class InvoiceNumberService
         $sequence = $this->sequenceQuery($sequenceTypes, $fiscalYearId)
             ->with('moadianHistories')
             ->when($exceptInvoiceId, fn ($query) => $query->whereKeyNot($exceptInvoiceId));
+        $operand = $this->numberOperand($number);
 
         $conflicts = (clone $sequence)->where(fn ($query) => $query
-            ->where(fn ($lower) => $lower->where('number', '<', $number)->whereDate('date', '>', $date))
-            ->orWhere(fn ($higher) => $higher->where('number', '>', $number)->whereDate('date', '<', $date)))
+            ->where(fn ($lower) => $lower->where('number', '<', $operand)->whereDate('date', '>', $date))
+            ->orWhere(fn ($higher) => $higher->where('number', '>', $operand)->whereDate('date', '<', $date)))
             ->orderBy('number')->get();
 
         if ($conflicts->isEmpty()) {
@@ -53,28 +72,42 @@ class InvoiceNumberService
         $sent = $conflicts->first(fn (Invoice $invoice) => $invoice->isSentToMoadian());
         if ($sent) {
             return new DomainValidationMessage('error', __('Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.', [
-                'number' => localizeNumber((string) (float) $number), 'other' => localizeNumber((string) (float) $sent->number), 'date' => formatDate($sent->date, 'Y/m/d'),
+                'number' => $this->localizedNumber($number), 'other' => $this->localizedNumber($sent->number), 'date' => formatDate($sent->date, 'Y/m/d'),
             ]));
         }
 
         $other = $conflicts->first();
 
         return new DomainValidationMessage('warning', __('The invoice number you are saving or changing (:number) conflicts in order with invoice :other dated :date. A higher number should belong to a later date.', [
-            'number' => localizeNumber((string) (float) $number), 'other' => localizeNumber((string) (float) $other->number), 'date' => formatDate($other->date, 'Y/m/d'),
+            'number' => $this->localizedNumber($number), 'other' => $this->localizedNumber($other->number), 'date' => formatDate($other->date, 'Y/m/d'),
         ]));
     }
 
-    public function numberIsTaken(InvoiceType $type, float $number, int $fiscalYearId, ?int $returnedInvoiceId): bool
+    public function numberIsTaken(InvoiceType $type, float|string $number, int $fiscalYearId, ?int $returnedInvoiceId): bool
     {
         $referenceType = $type === InvoiceType::VOID ? Invoice::withoutGlobalScopes()->find($returnedInvoiceId)?->invoice_type : $type;
         $sequenceTypes = $this->sequenceTypes($referenceType);
+        $operand = $this->numberOperand($number);
 
-        if ($sequenceTypes && $this->sequenceQuery($sequenceTypes, $fiscalYearId)->where('number', $number)->exists()) {
+        if ($sequenceTypes && $this->sequenceQuery($sequenceTypes, $fiscalYearId)->where('number', $operand)->exists()) {
             return true;
         }
 
         return Invoice::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)
-            ->where('invoice_type', $type)->where('number', $number)->exists();
+            ->where('invoice_type', $type)->where('number', $operand)->exists();
+    }
+
+    private function numberOperand(int|float|string $number): int|float|Closure
+    {
+        // Comparing a DECIMAL column with a string in MySQL can coerce both to floating point.
+        return is_string($number)
+            ? fn ($query) => $query->selectRaw('cast(? as decimal(16, 2))', [$number])
+            : $number;
+    }
+
+    private function localizedNumber(int|float|string $number): string
+    {
+        return localizeNumber(rtrim(rtrim(self::decimalNumber($number), '0'), '.'));
     }
 
     /**
