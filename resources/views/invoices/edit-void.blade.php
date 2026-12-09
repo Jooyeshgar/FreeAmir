@@ -18,6 +18,10 @@
                     input_value="{{ old('invoice_number', formatDocumentNumber($invoice->number)) }}" />
                 <x-text-input title="{{ __('Title') }}" input_name="title" maxlength="255"
                     input_value="{{ old('title', $invoice->title) }}" />
+                @include('invoices.forms.warehouse-select', [
+                    'warehouseClass' => 'w-full',
+                    'selectedWarehouseIdOverride' => old('warehouse_id', $invoice->warehouse_id),
+                ])
             </div>
 
             <div class="card-actions mt-4 justify-start sm:justify-end">

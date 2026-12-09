@@ -175,7 +175,7 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->get(route('invoices.show', $void))->assertOk()->assertSee(route('invoices.edit', $void), false);
         $this->get(route('invoices.edit', $void))->assertOk()
-            ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertDontSee('name="warehouse_id"', false);
+            ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertSee('name="warehouse_id"', false);
 
         $this->put(route('invoices.update', $void), [
             'date' => '۱۴۰۵/۰۴/۱۳',
@@ -208,6 +208,42 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertNull($void->fresh()->title);
         $this->assertSame(__('For Void').' '.__('Invoice #').'7015', $document->fresh()->title);
+    }
+
+    public function test_void_invoice_edit_changes_warehouse_and_reposts_stock(): void
+    {
+        $product = $this->createProduct();
+        $mainWarehouse = $product->warehouseStocks()->firstOrFail()->warehouse;
+
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->get(route('invoices.void-form', $sell))->assertOk()->assertSee('name="warehouse_id"', false);
+
+        $this->post(route('invoices.void', $sell), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7013,
+            'warehouse_id' => $mainWarehouse->id,
+        ]);
+        $void = $sell->voidInvoice()->firstOrFail();
+
+        $otherWarehouse = Warehouse::create([
+            'name' => 'انبار مقصد',
+            'code' => 'DESTINATION',
+            'fiscal_year_id' => $this->fiscalYearId,
+        ]);
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12',
+            'invoice_number' => '7013',
+            'title' => null,
+            'warehouse_id' => $otherWarehouse->id,
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $edited = $void->fresh();
+        $this->assertSame($otherWarehouse->id, (int) $edited->warehouse_id);
+        $this->assertSame(6.0, (float) WarehouseProductStock::query()->where('product_id', $product->id)->where('warehouse_id', $mainWarehouse->id)->value('quantity'));
+        $this->assertSame(4.0, (float) WarehouseProductStock::query()->where('product_id', $product->id)->where('warehouse_id', $otherWarehouse->id)->value('quantity'));
+        $this->assertSame(10.0, (float) $this->findProduct($product->id)->quantity);
     }
 
     public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void

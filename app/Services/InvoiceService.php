@@ -16,6 +16,7 @@ use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\User;
+use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use Closure;
@@ -1959,16 +1960,20 @@ class InvoiceService
         return $decision;
     }
 
-    public function updateVoidMetadata(Invoice $invoice, string $date, string $number, ?string $title, bool $numberOrderConfirmed): ?string
+    public function updateVoidMetadata(Invoice $invoice, string $date, string $number, ?string $title, bool $numberOrderConfirmed, ?int $warehouseId = null): ?string
     {
-        return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed): ?string {
+        return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed, $warehouseId): ?string {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->where('invoice_type', InvoiceType::VOID)->lockForUpdate()->findOrFail($invoice->id);
             abort_if($invoice->isSentToMoadian(), 403);
+            $warehouseId ??= (int) $invoice->warehouse_id;
 
             $dateChanged = $date !== $invoice->date->toDateString();
             $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
+            $warehouseChanged = $warehouseId !== (int) $invoice->warehouse_id;
+            $wasApproved = $invoice->status->isApprovedOrSettled();
+            Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
 
             if ($numberChanged && ($message = MoadianService::invoiceSerialError($number)) !== null) {
                 throw ValidationException::withMessages(['invoice_number' => $message]);
@@ -2010,12 +2015,20 @@ class InvoiceService
                 }
             }
 
-            $invoice->fill(['date' => $date, 'title' => $title]);
+            if ($warehouseChanged && $wasApproved) {
+                $this->unapproveInvoice($invoice);
+            }
+
+            $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
             if ($numberChanged) {
                 $invoice->number = $number;
             }
             $invoice->save();
-            $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
+            if ($warehouseChanged && $wasApproved) {
+                $this->approveInvoice($invoice, auth()->user());
+            } else {
+                $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
+            }
 
             return null;
         }, 5);
@@ -2076,15 +2089,17 @@ class InvoiceService
         return mb_substr(__('For Void').' '.($invoice->title ?? (__('Invoice #').$number)), 0, 255);
     }
 
-    public function voidInvoice(Invoice $invoice, User $user, string $date, float $number): array
+    public function voidInvoice(Invoice $invoice, User $user, string $date, float $number, ?int $warehouseId = null): array
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $voidInvoice = null;
 
-        DB::transaction(function () use ($invoice, $user, $date, $number, &$voidInvoice) {
+        DB::transaction(function () use ($invoice, $user, $date, $number, $warehouseId, &$voidInvoice) {
             // Conflict resolution locks the sale before removing its document.
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            $warehouseId ??= (int) $invoice->warehouse_id;
+            Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
             $decision = $this->validateVoidingInvoice($invoice, $date);
             if (! $decision->hasErrors() && ! $invoice->document()->exists()) {
                 $decision->addMessage('error', __('Invoice must be approved before voiding.'));
@@ -2102,6 +2117,7 @@ class InvoiceService
             $voidInvoice->date = $date;
             $voidInvoice->number = $number;
             $voidInvoice->invoice_type = InvoiceType::VOID;
+            $voidInvoice->warehouse_id = $warehouseId;
             $voidInvoice->returned_invoice_id = $invoice->id; // Like a return sell invoice
             $voidInvoice->save();
 

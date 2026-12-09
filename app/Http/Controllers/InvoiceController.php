@@ -39,6 +39,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -457,7 +458,9 @@ class InvoiceController extends Controller
         }
 
         if ($invoice->invoice_type->isVoid()) {
-            return view('invoices.edit-void', compact('invoice'));
+            $warehouses = Warehouse::get();
+
+            return view('invoices.edit-void', compact('invoice', 'warehouses'));
         }
 
         $invoice->load('customer', 'document.transactions', 'items'); // Eager load relationships
@@ -534,6 +537,7 @@ class InvoiceController extends Controller
     {
         if ($invoice->invoice_type->isVoid()) {
             abort_if($invoice->isSentToMoadian(), 403);
+            $request->mergeIfMissing(['warehouse_id' => $invoice->warehouse_id]);
 
             if (is_scalar($request->input('invoice_number'))) {
                 $request->merge([
@@ -545,6 +549,11 @@ class InvoiceController extends Controller
                 'date' => ['required', 'string'],
                 'invoice_number' => ['required', 'regex:/^\d{1,14}(?:\.\d{1,2})?$/D', 'numeric', 'gt:0'],
                 'title' => ['nullable', 'string', 'max:255'],
+                'warehouse_id' => [
+                    'required',
+                    'integer',
+                    Rule::exists('warehouses', 'id')->where('fiscal_year_id', getActiveFiscalYear()),
+                ],
             ]);
 
             $date = jalaliInputToGregorian($validated['date']);
@@ -559,6 +568,7 @@ class InvoiceController extends Controller
                 $number,
                 $validated['title'] ?? null,
                 $confirmed,
+                (int) $validated['warehouse_id'],
             );
 
             if ($warning !== null) {
@@ -567,7 +577,7 @@ class InvoiceController extends Controller
                 }
 
                 return redirect()->route('invoices.edit', $invoice)
-                    ->withInput($request->only(['date', 'invoice_number', 'title']))
+                    ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
                     ->with('number_order_warning', $warning)
                     ->with('number_order_token', $token);
             }
@@ -1082,14 +1092,23 @@ class InvoiceController extends Controller
             return redirect()->route('invoices.show', $invoice)->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
         }
 
-        return view('invoices.forms.void', compact('invoice', 'previousInvoiceNumber'));
+        $warehouses = Warehouse::get();
+
+        return view('invoices.forms.void', compact('invoice', 'previousInvoiceNumber', 'warehouses'));
     }
 
     public function voidInvoice(Request $request, Invoice $invoice)
     {
+        $request->mergeIfMissing(['warehouse_id' => $invoice->warehouse_id]);
+
         $validated = $request->validate([
             'date' => ['required', 'string'],
             'invoice_number' => ['required'],
+            'warehouse_id' => [
+                'required',
+                'integer',
+                Rule::exists('warehouses', 'id')->where('fiscal_year_id', getActiveFiscalYear()),
+            ],
         ]);
 
         $number = convertToInt($validated['invoice_number']);
@@ -1110,7 +1129,7 @@ class InvoiceController extends Controller
             return back()->withInput()->with('error', $orderError);
         }
 
-        $voidInvoice = $this->invoiceService->voidInvoice($invoice, auth()->user(), $date, $number);
+        $voidInvoice = $this->invoiceService->voidInvoice($invoice, auth()->user(), $date, $number, (int) $validated['warehouse_id']);
 
         [$msgType, $msg] = $this->invoiceMessage($voidInvoice, 'voided', true);
 
