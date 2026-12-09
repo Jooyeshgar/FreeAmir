@@ -15,6 +15,8 @@ use App\Mcp\Auth\AuthContext;
 use App\Mcp\Server\AccountingServer;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\AccountingTool;
+use App\Mcp\Tools\ApproveInvoiceTool;
+use App\Mcp\Tools\GetCurrentContextTool;
 use App\Models\FiscalYear;
 use App\Models\User;
 use Laravel\Ai\Attributes\MaxSteps;
@@ -66,6 +68,7 @@ Web Session Context:
 - Default response language: {$defaultLanguage} (or match the user's message language).
 - Current context (already loaded, equivalent to the get_current_context tool; do not call that tool just to read this. The active fiscal year is fixed by the user's web session and cannot be switched from the chat):
 {$contextJson}
+- Invoices and documents you create stay as unapproved drafts. You cannot approve them; tell the user to review and approve the draft manually.
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
 TEXT.$employeeRules;
     }
@@ -129,6 +132,12 @@ TEXT;
                 $adapters = [];
 
                 foreach (AccountingServer::toolClasses() as $toolClass) {
+                    // The current context is already embedded in the instructions. Approving an
+                    // invoice posts documents and moves inventory; users approve manually in the UI.
+                    if (in_array($toolClass, [GetCurrentContextTool::class, ApproveInvoiceTool::class], true)) {
+                        continue;
+                    }
+
                     /** @var AccountingTool $tool */
                     $tool = app($toolClass);
                     if ($tool->shouldRegister()) {
