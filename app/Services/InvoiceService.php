@@ -18,8 +18,11 @@ use App\Models\Service;
 use App\Models\User;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Closure;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,6 +41,148 @@ class InvoiceService
         }
 
         return $invoice->relationLoaded('voidInvoice') ? $invoice->getRelation('voidInvoice') === null : ! $invoice->voidInvoice()->exists();
+    }
+
+    /**
+     * Shared invoice search/filter used by both the REST API and the MCP read tools.
+     * Filter keys: q (number/title/external reference/id search), number (exact),
+     * external_reference_id (exact), invoice_type, status, customer_id,
+     * date_from, date_to (Gregorian Y-m-d), with_customer, with_items.
+     */
+    public static function searchQuery(array $filters = []): Builder
+    {
+        $search = trim((string) ($filters['q'] ?? ''));
+        $invoiceType = $filters['invoice_type'] ?? null;
+        $status = $filters['status'] ?? null;
+        $customerId = isset($filters['customer_id']) && $filters['customer_id'] !== null && $filters['customer_id'] !== '' ? (int) $filters['customer_id'] : null;
+
+        $query = Invoice::query();
+
+        if (! empty($filters['with_customer'])) {
+            $query->with('customer:id,name');
+        }
+
+        if (! empty($filters['with_items'])) {
+            $query->with('items.itemable');
+        }
+
+        if (! empty($filters['exact_number'])) {
+            $query->where('number', $filters['exact_number']);
+        }
+
+        $externalReferenceId = isset($filters['external_reference_id']) && $filters['external_reference_id'] !== null
+            ? trim((string) $filters['external_reference_id'])
+            : '';
+        if ($externalReferenceId !== '') {
+            $query->where('external_reference_id', $externalReferenceId);
+        }
+
+        if ($search !== '') {
+            $escaped = addcslashes($search, '%_\\');
+            $query->where(function ($q) use ($search, $escaped) {
+                $q->where('number', 'like', "%{$escaped}%")
+                    ->orWhere('title', 'like', "%{$escaped}%")
+                    ->orWhere('external_reference_id', 'like', "%{$escaped}%");
+
+                if (ctype_digit($search) && (int) $search > 0) {
+                    $q->orWhere('id', (int) $search);
+                }
+            });
+        }
+
+        if ($invoiceType !== null && $invoiceType !== '') {
+            $query->where('invoice_type', $invoiceType instanceof InvoiceType ? $invoiceType->value : $invoiceType);
+        }
+
+        if ($status !== null && $status !== '' && $status !== []) {
+            if (is_array($status)) {
+                $query->whereIn('status', array_map(
+                    fn ($value) => $value instanceof InvoiceStatus ? $value->value : $value,
+                    $status
+                ));
+            } else {
+                $query->where('status', $status instanceof InvoiceStatus ? $status->value : $status);
+            }
+        }
+
+        if ($customerId !== null && $customerId > 0) {
+            $query->where('customer_id', $customerId);
+        }
+
+        if (! empty($filters['date_from'])) {
+            $query->whereDate('date', '>=', $filters['date_from']);
+        }
+
+        if (! empty($filters['date_to'])) {
+            $query->whereDate('date', '<=', $filters['date_to']);
+        }
+
+        return $query->orderByDesc('date')->orderByDesc('id');
+    }
+
+    public static function formatSummary(Invoice $invoice, string $currency, bool $includeCustomerName = true): array
+    {
+        $invoiceType = InvoiceType::tryFrom((int) ($invoice->invoice_type?->value ?? $invoice->invoice_type));
+        $status = $invoice->status instanceof InvoiceStatus
+            ? $invoice->status
+            : InvoiceStatus::tryFrom((int) $invoice->status);
+
+        $rawDate = $invoice->date?->format('Y-m-d');
+        $jalaliDate = $rawDate !== null ? (gregorian_to_jalali_date($rawDate, '/', '-') ?: null) : null;
+        $amount = self::decimalAmount($invoice->amount);
+        [$whole, $fraction] = explode('.', $amount);
+        $whole = preg_replace('/\B(?=(?:[0-9]{3})+\z)/', ',', $whole);
+        $fraction = rtrim($fraction, '0');
+        $formattedAmount = $fraction === '' ? $whole : $whole.'.'.$fraction;
+
+        return [
+            'id' => (int) $invoice->id,
+            'number' => $invoice->number !== null ? (string) $invoice->number : null,
+            'title' => $invoice->title,
+            'type' => $invoiceType?->valueName(),
+            'type_label' => $invoiceType?->label(),
+            'status' => $status?->valueName(),
+            'status_label' => $status?->label(),
+            'customer_id' => $invoice->customer_id !== null ? (int) $invoice->customer_id : null,
+            'customer_name' => $includeCustomerName ? ($invoice->customer?->name ?? null) : null,
+            'date' => $rawDate,
+            'jalali_date' => $jalaliDate,
+            'amount' => $amount,
+            'formatted_amount' => $formattedAmount.' '.$currency,
+            'vat' => self::decimalAmount($invoice->vat),
+            'subtraction' => self::decimalAmount($invoice->subtraction),
+            'external_reference_id' => $invoice->external_reference_id,
+        ];
+    }
+
+    public static function decimalAmount(string|int|float|null $amount): string
+    {
+        return (string) BigDecimal::of((string) ($amount ?? 0))->toScale(2, RoundingMode::HALF_UP);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public static function formatItems(Invoice $invoice): array
+    {
+        return $invoice->items->map(function ($item): array {
+            $itemable = $item->itemable;
+
+            return [
+                'id' => (int) $item->id,
+                'item_type' => $item->itemable_type ? strtolower(class_basename($item->itemable_type)) : null,
+                'item_id' => $item->itemable_id !== null ? (int) $item->itemable_id : null,
+                'item_code' => $itemable?->code ?? null,
+                'item_name' => $itemable?->name ?? null,
+                'item_external_sku' => $itemable?->external_sku ?? null,
+                'quantity' => (float) ($item->quantity ?? 0),
+                'unit_price' => self::decimalAmount($item->unit_price),
+                'discount' => self::decimalAmount($item->discount),
+                'vat' => self::decimalAmount($item->vat),
+                'amount' => self::decimalAmount($item->amount),
+                'description' => $item->description,
+            ];
+        })->values()->all();
     }
 
     /**
@@ -811,9 +956,9 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null): void
+    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null): void
     {
-        $this->applyInvoiceStatusChange($invoice, $status, $user);
+        $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber);
     }
 
     /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
@@ -822,14 +967,14 @@ class InvoiceService
         $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null): void
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null): void
     {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && ! $invoice->invoice_type->isVoid() && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -881,7 +1026,7 @@ class InvoiceService
             match ($status) {
                 'ready_to_approve' => $invoice->update(['status' => InvoiceStatus::READY_TO_APPROVE]),
                 'rejected' => $invoice->update(['status' => InvoiceStatus::REJECTED]),
-                'approved' => $this->approveInvoice($invoice, $user ?? auth()->user()),
+                'approved' => $this->approveInvoice($invoice, $user ?? auth()->user(), $documentNumber),
                 'approved_inactive' => $this->deactivateInvoice($invoice),
                 'unapproved' => $this->unapproveInvoice($invoice),
                 default => null,
@@ -898,7 +1043,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice, User $user): void
+    private function approveInvoice(Invoice $invoice, User $user, ?string $documentNumber = null): void
     {
         // Conflict resolution locks the sale before acquiring the fiscal-year lock.
         $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
@@ -918,7 +1063,7 @@ class InvoiceService
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
-        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument);
+        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument, null, $documentNumber);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
         ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
@@ -1029,7 +1174,7 @@ class InvoiceService
         return $document;
     }
 
-    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice, ?Document $voidedDocument = null, ?Document $existingDocument = null)
+    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice, ?Document $voidedDocument = null, ?Document $existingDocument = null, ?string $documentNumber = null)
     {
         self::assertOriginalSaleIsActive($invoice);
 
@@ -1062,6 +1207,7 @@ class InvoiceService
         $documentData = [
             'date' => $invoiceData['date'] ?? now()->toDateString(),
             'title' => $documentTitle,
+            'number' => $documentNumber,
             'approved_at' => now(),
             'approver_id' => $user->id,
         ];
