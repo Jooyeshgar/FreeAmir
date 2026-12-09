@@ -246,8 +246,9 @@ class InvoiceNumberSortingTest extends TestCase
         $sale = $this->invoice(InvoiceType::SELL, 1, '2026-06-01');
         $this->invoice(InvoiceType::SELL, 9, '2026-06-20');
 
+        $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
         $response = $this->actingAs($this->user)->from('/back')
-            ->post(route('invoices.void', $sale), ['date' => convertToJalali('2026-06-05', true), 'invoice_number' => 3]);
+            ->post(route('invoices.void', $sale), ['date' => convertToJalali('2026-06-05', true), 'invoice_number' => 3, 'warehouse_id' => $warehouse->id]);
 
         $response->assertRedirect('/back')->assertSessionHas('error');
         $this->assertSame(0, Invoice::where('invoice_type', InvoiceType::VOID)->count());
