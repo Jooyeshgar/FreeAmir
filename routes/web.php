@@ -35,6 +35,7 @@ Route::middleware(['auth', 'ensure-feature-enabled:email_verification'])->group(
 
 Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->prefix('onboarding')->name('onboarding.')->group(function () {
     Route::get('/', [Controllers\OnboardingWizardController::class, 'show'])->name('wizard');
+    Route::post('/steps', [Controllers\OnboardingWizardController::class, 'updateStep'])->name('steps.update');
     Route::post('/partners', [Controllers\OnboardingWizardController::class, 'storePartner'])->name('partners.store');
     Route::delete('/partners/{subject}', [Controllers\OnboardingWizardController::class, 'destroyPartner'])->name('partners.destroy');
     Route::post('/opening-document', [Controllers\OnboardingWizardController::class, 'storeOpeningDocument'])->name('opening-document.store');
@@ -97,6 +98,7 @@ Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_ve
     Route::post('/ai/chat/stream', [Controllers\AiChatController::class, 'stream'])->name('ai.chat.stream');
     Route::get('/ai/chat/conversations', [Controllers\AiChatController::class, 'conversations'])->name('ai.chat.conversations');
     Route::post('/ai/chat/conversations/{conversation}/resume', [Controllers\AiChatController::class, 'resume'])->whereUuid('conversation')->name('ai.chat.resume');
+    Route::post('/ai/chat/setup/review', [Controllers\AiChatController::class, 'reviewSetupWrite'])->name('ai.chat.setup.review');
     Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
 });
 

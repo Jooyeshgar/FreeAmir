@@ -13,6 +13,7 @@
             $nextStep = $stepOrder[$currentIndex + 1] ?? null;
             $wizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step]);
             $relativeWizardUrlFor = fn (string $step) => route('onboarding.wizard', ['step' => $step], false);
+            $currentStep = collect($steps)->firstWhere('key', $activeStep);
             $usesJalaliDate = in_array(app()->getLocale(), ['fa', 'fa_IR'], true);
         @endphp
 
@@ -121,7 +122,7 @@
                                             {{ $step['title'] }}
                                         </p>
                                         <p class="mt-0.5 truncate text-xs text-base-content/60">
-                                            {{ $step['subtitle'] }}
+                                            {{ $step['skipped'] ? __('Skipped') : $step['subtitle'] }}
                                         </p>
                                     </div>
 
@@ -624,6 +625,16 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2">
+                            @if ($currentStep && ! $currentStep['completed'])
+                                <form method="POST" action="{{ route('onboarding.steps.update') }}">
+                                    @csrf
+                                    <input type="hidden" name="step" value="{{ $activeStep }}">
+                                    <input type="hidden" name="skipped" value="{{ $currentStep['skipped'] ? '0' : '1' }}">
+                                    <button type="submit" class="btn btn-ghost btn-sm">
+                                        {{ $currentStep['skipped'] ? __('Resume this step') : __('Skip this step') }}
+                                    </button>
+                                </form>
+                            @endif
                             @if ($nextStep)
                                 <a href="{{ $wizardUrlFor($nextStep) }}" class="btn btn-info btn-sm" data-wizard-next>
                                     {{ __('Next step') }}

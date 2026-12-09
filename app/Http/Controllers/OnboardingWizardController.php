@@ -29,6 +29,19 @@ class OnboardingWizardController extends Controller
         return view('onboarding.wizard', $wizard);
     }
 
+    public function updateStep(Request $request): RedirectResponse
+    {
+        $input = $request->validate([
+            'step' => ['required', 'string'],
+            'skipped' => ['required', 'boolean'],
+        ]);
+        $skipped = (bool) $input['skipped'];
+
+        $this->wizardService->setStepSkipped($request->user(), $input['step'], $skipped);
+
+        return redirect()->route('onboarding.wizard', $skipped ? [] : ['step' => $input['step']]);
+    }
+
     public function storePartner(Request $request): RedirectResponse
     {
         $user = $request->user();

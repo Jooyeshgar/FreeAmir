@@ -1,5 +1,6 @@
 @php
     $suggestedPrompts = collect([
+        ['perm' => 'ai.use', 'available' => $hasPendingOnboarding, 'label' => __('Set up company'), 'prompt' => __('Help me continue setting up my company and opening balances.')],
         ['perm' => 'invoices.index', 'label' => __('Pending invoices'), 'prompt' => __('List the pending or draft invoices that need review.')],
         ['perm' => 'cheques.index', 'label' => __('Upcoming cheques'), 'prompt' => __('Which cheques are due within the next 7 days?')],
         ['perm' => 'documents.show', 'label' => __('Unapproved documents'), 'prompt' => __('Show the unapproved accounting documents.')],
@@ -9,13 +10,25 @@
         ['perm' => 'employee-portal.payrolls', 'label' => __('My payslips'), 'prompt' => __('List my payslips.')],
         ['perm' => 'employee-portal.personnel-requests.index', 'label' => __('My requests'), 'prompt' => __('Show my personnel requests and their status.')],
         ['perm' => 'employee-portal.personnel-requests.store', 'label' => __('Request leave'), 'prompt' => __('I want to submit a leave request.')],
-    ])->filter(fn (array $item) => auth()->user()->can($item['perm']))->values();
+    ])->filter(fn (array $item) => ($item['available'] ?? true) && auth()->user()->can($item['perm']))->values();
 @endphp
 
 <section aria-labelledby="ai-assistant-title"
     data-home-ai-assistant
     x-data="homeAiAssistant(@js([
         'streamUrl' => route('ai.chat.stream'),
+        'setupReviewUrl' => route('ai.chat.setup.review'),
+        'setupActions' => [
+            'create_setup_bank_account' => __('Create bank account'),
+            'create_setup_cash_account' => __('Create cash or petty cash account'),
+            'create_setup_partner' => __('Add partner'),
+            'create_customer' => __('Create customer'),
+            'create_product' => __('Create product'),
+            'create_subject' => __('Create subject'),
+            'create_beginning_inventory' => __('Create beginning inventory draft'),
+            'create_opening_document' => __('Create opening document draft'),
+            'set_company_setup_step' => __('Update setup step'),
+        ],
         'resetUrl' => route('ai.chat.reset'),
         'conversationsUrl' => route('ai.chat.conversations'),
         'resumeUrl' => route('ai.chat.resume', ['conversation' => '__ID__']),
@@ -135,6 +148,18 @@
                 </div>
             </template>
         </div>
+
+        <template x-if="setupProposal">
+            <section aria-label="{{ __('Review setup action') }}" class="space-y-2 border-t border-base-300 bg-base-200/40 p-3">
+                <h3 class="text-sm font-semibold" x-text="configAction(setupProposal.tool)"></h3>
+                <p class="text-xs">{{ __('Review these details before saving in the active company and fiscal year.') }}</p>
+                <pre dir="ltr" class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-base-100 p-2 text-xs" x-text="JSON.stringify(setupProposal.arguments, null, 2)"></pre>
+                <div class="flex gap-2">
+                    <button type="button" class="btn btn-primary btn-sm" :disabled="streaming" @click="reviewSetup(true)">{{ __('Confirm and save') }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="streaming" @click="reviewSetup(false)">{{ __('Cancel') }}</button>
+                </div>
+            </section>
+        </template>
 
         @if ($suggestedPrompts->isNotEmpty())
             <div class="flex items-center gap-2 overflow-x-auto whitespace-nowrap border-t border-base-300 bg-base-200/30 px-4 py-2">

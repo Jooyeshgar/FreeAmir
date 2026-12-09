@@ -59,7 +59,7 @@ class OnboardingWizardService
         $permissions = $this->setupPermissions($user);
         $partnersRoot = $permissions['subjectsCreate'] ? $this->findPartnersRootSubject() : null;
 
-        return $this->buildStepDefinitions(
+        return $this->applySkips($user, $this->buildStepDefinitions(
             $permissions,
             $permissions['bankAccountsCreate'] ? BankAccount::query()->count() : 0,
             $permissions['customersCreate'] ? Customer::query()->count() : 0,
@@ -67,7 +67,39 @@ class OnboardingWizardService
             $permissions['productsCreate'] && ! $permissions['invoicesCreate'] ? Product::query()->count() : 0,
             $permissions['invoicesCreate'] ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count() : 0,
             $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null,
-        );
+        ));
+    }
+
+    private function applySkips(User $user, array $steps): array
+    {
+        $skipped = DB::table('onboarding_skipped_steps')
+            ->where('fiscal_year_id', getActiveFiscalYear())
+            ->where('user_id', $user->id)
+            ->pluck('step');
+
+        return array_map(function (array $step) use ($skipped): array {
+            $step['skipped'] = ! $step['completed'] && $skipped->contains($step['key']);
+
+            return $step;
+        }, $steps);
+    }
+
+    public function setStepSkipped(User $user, string $step, bool $skipped): void
+    {
+        $fiscalYearId = (int) getActiveFiscalYear();
+        abort_unless($user->fiscalYears()->whereKey($fiscalYearId)->exists(), 403);
+        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYearId);
+
+        if (! in_array($step, array_column($this->stepDefinitions($user), 'key'), true)) {
+            throw ValidationException::withMessages(['step' => __('This setup step is unavailable.')]);
+        }
+
+        $key = ['fiscal_year_id' => $fiscalYearId, 'user_id' => $user->id, 'step' => $step];
+        if ($skipped) {
+            DB::table('onboarding_skipped_steps')->insertOrIgnore($key);
+        } else {
+            DB::table('onboarding_skipped_steps')->where($key)->delete();
+        }
     }
 
     /**
@@ -185,7 +217,7 @@ class OnboardingWizardService
             : collect();
 
         $openingDocument = $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null;
-        $steps = $this->buildStepDefinitions(
+        $steps = $this->applySkips($user, $this->buildStepDefinitions(
             $permissions,
             $bankAccounts->count(),
             $customers->count(),
@@ -193,9 +225,9 @@ class OnboardingWizardService
             $productsCount,
             $beginningInvoices->count(),
             $openingDocument,
-        );
+        ));
         $stepKeys = [...array_column($steps, 'key'), 'done'];
-        $firstPendingStep = collect($steps)->firstWhere('completed', false);
+        $firstPendingStep = collect($steps)->first(fn (array $step) => ! $step['completed'] && ! $step['skipped']);
         $activeStep = in_array($requestedStep, $stepKeys, true) ? $requestedStep : ($firstPendingStep['key'] ?? 'done');
         $completedCount = collect($steps)->where('completed', true)->count();
         $totalCount = count($steps);
@@ -410,7 +442,7 @@ class OnboardingWizardService
      *
      * @return list<array{key: string, title: string, defaultSide: string, subjects: Collection<int, Subject>}>
      */
-    private function openingBalanceSubjectGroups(): array
+    public function openingBalanceSubjectGroups(): array
     {
         $leafSubjects = Subject::query()
             ->where('is_permanent', true)
@@ -494,7 +526,18 @@ class OnboardingWizardService
             ->first();
     }
 
-    private function findManualOpeningDocument(): ?Document
+    public static function openingDocumentTitles(): array
+    {
+        return array_unique([
+            __('Opening Document'),
+            'سند افتتاحیه',
+            'Opening Document',
+            __('Fiscal year opening Document', [], 'en'),
+            __('Fiscal year opening Document', [], 'fa'),
+        ]);
+    }
+
+    public function findManualOpeningDocument(): ?Document
     {
         $configuredId = Config::query()
             ->where('key', self::OPENING_DOCUMENT_CONFIG_KEY)
@@ -507,17 +550,9 @@ class OnboardingWizardService
             }
         }
 
-        $openingTitle = __('Opening Document');
-
         return Document::query()
             ->whereNull('documentable_type')
-            ->where(function ($query) use ($openingTitle) {
-                $query->where('title', $openingTitle)
-                    ->orWhere('title', 'سند افتتاحیه')
-                    ->orWhere('title', 'Opening Document')
-                    ->orWhere('title', __('Fiscal year opening Document', [], 'en'))
-                    ->orWhere('title', __('Fiscal year opening Document', [], 'fa'));
-            })
+            ->whereIn('title', self::openingDocumentTitles())
             ->latest('id')
             ->first();
     }

@@ -56,6 +56,7 @@ class OnboardingService
                 'title' => $step['title'],
                 'completed' => $step['completed'],
                 'current' => false,
+                'skipped' => $step['skipped'],
                 'url' => $step['url'],
             ])
             ->all();
@@ -72,7 +73,7 @@ class OnboardingService
         }
 
         foreach ($steps as &$step) {
-            if (! $step['completed']) {
+            if (! $step['completed'] && ! $step['skipped']) {
                 $step['current'] = true;
                 break;
             }
