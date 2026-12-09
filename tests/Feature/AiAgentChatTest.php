@@ -174,12 +174,14 @@ class AiAgentChatTest extends TestCase
             Permission::firstOrCreate(['name' => 'documents.create']),
             Permission::firstOrCreate(['name' => 'documents.store']),
             Permission::firstOrCreate(['name' => 'cheques.index']),
+            Permission::firstOrCreate(['name' => 'invoices.approve']),
         ]);
 
         $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
         $toolNames = $agent->authorizedToolNames();
 
         $this->assertContains('create_document', $toolNames);
+        $this->assertNotContains('approve_invoice', $toolNames);
         $this->assertContains('list_cheques', $toolNames);
         $this->assertNotContains('list_invoices', $toolNames);
         $this->assertNotContains('create_invoice', $toolNames);
