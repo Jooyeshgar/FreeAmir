@@ -69,6 +69,8 @@ class CustomerTest extends TestCase
         $response->assertStatus(200);
         $response->assertViewIs('customers.create');
         $response->assertViewHas('groups');
+        $response->assertSee('name="registration_number"', false);
+        $response->assertSee('name="company_phone"', false);
         $this->assertMatchesRegularExpression(
             '/<input(?=[^>]*name="subject_code")(?![^>]*\bdisabled\b)[^>]*>/',
             $response->getContent()
@@ -119,6 +121,70 @@ class CustomerTest extends TestCase
         $customer = Customer::where('name', 'John Doe')->first();
         $this->assertNotNull($customer->subject);
         $this->assertEquals('John Doe', $customer->subject->name);
+    }
+
+    public function test_it_can_create_and_view_a_legal_customer_with_separate_phone_numbers(): void
+    {
+        $data = [
+            'name' => 'شرکت آزمایشی',
+            'group_id' => $this->customerGroup->id,
+            'type' => 'legal_entity',
+            'personal_code' => '00123456789',
+            'ecnmcs_code' => '001234567890',
+            'registration_number' => '00123',
+            'phone' => '02112345678',
+            'company_phone' => '02612345678',
+            'address' => 'تهران، کوچه دوم - پلاک ۳',
+            'desc' => 'دفتر مرکزی، واحد ۲ – طبقه اول',
+        ];
+
+        $this->actingAs($this->user)->post(route('customers.store'), $data)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('customers.index'));
+
+        $customer = Customer::where('name', $data['name'])->firstOrFail();
+        $this->assertDatabaseHas('customers', array_replace($data, [
+            'id' => $customer->id,
+            'type' => CustomerType::LEGAL_ENTITY->value,
+        ]));
+
+        $this->get(route('customers.show', $customer))->assertOk()
+            ->assertSeeText(__('Registration number'))
+            ->assertSeeText('00123')
+            ->assertSeeText(__('Company Phone'))
+            ->assertSee('href="tel:02612345678"', false)
+            ->assertSee('href="tel:02112345678"', false);
+    }
+
+    public function test_it_can_convert_a_customer_to_a_legal_entity_and_edit_company_details(): void
+    {
+        $this->customer->update(['type' => CustomerType::INDIVIDUAL, 'phone' => '02112345678']);
+        $data = [
+            'name' => $this->customer->name,
+            'group_id' => $this->customerGroup->id,
+            'type' => 'legal_entity',
+            'personal_code' => '00123456789',
+            'ecnmcs_code' => '001234567890',
+            'registration_number' => '00123',
+            'company_phone' => '02612345678',
+        ];
+
+        $updateUrl = route('customers.update', $this->customer);
+        $this->actingAs($this->user)->put($updateUrl, array_replace($data, ['company_phone' => 'invalid']))
+            ->assertSessionHasErrors('company_phone');
+        $this->assertSame(CustomerType::INDIVIDUAL, $this->customer->fresh()->type);
+
+        $this->put($updateUrl, $data)->assertSessionHasNoErrors()->assertRedirect(route('customers.index'));
+        $this->assertDatabaseHas('customers', array_replace($data, [
+            'id' => $this->customer->id,
+            'type' => CustomerType::LEGAL_ENTITY->value,
+            'phone' => '02112345678',
+        ]));
+
+        $this->get(route('customers.edit', $this->customer))->assertOk()
+            ->assertSee('value="legal_entity" selected', false)
+            ->assertSee('value="00123"', false)
+            ->assertSee('value="02612345678"', false);
     }
 
     public function test_it_can_create_a_customer_with_an_explicit_subject_code(): void

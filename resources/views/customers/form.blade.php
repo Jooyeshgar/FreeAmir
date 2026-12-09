@@ -55,6 +55,10 @@
                         @endforeach
                     </select>
                 </fieldset>
+                <div>
+                    <x-input title="{{ __('Registration number') }}" name="registration_number"
+                        :value="old('registration_number', $customer->registration_number ?? '')" />
+                </div>
             </div>
         </div>
 
@@ -91,6 +95,10 @@
                 <div>
                     <x-input title="{{ __('Phone') }}" name="phone" placeholder="{{ __('Phone') }}"
                         :value="old('phone', $customer->phone ?? '')" />
+                </div>
+                <div>
+                    <x-input title="{{ __('Company Phone') }}" name="company_phone" type="tel"
+                        :value="old('company_phone', $customer->company_phone ?? '')" />
                 </div>
                 <div>
                     <x-input title="{{ __('Fax') }}" name="fax" placeholder="{{ __('Fax') }}" :value="old('fax', $customer->fax ?? '')" />

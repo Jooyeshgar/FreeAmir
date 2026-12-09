@@ -68,6 +68,9 @@ class GetCustomerTool extends AccountingTool
             'fiscal_year_id' => (int) $fiscalYear->id,
             'currency' => $currency,
             'customer' => array_merge(ListCustomersTool::formatSummary($customer), [
+                'economic_code' => $customer->ecnmcs_code,
+                'registration_number' => $customer->registration_number,
+                'company_phone' => $customer->company_phone,
                 'fax' => $customer->fax ?: null,
                 'address' => $customer->address ?: null,
                 'postal_code' => $customer->postal_code ?: null,
