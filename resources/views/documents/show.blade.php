@@ -365,6 +365,17 @@
                                 {{ __('Edit') }}
                             </button>
                         </span>
+                    @else
+                        <a href="{{ route('documents.edit', $document->id) }}" class="btn btn-primary gap-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                            </svg>
+                            {{ __('Edit') }}
+                        </a>
+                    @endif
+
+                    @if ($fiscalYearClosed || ($document->documentable && ! $document->isChequeDocument()))
                         <span class="tooltip"
                             data-tip="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : __('Cannot change status of this document because it is linked to') . ' ' . __(class_basename($document->documentable_type)) . '.' }}">
                             <button class="btn btn-primary gap-2 btn-disabled cursor-not-allowed" disabled>
@@ -376,13 +387,6 @@
                             </button>
                         </span>
                     @else
-                        <a href="{{ route('documents.edit', $document->id) }}" class="btn btn-primary gap-2">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                            </svg>
-                            {{ __('Edit') }}
-                        </a>
                         <form action="{{ route('documents.change-status', $document->id) }}" method="POST" class="inline-block">
                             @csrf
                             <button type="submit" class="btn btn-active gap-2">

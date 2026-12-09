@@ -810,6 +810,44 @@ class ChequeManagementTest extends TestCase
         $this->assertBalanced($history->document);
     }
 
+    public function test_only_cheque_documents_can_change_status_when_linked(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+
+        $cheque = $this->receivedCheque();
+        $chequeDocument = $cheque->histories()->firstOrFail()->document;
+        $changeStatusRoute = route('documents.change-status', $chequeDocument);
+
+        $this->get(route('documents.index'))->assertOk()->assertSee($changeStatusRoute, false);
+        $this->get(route('documents.show', $chequeDocument))->assertOk()->assertSee($changeStatusRoute, false)->assertDontSee(route('documents.edit', $chequeDocument), false);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNull($chequeDocument->fresh()->approved_at);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNotNull($chequeDocument->fresh()->approved_at);
+
+        $payment = app(PaymentService::class)->saveChequePayment($this->user, null, $cheque, $chequeDocument, $this->account->subject_id);
+        $chequeDocument->refresh();
+        $this->assertSame($payment->id, $chequeDocument->documentable_id);
+        $this->get(route('documents.index'))->assertOk()->assertSee($changeStatusRoute, false);
+        $this->get(route('documents.show', $chequeDocument))->assertOk()->assertSee($changeStatusRoute, false);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNull($chequeDocument->fresh()->approved_at);
+
+        $otherLinkedDocument = DocumentService::createDocument($this->user, [
+            'date' => now()->toDateString(),
+            'title' => 'Other linked document',
+            'documentable' => $this->customer,
+        ], [
+            ['subject_id' => 44, 'value' => 100, 'desc' => ''],
+            ['subject_id' => 44, 'value' => -100, 'desc' => ''],
+        ]);
+
+        $this->post(route('documents.change-status', $otherLinkedDocument))->assertForbidden();
+    }
+
     public function test_editing_an_executed_guarantee_preserves_its_initial_purpose_and_rebuilds_execution(): void
     {
         $cheque = $this->service->register($this->user, $this->data(ChequeType::RECEIVABLE, ChequeType::GUARANTEE, $this->customer));

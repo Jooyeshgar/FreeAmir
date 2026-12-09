@@ -72,6 +72,8 @@ A new document is created as unapproved. You can view and print it, and edit or 
 
 From the document list, you can approve or unapprove a single document, or choose **Approve All**. Individual approval checks the sum of the entries and rejects an unbalanced document. “Approve All” approves balanced unapproved documents and rejects unbalanced ones; the completion message shows how many were approved and rejected.
 
+An accounting document linked directly to a cheque record or to a payment with a cheque can also be approved or unapproved from the document list or detail page. For invoice settlement, the cheque registration or issue document is linked to that cheque payment and can be changed through the same control. This changes only the accounting document's approval status, not the cheque lifecycle status.
+
 ### Revoking approval
 
 The same status control lets you revoke approval. Revoking approval clears the approval time but does not delete entries and, in the current implementation, does not by itself exclude them from reports.

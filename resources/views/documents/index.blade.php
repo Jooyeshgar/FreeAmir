@@ -182,7 +182,7 @@
                                         </a>
                                     @endif
 
-                                    @if ($fiscalYearClosed || $document->documentable)
+                                    @if ($fiscalYearClosed || ($document->documentable && ! $document->isChequeDocument()))
                                         <span class="lg:tooltip lg:tooltip-right" data-tip="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : __('Cannot change status of this document because it created automatically.') }}">
                                             <button class="btn btn-sm btn-error btn-square btn-disabled cursor-not-allowed"
                                                 title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : __('Cannot change status of this document because it created automatically.') }}">
