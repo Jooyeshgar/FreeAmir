@@ -163,6 +163,17 @@ TEXT;
             function () use ($activeFiscalYearId): array {
                 $adapters = [];
 
+                if ($activeFiscalYearId && ! $this->activeFiscalYear->isClosed()
+                    && $this->user->fiscalYears()->whereKey($activeFiscalYearId)->exists()) {
+                    $wizard = app(OnboardingWizardService::class);
+                    foreach (array_keys(CompanySetupTool::ACTIONS) as $action) {
+                        $tool = new CompanySetupTool($action, $wizard);
+                        if ($tool->shouldRegister()) {
+                            $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId);
+                        }
+                    }
+                }
+
                 foreach (AccountingServer::toolClasses() as $toolClass) {
                     // The current context is already embedded in the instructions. Approving an
                     // invoice posts documents and moves inventory; users approve manually in the UI.
@@ -175,17 +186,6 @@ TEXT;
                         $adapters[] = $tool instanceof AccountingTool
                             ? new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId)
                             : new McpServerTool($tool);
-                    }
-                }
-
-                if ($activeFiscalYearId && ! $this->activeFiscalYear->isClosed()
-                    && $this->user->fiscalYears()->whereKey($activeFiscalYearId)->exists()) {
-                    $wizard = app(OnboardingWizardService::class);
-                    foreach (array_keys(CompanySetupTool::ACTIONS) as $action) {
-                        $tool = new CompanySetupTool($action, $wizard);
-                        if ($tool->shouldRegister()) {
-                            $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId);
-                        }
                     }
                 }
 

@@ -172,244 +172,6 @@ class AiAgentChatTest extends TestCase
         $this->assertSame(2, AiChatMessage::distinct()->count('conversation_id'));
     }
 
-    public function test_setup_bank_account_requires_exact_one_time_confirmation(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('bank-accounts.create', 'bank-accounts.store');
-        $bank = Bank::create(['name' => 'Setup Test Bank', 'fiscal_year_id' => $this->fiscalYear->id]);
-        $this->actingAs($this->user);
-
-        $proposal = $this->proposeSetupAction('create_setup_bank_account', [
-            'name' => 'Business checking',
-            'number' => '01234567',
-            'type' => 1,
-            'bank_id' => $bank->id,
-            'fiscal_year_id' => 99999,
-        ]);
-
-        $this->assertArrayNotHasKey('fiscal_year_id', $proposal['arguments']);
-        $this->assertDatabaseCount('bank_accounts', 0);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => (string) Str::uuid(), 'confirm' => true])->assertConflict();
-        $this->assertDatabaseCount('bank_accounts', 0);
-
-        $this->postJson(route('ai.chat.setup.review'), [
-            'id' => $proposal['id'],
-            'confirm' => true,
-            'arguments' => ['number' => 'changed'],
-        ])->assertOk()->assertJsonPath('successful', true);
-
-        $account = BankAccount::query()->sole();
-        $this->assertSame('01234567', $account->number);
-        $this->assertEquals($this->fiscalYear->id, $account->fiscal_year_id);
-        $this->assertSame('Business checking', $account->subject->name);
-
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])->assertConflict();
-        $this->assertDatabaseCount('bank_accounts', 1);
-    }
-
-    public function test_setup_confirmation_checks_permissions_again_and_cancel_consumes_proposal(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('subjects.store');
-        $this->actingAs($this->user);
-
-        $proposal = $this->proposeSetupAction('create_setup_cash_account', ['name' => 'Petty cash']);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => false])
-            ->assertOk()->assertJsonPath('message', __('Setup action cancelled.'));
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])->assertConflict();
-
-        $proposal = $this->proposeSetupAction('create_setup_cash_account', ['name' => 'Petty cash']);
-        $this->user->revokePermissionTo('subjects.store');
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', false);
-        $this->assertDatabaseMissing('subjects', ['name' => 'Petty cash']);
-    }
-
-    public function test_setup_partner_and_cash_accounts_reuse_existing_subjects(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('subjects.create', 'subjects.store');
-        $this->actingAs($this->user);
-        $partners = Subject::create([
-            'fiscal_year_id' => $this->fiscalYear->id, 'code' => '068', 'parent_id' => null, 'is_permanent' => true,
-            'name' => 'Partners', 'type' => 3,
-        ]);
-        $cash = Subject::where('code', '011')->firstOrFail();
-
-        foreach ([
-            ['create_setup_partner', 'Setup partner', $partners->id],
-            ['create_setup_cash_account', 'Petty cash office', $cash->id],
-        ] as [$tool, $name, $parentId]) {
-            $proposal = $this->proposeSetupAction($tool, ['name' => $name]);
-            $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-                ->assertOk()->assertJsonPath('successful', true);
-            $this->assertDatabaseHas('subjects', ['parent_id' => $parentId, 'name' => $name]);
-
-            $proposal = $this->proposeSetupAction($tool, ['name' => $name]);
-            $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-                ->assertOk()->assertJsonPath('message', __('The account already exists.'));
-            $this->assertSame(1, Subject::where('parent_id', $parentId)->where('name', $name)->count());
-        }
-    }
-
-    public function test_bank_account_form_keeps_account_and_subject_in_sync(): void
-    {
-        $this->grantSetupPermissions('bank-accounts.store', 'bank-accounts.update', 'bank-accounts.destroy');
-        $this->actingAs($this->user);
-        $bank = Bank::create(['name' => 'Local bank', 'fiscal_year_id' => $this->fiscalYear->id]);
-        $otherYear = FiscalYear::factory()->create();
-        $otherBank = Bank::create(['name' => 'Other bank', 'fiscal_year_id' => $otherYear->id]);
-        $data = ['name' => 'Operating', 'number' => '1234', 'type' => 1];
-
-        $this->postJson(route('bank-accounts.store'), $data + ['bank_id' => $otherBank->id])
-            ->assertUnprocessable()->assertJsonValidationErrors('bank_id');
-        $this->post(route('bank-accounts.store'), $data + ['bank_id' => $bank->id])
-            ->assertRedirect(route('bank-accounts.index'));
-
-        $account = BankAccount::query()->sole();
-        $subjectId = $account->subject_id;
-        $this->put(route('bank-accounts.update', $account), array_replace($data, ['bank_id' => $bank->id, 'name' => 'Renamed']))
-            ->assertRedirect(route('bank-accounts.index'));
-        $this->assertDatabaseHas('subjects', ['id' => $subjectId, 'name' => 'Renamed']);
-
-        $this->delete(route('bank-accounts.destroy', $account))->assertRedirect(route('bank-accounts.index'));
-        $this->assertDatabaseMissing('subjects', ['id' => $subjectId]);
-        $this->assertDatabaseCount('bank_accounts', 0);
-    }
-
-    public function test_setup_skip_is_shared_between_chat_and_wizard_and_is_scoped_to_the_active_year(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('customers.create', 'documents.create');
-        $this->actingAs($this->user);
-
-        $proposal = $this->proposeSetupAction('set_company_setup_step', ['step' => 'customers', 'skipped' => true]);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', true);
-        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'opening');
-
-        $anotherYear = FiscalYear::factory()->for($this->company)->create(['year' => 1404]);
-        $this->user->fiscalYears()->attach($anotherYear);
-        config(['active-fiscal-year-id' => $anotherYear->id]);
-        $this->assertFalse(app(OnboardingWizardService::class)->stepDefinitions($this->user)[0]['skipped']);
-
-        $this->post(route('onboarding.steps.update'), ['step' => 'customers', 'skipped' => '0'])
-            ->assertRedirect(route('onboarding.wizard', ['step' => 'customers']));
-        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'customers');
-        $this->assertDatabaseMissing('onboarding_skipped_steps', ['fiscal_year_id' => $this->fiscalYear->id]);
-    }
-
-    public function test_setup_opening_document_uses_wizard_validation_and_creates_only_one_draft(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('documents.create', 'documents.approve');
-        $this->actingAs($this->user);
-        $subjects = Subject::whereIn('code', ['018001', '023001'])->orderBy('code')->get();
-        Subject::whereKey($subjects->modelKeys())->update(['is_permanent' => true]);
-
-        $payload = [
-            'date' => $this->fiscalYear->range()[0]->toDateString(),
-            'entries' => [
-                ['subject_id' => $subjects[0]->id, 'side' => 'debit', 'amount' => '1500.50'],
-                ['subject_id' => $subjects[1]->id, 'side' => 'credit', 'amount' => '100'],
-            ],
-        ];
-
-        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', false);
-        $this->assertDatabaseCount('documents', 0);
-
-        $payload['entries'][1]['amount'] = '1500.50';
-        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', true);
-        $document = Document::query()->sole();
-        $this->assertNull($document->approved_at);
-        $this->assertSame([-1500.5, 1500.5], $document->transactions()->orderBy('value')->pluck('value')->map(fn ($value) => (float) $value)->all());
-
-        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', false);
-        $this->assertDatabaseCount('documents', 1);
-        $this->assertTrue(app(OnboardingWizardService::class)->stepDefinitions($this->user)[0]['completed']);
-    }
-
-    public function test_setup_beginning_inventory_uses_form_validation_and_leaves_stock_unposted(): void
-    {
-        $this->enableAiConfig();
-        $this->grantSetupPermissions('invoices.create', 'invoices.store');
-        $this->actingAs($this->user);
-        $warehouse = Warehouse::create(['name' => 'Setup warehouse', 'fiscal_year_id' => $this->fiscalYear->id]);
-        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
-
-        $payload = [
-            'date' => $this->fiscalYear->range()[0]->toDateString(),
-            'warehouse_id' => $warehouse->id,
-            'items' => [['product_id' => $product->id, 'quantity' => 2, 'unit' => 1250]],
-        ];
-
-        $proposal = $this->proposeSetupAction('create_beginning_inventory', $payload);
-        $this->assertDatabaseCount('invoices', 0);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', true);
-        $invoice = Invoice::query()->sole();
-        $this->assertSame(InvoiceType::BEGINNING_INVENTORY, $invoice->invoice_type);
-        $this->assertSame(InvoiceStatus::PENDING, $invoice->status);
-        $this->assertNull($invoice->customer_id);
-        $this->assertNull($invoice->document_id);
-        $this->assertEquals(2500, $invoice->amount);
-        $this->assertEquals(2, $invoice->items()->sole()->quantity);
-        $this->assertDatabaseCount('documents', 0);
-
-        $proposal = $this->proposeSetupAction('create_beginning_inventory', $payload);
-        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
-            ->assertOk()->assertJsonPath('successful', false);
-        $this->assertDatabaseCount('invoices', 1);
-    }
-
-    public function test_setup_instructions_are_bilingual_and_loaded_on_demand_after_skipping(): void
-    {
-        $this->grantSetupPermissions('customers.create');
-        $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
-
-        app()->setLocale('en');
-        $this->assertStringContainsString('### Company setup and opening balances', $agent->instructions());
-        app()->setLocale('fa');
-        $this->assertStringContainsString('### راه‌اندازی شرکت و مانده‌های اول دوره', $agent->instructions());
-
-        app(OnboardingWizardService::class)->setStepSkipped($this->user, 'customers', true);
-        $this->assertStringNotContainsString('### راه‌اندازی شرکت و مانده‌های اول دوره', $agent->instructions());
-        $tool = collect($agent->tools())->first(fn ($tool) => $tool->name() === 'get_company_setup');
-        $result = json_decode($tool->handle(new AiToolRequest([])), true, flags: JSON_THROW_ON_ERROR);
-        $this->assertTrue($result['steps'][0]['skipped']);
-        $this->assertStringContainsString('read_guide', $result['instructions']);
-    }
-
-    private function grantSetupPermissions(string ...$permissions): void
-    {
-        foreach ($permissions as $permission) {
-            $this->user->givePermissionTo(Permission::findOrCreate($permission));
-        }
-    }
-
-    private function proposeSetupAction(string $name, array $arguments): array
-    {
-        AccountingAssistantAgent::fake([
-            new ToolCall('setup-tool', $name, $arguments),
-            'Review the proposed setup action.',
-        ]);
-
-        $body = $this->post(route('ai.chat.stream'), ['message' => 'Continue company setup'])
-            ->assertOk()
-            ->streamedContent();
-        $this->withCredentials()->withCookie(config('session.cookie'), session()->getId());
-        $this->assertMatchesRegularExpression('/^data: (.*"type":"setup_proposal".*)$/m', $body);
-        preg_match('/^data: (.*"type":"setup_proposal".*)$/m', $body, $matches);
-
-        return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR)['proposal'];
-    }
-
     public function test_agent_exposes_and_runs_only_tools_permitted_for_web_user_without_api_access(): void
     {
         $this->assertFalse($this->user->can('api.access'));
@@ -810,5 +572,243 @@ class AiAgentChatTest extends TestCase
         $again = Cache::lock('ai-chat-stream:'.$this->user->id, 130);
         $this->assertTrue($again->get());
         $again->release();
+    }
+
+    public function test_setup_bank_account_requires_exact_one_time_confirmation(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('bank-accounts.create', 'bank-accounts.store');
+        $bank = Bank::create(['name' => 'Setup Test Bank', 'fiscal_year_id' => $this->fiscalYear->id]);
+        $this->actingAs($this->user);
+
+        $proposal = $this->proposeSetupAction('create_setup_bank_account', [
+            'name' => 'Business checking',
+            'number' => '01234567',
+            'type' => 1,
+            'bank_id' => $bank->id,
+            'fiscal_year_id' => 99999,
+        ]);
+
+        $this->assertArrayNotHasKey('fiscal_year_id', $proposal['arguments']);
+        $this->assertDatabaseCount('bank_accounts', 0);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => (string) Str::uuid(), 'confirm' => true])->assertConflict();
+        $this->assertDatabaseCount('bank_accounts', 0);
+
+        $this->postJson(route('ai.chat.setup.review'), [
+            'id' => $proposal['id'],
+            'confirm' => true,
+            'arguments' => ['number' => 'changed'],
+        ])->assertOk()->assertJsonPath('successful', true);
+
+        $account = BankAccount::query()->sole();
+        $this->assertSame('01234567', $account->number);
+        $this->assertEquals($this->fiscalYear->id, $account->fiscal_year_id);
+        $this->assertSame('Business checking', $account->subject->name);
+
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])->assertConflict();
+        $this->assertDatabaseCount('bank_accounts', 1);
+    }
+
+    public function test_setup_confirmation_checks_permissions_again_and_cancel_consumes_proposal(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('subjects.store');
+        $this->actingAs($this->user);
+
+        $proposal = $this->proposeSetupAction('create_setup_cash_account', ['name' => 'Petty cash']);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => false])
+            ->assertOk()->assertJsonPath('message', __('Setup action cancelled.'));
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])->assertConflict();
+
+        $proposal = $this->proposeSetupAction('create_setup_cash_account', ['name' => 'Petty cash']);
+        $this->user->revokePermissionTo('subjects.store');
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', false);
+        $this->assertDatabaseMissing('subjects', ['name' => 'Petty cash']);
+    }
+
+    public function test_setup_partner_and_cash_accounts_reuse_existing_subjects(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('subjects.create', 'subjects.store');
+        $this->actingAs($this->user);
+        $partners = Subject::create([
+            'fiscal_year_id' => $this->fiscalYear->id, 'code' => '068', 'parent_id' => null, 'is_permanent' => true,
+            'name' => 'Partners', 'type' => 3,
+        ]);
+        $cash = Subject::where('code', '011')->firstOrFail();
+
+        foreach ([
+            ['create_setup_partner', 'Setup partner', $partners->id],
+            ['create_setup_cash_account', 'Petty cash office', $cash->id],
+        ] as [$tool, $name, $parentId]) {
+            $proposal = $this->proposeSetupAction($tool, ['name' => $name]);
+            $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+                ->assertOk()->assertJsonPath('successful', true);
+            $this->assertDatabaseHas('subjects', ['parent_id' => $parentId, 'name' => $name]);
+
+            $proposal = $this->proposeSetupAction($tool, ['name' => $name]);
+            $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+                ->assertOk()->assertJsonPath('message', __('The account already exists.'));
+            $this->assertSame(1, Subject::where('parent_id', $parentId)->where('name', $name)->count());
+        }
+    }
+
+    public function test_bank_account_form_keeps_account_and_subject_in_sync(): void
+    {
+        $this->grantSetupPermissions('bank-accounts.store', 'bank-accounts.update', 'bank-accounts.destroy');
+        $this->actingAs($this->user);
+        $bank = Bank::create(['name' => 'Local bank', 'fiscal_year_id' => $this->fiscalYear->id]);
+        $otherYear = FiscalYear::factory()->create();
+        $otherBank = Bank::create(['name' => 'Other bank', 'fiscal_year_id' => $otherYear->id]);
+        $data = ['name' => 'Operating', 'number' => '1234', 'type' => 1];
+
+        $this->postJson(route('bank-accounts.store'), $data + ['bank_id' => $otherBank->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('bank_id');
+        $this->post(route('bank-accounts.store'), $data + ['bank_id' => $bank->id])
+            ->assertRedirect(route('bank-accounts.index'));
+
+        $account = BankAccount::query()->sole();
+        $subjectId = $account->subject_id;
+        $this->put(route('bank-accounts.update', $account), array_replace($data, ['bank_id' => $bank->id, 'name' => 'Renamed']))
+            ->assertRedirect(route('bank-accounts.index'));
+        $this->assertDatabaseHas('subjects', ['id' => $subjectId, 'name' => 'Renamed']);
+
+        $this->delete(route('bank-accounts.destroy', $account))->assertRedirect(route('bank-accounts.index'));
+        $this->assertDatabaseMissing('subjects', ['id' => $subjectId]);
+        $this->assertDatabaseCount('bank_accounts', 0);
+    }
+
+    public function test_setup_skip_is_shared_between_chat_and_wizard_and_is_scoped_to_the_active_year(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('customers.create', 'documents.create');
+        $this->actingAs($this->user);
+
+        $proposal = $this->proposeSetupAction('set_company_setup_step', ['step' => 'customers', 'skipped' => true]);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', true);
+        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'opening');
+
+        $anotherYear = FiscalYear::factory()->for($this->company)->create(['year' => 1404]);
+        $this->user->fiscalYears()->attach($anotherYear);
+        config(['active-fiscal-year-id' => $anotherYear->id]);
+        $this->assertFalse(app(OnboardingWizardService::class)->stepDefinitions($this->user)[0]['skipped']);
+
+        $this->post(route('onboarding.steps.update'), ['step' => 'customers', 'skipped' => '0'])
+            ->assertRedirect(route('onboarding.wizard', ['step' => 'customers']));
+        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'customers');
+        $this->assertDatabaseMissing('onboarding_skipped_steps', ['fiscal_year_id' => $this->fiscalYear->id]);
+    }
+
+    public function test_setup_opening_document_uses_wizard_validation_and_creates_only_one_draft(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('documents.create', 'documents.approve');
+        $this->actingAs($this->user);
+        $subjects = Subject::whereIn('code', ['018001', '023001'])->orderBy('code')->get();
+        Subject::whereKey($subjects->modelKeys())->update(['is_permanent' => true]);
+
+        $payload = [
+            'date' => $this->fiscalYear->range()[0]->toDateString(),
+            'entries' => [
+                ['subject_id' => $subjects[0]->id, 'side' => 'debit', 'amount' => '1500.50'],
+                ['subject_id' => $subjects[1]->id, 'side' => 'credit', 'amount' => '100'],
+            ],
+        ];
+
+        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', false);
+        $this->assertDatabaseCount('documents', 0);
+
+        $payload['entries'][1]['amount'] = '1500.50';
+        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', true);
+        $document = Document::query()->sole();
+        $this->assertNull($document->approved_at);
+        $this->assertSame([-1500.5, 1500.5], $document->transactions()->orderBy('value')->pluck('value')->map(fn ($value) => (float) $value)->all());
+
+        $proposal = $this->proposeSetupAction('create_opening_document', $payload);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', false);
+        $this->assertDatabaseCount('documents', 1);
+        $this->assertTrue(app(OnboardingWizardService::class)->stepDefinitions($this->user)[0]['completed']);
+    }
+
+    public function test_setup_beginning_inventory_uses_form_validation_and_leaves_stock_unposted(): void
+    {
+        $this->enableAiConfig();
+        $this->grantSetupPermissions('invoices.create', 'invoices.store');
+        $this->actingAs($this->user);
+        $warehouse = Warehouse::create(['name' => 'Setup warehouse', 'fiscal_year_id' => $this->fiscalYear->id]);
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
+
+        $payload = [
+            'date' => $this->fiscalYear->range()[0]->toDateString(),
+            'warehouse_id' => $warehouse->id,
+            'items' => [['product_id' => $product->id, 'quantity' => 2, 'unit' => 1250]],
+        ];
+
+        $proposal = $this->proposeSetupAction('create_beginning_inventory', $payload);
+        $this->assertDatabaseCount('invoices', 0);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', true);
+        $invoice = Invoice::query()->sole();
+        $this->assertSame(InvoiceType::BEGINNING_INVENTORY, $invoice->invoice_type);
+        $this->assertSame(InvoiceStatus::PENDING, $invoice->status);
+        $this->assertNull($invoice->customer_id);
+        $this->assertNull($invoice->document_id);
+        $this->assertEquals(2500, $invoice->amount);
+        $this->assertEquals(2, $invoice->items()->sole()->quantity);
+        $this->assertDatabaseCount('documents', 0);
+
+        $proposal = $this->proposeSetupAction('create_beginning_inventory', $payload);
+        $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
+            ->assertOk()->assertJsonPath('successful', false);
+        $this->assertDatabaseCount('invoices', 1);
+    }
+
+    public function test_setup_instructions_are_bilingual_and_loaded_on_demand_after_skipping(): void
+    {
+        $this->grantSetupPermissions('customers.create');
+        $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
+
+        app()->setLocale('en');
+        $this->assertStringContainsString('### Company setup and opening balances', $agent->instructions());
+        app()->setLocale('fa');
+        $this->assertStringContainsString('### راه‌اندازی شرکت و مانده‌های اول دوره', $agent->instructions());
+
+        app(OnboardingWizardService::class)->setStepSkipped($this->user, 'customers', true);
+        $this->assertStringNotContainsString('### راه‌اندازی شرکت و مانده‌های اول دوره', $agent->instructions());
+        $tool = collect($agent->tools())->first(fn ($tool) => $tool->name() === 'get_company_setup');
+        $result = json_decode($tool->handle(new AiToolRequest([])), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertTrue($result['steps'][0]['skipped']);
+        $this->assertStringContainsString('read_guide', $result['instructions']);
+    }
+
+    private function grantSetupPermissions(string ...$permissions): void
+    {
+        foreach ($permissions as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+    }
+
+    private function proposeSetupAction(string $name, array $arguments): array
+    {
+        AccountingAssistantAgent::fake([
+            new ToolCall('setup-tool', $name, $arguments),
+            'Review the proposed setup action.',
+        ]);
+
+        $body = $this->post(route('ai.chat.stream'), ['message' => 'Continue company setup'])
+            ->assertOk()
+            ->streamedContent();
+        $this->withCredentials()->withCookie(config('session.cookie'), session()->getId());
+        $this->assertMatchesRegularExpression('/^data: (.*"type":"setup_proposal".*)$/m', $body);
+        preg_match('/^data: (.*"type":"setup_proposal".*)$/m', $body, $matches);
+
+        return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR)['proposal'];
     }
 }
