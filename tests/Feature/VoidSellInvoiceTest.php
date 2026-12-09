@@ -246,6 +246,85 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame(10.0, (float) $this->findProduct($product->id)->quantity);
     }
 
+    public function test_sent_moadian_original_sale_can_be_edited_after_void_is_unapproved(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $sell->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $this->post(route('invoices.change-status', [$void, 'unapproved']))->assertSessionHasNoErrors();
+        $this->get(route('invoices.edit', $sell))->assertOk();
+    }
+
+    public function test_sent_moadian_void_invoice_can_be_edited_with_moadian_permission(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+        MoadianHistory::create(['invoice_id' => $void->id, 'data' => ['status' => 'SUCCESS']]);
+
+        $this->get(route('invoices.edit', $void))->assertOk()->assertViewIs('invoices.edit-void');
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/13',
+            'invoice_number' => '7014',
+            'title' => 'ویرایش مودیان',
+            'warehouse_id' => $void->warehouse_id,
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $edited = $void->fresh();
+        $this->assertSame('2026-07-04', $edited->date->toDateString());
+        $this->assertEquals(7014, $edited->number);
+        $this->assertSame('ویرایش مودیان', $edited->title);
+    }
+
+    public function test_moadian_void_edit_assigns_selected_warehouse_to_original_sale_when_missing(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $saleItem = $this->productItem($product, 4, 180);
+        $saleItem['warehouse_id'] = null;
+        $sale = $this->sell([$saleItem], true, 7012, '2026-07-02')['invoice'];
+        $this->assertNull($sale->warehouse_id);
+
+        $warehouse = Warehouse::create([
+            'name' => 'انبار انتخابی',
+            'code' => 'SELECTED',
+            'fiscal_year_id' => $this->fiscalYearId,
+        ]);
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7013,
+            'warehouse_id' => $warehouse->id,
+        ]);
+        $void = $sale->voidInvoice()->firstOrFail();
+        $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $this->get(route('invoices.edit', $void))->assertOk()->assertSee('Save these changes in FreeAmir only?');
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12',
+            'invoice_number' => '7013',
+            'title' => $void->title,
+            'warehouse_id' => $warehouse->id,
+        ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
+
+        $this->assertSame($warehouse->id, (int) $void->fresh()->warehouse_id);
+        $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
+    }
+
     public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void
     {
         $product = $this->createProduct();
@@ -912,6 +991,26 @@ class VoidSellInvoiceTest extends TestCase
             (string) $sell->voidInvoice()->firstOrFail()->number,
             $decision->messages->first(fn ($message) => $message->type === 'error')?->text ?? ''
         );
+    }
+
+    public function test_original_sell_invoice_can_be_unapproved_after_void_invoice_is_unapproved(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7104, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7105, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7106]);
+
+        $void = $sell->voidInvoice()->firstOrFail();
+        $this->post(route('invoices.change-status', [$void, 'unapproved']))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
+
+        $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($sell->id), 'unapproved');
+
+        $this->assertFalse($decision->hasErrors());
+        $this->assertTrue($decision->canProceed);
+
+        $this->post(route('invoices.change-status', [$sell, 'unapproved']))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $sell->fresh()->status);
     }
 
     public function test_void_form_is_blocked_for_ineligible_sell_invoice_from_ui_flow(): void

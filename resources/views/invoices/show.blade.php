@@ -1267,7 +1267,10 @@
 
                     @php
                         $isSellWorkflow = $invoice->invoice_type === App\Enums\InvoiceType::SELL;
-                        $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
+                        $isVoided = $isSellWorkflow
+                            && $invoice->relationLoaded('voidInvoice')
+                            && $invoice->voidInvoice !== null
+                            && $invoice->voidInvoice->status->isApprovedOrSettled();
                         $isSentToMoadian = $invoice->isSentToMoadian();
                         $canEditMoadianInvoice = \App\Services\InvoiceService::canEditSentToMoadian($invoice, auth()->user());
                         $editDisabled = $fiscalYearClosed

@@ -1,5 +1,11 @@
 <x-app-layout :title="__('Edit invoice')">
-    <form action="{{ route('invoices.update', $invoice) }}" method="POST" class="card-body">
+    @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
+    <form action="{{ route('invoices.update', $invoice) }}" method="POST" class="card-body"
+        @if ($moadianEdit)
+            data-moadian-edit-confirmation="{{ __('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.') }}"
+            onsubmit="return confirm(this.dataset.moadianEditConfirmation)"
+        @endif
+    >
         @csrf
         @method('PUT')
 
@@ -9,6 +15,11 @@
         </h2>
 
         <x-show-message-bags />
+        @if ($moadianEdit)
+            <div role="alert" class="alert alert-warning mb-4">
+                {{ __('This invoice has already been sent to Moadian. Changes made here will be saved in FreeAmir only. The submitted version and Moadian history will not change.') }}
+            </div>
+        @endif
 
         <x-card class="rounded-2xl w-full" class_body="p-4">
             <div class="grid grid-cols-1 gap-2 md:grid-cols-3">

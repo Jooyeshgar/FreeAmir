@@ -536,7 +536,7 @@ class InvoiceController extends Controller
     public function update(Request $request, Invoice $invoice)
     {
         if ($invoice->invoice_type->isVoid()) {
-            abort_if($invoice->isSentToMoadian(), 403);
+            abort_if($invoice->isSentToMoadian() && ! InvoiceService::canEditSentToMoadian($invoice, $request->user()), 403);
             $request->mergeIfMissing(['warehouse_id' => $invoice->warehouse_id]);
 
             if (is_scalar($request->input('invoice_number'))) {

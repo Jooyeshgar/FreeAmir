@@ -34,11 +34,17 @@ class InvoiceService
 
     public static function isEligibleForMoadianEdit(Invoice $invoice): bool
     {
-        if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_SELL], true) || ! $invoice->isSentToMoadian()) {
+        if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_SELL, InvoiceType::VOID], true) || ! $invoice->isSentToMoadian()) {
             return false;
         }
 
-        return $invoice->relationLoaded('voidInvoice') ? $invoice->getRelation('voidInvoice') === null : ! $invoice->voidInvoice()->exists();
+        if ($invoice->invoice_type === InvoiceType::VOID) {
+            return true;
+        }
+
+        $voidInvoice = $invoice->relationLoaded('voidInvoice') ? $invoice->getRelation('voidInvoice') : $invoice->voidInvoice()->first();
+
+        return $voidInvoice === null || ! $voidInvoice->status->isApprovedOrSettled();
     }
 
     /**
@@ -1399,6 +1405,7 @@ class InvoiceService
             $linkedInvoices = Invoice::where('returned_invoice_id', $invoice->id)
                 // A concurrent return approval may have posted after the group was collected.
                 ->when($reversedConflictInvoiceIds !== null, fn ($query) => $query->lockForUpdate())
+                ->whereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE])
                 ->get();
             foreach ($linkedInvoices as $linkedInvoice) {
                 if ($reversedConflictInvoiceIds !== null) {
@@ -1966,12 +1973,15 @@ class InvoiceService
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->where('invoice_type', InvoiceType::VOID)->lockForUpdate()->findOrFail($invoice->id);
-            abort_if($invoice->isSentToMoadian(), 403);
+            if ($invoice->isSentToMoadian() && ! self::canEditSentToMoadian($invoice, auth()->user())) {
+                abort(403);
+            }
             $warehouseId ??= (int) $invoice->warehouse_id;
 
             $dateChanged = $date !== $invoice->date->toDateString();
             $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
-            $warehouseChanged = $warehouseId !== (int) $invoice->warehouse_id;
+            $sentToMoadian = $invoice->isSentToMoadian();
+            $warehouseChanged = ! $sentToMoadian && $warehouseId !== (int) $invoice->warehouse_id;
             $wasApproved = $invoice->status->isApprovedOrSettled();
             Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
 
@@ -2015,11 +2025,16 @@ class InvoiceService
                 }
             }
 
+            $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
             if ($warehouseChanged && $wasApproved) {
                 $this->unapproveInvoice($invoice);
             }
 
             $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
+            if ($sale !== null && $sale->warehouse_id === null) {
+                $sale->warehouse_id = $warehouseId;
+                $sale->save();
+            }
             if ($numberChanged) {
                 $invoice->number = $number;
             }
