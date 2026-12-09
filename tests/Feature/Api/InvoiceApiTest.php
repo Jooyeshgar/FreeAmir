@@ -539,7 +539,7 @@ class InvoiceApiTest extends TestCase
 
         $this->assertDatabaseCount('documents', 0);
 
-        $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+        $conflict = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
             'invoice_number' => 1002,
             'document_number' => 1002,
             'approve' => true,
@@ -549,21 +549,45 @@ class InvoiceApiTest extends TestCase
             ->assertJsonPath('conflicts.0.type', 'invoice')
             ->assertJsonPath('conflicts.0.id', $firstId);
 
+        $conflictedId = $conflict->json('invoice_id');
+        $this->assertNotNull($conflictedId);
+        $this->assertSame(1002, (int) DB::table('invoices')->find($conflictedId)->number);
+
         $this->assertDatabaseCount('documents', 0);
         $this->assertDatabaseCount('invoices', 2);
 
-        $thirdId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
-            'invoice_number' => 1003,
-            'document_number' => 1003,
+        // The client re-approves the saved invoice through /approve instead of
+        // re-sending the whole store payload.
+        $this->postJson($this->apiUrl("/invoices/{$conflictedId}/approve"), ['confirm' => true], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.document_id', DB::table('invoices')->find($conflictedId)->document_id);
+
+        $this->assertDatabaseCount('documents', 1);
+        $this->assertDatabaseCount('invoices', 2);
+        $this->assertSame(InvoiceStatus::APPROVED->value, (int) DB::table('invoices')->find($conflictedId)->status);
+    }
+
+    public function test_store_with_approve_uses_the_requested_document_number(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+
+        $invoiceId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'document_number' => 3001,
             'approve' => true,
-            'confirm' => true,
-        ]), $headers)
+        ]), $this->apiHeaders($this->user, $permissions))
             ->assertCreated()
             ->assertJsonPath('meta.approved', true)
             ->json('data.id');
 
-        $this->assertDatabaseCount('documents', 1);
-        $this->assertSame(InvoiceStatus::APPROVED->value, (int) DB::table('invoices')->find($thirdId)->status);
+        $documentId = DB::table('invoices')->find($invoiceId)->document_id;
+        $this->assertNotNull($documentId);
+
+        $document = DB::table('documents')->find($documentId);
+
+        $this->assertNotNull($document);
+        $this->assertSame(3001.0, (float) $document->number);
     }
 
     public function test_store_accepts_a_jalali_date_in_english_locale(): void

@@ -956,9 +956,9 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null): void
+    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null): void
     {
-        $this->applyInvoiceStatusChange($invoice, $status, $user);
+        $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber);
     }
 
     /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
@@ -967,14 +967,14 @@ class InvoiceService
         $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null): void
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null): void
     {
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && ! $invoice->invoice_type->isVoid() && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -1026,7 +1026,7 @@ class InvoiceService
             match ($status) {
                 'ready_to_approve' => $invoice->update(['status' => InvoiceStatus::READY_TO_APPROVE]),
                 'rejected' => $invoice->update(['status' => InvoiceStatus::REJECTED]),
-                'approved' => $this->approveInvoice($invoice, $user ?? auth()->user()),
+                'approved' => $this->approveInvoice($invoice, $user ?? auth()->user(), $documentNumber),
                 'approved_inactive' => $this->deactivateInvoice($invoice),
                 'unapproved' => $this->unapproveInvoice($invoice),
                 default => null,
@@ -1043,7 +1043,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice, User $user): void
+    private function approveInvoice(Invoice $invoice, User $user, ?string $documentNumber = null): void
     {
         // Conflict resolution locks the sale before acquiring the fiscal-year lock.
         $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
@@ -1063,7 +1063,7 @@ class InvoiceService
         }
 
         $invoice->status = InvoiceStatus::APPROVED;
-        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument);
+        $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument, null, $documentNumber);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
         ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
@@ -1174,7 +1174,7 @@ class InvoiceService
         return $document;
     }
 
-    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice, ?Document $voidedDocument = null, ?Document $existingDocument = null)
+    private static function createDocumentFromInvoiceItems(User $user, Invoice $invoice, ?Document $voidedDocument = null, ?Document $existingDocument = null, ?string $documentNumber = null)
     {
         self::assertOriginalSaleIsActive($invoice);
 
@@ -1207,6 +1207,7 @@ class InvoiceService
         $documentData = [
             'date' => $invoiceData['date'] ?? now()->toDateString(),
             'title' => $documentTitle,
+            'number' => $documentNumber,
             'approved_at' => now(),
             'approver_id' => $user->id,
         ];

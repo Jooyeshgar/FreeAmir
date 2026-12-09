@@ -201,7 +201,7 @@ class InvoiceController extends Controller
         $invoice = $result['invoice'];
 
         if ($shouldApprove && ! $approveAtCreation) {
-            $invoice = $this->approveAfterCreation($request, $invoice);
+            $invoice = $this->approveAfterCreation($request, $invoice, $validated['document_number'] ?? null);
         }
 
         $invoice->load(['customer', 'items.itemable', 'warehouse']);
@@ -242,7 +242,7 @@ class InvoiceController extends Controller
      * stays unposted; with confirmation it is approved like any other status
      * change.
      */
-    private function approveAfterCreation(Request $request, Invoice $invoice): Invoice
+    private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber = null): Invoice
     {
         $decision = app(InvoiceService::class)->getChangeStatusValidation($invoice->load('items'));
 
@@ -253,17 +253,21 @@ class InvoiceController extends Controller
         if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
+            // The invoice stays saved but unposted; the client can approve it
+            // later through the /approve endpoint using this identifier.
             throw new HttpResponseException(response()->json([
                 'message' => $warning?->text ?? __('Please confirm your action.'),
                 'needs_confirmation' => true,
+                'invoice_id' => (int) $invoice->id,
+                'invoice_number' => $invoice->number !== null ? (string) $invoice->number : null,
                 'conflicts' => $this->conflictPayload($decision->conflicts),
             ], 409));
         }
 
         auth()->setUser($request->user());
 
-        return DB::transaction(function () use ($invoice, $request) {
-            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved');
+        return DB::transaction(function () use ($invoice, $request, $documentNumber) {
+            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber);
             $invoice->approver_id = $request->user()->id;
             $invoice->save();
 
@@ -314,16 +318,14 @@ class InvoiceController extends Controller
             ], 409);
         }
 
-        // A repeated approval keeps the original approver instead of
-        // re-crediting the current user for the same posting.
-        $approverId = $status === 'approved'
-            ? ($invoice->approver_id ?? $request->user()->id)
-            : null;
-
-        $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $approverId) {
+        $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
             $invoiceService->changeInvoiceStatus($invoice, $status);
 
-            $invoice->approver_id = $approverId;
+            // The approver is read after the locked status change: a concurrent
+            // approval that already posted the document keeps its original approver.
+            $invoice->approver_id = $status === 'approved'
+                ? ($invoice->approver_id ?? $request->user()->id)
+                : null;
             $invoice->save();
 
             return $invoice;
