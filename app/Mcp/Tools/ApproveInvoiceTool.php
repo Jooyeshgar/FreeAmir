@@ -25,13 +25,6 @@ class ApproveInvoiceTool extends AccountingTool
 
     protected bool $destructiveHint = true;
 
-    private ?array $reviewedConflicts = null;
-
-    public function confirmReviewedConflicts(string $warning, array $conflicts): void
-    {
-        $this->reviewedConflicts = ['message' => $warning, 'conflicts' => $conflicts];
-    }
-
     protected function unexpectedErrorMessage(): string
     {
         return __('Failed to approve invoice. Please try again or contact support.');
@@ -107,39 +100,36 @@ class ApproveInvoiceTool extends AccountingTool
         }
 
         if ($decision->needsConfirmation && ! ($arguments['confirm'] ?? false)) {
-            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning')?->text ?? __('Please confirm your action.');
+            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            $conflicts = $decision->conflicts->map(function ($conflict): array {
-                if ($conflict instanceof Invoice) {
+            return $this->error(json_encode([
+                'message' => $warning?->text ?? __('Please confirm your action.'),
+                'needs_confirmation' => true,
+                'conflicts' => $decision->conflicts->map(function ($conflict): array {
+                    if ($conflict instanceof Invoice) {
+                        return [
+                            'type' => 'invoice',
+                            'id' => (int) $conflict->id,
+                            'number' => $conflict->number !== null ? (string) $conflict->number : null,
+                            'invoice_type' => $conflict->invoice_type?->valueName(),
+                        ];
+                    }
+
+                    if ($conflict instanceof Product) {
+                        return [
+                            'type' => 'product',
+                            'id' => (int) $conflict->id,
+                            'code' => $conflict->code !== null ? (string) $conflict->code : null,
+                            'name' => (string) $conflict->name,
+                        ];
+                    }
+
                     return [
-                        'type' => 'invoice',
-                        'id' => (int) $conflict->id,
-                        'number' => $conflict->number !== null ? (string) $conflict->number : null,
-                        'invoice_type' => $conflict->invoice_type?->valueName(),
+                        'type' => strtolower(class_basename($conflict)),
+                        'id' => $conflict->id ?? null,
                     ];
-                }
-
-                if ($conflict instanceof Product) {
-                    return [
-                        'type' => 'product',
-                        'id' => (int) $conflict->id,
-                        'code' => $conflict->code !== null ? (string) $conflict->code : null,
-                        'name' => (string) $conflict->name,
-                    ];
-                }
-
-                return [
-                    'type' => strtolower(class_basename($conflict)),
-                    'id' => $conflict->id ?? null,
-                ];
-            })->values()->all();
-
-            $currentConflicts = ['message' => $warning, 'conflicts' => $conflicts];
-            if ($currentConflicts !== $this->reviewedConflicts) {
-                return $this->error(json_encode($currentConflicts + [
-                    'needs_confirmation' => true,
-                ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-            }
+                })->values()->all(),
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         }
 
         $invoiceService->changeInvoiceStatus($invoice, 'approved');

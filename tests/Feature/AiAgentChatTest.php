@@ -32,7 +32,6 @@ use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
-use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\TextResponse;
 use Laravel\Ai\Tools\Request as AiToolRequest;
 use Spatie\Permission\Models\Permission;
@@ -175,16 +174,43 @@ class AiAgentChatTest extends TestCase
             Permission::firstOrCreate(['name' => 'documents.create']),
             Permission::firstOrCreate(['name' => 'documents.store']),
             Permission::firstOrCreate(['name' => 'cheques.index']),
+            Permission::firstOrCreate(['name' => 'invoices.approve']),
         ]);
 
         $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
         $toolNames = $agent->authorizedToolNames();
 
         $this->assertContains('create_document', $toolNames);
+        $this->assertNotContains('approve_invoice', $toolNames);
         $this->assertContains('list_cheques', $toolNames);
         $this->assertNotContains('list_invoices', $toolNames);
         $this->assertNotContains('create_invoice', $toolNames);
         $this->assertNotContains('get_current_context', $toolNames);
+
+        // User WITH documents.create/store can execute CreateDocumentTool without api.access or token.
+        $bank = Subject::where('code', '050001')->firstOrFail();
+        $expense = Subject::where('code', '040013')->firstOrFail();
+
+        $createDocAdapter = new McpAccountingToolAdapter(app(CreateDocumentTool::class), $this->user, $this->fiscalYear->id);
+        $result = $createDocAdapter->handle(new AiToolRequest([
+            'date' => jalali_to_gregorian(1405, 2, 10, '-'),
+            'title' => 'AI created draft document',
+            'rows' => [
+                ['subject_id' => $expense->id, 'debit' => 500, 'description' => 'Expense'],
+                ['subject_id' => $bank->id, 'credit' => 500, 'description' => 'Bank'],
+            ],
+        ]));
+
+        $this->assertStringNotContainsString('MCP tool error:', $result);
+        $this->assertStringNotContainsString('Unauthorized', $result);
+        $this->assertDatabaseHas('documents', [
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'title' => 'AI created draft document',
+            'approved_at' => null,
+        ]);
+
+        $createdDoc = Document::where('title', 'AI created draft document')->firstOrFail();
+        $this->assertSame($this->user->id, $createdDoc->creator_id);
 
         // User WITHOUT invoices.index is denied by ListInvoicesTool even if invoked directly.
         $listInvoicesAdapter = new McpAccountingToolAdapter(app(ListInvoicesTool::class), $this->user, $this->fiscalYear->id);
@@ -197,78 +223,6 @@ class AiAgentChatTest extends TestCase
         $decoded = json_decode($chequesResult, true);
         $this->assertIsArray($decoded);
         $this->assertSame($this->fiscalYear->id, $decoded['fiscal_year_id']);
-    }
-
-    public function test_accounting_write_requires_an_exact_single_use_web_decision(): void
-    {
-        $this->enableAiConfig();
-        $this->user->givePermissionTo([
-            Permission::firstOrCreate(['name' => 'documents.create']),
-            Permission::firstOrCreate(['name' => 'documents.store']),
-        ]);
-
-        $arguments = [
-            'date' => jalali_to_gregorian(1405, 2, 10, '-'),
-            'title' => 'Reviewed draft document',
-            'rows' => [
-                ['subject_id' => Subject::where('code', '040013')->firstOrFail()->id, 'debit' => 500, 'description' => 'Expense'],
-                ['subject_id' => Subject::where('code', '050001')->firstOrFail()->id, 'credit' => 500, 'description' => 'Bank'],
-            ],
-        ];
-
-        $directAdapter = new McpAccountingToolAdapter(app(CreateDocumentTool::class), $this->user, $this->fiscalYear->id);
-        $this->assertStringContainsString('require confirmation', $directAdapter->handle(new AiToolRequest($arguments)));
-
-        AccountingAssistantAgent::fake([
-            new ToolCall('first', 'create_document', $arguments + ['confirm' => true]),
-            'Review the proposed document.',
-            new ToolCall('second', 'create_document', $arguments),
-            'Review the proposed document.',
-        ])->preventStrayPrompts();
-
-        $this->actingAs($this->user);
-        $cancelled = $this->proposeAccountingAction();
-        $this->assertSame('create_document', $cancelled['name']);
-        $this->assertEquals($arguments + ['fiscal_year_id' => $this->fiscalYear->id], $cancelled['arguments']);
-        $this->assertDatabaseMissing('documents', ['title' => $arguments['title']]);
-
-        $cancelledUrl = route('ai.chat.accounting-actions.decide', $cancelled['id']);
-        $this->postJson($cancelledUrl, ['decision' => 'cancel'])->assertOk();
-        $this->postJson($cancelledUrl, ['decision' => 'confirm'])->assertNotFound();
-        $this->assertDatabaseMissing('documents', ['title' => $arguments['title']]);
-
-        $action = $this->proposeAccountingAction();
-        $actionUrl = route('ai.chat.accounting-actions.decide', $action['id']);
-        $otherUser = User::factory()->create();
-        $otherUser->fiscalYears()->attach($this->fiscalYear);
-        $otherUser->givePermissionTo($this->user->permissions);
-        $this->actingAs($otherUser)->postJson($actionUrl, ['decision' => 'confirm'])->assertNotFound();
-
-        $this->actingAs($this->user)->postJson($actionUrl, [
-            'decision' => 'confirm',
-            'arguments' => ['title' => 'Unreviewed replacement'],
-            'name' => 'approve_invoice',
-        ])->assertOk();
-        $this->postJson($actionUrl, ['decision' => 'confirm'])->assertNotFound();
-
-        $createdDoc = Document::where('title', $arguments['title'])->sole();
-        $this->assertSame($this->user->id, $createdDoc->creator_id);
-        $this->assertSame($this->fiscalYear->id, $createdDoc->fiscal_year_id);
-        $this->assertNull($createdDoc->approved_at);
-        $this->assertDatabaseMissing('documents', ['title' => 'Unreviewed replacement']);
-        $this->assertDatabaseCount('ai_token_usages', 2);
-    }
-
-    private function proposeAccountingAction(): array
-    {
-        $response = $this->postJson(route('ai.chat.stream'), ['message' => 'Prepare a document for review'])->assertOk();
-        $sessionCookie = $response->getCookie(config('session.cookie'));
-        $this->withCredentials()->withCookie($sessionCookie->getName(), $sessionCookie->getValue());
-        $body = $response->streamedContent();
-
-        $this->assertSame(1, preg_match('/^data: (\{"type":"accounting_action".+\})$/m', $body, $matches), $body);
-
-        return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR)['proposal'];
     }
 
     public function test_adapter_pins_active_fiscal_year_even_when_model_passes_another(): void
@@ -316,15 +270,7 @@ class AiAgentChatTest extends TestCase
         $this->assertStringContainsString('today_jalali', $instructions);
         $this->assertStringContainsString('active_fiscal_year', $instructions);
         $this->assertStringContainsString('"currency":"Toman"', $instructions);
-        $this->assertStringContainsString('switch using the fiscal-year selector', $instructions);
-        $this->assertStringContainsString('1 Toman / IRT = 10 Rial', $instructions);
-        $this->assertStringNotContainsString('Always call get_current_context first', $instructions);
-        $this->assertStringNotContainsString('ask the user using available_fiscal_years and retry', $instructions);
-
-        $external = config('mcp-server.instructions');
-        $this->assertStringContainsString('Always call get_current_context first', $external);
-        $this->assertStringContainsString('ask the user using available_fiscal_years and retry', $external);
-        $this->assertStringContainsString('1 Toman / IRT = 10 Rial', $external);
+        $this->assertStringContainsString('do not call that tool just to read this', $instructions);
     }
 
     public function test_list_invoices_tool_finds_unapproved_invoices_via_alias_and_multiple_statuses(): void
@@ -595,68 +541,6 @@ class AiAgentChatTest extends TestCase
             ->postJson(route('ai.chat.stream'), ['message' => 'سوال دوم'])
             ->assertStatus(429)
             ->assertJsonPath('quota.allowed', false);
-    }
-
-    public function test_overlapping_streams_share_company_quota_and_recheck_after_settlement(): void
-    {
-        $this->enableAiConfig(userDailyTokens: 1000, companyDailyTokens: 1000, rpm: 100);
-
-        $secondUser = User::factory()->create();
-        $secondUser->fiscalYears()->attach($this->fiscalYear);
-        $secondUser->givePermissionTo('ai.use');
-        app(AiRateLimitService::class)->recordUsage(
-            (string) Str::uuid(), $this->user, $this->company->id, $this->fiscalYear->id, 'openai', 'gpt-4.1-mini', 980, 10,
-        );
-        AccountingAssistantAgent::fake([
-            new TextResponse('Response', new TextUsage(8, 2), new Meta('openai', 'gpt-4.1-mini')),
-        ])->preventStrayPrompts();
-
-        $first = $this->actingAs($this->user)
-            ->postJson(route('ai.chat.stream'), ['message' => 'First request'])->assertOk();
-
-        $this->actingAs($secondUser)
-            ->postJson(route('ai.chat.stream'), ['message' => 'Overlapping request'])
-            ->assertStatus(429)
-            ->assertJsonPath('message', __('Another AI request for this company is in progress. Please try again when it finishes.'));
-
-        $this->assertStringContainsString('"type":"done"', $first->streamedContent());
-
-        $this->actingAs($this->user)
-            ->postJson(route('ai.chat.stream'), ['message' => 'Same user after settlement'])
-            ->assertStatus(429)
-            ->assertJsonPath('quota.user_used', 1000)
-            ->assertJsonPath('message', __('Your daily AI token limit has been reached.'));
-
-        $this->actingAs($secondUser)
-            ->postJson(route('ai.chat.stream'), ['message' => 'Other user after settlement'])
-            ->assertStatus(429)
-            ->assertJsonPath('quota.company_used', 1000)
-            ->assertJsonPath('message', __('The company daily AI token limit has been reached.'));
-
-        $this->assertDatabaseCount('ai_token_usages', 2);
-    }
-
-    public function test_provider_failure_settles_usage_and_releases_both_locks(): void
-    {
-        $this->enableAiConfig();
-        AccountingAssistantAgent::fake([
-            fn () => throw new \RuntimeException('Provider unavailable'),
-        ]);
-
-        $this->actingAs($this->user);
-        $failed = $this->postJson(route('ai.chat.stream'), ['message' => 'Failed request'])
-            ->assertOk()->streamedContent();
-        $this->assertStringContainsString('"type":"error"', $failed);
-        $this->assertDatabaseCount('ai_token_usages', 1);
-
-        // A new fake tests recovery without retaining the deliberate provider exception.
-        AccountingAssistantAgent::fake([
-            new TextResponse('Recovered', new TextUsage(8, 2), new Meta('openai', 'gpt-4.1-mini')),
-        ]);
-        $retried = $this->postJson(route('ai.chat.stream'), ['message' => 'Next request'])
-            ->assertOk()->streamedContent();
-        $this->assertStringContainsString('"type":"done"', $retried);
-        $this->assertDatabaseCount('ai_token_usages', 2);
     }
 
     public function test_second_stream_is_rejected_while_one_is_in_flight_and_lock_is_released_after(): void

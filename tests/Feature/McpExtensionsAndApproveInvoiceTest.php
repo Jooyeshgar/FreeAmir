@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Ai\Agents\AccountingAssistantAgent;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Extensions\Contracts\ModelExtension;
@@ -17,7 +16,6 @@ use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\User;
 use App\Models\Warehouse;
-use App\Services\AiConfigService;
 use App\Services\ApiTokenAbilityService;
 use App\Services\InvoiceService;
 use Illuminate\Database\Connection;
@@ -26,7 +24,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Laravel\Ai\Responses\Data\ToolCall;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Spatie\Permission\Models\Permission;
@@ -178,64 +175,6 @@ class McpExtensionsAndApproveInvoiceTest extends TestCase
         $this->assertCount(1, FakeInvoiceCategoryExtension::$persisted);
         $this->assertSame($created['id'], FakeInvoiceCategoryExtension::$persisted[0]['invoice_id']);
         $this->assertSame(['category_ids' => [7]], FakeInvoiceCategoryExtension::$persisted[0]['data']);
-    }
-
-    public function test_web_invoice_approval_requires_review_of_current_conflicts(): void
-    {
-        $created = $this->callTool('create_invoice', [
-            'fiscal_year_id' => $this->year->id,
-            'invoice_type' => 'sell',
-            'customer_id' => $this->customer->id,
-            'warehouse_id' => $this->warehouse->id,
-            'items' => [[
-                'item_type' => 'product',
-                'item_id' => $this->product->id,
-                'quantity' => 1,
-                'unit' => 5000,
-            ]],
-        ]);
-        app(AiConfigService::class)->update([
-            'ai_enabled' => true,
-            'ai_provider' => 'openai',
-            'ai_model' => 'gpt-4.1-mini',
-            'ai_api_token' => 'fake-token',
-            'ai_default_user_daily_tokens' => 50000,
-            'ai_default_company_daily_tokens' => 500000,
-            'ai_default_rpm' => 15,
-        ]);
-        $this->user->givePermissionTo(Permission::findOrCreate('ai.use', 'web'));
-        AccountingAssistantAgent::fake([
-            new ToolCall('approve', 'approve_invoice', ['invoice_id' => $created['id'], 'confirm' => true]),
-            'Review the proposed invoice approval.',
-        ])->preventStrayPrompts();
-
-        $response = $this->actingAs($this->user)
-            ->withCredentials()
-            ->withCookie('active-fiscal-year-id', (string) $this->year->id)
-            ->postJson(route('ai.chat.stream'), ['message' => 'Approve this invoice'])
-            ->assertOk();
-        $sessionCookie = $response->getCookie(config('session.cookie'));
-        $this->withCookie($sessionCookie->getName(), $sessionCookie->getValue());
-        $body = $response->streamedContent();
-        $this->assertSame(1, preg_match('/^data: (\{"type":"accounting_action".+\})$/m', $body, $matches), $body);
-        $proposal = json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR)['proposal'];
-
-        $review = $this->postJson(route('ai.chat.accounting-actions.decide', $proposal['id']), ['decision' => 'confirm'])
-            ->assertOk()->assertJsonPath('proposal.warning.conflicts.0.id', $this->product->id)
-            ->json('proposal');
-        $this->assertSame($proposal['arguments'], $review['arguments']);
-        $this->assertDatabaseHas('invoices', ['id' => $created['id'], 'document_id' => null]);
-
-        $this->product->update(['name' => 'Changed conflict product']);
-        $updated = $this->postJson(route('ai.chat.accounting-actions.decide', $review['id']), ['decision' => 'confirm'])
-            ->assertOk()->assertJsonPath('proposal.warning.conflicts.0.name', 'Changed conflict product')
-            ->json('proposal');
-        $this->assertDatabaseHas('invoices', ['id' => $created['id'], 'document_id' => null]);
-
-        $this->postJson(route('ai.chat.accounting-actions.decide', $updated['id']), ['decision' => 'confirm'])->assertOk();
-        $invoice = Invoice::withoutGlobalScopes()->findOrFail($created['id']);
-        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
-        $this->assertNotNull($invoice->document_id);
     }
 
     public function test_approve_invoice_requires_two_layer_permission_and_open_year_and_posts_document(): void

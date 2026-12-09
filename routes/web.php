@@ -89,7 +89,6 @@ Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_ve
     Route::post('/ai/chat/stream', [Controllers\AiChatController::class, 'stream'])->name('ai.chat.stream');
     Route::get('/ai/chat/conversations', [Controllers\AiChatController::class, 'conversations'])->name('ai.chat.conversations');
     Route::post('/ai/chat/conversations/{conversation}/resume', [Controllers\AiChatController::class, 'resume'])->whereUuid('conversation')->name('ai.chat.resume');
-    Route::post('/ai/chat/accounting-actions/{proposal}', [Controllers\AiChatController::class, 'decideAccountingAction'])->whereUuid('proposal')->name('ai.chat.accounting-actions.decide');
     Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
 });
 

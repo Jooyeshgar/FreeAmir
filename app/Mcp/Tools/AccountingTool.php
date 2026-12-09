@@ -42,18 +42,13 @@ abstract class AccountingTool extends Tool
         return false;
     }
 
-    public function isReadOnly(): bool
-    {
-        return $this->readOnlyHint;
-    }
-
     public function toArray(): array
     {
         $definition = parent::toArray();
         $definition['inputSchema']['additionalProperties'] = false;
         $definition['annotations'] = [
             ...$definition['annotations'],
-            'readOnlyHint' => $this->isReadOnly(),
+            'readOnlyHint' => $this->readOnlyHint,
             'destructiveHint' => $this->destructiveHint,
             'openWorldHint' => false,
         ];

@@ -35,9 +35,6 @@
                     input: '',
                     streaming: false,
                     errorMessage: '',
-                    accountingAction: null,
-                    accountingActionMessage: '',
-                    decidingAction: false,
                     quota: config.quota,
 
                     formatQuota() {
@@ -78,7 +75,7 @@
                     },
 
                     async resumeConversation(id) {
-                        if (this.streaming || this.decidingAction) {
+                        if (this.streaming) {
                             return;
                         }
                         this.errorMessage = '';
@@ -93,8 +90,6 @@
                             }
                             const payload = await response.json();
                             this.messages = payload.messages || [];
-                            this.accountingAction = null;
-                            this.accountingActionMessage = '';
                             this.currentConversation = id;
                             this.historyOpen = false;
                             this.scrollToBottom();
@@ -112,7 +107,7 @@
                     },
 
                     sendPrompt(text) {
-                        if (this.streaming || this.accountingAction || !config.configured) {
+                        if (this.streaming || !config.configured) {
                             return;
                         }
                         this.input = text;
@@ -120,13 +115,11 @@
                     },
 
                     async resetConversation() {
-                        if (this.streaming || this.decidingAction) {
+                        if (this.streaming) {
                             return;
                         }
                         this.messages = [];
                         this.currentConversation = '';
-                        this.accountingAction = null;
-                        this.accountingActionMessage = '';
                         this.errorMessage = '';
                         const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
                         await fetch(config.resetUrl, {
@@ -139,52 +132,14 @@
                         });
                     },
 
-                    async decideAccountingAction(decision) {
-                        if (this.streaming || this.decidingAction || !this.accountingAction) {
-                            return;
-                        }
-
-                        this.decidingAction = true;
-                        this.errorMessage = '';
-                        this.accountingActionMessage = '';
-                        const action = this.accountingAction;
-                        const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
-
-                        try {
-                            const response = await fetch(config.accountingActionUrl.replace('__ID__', action.id), {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'Accept': 'application/json',
-                                    'X-CSRF-TOKEN': csrfToken,
-                                    'X-Requested-With': 'XMLHttpRequest',
-                                },
-                                body: JSON.stringify({ decision }),
-                            });
-                            const payload = await response.json();
-                            this.accountingAction = payload.proposal || null;
-
-                            if (response.ok) {
-                                this.accountingActionMessage = payload.message || '';
-                            } else {
-                                this.errorMessage = payload.message || @js(__('AI request failed.'));
-                            }
-                        } catch {
-                            this.errorMessage = @js(__('AI request failed.'));
-                        } finally {
-                            this.decidingAction = false;
-                        }
-                    },
-
                     async submitForm() {
                         const message = this.input.trim();
-                        if (!message || this.streaming || this.accountingAction) {
+                        if (!message || this.streaming) {
                             return;
                         }
 
                         this.input = '';
                         this.errorMessage = '';
-                        this.accountingActionMessage = '';
                         this.streaming = true;
 
                         this.messages.push({ role: 'user', content: message, tools: [] });
@@ -252,8 +207,6 @@
                                             if (existing) {
                                                 existing.status = event.successful ? 'done' : 'error';
                                             }
-                                        } else if (event.type === 'accounting_action') {
-                                            this.accountingAction = event.proposal;
                                         } else if (event.type === 'done' && event.quota) {
                                             this.quota = event.quota;
                                         } else if (event.type === 'error') {

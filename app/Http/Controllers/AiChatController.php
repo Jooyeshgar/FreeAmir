@@ -3,16 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Ai\Agents\AccountingAssistantAgent;
-use App\Mcp\Tools\AccountingTool;
-use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Models\FiscalYear;
 use App\Models\User;
-use App\Services\AiAccountingActionService;
 use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -28,14 +24,10 @@ use Throwable;
 
 class AiChatController extends Controller
 {
-    // The provider can make up to ten steps with a 60-second timeout per step.
-    private const STREAM_LOCK_SECONDS = 900;
-
     public function __construct(
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $rateLimitService,
         private readonly AiChatLogService $chatLogService,
-        private readonly AiAccountingActionService $accountingActions,
     ) {}
 
     public function stream(Request $request): StreamedResponse|JsonResponse
@@ -70,55 +62,27 @@ class AiChatController extends Controller
             ], 403);
         }
 
-        // A stream's cost is unknown until it settles. Only one stream may use either
-        // budget at a time, and both locks must be held before reading completed usage.
-        $userLock = Cache::lock('ai-chat-stream:'.$user->id, self::STREAM_LOCK_SECONDS);
-        if (! $userLock->get()) {
+        $quota = $this->rateLimitService->checkQuota($user, $companyId);
+        if (! $quota['allowed']) {
+            return response()->json([
+                'message' => $quota['reason'],
+                'quota' => $quota,
+            ], $quota['status']);
+        }
+
+        // One in-flight stream per user: the quota check is not atomic with usage recording,
+        // so parallel requests could otherwise all pass the check and overshoot the daily limit.
+        $streamLock = Cache::lock('ai-chat-stream:'.$user->id, 130);
+        if (! $streamLock->get()) {
             return response()->json([
                 'message' => __('Another AI request is still in progress. Please wait for it to finish.'),
             ], 429);
         }
 
-        $companyLock = Cache::lock('ai-chat-company-stream:'.$companyId, self::STREAM_LOCK_SECONDS);
-
-        try {
-            if (! $companyLock->get()) {
-                return response()->json([
-                    'message' => __('Another AI request for this company is in progress. Please try again when it finishes.'),
-                ], 429);
-            }
-
-            $quota = $this->rateLimitService->checkQuota($user, $companyId);
-            if (! $quota['allowed']) {
-                return response()->json([
-                    'message' => $quota['reason'],
-                    'quota' => $quota,
-                ], $quota['status']);
-            }
-
-            return $streamResponse = $this->startStream(
-                $request, $user, $activeFiscalYear, $companyId, trim($validated['message']), $userLock, $companyLock,
-            );
-        } finally {
-            if (! isset($streamResponse)) {
-                $companyLock->release();
-                $userLock->release();
-            }
-        }
-    }
-
-    private function startStream(
-        Request $request,
-        User $user,
-        FiscalYear $activeFiscalYear,
-        int $companyId,
-        string $message,
-        Lock $userLock,
-        Lock $companyLock,
-    ): StreamedResponse {
         $this->rateLimitService->hitRateLimit($user, $companyId);
         $runtime = $this->aiConfigService->applyRuntimeConfig();
 
+        $message = trim($validated['message']);
         $conversationKey = $this->chatLogService->sessionKey($activeFiscalYear->id);
         $conversationId = (string) $request->session()->get($conversationKey);
         if ($conversationId === '' || ! $this->chatLogService->userOwnsConversation($conversationId, $user, $activeFiscalYear)) {
@@ -127,26 +91,15 @@ class AiChatController extends Controller
         }
         $history = $this->chatLogService->history($conversationId, $user->id, $activeFiscalYear);
 
-        $actionScope = $this->actionScope($request, $user, $activeFiscalYear, $conversationId);
-        $proposedAction = null;
         $agent = new AccountingAssistantAgent(
             user: $user,
             activeFiscalYear: $activeFiscalYear,
             history: $history,
-            proposeWrite: function (AccountingTool $tool, array $arguments) use (&$proposedAction): bool {
-                if ($proposedAction !== null) {
-                    return false;
-                }
-
-                $proposedAction = [$tool, $arguments];
-
-                return true;
-            },
         );
 
         $streamId = (string) Str::uuid();
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamId, $userLock, $companyLock, $actionScope, &$proposedAction): void {
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamId, $streamLock): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -243,14 +196,6 @@ class AiChatController extends Controller
                 );
 
                 if (! $streamFailed) {
-                    if ($proposedAction !== null) {
-                        [$tool, $arguments] = $proposedAction;
-                        $this->emitSseEvent([
-                            'type' => 'accounting_action',
-                            'proposal' => $this->accountingActions->propose($actionScope, $tool, $arguments),
-                        ]);
-                    }
-
                     $this->emitSseEvent([
                         'type' => 'done',
                         'usage' => [
@@ -265,8 +210,7 @@ class AiChatController extends Controller
                 report($exception);
                 $streamFailed = true;
             } finally {
-                $companyLock->release();
-                $userLock->release();
+                $streamLock->release();
             }
 
             if ($streamFailed) {
@@ -284,68 +228,6 @@ class AiChatController extends Controller
             'Connection' => 'keep-alive',
             'X-Accel-Buffering' => 'no',
         ]);
-    }
-
-    public function decideAccountingAction(Request $request, string $proposal): JsonResponse
-    {
-        $decision = $request->validate(['decision' => ['required', 'in:confirm,cancel']])['decision'];
-        $user = $request->user();
-        $fiscalYear = $this->authorizedActiveFiscalYear($user);
-        abort_unless($fiscalYear, 403);
-
-        if ($decision === 'confirm') {
-            abort_unless($this->aiConfigService->isConfigured(), 503, __('AI assistant is not configured by the administrator yet.'));
-            $quota = $this->rateLimitService->checkQuota($user, $fiscalYear->company_id);
-            abort_if($quota['status'] === 403, 403, $quota['reason']);
-        }
-
-        $conversationId = (string) $request->session()->get($this->chatLogService->sessionKey($fiscalYear->id));
-        $scope = $this->actionScope($request, $user, $fiscalYear, $conversationId);
-        $action = $this->accountingActions->consume($scope, $proposal);
-        abort_unless($action, 404, __('This accounting proposal is no longer available. Ask the assistant to propose it again.'));
-
-        if ($decision === 'cancel') {
-            return response()->json(['message' => __('Accounting action cancelled.')]);
-        }
-
-        /** @var AccountingTool $tool */
-        $tool = app($action['tool']);
-        $arguments = $action['arguments'];
-
-        if ($tool instanceof ApproveInvoiceTool && $action['warning'] !== null) {
-            $tool->confirmReviewedConflicts($action['warning']['message'], $action['warning']['conflicts']);
-        }
-
-        $response = $this->accountingActions->runTool($tool, $user, $arguments);
-        $result = (string) $response->content();
-        $data = json_decode($result, true);
-
-        if ($response->isError() && $tool instanceof ApproveInvoiceTool && ($data['needs_confirmation'] ?? false)) {
-            return response()->json([
-                'proposal' => $this->accountingActions->propose($scope, $tool, $arguments, $data),
-            ]);
-        }
-
-        $message = $data['message'] ?? ($response->isError() ? $result : __('Accounting action completed.'));
-        $this->chatLogService->logExchange(
-            $conversationId, $user, $fiscalYear->company_id, $fiscalYear->id,
-            __('Confirmed accounting action: :action', ['action' => $tool->name()]),
-            $response->isError() ? $message : $result,
-            [[
-                'name' => $tool->name(),
-                'arguments' => $arguments,
-                'successful' => ! $response->isError(),
-                'result' => $this->summarizeToolResult($result, null),
-            ]],
-            0, 0,
-        );
-
-        return response()->json(['message' => $message], $response->isError() ? 422 : 200);
-    }
-
-    private function actionScope(Request $request, User $user, FiscalYear $fiscalYear, string $conversationId): string
-    {
-        return implode(':', [$request->session()->getId(), $user->id, $fiscalYear->id, $conversationId]);
     }
 
     public function reset(Request $request): JsonResponse

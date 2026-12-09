@@ -16,7 +16,6 @@
     data-home-ai-assistant
     x-data="homeAiAssistant(@js([
         'streamUrl' => route('ai.chat.stream'),
-        'accountingActionUrl' => route('ai.chat.accounting-actions.decide', ['proposal' => '__ID__']),
         'resetUrl' => route('ai.chat.reset'),
         'conversationsUrl' => route('ai.chat.conversations'),
         'resumeUrl' => route('ai.chat.resume', ['conversation' => '__ID__']),
@@ -59,7 +58,7 @@
                 </div>
             </template>
             <div class="relative" @click.outside="historyOpen = false" @keydown.escape.window="historyOpen = false">
-                <button type="button" @click="toggleHistory()" :disabled="streaming || decidingAction" class="btn btn-outline btn-xs sm:btn-sm" data-ai-history-toggle>
+                <button type="button" @click="toggleHistory()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm" data-ai-history-toggle>
                     {{ __('Chat history') }}
                 </button>
                 <div x-show="historyOpen" x-cloak x-transition
@@ -80,7 +79,7 @@
                     </template>
                 </div>
             </div>
-            <button type="button" @click="resetConversation()" :disabled="streaming || decidingAction" class="btn btn-outline btn-xs sm:btn-sm">
+            <button type="button" @click="resetConversation()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm">
                 {{ __('New chat') }}
             </button>
         </div>
@@ -141,7 +140,7 @@
             <div class="flex items-center gap-2 overflow-x-auto whitespace-nowrap border-t border-base-300 bg-base-200/30 px-4 py-2">
                 <span class="shrink-0 text-xs text-base-content/60">{{ __('Suggestions:') }}</span>
                 @foreach ($suggestedPrompts as $item)
-                    <button type="button" @click="sendPrompt(@js($item['prompt']))" :disabled="streaming || !!accountingAction"
+                    <button type="button" @click="sendPrompt(@js($item['prompt']))" :disabled="streaming"
                         class="rounded-full border border-base-300 bg-base-100 px-3 py-1 text-xs transition hover:border-primary">
                         {{ $item['label'] }}
                     </button>
@@ -149,33 +148,13 @@
             </div>
         @endif
 
-        <template x-if="accountingAction">
-            <section aria-labelledby="ai-accounting-action-title" class="space-y-2 border-t border-warning/40 bg-warning/10 px-4 py-3 text-sm">
-                <h3 id="ai-accounting-action-title" class="font-semibold">{{ __('Review accounting action') }}</h3>
-                <p x-text="accountingAction.label"></p>
-                <p x-show="accountingAction.warning" class="font-medium" x-text="accountingAction.warning?.message"></p>
-                <pre tabindex="0" dir="ltr" class="max-h-48 overflow-auto rounded-lg bg-base-100 p-2 text-start text-xs"
-                    x-text="JSON.stringify(accountingAction.warning ? { ...accountingAction.arguments, conflicts: accountingAction.warning.conflicts } : accountingAction.arguments, null, 2)"></pre>
-                <div class="flex flex-wrap gap-2">
-                    <button type="button" class="btn btn-primary btn-sm" :disabled="streaming || decidingAction" @click="decideAccountingAction('confirm')">
-                        {{ __('Confirm') }}
-                    </button>
-                    <button type="button" class="btn btn-outline btn-sm" :disabled="streaming || decidingAction" @click="decideAccountingAction('cancel')">
-                        {{ __('Cancel') }}
-                    </button>
-                </div>
-            </section>
-        </template>
-
-        <p x-show="accountingActionMessage" x-cloak role="status" class="border-t border-base-300 px-4 py-2 text-xs" x-text="accountingActionMessage"></p>
-
         <div x-show="errorMessage" x-cloak class="border-t border-error/30 bg-error/10 px-4 py-2 text-xs text-error" x-text="errorMessage"></div>
 
         <form @submit.prevent="submitForm()" class="mt-auto flex items-center gap-2 border-t border-base-300 bg-base-100 p-3 sm:px-4">
-            <input type="text" x-model="input" :disabled="streaming || !!accountingAction"
+            <input type="text" x-model="input" :disabled="streaming"
                 placeholder="{{ __('Type your accounting question or task...') }}"
                 class="input input-bordered flex-1 bg-base-200/40 text-sm">
-            <button type="submit" :disabled="streaming || !!accountingAction || !input.trim()" class="btn btn-primary shrink-0">
+            <button type="submit" :disabled="streaming || !input.trim()" class="btn btn-primary shrink-0">
                 <span x-show="!streaming">{{ __('Send') }}</span>
                 <span x-show="streaming">{{ __('Streaming...') }}</span>
             </button>
