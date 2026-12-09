@@ -1,3 +1,8 @@
+---
+title: "Sales-return accounting example"
+description: "Review an example of sales-return debit and credit entries and their effect on cost of goods sold."
+---
+
 # Sales-return accounting example
 
 ## Sales return

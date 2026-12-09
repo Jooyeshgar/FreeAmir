@@ -1,3 +1,8 @@
+---
+title: "Reports guide"
+description: "Find accounting, inventory, income and expense, and monthly forecasting reports."
+---
+
 # Reports guide
 
 Guides follow the Reports menu order.

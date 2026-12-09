@@ -1,3 +1,8 @@
+---
+title: "Accounting guide"
+description: "Find guides for recording documents, managing cheques and accounts, and reviewing accounting reports."
+---
+
 # Accounting guide
 
 **[فارسی](README.md)** · [Documentation index](../menu/documentation.en.md)

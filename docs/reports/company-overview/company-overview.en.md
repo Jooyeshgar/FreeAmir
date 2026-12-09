@@ -1,3 +1,8 @@
+---
+title: "Company Overview Guide"
+description: "Review the company’s financial position and indicators in Company Overview."
+---
+
 <div dir="ltr">
 
 # Company Overview Guide

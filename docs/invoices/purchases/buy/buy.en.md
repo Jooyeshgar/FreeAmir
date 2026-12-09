@@ -1,3 +1,8 @@
+---
+title: "Goods purchase invoice guide"
+description: "Create and approve a goods purchase invoice and review its effects on inventory and the supplier account."
+---
+
 # Goods purchase invoice guide
 
 This guide covers **goods purchases** only. Service purchases are described in the [service purchase invoice guide](../buy-service/buy-service.en.md).

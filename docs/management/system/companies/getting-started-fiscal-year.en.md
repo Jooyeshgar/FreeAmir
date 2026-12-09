@@ -1,3 +1,8 @@
+---
+title: "Getting started: active company and fiscal year"
+description: "Get started with sign-in, active company and fiscal year selection, dashboard checks, data transfer, and year closing."
+---
+
 <div dir="ltr" lang="en">
 
 # Getting started: active company and fiscal year
@@ -73,7 +78,7 @@ After creation, check the company name and fiscal year in the header and confirm
 
 The header shows the active company name and fiscal year. The selector lists fiscal years assigned to the user; choose the year you want from that list.
 
-The `active-fiscal-year-id` cookie stores the active fiscal-year ID, and middleware checks the user's access to it. If there is no valid cookie, the application automatically selects an assigned year whose number matches the current Jalali year. If the user has no such year, select one manually from the header.
+The `active-fiscal-year-id` cookie stores the active fiscal-year ID, and middleware checks the user's access to it. If there is no valid cookie, the application automatically selects an assigned year whose number matches the current Jalali year. If a super administrator has no assigned year matching the current Jalali year, the app selects their most recent assigned fiscal year. Other users without a match can select an assigned year from the header.
 
 Financial and operational models—including documents, invoices, accounts, customers, products, warehouses, banks, cheques, employees, and payroll—are restricted to the active fiscal-year ID. After switching years:
 

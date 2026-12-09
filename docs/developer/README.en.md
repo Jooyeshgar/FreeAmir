@@ -1,3 +1,8 @@
+---
+title: "Amir Programmer Guide"
+description: "Find developer references for project structure, the database, testing, and accounting concepts."
+---
+
 # Amir Programmer Guide
 
 **[نسخه فارسی](README.md)**  

@@ -1,3 +1,8 @@
+---
+title: "Accounting Reports Guide"
+description: "Review documents, journal, general ledger, subsidiary ledger, and trial balance using report filters."
+---
+
 <div dir="ltr">
 
 # Accounting Reports Guide

@@ -1,3 +1,8 @@
+---
+title: "Services"
+description: "Define and manage services for use on invoices."
+---
+
 # Services
 
 In **Warehouse → Services**, view, search, create, and edit services used on invoices. Name and service group are required. Leave the code blank for the next automatically assigned number; a supplied code must be unique in the active fiscal year. Selling price and VAT are optional.

@@ -1,3 +1,8 @@
+---
+title: "Cheque Books Guide"
+description: "Link a cheque book to a bank account and review cheque leaves and edit or deletion restrictions."
+---
+
 <div dir="ltr" lang="en">
 
 # Cheque Books Guide

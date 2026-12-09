@@ -12,6 +12,8 @@ Menu path: **Invoices → Beginning Inventory**. [Open the list in the app]({{ s
 3. Select products and enter quantity and unit cost for each. This form accepts products only; it has no customer, discount, or tax.
 4. Save, then reconcile total quantity and value with the stock count and opening balance before approval.
 
+The list requires `invoices.index`. Opening and saving the form require `invoices.create` and `invoices.store`. The invoice list shows the approval controls with `invoices.approve`, and submitting a status change requires `invoices.change-status`. The fiscal year must be open to create or approve the record.
+
 On approval, the app includes the incoming products in stock and cost calculations and creates a related document; the **Beginning Inventory** subject must be configured. In the list, check the number, document, warehouse, date, quantity, status, and available actions. If it says that beginning inventory already exists for the selected warehouse, review that record instead of creating a second one.
 
 Beginning inventory must be approved before ordinary inventory movements in the active fiscal year. Its date must be strictly earlier than every posted or approved-inactive inventory invoice; same-day movements are not allowed. Pending drafts can be saved, but approval checks the order again. Normal invoices also cannot later be approved or backdated to or before an approved opening.

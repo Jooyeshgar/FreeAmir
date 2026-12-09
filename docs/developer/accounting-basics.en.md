@@ -1,3 +1,8 @@
+---
+title: "Accounting Basics for FreeAmir Developers"
+description: "Review double-entry bookkeeping, documents, and accounting rules relevant to FreeAmir development."
+---
+
 # Accounting Basics for FreeAmir Developers
 
 This guide is for developers who want to contribute to **FreeAmir** and need to understand its accounting concepts and code structure.

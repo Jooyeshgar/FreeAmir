@@ -1,3 +1,8 @@
+---
+title: "Package frontend integration"
+description: "Integrate a package’s views, frontend assets, and build entries with FreeAmir."
+---
+
 # Package frontend integration
 
 **[نسخه فارسی](package-frontend.md)**

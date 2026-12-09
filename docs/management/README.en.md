@@ -1,3 +1,8 @@
+---
+title: "Management guide"
+description: "Find management guides for financial setup, HR configuration, companies, fiscal years, users, and backups."
+---
+
 # Management guide
 
 Guides follow the application menu order. A guide's location follows its menu position.

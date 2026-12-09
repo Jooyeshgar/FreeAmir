@@ -1,3 +1,8 @@
+---
+title: "Attendance log calculation"
+description: "Calculate attendance logs and review employees’ monthly work-time summaries."
+---
+
 # Attendance log calculation
 
 **[نسخه فارسی](monthly-attendances.md)**  

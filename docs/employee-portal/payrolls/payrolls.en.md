@@ -1,3 +1,8 @@
+---
+title: "My Payrolls"
+description: "Find and review your payslip for a selected pay period."
+---
+
 # My Payrolls
 
 Open **My Portal → My Payrolls**, choose a month, and review your total earnings, deductions, net payment, and payroll status. **View Detail** opens the items on that payroll.

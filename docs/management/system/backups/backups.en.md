@@ -1,3 +1,8 @@
+---
+title: "Download a backup"
+description: "Download a fiscal-year backup and review the export options."
+---
+
 # Download a backup
 
 Management → System → Backup downloads a ZIP of selected sections from one fiscal year. Each fiscal year belongs to a company, and selection requires the user's assignment to that year. Store the file securely: it may contain financial data and document attachments.

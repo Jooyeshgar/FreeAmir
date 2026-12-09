@@ -1,3 +1,8 @@
+---
+title: "Customer Comments"
+description: "Add follow-up comments to customer records and review existing comments."
+---
+
 <div dir="ltr" lang="en">
 
 # Customer Comments

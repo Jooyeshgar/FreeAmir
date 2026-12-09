@@ -1,3 +1,8 @@
+---
+title: "Testing Guide for FreeAmir"
+description: "Set up the FreeAmir test environment and write or run unit and integration tests."
+---
+
 # Testing Guide for FreeAmir
 
 This guide describes the current state of testing in the project and shows how to turn the sample tests into more realistic scenarios.

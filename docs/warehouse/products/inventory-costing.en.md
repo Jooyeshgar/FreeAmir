@@ -1,3 +1,8 @@
+---
+title: "Inventory Costing and COGS in Amir"
+description: "Review weighted-average inventory costing and how purchases, sales, and returns affect cost of goods sold."
+---
+
 # Inventory Costing and COGS in Amir
 
 **[نسخه فارسی](inventory-costing.md)**  

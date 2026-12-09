@@ -1,3 +1,8 @@
+---
+title: "Installation Guide"
+description: "Review Windows, Docker, and Docker Compose installation methods and initial configuration."
+---
+
 # Installation Guide
 
 ## Table of Contents

@@ -1,3 +1,8 @@
+---
+title: "Purchase return guide"
+description: "Record a goods return against the purchase invoice and review its stock and supplier effects."
+---
+
 # Purchase return guide
 
 Menu path: **Invoices → Purchases → Return Buy List**. A purchase return returns all or part of purchased goods or services. It is a separate invoice linked to the source purchase; editing or deleting the original purchase is not a substitute. For sales, read the [sales return guide](../../sells/return-sell/return-sell.en.md).

@@ -1,3 +1,8 @@
+---
+title: "Warehouse Dashboard and Product Reports"
+description: "Open and review stock balances and inventory movement reports from the warehouse dashboard."
+---
+
 <div dir="ltr">
 
 # Warehouse Dashboard and Product Reports

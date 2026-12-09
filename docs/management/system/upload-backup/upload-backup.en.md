@@ -1,3 +1,8 @@
+---
+title: "Upload a backup"
+description: "Upload a backup and review how imported data creates a company and fiscal year."
+---
+
 # Upload a backup
 
 Management → System → Upload Backup currently asks for a company name and fiscal-year number. Company and fiscal year are separate records; restored data must be linked to a company and a fiscal-year record. The form does not identify a destination company and sends the legacy `name`/`fiscal_year` payload to the import service, so this flow is not aligned with the separate `Company` and `FiscalYear` models. Do not use this page for recovery until the form and service are updated.

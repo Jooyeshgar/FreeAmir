@@ -1,3 +1,8 @@
+---
+title: "Bank Accounts Guide"
+description: "Create bank accounts and IBANs for the active fiscal year and review linked accounts, cash boxes, and deletion rules."
+---
+
 <div dir="ltr" lang="en">
 
 # Bank Accounts Guide
@@ -32,6 +37,10 @@ FreeAmir removes spaces from an entered IBAN and uppercases its letters. It supp
 Creating a bank account creates an accounting account with the same name under the fiscal year's configured bank account and links it to the bank account. Renaming the bank account also renames that accounting account.
 
 Deletion attempts to remove both the bank account and its accounting account. It is rejected if that accounting account has transactions or cheque books or cheques depend on the bank account. To preserve history, do not delete an account that has been used; treat it as inactive in your internal process, because the current version has no active/inactive field.
+
+## Cash boxes
+
+Open **Management → Finance → Subjects** to create a posting account under the account configured as **Cash balances** (`cash_book`). This is the account used for the cash box. Use **Bank Accounts** when you need to register bank details such as an account number or IBAN. Review the [account settings](../../system/configs/configs.en.md) to confirm the parent for the active fiscal year, then use the [accounting reports](../../../reports/accounting/documents/accounting-reports.en.md) to check movements and balance.
 
 ## Common errors
 

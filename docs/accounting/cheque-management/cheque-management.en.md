@@ -1,3 +1,8 @@
+---
+title: "Cheque management"
+description: "Review incoming and outgoing cheque workflows, status changes, and related accounting documents."
+---
+
 # Cheque management
 
 English | [فارسی](cheque-management.md)

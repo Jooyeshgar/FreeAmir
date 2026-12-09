@@ -1,3 +1,8 @@
+---
+title: "Fiscal Year Export Command (fiscal-year:export)"
+description: "Export or import fiscal-year data using Artisan and review the available options."
+---
+
 # Fiscal Year Export Command (`fiscal-year:export`)
 
 This Artisan command exports data for a `FiscalYear` record into a JSON file. Each fiscal year belongs to a `Company`, and operational data is scoped by the fiscal-year ID. The file can be used for backups or as input to `fiscal-year:import`.

@@ -31,9 +31,11 @@ use App\Mcp\Tools\ListChequebooksTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListCustomersTool;
 use App\Mcp\Tools\ListDocumentsTool;
+use App\Mcp\Tools\ListGuidesTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
 use App\Mcp\Tools\ListSubjectsTool;
+use App\Mcp\Tools\ReadGuideTool;
 use App\Mcp\Tools\UpdateCustomerTool;
 use App\Mcp\Tools\UpdateDocumentTool;
 use App\Mcp\Tools\UpdateInvoiceTool;
@@ -52,6 +54,8 @@ class AccountingServer extends Server
 
     private const TOOL_CLASSES = [
         GetCurrentContextTool::class,
+        ListGuidesTool::class,
+        ReadGuideTool::class,
         GetProfitLossTool::class,
         GetFinancialSummaryTool::class,
         GetInvoicesSummaryTool::class,

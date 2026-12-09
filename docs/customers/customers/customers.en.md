@@ -1,3 +1,8 @@
+---
+title: "Customers"
+description: "Register individuals and organizations as counterparties and check their identity fields and accounting links."
+---
+
 <div dir="ltr" lang="en">
 
 # Customers
@@ -17,7 +22,7 @@ To convert an individual customer, open their profile and choose **Edit**. Set *
 | Field | Form and validation rule |
 |---|---|
 | Customer group | Required |
-| Name | Required text, at most 100 characters; letters, digits, and spaces only; unique within the selected group |
+| Name | Required text, at most 100 characters; letters, digits, spaces, and underscores. The name must be unique within the selected group |
 | Account code | Optional; after spaces and `/` are removed, digits only, at most 20 characters |
 | National ID | Optional text, at most 15 characters; current request does not validate digit-only format, national length, or check digit |
 | Economic code | Optional text, at most 20 characters; current request has no dedicated structure check |
@@ -28,8 +33,8 @@ To convert an individual customer, open their profile and choose **Edit**. Set *
 
 | Field | Form and validation rule |
 |---|---|
-| Mobile | Optional; 11 digits starting with `09`; uniqueness is not checked |
-| Phone | Optional; digits, at most 15 |
+| Mobile | Optional. Enter 11 digits starting with `09`. The number must be unique in the active fiscal year. |
+| Phone | Optional. Enter up to 15 digits. The number must be unique in the active fiscal year. |
 | Company Phone | Optional, at most 15 ASCII digits, stored separately from Phone |
 | Fax | Optional text; at most 15 characters according to the database |
 | Email | Optional; valid email format, at most 64 characters |

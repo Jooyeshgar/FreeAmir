@@ -1,3 +1,8 @@
+---
+title: "Extension API"
+description: "Review how extensions integrate with FreeAmir and which extension contracts they use."
+---
+
 # Extension API
 
 **[نسخه فارسی](extensions.md)**

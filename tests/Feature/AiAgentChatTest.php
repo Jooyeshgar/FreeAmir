@@ -166,6 +166,28 @@ class AiAgentChatTest extends TestCase
         $this->assertSame(2, AiChatMessage::distinct()->count('conversation_id'));
     }
 
+    public function test_web_assistant_can_read_and_cite_guides_without_accounting_permissions(): void
+    {
+        $agent = new AccountingAssistantAgent($this->user, $this->fiscalYear);
+        $tools = collect($agent->tools())->keyBy(fn ($tool) => $tool->name());
+        $this->assertFalse($this->user->can('api.access'));
+        $this->assertFalse($tools->has('list_invoices'));
+
+        $catalog = json_decode($tools['list_guides']->handle(new AiToolRequest([
+            'language' => 'fa', 'section' => 'invoices', 'query' => 'موجودی ابتدای دوره',
+        ])), true, flags: JSON_THROW_ON_ERROR);
+        $entry = collect($catalog['guides'])->firstWhere('path', 'invoices/beginning-inventory/beginning-inventory.md');
+
+        $guide = json_decode($tools['read_guide']->handle(new AiToolRequest([
+            'path' => $entry['path'],
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('fa', $guide['language']);
+        $this->assertSame($entry['url'], $guide['url']);
+        $this->assertStringContainsString('موجودی ابتدای دوره', $guide['markdown']);
+        $this->assertStringContainsString('Cite the title and URL returned by read_guide', $agent->instructions());
+    }
+
     public function test_agent_exposes_and_runs_only_tools_permitted_for_web_user_without_api_access(): void
     {
         $this->assertFalse($this->user->can('api.access'));

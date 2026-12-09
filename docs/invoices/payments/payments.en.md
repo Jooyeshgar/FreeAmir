@@ -1,3 +1,8 @@
+---
+title: "Invoice payments"
+description: "Review invoice payments, payment methods, settlement statuses, and linked documents."
+---
+
 # Invoice payments
 
 Open **Invoices → Payments** to see invoice payments and independent cheques for the active fiscal year. A cheque linked to an invoice appears on its invoice payment row. To act on a cheque, select **Manage in Cheques** and follow the [cheque guide](../../accounting/cheque-management/cheques.en.md).

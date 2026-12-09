@@ -1,3 +1,8 @@
+---
+title: "Employee Portal Guide"
+description: "Find employee self-service pages for personal details, attendance, payroll slips, and requests."
+---
+
 # Employee Portal Guide
 
 [Documentation index](../menu/documentation.en.md) · [فارسی](README.md)

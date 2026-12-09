@@ -1,3 +1,8 @@
+---
+title: "Permissions and role assignment"
+description: "Review roles and permissions and assign the appropriate access to users."
+---
+
 # Permissions and role assignment
 
 [نسخه فارسی](permissions.md)

@@ -1,3 +1,8 @@
+---
+title: "Invoices guide"
+description: "Review invoice types, entry fields, and statuses for sales, purchases, returns, and beginning inventory."
+---
+
 # Invoices guide
 
 **[Documentation index](../menu/documentation.en.md)** · **[نسخه فارسی](README.md)**
@@ -57,11 +62,11 @@ Before entering an invoice, check that:
 | Field | Rule |
 |---|---|
 | Invoice type | Required; set by the menu path |
-| Customer | Required and belongs to the fiscal year |
-| Warehouse | Required in the form |
+| Customer | Required for ordinary invoices in the active fiscal year. Beginning inventory has no customer. |
+| Warehouse | Required except for service purchases and service purchase returns. |
 | Title | Optional; at most 255 characters |
-| Invoice number | Positive integer, unique within the fiscal year |
-| Document number | If entered, a positive unique integer; required for simultaneous approval |
+| Invoice number | Integer, unique for the invoice type within the fiscal year. |
+| Document number | Required for ordinary invoices and unique within the fiscal year, with up to two decimal places. Beginning inventory does not require it. |
 | Date | Required, Jalali, and within the fiscal year |
 | Deductions | Nonnegative and no more than the line total before deductions |
 | Description | Optional |
@@ -70,7 +75,7 @@ Before entering an invoice, check that:
 
 At least one line is required. Each line selects either one product or one service.
 
-- Quantity: integer, at least 1.
+- Quantity: numeric, at least 1 for ordinary lines. Return lines allow zero.
 - Unit price: nonnegative.
 - Discount: nonnegative and no more than the gross amount.
 - Tax: nonnegative.
@@ -106,7 +111,7 @@ A status change may depend on payments, returns, ancillary costs, later document
 
 - [ ] Type, date, number, and counterparty are correct.
 - [ ] Lines, discounts, tax, deductions, and final total have been checked.
-- [ ] An approved invoice has a related balanced document.
+- [ ] An approved invoice has a related balanced document. For beginning inventory, verify the opening stock by warehouse against that document.
 - [ ] Inventory movement was created only for goods.
 - [ ] The customer or supplier balance agrees with the document and payments.
 - [ ] Print, CSV, and Moadian results were checked separately when used.

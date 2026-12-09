@@ -1,3 +1,8 @@
+---
+title: "Fiscal Year in Amir"
+description: "Understand fiscal-year scope, the relationship to companies, and how selection affects visible data."
+---
+
 # Fiscal Year in Amir
 
 **[نسخه فارسی](fiscal-year.md)**

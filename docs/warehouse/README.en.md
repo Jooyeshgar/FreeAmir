@@ -1,3 +1,8 @@
+---
+title: "Warehouse guide"
+description: "Find guides for products, services, groups, warehouses, stock transfers, and costing."
+---
+
 # Warehouse guide
 
 Guides follow the Warehouse menu order.

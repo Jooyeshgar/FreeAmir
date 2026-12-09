@@ -1,3 +1,8 @@
+---
+title: "FreeAmir Accounting MCP Server (Model Context Protocol)"
+description: "Connect a client to the MCP server and review token access, permissions, and available tools."
+---
+
 # FreeAmir Accounting MCP Server (Model Context Protocol)
 
 **[نسخه فارسی](mcp.md)**  
@@ -74,6 +79,10 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 ---
 
 ## 3. Available Tools
+
+### User guides
+
+Call `list_guides` with `language` set to `en` or `fa`. You can narrow the catalog by `section` or `query` and follow `next_page`. Pass the selected `path` to `read_guide` and cite its returned `title` and `url`. A missing translation falls back to the other language. These tools require ordinary MCP access and work without a fiscal year or accounting data permissions. The catalog covers user guides and product documentation.
 
 ### 1. `get_current_context`
 Provides current Jalali/Gregorian date, active month, and available fiscal years. AI models should call this first to establish context.

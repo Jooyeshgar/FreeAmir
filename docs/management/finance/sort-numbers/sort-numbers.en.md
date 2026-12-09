@@ -1,3 +1,8 @@
+---
+title: "Sort document numbers"
+description: "Renumber documents within a fiscal year and check the scope before running the operation."
+---
+
 # Sort document numbers
 
 Use Management → Finance → Sort Documents Number to inspect gaps in document numbers and start renumbering. This changes existing document numbers; coordinate with the accounting owner before proceeding.

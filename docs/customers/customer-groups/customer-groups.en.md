@@ -1,3 +1,8 @@
+---
+title: "Customer Groups"
+description: "Set up customer groups and review how they relate to counterparties and accounting accounts."
+---
+
 <div dir="ltr">
 
 # Customer Groups

@@ -27,7 +27,6 @@ docker-compose.yml
 phpunit.xml
 tests
 script
-docs
 
 # IDE / OS noise
 .idea

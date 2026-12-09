@@ -1,3 +1,8 @@
+---
+title: "Service purchase invoice guide"
+description: "Record a service purchase with its supplier, service lines, and expense accounts."
+---
+
 # Service purchase invoice guide
 
 A service purchase is technically a **purchase invoice**, but its form accepts services only.
