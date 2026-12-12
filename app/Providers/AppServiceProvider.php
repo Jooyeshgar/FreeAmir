@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Faker\PersianProductProvider;
 use App\Faker\PersianServiceProvider;
+use App\Health\AiProviderCheck;
+use App\Health\SmtpCheck;
 use App\Services\ActivityLogService;
 use Faker\Generator;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +14,11 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Spatie\Health\Checks\Checks\DatabaseCheck;
+use Spatie\Health\Checks\Checks\DebugModeCheck;
+use Spatie\Health\Checks\Checks\EnvironmentCheck;
+use Spatie\Health\Checks\Checks\UsedDiskSpaceCheck;
+use Spatie\Health\Facades\Health;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -54,6 +61,8 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        $this->registerHealthChecks();
+
         foreach (['created', 'updated', 'deleted'] as $modelEvent) {
             Event::listen("eloquent.{$modelEvent}: *", function (string $eventName, array $payload) use ($modelEvent): void {
                 if (isset($payload[0]) && $payload[0] instanceof Model) {
@@ -61,5 +70,20 @@ class AppServiceProvider extends ServiceProvider
                 }
             });
         }
+    }
+
+    public function registerHealthChecks(): void
+    {
+        $expectedEnvironment = strtolower(trim((string) config('health.expected_environment')));
+
+        Health::checks([
+            DatabaseCheck::new(),
+            UsedDiskSpaceCheck::new()->warnWhenUsedSpaceIsAbovePercentage(70)->failWhenUsedSpaceIsAbovePercentage(90),
+            // Only enforced where HEALTH_EXPECTED_ENVIRONMENT is set (production), so local/dev stay green.
+            EnvironmentCheck::new()->expectEnvironment($expectedEnvironment)->if($expectedEnvironment !== ''),
+            DebugModeCheck::new()->if($expectedEnvironment === 'production'),
+            SmtpCheck::new(),
+            ...(config('health.ai_provider_probe_enabled') ? [AiProviderCheck::new()] : []),
+        ]);
     }
 }
