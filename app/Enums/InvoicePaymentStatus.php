@@ -2,12 +2,15 @@
 
 namespace App\Enums;
 
-enum InvoicePaymentStatus: string
+enum InvoicePaymentStatus: int
 {
-    case UNPAID = 'unpaid';
-    case PARTIALLY_PAID = 'partially_paid';
-    case PAID = 'paid';
-    case OVERPAID = 'overpaid';
+    case UNPAID = 1;
+
+    case PARTIALLY_PAID = 2;
+
+    case PAID = 3;
+
+    case OVERPAID = 4;
 
     public static function fromAmounts(float $paid, float $payable): self
     {
