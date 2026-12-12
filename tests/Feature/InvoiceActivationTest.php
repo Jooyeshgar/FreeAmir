@@ -131,7 +131,7 @@ class InvoiceActivationTest extends TestCase
         $this->delete(route('invoices.destroy', $invoice))->assertForbidden();
     }
 
-    public function test_moadian_edit_permission_does_not_cover_failed_only_or_void_invoices_or_invoice_wildcards(): void
+    public function test_moadian_edit_permission_rejects_failed_only_invoices_and_invoice_wildcards_but_allows_sent_void_invoices(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
@@ -157,7 +157,7 @@ class InvoiceActivationTest extends TestCase
             ++$this->nextInvoiceNumber
         )['invoice'];
         $voided->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
-        $this->get(route('invoices.edit', $voided))->assertForbidden();
+        $this->get(route('invoices.edit', $voided))->assertOk();
     }
 
     public function test_sent_invoice_edits_require_moadian_permission_and_failed_only_invoices_require_regular_permissions(): void
