@@ -2027,17 +2027,15 @@ class InvoiceService
             $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
             $originalVoid = clone $invoice;
             $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
-            if ($warehouseChanged && $invoice->status->isApprovedOrSettled()) {
-                ProductService::replaceSalesReturnStock($originalVoid, $invoice);
-            }
-            if ($sale !== null && $sale->warehouse_id === null) {
-                ProductService::assignWarehouseToLegacySale($sale, $warehouseId);
-            }
-
             if ($numberChanged) {
                 $invoice->number = $number;
             }
             $invoice->save();
+            if ($sale !== null && $sale->warehouse_id === null) {
+                ProductService::assignWarehouseToLegacySale($sale, $warehouseId, $originalVoid->warehouse_id);
+            } elseif ($warehouseChanged && $invoice->status->isApprovedOrSettled()) {
+                ProductService::replaceSalesReturnStock($originalVoid, $invoice);
+            }
             $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
 
             return null;
@@ -2155,7 +2153,7 @@ class InvoiceService
                 // Post the cancellation first so the pair can be assigned to an empty warehouse.
                 ProductService::assignWarehouseToLegacySale($invoice, $warehouseId);
             }
-        });
+        }, 5);
 
         return [
             'invoice' => $voidInvoice,

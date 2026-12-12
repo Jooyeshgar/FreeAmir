@@ -339,25 +339,36 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertEqualsWithDelta(100, $destinationStock->average_cost, 0.001);
     }
 
-    public function test_void_creation_assigns_the_selected_warehouse_and_relocates_the_legacy_sale(): void
-    {
+    #[DataProvider('legacySaleStockCases')]
+    public function test_void_creation_assigns_the_selected_warehouse_and_relocates_the_legacy_sale(
+        bool $recalculateFirst,
+        int $soldQuantity,
+        int $destinationQuantity,
+        int $destinationCost
+    ): void {
         $product = $this->createProduct();
-        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
-        $saleItem = $this->productItem($product, 10, 180);
-        $saleItem['warehouse_id'] = null;
-        $sale = $this->sell([$saleItem], true, 7012, '2026-07-02')['invoice'];
-        $this->assertNull($sale->warehouse_id);
         $fallbackStock = $product->warehouseStocks()->sole();
-        $this->assertEqualsWithDelta(0, $fallbackStock->quantity, 0.001);
+        $warehouse = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        if ($destinationQuantity > 0) {
+            $destinationItem = $this->productItem($product, $destinationQuantity, $destinationCost);
+            $destinationItem['warehouse_id'] = $warehouse->id;
+            $this->buy([$destinationItem], true, 7012, '2026-07-01');
+        }
+        $saleItem = $this->productItem($product, $soldQuantity, 400);
+        $saleItem['warehouse_id'] = null;
+        $sale = $this->sell([$saleItem], true, 7013, '2026-07-02')['invoice'];
+        $this->assertNull($sale->warehouse_id);
+        $this->assertEqualsWithDelta(10 - $soldQuantity, $fallbackStock->fresh()->quantity, 0.001);
 
-        $warehouse = Warehouse::create([
-            'name' => 'انبار انتخابی',
-            'code' => 'SELECTED',
-            'fiscal_year_id' => $this->fiscalYearId,
-        ]);
+        if ($recalculateFirst) {
+            $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
+            $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
+        }
+        $saleCost = (float) $sale->items()->sole()->cog_after;
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/12',
-            'invoice_number' => 7013,
+            'invoice_number' => 7014,
             'warehouse_id' => $warehouse->id,
         ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
         $void = $sale->voidInvoice()->firstOrFail();
@@ -367,9 +378,23 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(100, $fallbackStock->fresh()->average_cost, 0.001);
         $selectedStock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
-        $this->assertEqualsWithDelta(0, $selectedStock->quantity, 0.001);
-        $this->assertEqualsWithDelta(0, $selectedStock->average_cost, 0.001);
-        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta($destinationQuantity, $selectedStock->quantity, 0.001);
+        $expectedDestinationCost = $destinationQuantity > 0
+            ? round((($destinationQuantity - $soldQuantity) * $destinationCost + $soldQuantity * $saleCost) / $destinationQuantity, 2)
+            : 0;
+        $this->assertEqualsWithDelta($expectedDestinationCost, $selectedStock->average_cost, 0.001);
+        $this->assertEqualsWithDelta(10 + $destinationQuantity, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta($product->fresh()->quantity, $product->warehouseStocks()->sum('quantity'), 0.001);
+    }
+
+    public static function legacySaleStockCases(): array
+    {
+        return [
+            'fully depleted fallback' => [false, 10, 0, 0],
+            'previously recalculated fallback' => [true, 4, 0, 0],
+            'different warehouse costs' => [false, 4, 10, 300],
+            'different costs after recalculation' => [true, 4, 10, 300],
+        ];
     }
 
     public function test_moadian_void_edit_syncs_a_legacy_sale_with_a_missing_warehouse(): void
@@ -380,15 +405,21 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
         $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
         $warehouse = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+        $previousWarehouse = Warehouse::create(['name' => 'انبار قبلی', 'code' => 'PREVIOUS']);
+        $this->travelTo(now()->setDate(2026, 7, 2), function () use ($product, $sale, $warehouse) {
+            app(WarehouseService::class)->transfer($product->fresh(), $sale->warehouse, $warehouse, 2);
+        });
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/12',
             'invoice_number' => 7013,
-            'warehouse_id' => $warehouse->id,
+            'warehouse_id' => $previousWarehouse->id,
         ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
         $void = $sale->voidInvoice()->firstOrFail();
         // Simulate older voids where the source sale's warehouse was never synchronized.
+        $fallbackWarehouseId = $sale->warehouse_id;
         $sale->update(['warehouse_id' => null]);
-        $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
+        $history = $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']])->fresh()->getAttributes();
 
         $this->get(route('invoices.edit', $void))->assertOk()->assertSee(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.'));
 
@@ -401,6 +432,14 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertSame($warehouse->id, (int) $void->fresh()->warehouse_id);
         $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
+        $this->assertSame($history, $void->moadianHistories()->sole()->getAttributes());
+        $stocks = $product->warehouseStocks()->get()->keyBy('warehouse_id');
+        $this->assertEqualsWithDelta(8, $stocks[$fallbackWarehouseId]->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $stocks[$fallbackWarehouseId]->average_cost, 0.001);
+        $this->assertEqualsWithDelta(0, $stocks[$previousWarehouse->id]->quantity, 0.001);
+        $this->assertEqualsWithDelta(0, $stocks[$previousWarehouse->id]->average_cost, 0.001);
+        $this->assertEqualsWithDelta(2, $stocks[$warehouse->id]->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $stocks[$warehouse->id]->average_cost, 0.001);
     }
 
     public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void
