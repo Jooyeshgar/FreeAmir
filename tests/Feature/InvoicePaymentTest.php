@@ -34,6 +34,7 @@ use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
@@ -276,7 +277,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
         $this->assertSame($original, $payment->fresh()->getRawOriginal());
-        $this->get($show)->assertOk()->assertSee('data-payment-status="overpaid"', false);
+        $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::OVERPAID->value.'"', false);
         $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
         $this->assertModelExists($invoice);
         $this->assertModelExists($payment);
@@ -290,7 +291,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertModelMissing($secondPayment);
         $this->assertDatabaseMissing('documents', ['id' => $secondPayment->document_id]);
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
-        $this->get($show)->assertOk()->assertSee('data-payment-status="partially_paid"', false);
+        $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::PARTIALLY_PAID->value.'"', false);
 
         $this->put(route('invoices.update', $invoice), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->fresh()->status);
@@ -339,15 +340,19 @@ class InvoicePaymentTest extends TestCase
         ];
     }
 
-    public function test_invoice_detail_and_lists_show_each_payment_status_beside_approval(): void
+    #[DataProvider('paymentLocales')]
+    public function test_invoice_detail_and_lists_show_each_payment_status_beside_approval(string $locale, array $labels): void
     {
-        $this->withoutMiddleware(CheckPermission::class);
+        $this->withoutMiddleware(CheckPermission::class)->withSession(['locale' => $locale]);
+        foreach (['Unpaid', 'Partially paid', 'Paid', 'Overpaid', 'Deleting this invoice also deletes its payments and accounting documents. Confirm to proceed.'] as $label) {
+            $this->assertTrue(Lang::hasForLocale($label, $locale), $label);
+        }
 
         foreach ([
-            'unpaid' => 0,
-            'partially_paid' => 40,
-            'paid' => 100,
-            'overpaid' => 120,
+            InvoicePaymentStatus::UNPAID->value => 0,
+            InvoicePaymentStatus::PARTIALLY_PAID->value => 40,
+            InvoicePaymentStatus::PAID->value => 100,
+            InvoicePaymentStatus::OVERPAID->value => 120,
         ] as $status => $amount) {
             $invoice = $this->approvedSell(100, 1);
             if ($amount > 0) {
@@ -356,15 +361,36 @@ class InvoicePaymentTest extends TestCase
 
             $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
             $icon = 'data-payment-status="'.$status.'"';
-            $this->get(route('invoices.show', $invoice))->assertOk()->assertSee($icon, false);
+            $this->get(route('invoices.show', $invoice))->assertOk()
+                ->assertSee($icon, false)
+                ->assertSee('aria-label="'.e($labels[$status]).'"', false);
         }
 
         foreach (['invoices.index', 'invoices.all'] as $route) {
             $response = $this->get(route($route, ['invoice_type' => 'sell', 'status' => 'approved']))->assertOk();
             foreach (InvoicePaymentStatus::cases() as $status) {
-                $response->assertSee('data-payment-status="'.$status->value.'"', false);
+                $response->assertSee('data-payment-status="'.$status->value.'"', false)
+                    ->assertSee('aria-label="'.e($labels[$status->value]).'"', false);
             }
         }
+    }
+
+    public static function paymentLocales(): array
+    {
+        return [
+            'English' => ['en', [
+                InvoicePaymentStatus::UNPAID->value => 'Unpaid',
+                InvoicePaymentStatus::PARTIALLY_PAID->value => 'Partially paid',
+                InvoicePaymentStatus::PAID->value => 'Paid',
+                InvoicePaymentStatus::OVERPAID->value => 'Overpaid',
+            ]],
+            'Persian' => ['fa', [
+                InvoicePaymentStatus::UNPAID->value => 'پرداخت نشده',
+                InvoicePaymentStatus::PARTIALLY_PAID->value => 'پرداخت ناقص',
+                InvoicePaymentStatus::PAID->value => 'پرداخت شده است',
+                InvoicePaymentStatus::OVERPAID->value => 'بیش‌پرداخت‌شده',
+            ]],
+        ];
     }
 
     public function test_migration_preserves_approval_and_ledger_documents_for_legacy_settled_invoices(): void
