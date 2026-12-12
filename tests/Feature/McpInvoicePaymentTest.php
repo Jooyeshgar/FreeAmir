@@ -19,6 +19,7 @@ use App\Services\SubjectService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 class McpInvoicePaymentTest extends TestCase
@@ -38,6 +39,7 @@ class McpInvoicePaymentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         $this->year = FiscalYear::factory()->create(['year' => 1405]);
         config(['active-fiscal-year-id' => $this->year->id]);

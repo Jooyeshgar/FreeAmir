@@ -3,33 +3,40 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
 
 return new class extends Migration
 {
+    private const INVOICE_PAYMENT_PERMISSIONS = [
+        'payments.store',
+        'payments.search-subjects',
+        'payments.store-cheque',
+        'payments.update',
+        'payments.destroy',
+    ];
+
     public function up(): void
     {
         DB::transaction(function (): void {
             $this->ensurePermission('payments.*', 'web');
 
-            // Invoices.* previously included invoice payment operations.
-            $this->copyPermission('invoices.*', 'payments.*', false);
-
             $permissionTable = config('permission.table_names.permissions', 'permissions');
             $legacyPaymentPermissions = DB::table($permissionTable)
                 ->where(function ($query): void {
                     $query->where('name', 'like', 'invoices.payments.%')
-                        ->orWhereIn('name', ['payments.index.*', 'payments.change-status.*']);
+                        ->orWhereIn('name', ['invoices.*', 'payments.index.*', 'payments.change-status.*']);
                 })
                 ->get();
 
             foreach ($legacyPaymentPermissions as $legacyPermission) {
-                $replacementName = str_starts_with($legacyPermission->name, 'invoices.payments.')
-                    ? 'payments.'.substr($legacyPermission->name, strlen('invoices.payments.'))
-                    : substr($legacyPermission->name, 0, -2);
+                foreach ($this->replacementPermissions($legacyPermission->name) as $replacementName) {
+                    $this->copyPermissionRecord($legacyPermission, $replacementName);
+                }
 
-                $this->copyPermissionRecord($legacyPermission, $replacementName);
-                DB::table($permissionTable)->where('id', $legacyPermission->id)->delete();
+                if ($legacyPermission->name !== 'invoices.*') {
+                    DB::table($permissionTable)->where('id', $legacyPermission->id)->delete();
+                }
             }
 
             $this->mapLegacyTokenAbilities();
@@ -43,18 +50,25 @@ return new class extends Migration
         // Grants and token abilities may now rely on the unified payment names.
     }
 
-    private function copyPermission(string $name, string $replacementName, bool $deleteLegacy): void
+    private function replacementPermissions(string $name): array
     {
-        $permissionTable = config('permission.table_names.permissions', 'permissions');
-        $legacyPermissions = DB::table($permissionTable)->where('name', $name)->get();
-
-        foreach ($legacyPermissions as $legacyPermission) {
-            $this->copyPermissionRecord($legacyPermission, $replacementName);
-
-            if ($deleteLegacy) {
-                DB::table($permissionTable)->where('id', $legacyPermission->id)->delete();
-            }
+        if ($name === 'invoices.*') {
+            return self::INVOICE_PAYMENT_PERMISSIONS;
         }
+
+        if (! str_starts_with($name, 'invoices.payments.')) {
+            return [Str::beforeLast($name, '.*')];
+        }
+
+        $actionList = Str::after($name, 'invoices.payments.');
+        if (str_contains($actionList, '.')) {
+            return [];
+        }
+
+        $actions = explode(',', $actionList);
+
+        return array_filter(self::INVOICE_PAYMENT_PERMISSIONS, fn (string $permission) => in_array('*', $actions, true)
+            || in_array(Str::after($permission, 'payments.'), $actions, true));
     }
 
     private function copyPermissionRecord(object $legacyPermission, string $replacementName): void
@@ -115,15 +129,18 @@ return new class extends Migration
             $mappedAbilities = [];
 
             foreach ($abilities as $ability) {
-                if ($ability === 'invoices.*') {
+                if (! is_string($ability) || ! str_starts_with($ability, 'invoices.payments.')) {
                     $mappedAbilities[] = $ability;
-                    $mappedAbilities[] = 'payments.*';
-                } elseif (is_string($ability) && str_starts_with($ability, 'invoices.payments.')) {
-                    $mappedAbilities[] = 'payments.'.substr($ability, strlen('invoices.payments.'));
-                } elseif (in_array($ability, ['payments.index.*', 'payments.change-status.*'], true)) {
-                    $mappedAbilities[] = substr($ability, 0, -2);
-                } else {
-                    $mappedAbilities[] = $ability;
+                }
+
+                if (! is_string($ability) || $ability === '*') {
+                    continue;
+                }
+
+                foreach (self::INVOICE_PAYMENT_PERMISSIONS as $permission) {
+                    if (Str::is($ability, 'invoices.'.$permission)) {
+                        $mappedAbilities[] = $permission;
+                    }
                 }
             }
 

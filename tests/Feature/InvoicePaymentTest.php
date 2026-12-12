@@ -1162,6 +1162,7 @@ class InvoicePaymentTest extends TestCase
 
     public function test_payment_wildcard_grants_editing_through_a_role_or_direct_assignment(): void
     {
+        Permission::query()->where('name', 'payments.update')->where('guard_name', 'web')->first()?->delete();
         $wildcard = Permission::findOrCreate('payments.*', 'web');
         $role = Role::create(['name' => 'Payment recorder', 'guard_name' => 'web']);
         $role->givePermissionTo($wildcard);
