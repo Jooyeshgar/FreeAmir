@@ -60,22 +60,21 @@
         <tbody>
             @foreach ($invoices as $invoice)
                 @php
-                    $isVoided = $isSellWorkflow && $invoice->relationLoaded('voidInvoice') && $invoice->voidInvoice !== null && $invoice->voidInvoice->status->isApprovedOrSettled();
+                    $isVoided = $isSellWorkflow && $invoice->relationLoaded('voidInvoice') && $invoice->voidInvoice !== null && $invoice->voidInvoice->status->isApproved();
                     $fiscalYearClosed = $invoice->fiscalYear?->isClosed() ?? false;
                     $fiscalYearClosedMessage = __('This fiscal year is already closed.');
                     $isSentToMoadian = $invoice->isSentToMoadian();
-                    $canApprove = ($isSentToMoadian && !$invoice->status->isApprovedOrSettled())
+                    $canApprove = ($isSentToMoadian && !$invoice->status->isApproved())
                         || (!$isSellWorkflow && $invoice->status->isPending())
                         || $invoice->status->isReadyToApprove()
                         || $invoice->status->isUnapproved()
                         || $invoice->status->isApprovedInactive();
                     $canEditMoadianInvoice = \App\Services\InvoiceService::canEditSentToMoadian($invoice, auth()->user());
                     $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
-                    $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
+                    $hasPayments = $invoice->payments_exists;
                     $canChangeStatus = ($canApprove || $canUnapprove) && !$fiscalYearClosed;
-                    $editDisabled = $fiscalYearClosed || $isVoided || (($isSentToMoadian || (!$isVoidWorkflow && $invoice->status->isApprovedOrSettled())) && !$canEditMoadianInvoice);
-                    $deleteDisabled = $fiscalYearClosed || $isSentToMoadian || $invoice->status->isApprovedOrSettled() || $isVoided;
-                    $settledTooltip = __('A paid or partially paid invoice cannot change its status until its payments (or their payment documents) are removed.');
+                    $editDisabled = $fiscalYearClosed || $isVoided || (($isSentToMoadian || (!$isVoidWorkflow && $invoice->status->isApproved())) && !$canEditMoadianInvoice);
+                    $deleteDisabled = $fiscalYearClosed || $isSentToMoadian || $invoice->status->isApproved() || $isVoided;
                     $editTooltip = (
                         $isSentToMoadian && !$canEditMoadianInvoice
                             ? __('Editing is not allowed for invoices sent to Moadian.')
@@ -85,15 +84,11 @@
                                     : (
                                         $isVoided
                                             ? __('Voided invoices cannot be edited')
-                                            : (
-                                                $isSettled
-                                                    ? $settledTooltip
-                                                    : __('Unapprove the invoice first to edit')
-                                            )
+                                            : __('Unapprove the invoice first to edit')
                                     )
                             )
                     );
-                    $deleteTooltip = $isSentToMoadian ? __('Deleting is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoided ? __('Voided invoices cannot be deleted') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to delete'))));
+                    $deleteTooltip = $isSentToMoadian ? __('Deleting is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoided ? __('Voided invoices cannot be deleted') : __('Unapprove the invoice first to delete')));
                     $moadianStatus = $showMoadianColumn ? \App\Enums\MoadianStatus::fromData($invoice->latestMoadianHistory?->data['status'] ?? null) : null;
                 @endphp
                 <tr class="{{ $isVoided ? 'text-gray-500' : '' }}">
@@ -125,7 +120,7 @@
                     </td>
                     <td class="px-4 py-2">{{ isset($invoice->date) ? formatDate($invoice->date) : '' }}</td>
                     <td class="px-4 py-2">{{ isset($invoice->amount) ? formatNumber($invoice->amount - $invoice->subtraction) : '' }}</td>
-                    <td class="px-4 py-2">{{ $invoice->status?->label() ?? '' }}</td>
+                    <td class="px-4 py-2"><x-invoice-list-status :invoice="$invoice" /></td>
                     @if ($showMoadianColumn)
                         <td class="px-4 py-2">
                             @if ($invoice->latestMoadianHistory === null)
@@ -171,9 +166,9 @@
                                         <button class="btn btn-sm btn-error btn-disabled cursor-not-allowed">{{ __('Unapprove') }}</button>
                                     </span>
                                 @else
-                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($invoice->changeStatusValidation->hasWarning() || $isSettled) ? '?confirm=1' : '' }}"
-                                        method="POST" class="inline-block {{ ($invoice->changeStatusValidation->hasWarning() || $isSettled) ? 'change-status-form' : '' }}"
-                                        data-confirm-message="{{ $isSettled ? __('Deactivating this paid or partially paid invoice will remove its payment accounting documents while keeping the payment records. Are you sure?') : __('This invoice has warnings for change its status, are you sure to change status?') }}">
+                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($invoice->changeStatusValidation->hasWarning()) ? '?confirm=1' : '' }}"
+                                        method="POST" class="inline-block {{ ($invoice->changeStatusValidation->hasWarning()) ? 'change-status-form' : '' }}"
+                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}">
                                         @csrf
                                         <button type="submit" x-data="{}" data-tip="{{ $invoice->changeStatusValidation->toText() }}"
                                             class="btn btn-sm inline-flex tooltip {{ $loop->first ? 'tooltip-bottom' : '' }} {{ $canUnapprove ? 'btn-warning' : 'btn-success' }} {{ $canApprove && $invoice->changeStatusValidation->hasWarning() ? 'btn-outline' : '' }}">
@@ -184,10 +179,6 @@
                             @elseif ($fiscalYearClosed)
                                 <span class="lg:tooltip {{ $loop->first ? 'lg:tooltip-bottom' : '' }}" data-tip="{{ $fiscalYearClosedMessage }}">
                                     <button class="btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
-                                </span>
-                            @elseif ($isSettled)
-                                <span class="lg:tooltip {{ $loop->first ? 'lg:tooltip-bottom' : '' }}" data-tip="{{ $settledTooltip }}">
-                                    <button class="btn btn-sm btn-warning btn-disabled cursor-not-allowed">{{ __('Unapprove') }}</button>
                                 </span>
                             @endif
                         @endcan
@@ -201,7 +192,7 @@
                         @endif
 
                         @if (!$deleteDisabled)
-                            <form action="{{ route('invoices.destroy', $invoice) }}{{ $isSettled ? '?confirm=1' : '' }}" method="POST" class="{{ $isSettled ? 'delete-settled-form' : '' }}">
+                            <form action="{{ route('invoices.destroy', $invoice) }}{{ $hasPayments ? '?confirm=1' : '' }}" method="POST" class="{{ $hasPayments ? 'delete-invoice-with-payments' : '' }}">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>

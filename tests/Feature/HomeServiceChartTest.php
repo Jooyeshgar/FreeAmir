@@ -54,11 +54,11 @@ class HomeServiceChartTest extends TestCase
         $this->customer = Customer::factory()->withGroup($customerGroup)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
     }
 
-    public function test_total_sell_amount_includes_only_approved_or_settled_sales(): void
+    public function test_total_sell_amount_includes_only_approved_sales(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 100);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::SELL, InvoiceStatus::PARTIALLY_PAID, amount: 200);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::SELL, InvoiceStatus::PAID, amount: 300);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 200);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 300);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 4, '-'), InvoiceType::SELL, InvoiceStatus::UNAPPROVED, amount: 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 5, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 8000);
 
@@ -78,24 +78,24 @@ class HomeServiceChartTest extends TestCase
         $this->assertSame(400.0, $this->service()->totalSellAmount());
     }
 
-    public function test_total_buy_amount_includes_only_approved_or_settled_purchases(): void
+    public function test_total_buy_amount_includes_only_approved_purchases(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 100);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::PARTIALLY_PAID, amount: 200);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::BUY, InvoiceStatus::PAID, amount: 300);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 200);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 300);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 4, '-'), InvoiceType::BUY, InvoiceStatus::UNAPPROVED, amount: 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 5, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 8000);
 
         $this->assertSame(600.0, $this->service()->totalBuyAmount());
     }
 
-    public function test_average_invoice_amounts_include_only_approved_or_settled_invoices(): void
+    public function test_average_invoice_amounts_include_only_approved_invoices(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 100);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::SELL, InvoiceStatus::PAID, amount: 300);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, amount: 300);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::SELL, InvoiceStatus::UNAPPROVED, amount: 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 4, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 200);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 5, '-'), InvoiceType::BUY, InvoiceStatus::PARTIALLY_PAID, amount: 400);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 5, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, amount: 400);
 
         $this->assertSame(200.0, $this->service()->averageSellAmount());
         $this->assertSame(300.0, $this->service()->averageBuyAmount());

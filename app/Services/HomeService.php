@@ -311,7 +311,7 @@ class HomeService
 
         if (in_array('sales', $areas, true)) {
             $data['sales'] = Invoice::query()
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                ->where('status', InvoiceStatus::APPROVED)
                 ->orderByDesc('date')
                 ->orderByDesc('number')
                 ->limit(10)
@@ -396,7 +396,7 @@ class HomeService
      */
     public function totalSellAmount(): float
     {
-        return (float) Invoice::query()->where('invoice_type', InvoiceType::SELL)->whereIn('status', InvoiceStatus::approvedOrSettled())->sum('amount');
+        return (float) Invoice::query()->where('invoice_type', InvoiceType::SELL)->where('status', InvoiceStatus::APPROVED)->sum('amount');
     }
 
     /**
@@ -404,17 +404,17 @@ class HomeService
      */
     public function totalBuyAmount(): float
     {
-        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->whereIn('status', InvoiceStatus::approvedOrSettled())->sum('amount');
+        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->where('status', InvoiceStatus::APPROVED)->sum('amount');
     }
 
     public function averageSellAmount(): float
     {
-        return (float) Invoice::query()->where('invoice_type', InvoiceType::SELL)->whereIn('status', InvoiceStatus::approvedOrSettled())->avg('amount');
+        return (float) Invoice::query()->where('invoice_type', InvoiceType::SELL)->where('status', InvoiceStatus::APPROVED)->avg('amount');
     }
 
     public function averageBuyAmount(): float
     {
-        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->whereIn('status', InvoiceStatus::approvedOrSettled())->avg('amount');
+        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->where('status', InvoiceStatus::APPROVED)->avg('amount');
     }
 
     public function totalWarehouseRetailValue(): float

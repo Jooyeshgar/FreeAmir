@@ -76,7 +76,7 @@ The document is saved only when total debits equal total credits.
 
 ## Payment
 
-After approval, you can record cash, bank, or cheque payments. Paying less than the balance changes the status to **partially settled**; completing payment changes it to **settled**.
+After approval, you can record cash, bank, or cheque payments. The icon beside the invoice status shows the payment status. See the [invoice payments guide](../../payments/payments.en.md).
 
 The sales payment document is separate from the invoice document:
 
@@ -87,7 +87,7 @@ See the [invoice payments guide](../../payments/payments.en.md) for details.
 
 ## Submit to Moadian
 
-Moadian submission is allowed only for sales invoices with approved, approved-inactive, partially settled, or settled status. An existing invoice or accounting document does not mean submission succeeded. Check the result under **Invoices → Moadian Histories**.
+Moadian submission is allowed only for sales invoices with approved or approved-inactive status. An existing invoice or accounting document does not mean submission succeeded. Check the result under **Invoices → Moadian Histories**.
 
 ## Returns and voiding
 

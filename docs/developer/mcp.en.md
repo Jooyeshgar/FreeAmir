@@ -97,7 +97,7 @@ Aggregates sales and purchase invoices, delivers a 12-month breakdown, and lists
   - `type`: Filter by invoice type (`all`, `sell`, `buy`).
   - `period`: Time range (`current_month`, `previous_month`, `fiscal_year`).
   - `month`: Jalali month number (1 to 12).
-  - `status`: Invoice status filter (e.g. `approved`, `pending`). Defaults to `approved`, `partially_paid`, and `paid`. The response identifies the applied statuses in `filter_applied.status_codes`.
+  - `status`: Invoice status filter (e.g. `approved`, `pending`). Defaults to `approved`. The response identifies the applied statuses in `filter_applied.status_codes`.
   - `limit`: Number of recent invoices returned (default 10).
   - `year`: Optional four-digit Jalali year.
   - `fiscal_year_id`: Optional authorized fiscal year ID.

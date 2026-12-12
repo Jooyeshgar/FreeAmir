@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\DTO\InvoiceStatusDecision;
 use App\Enums\ChequeType;
-use App\Enums\InvoiceStatus;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceType;
 use App\Enums\PaymentStatus;
 use App\Models\Cheque;
@@ -33,8 +33,7 @@ class PaymentService
 
     public function paidAmount(Invoice $invoice, ?Payment $except = null): float
     {
-        return (float) $invoice->payments()->whereNotNull('document_id')
-            ->where(fn ($query) => $query->where('status', PaymentStatus::APPROVED)->orWhereNotNull('cheque_id'))
+        return (float) $invoice->postedPayments()
             ->when($except, fn ($query) => $query->where('id', '!=', $except->id))
             ->sum('amount');
     }
@@ -42,7 +41,7 @@ class PaymentService
     public function payableAmount(Invoice $invoice): float
     {
         $ancillaryCostsAmount = $invoice->invoice_type === InvoiceType::BUY
-            ? (float) $invoice->ancillaryCosts()->where('status', InvoiceStatus::APPROVED)->sum('amount')
+            ? (float) $invoice->approvedAncillaryCosts()->sum('amount')
             : 0.0;
 
         return (float) $invoice->amount + $ancillaryCostsAmount;
@@ -53,16 +52,16 @@ class PaymentService
         return max($this->payableAmount($invoice) - $this->paidAmount($invoice, $except), 0.0);
     }
 
-    public function validateInvoicePayment(Invoice $invoice, array $data = [], ?Payment $except = null, bool $allowOverpayment = false): InvoiceStatusDecision
+    public function validateInvoicePayment(Invoice $invoice, array $data = [], ?Payment $except = null, bool $allowOverpayment = false, bool $editing = false): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
-        $editingSettledPayment = $except && $invoice->status->isApprovedOrSettled();
-        if (! $invoice->status->isApproved() && ! $invoice->status->isPartiallyPaid() && ! $editingSettledPayment) {
+        $editingExistingPayment = $editing && $except !== null;
+        if (! $invoice->status->isApproved() && ! ($editingExistingPayment && $invoice->status->isUnapproved())) {
             $decision->addMessage('error', __('The invoice must be approved before recording a payment.'));
         }
 
-        if (! $allowOverpayment && $this->remainingAmount($invoice, $except) <= 0) {
+        if (! $allowOverpayment && ! $editingExistingPayment && $this->remainingAmount($invoice, $except) <= 0) {
             $decision->addMessage('error', __('This invoice is fully paid.'));
         }
 
@@ -127,7 +126,7 @@ class PaymentService
                 ]);
             }
 
-            $decision = $this->validateInvoicePayment($invoice, $data, $payment);
+            $decision = $this->validateInvoicePayment($invoice, $data, $payment, editing: true);
             if ($decision->hasErrors()) {
                 return $decision;
             }
@@ -147,8 +146,6 @@ class PaymentService
                     (float) $payment->bank_service_fee, $payment->document);
             }
 
-            $this->syncInvoiceStatus($invoice);
-
             return $decision;
         });
     }
@@ -162,7 +159,7 @@ class PaymentService
                 'amount' => (float) $cheque->amount,
                 'bank_service_fee' => $fee,
                 'date' => $cheque->write_date->toDateString(),
-            ], $payment);
+            ], $payment, editing: $payment !== null);
             if ($decision->hasErrors()) {
                 throw ValidationException::withMessages([
                     'invoice_id' => $decision->messages->pluck('text')->all(),
@@ -193,31 +190,13 @@ class PaymentService
         }
 
         DocumentService::syncDocumentable($document, $payment);
-        if ($invoice) {
-            $this->syncInvoiceStatus($invoice);
-        }
 
         return $payment->fresh();
     }
 
-    public function syncInvoiceStatus(Invoice $invoice): void
+    public function settlementStatus(Invoice $invoice): InvoicePaymentStatus
     {
-        if (! $invoice->status->isApprovedOrSettled()) {
-            return;
-        }
-
-        $paid = $this->paidAmount($invoice);
-        $amount = $this->payableAmount($invoice);
-
-        $status = match (true) {
-            $paid <= 0.0 => InvoiceStatus::APPROVED,
-            $paid + 0.001 < $amount => InvoiceStatus::PARTIALLY_PAID,
-            default => InvoiceStatus::PAID,
-        };
-
-        if ($invoice->status !== $status) {
-            $invoice->update(['status' => $status]);
-        }
+        return InvoicePaymentStatus::fromAmounts($this->paidAmount($invoice), $this->payableAmount($invoice));
     }
 
     private function bankServiceFeeSubjectId(): ?int
@@ -301,8 +280,6 @@ class PaymentService
             if ($lockedPayment->cheque_id) { // payment with cheque
                 $lockedCheque = Cheque::query()->lockForUpdate()->findOrFail($lockedPayment->cheque_id);
 
-                $invoices = Invoice::whereIn('id', $lockedCheque->payments()->whereNotNull('invoice_id')->pluck('invoice_id')->unique())->get();
-
                 $documentIds = $lockedCheque->histories()->pluck('document_id')->merge($lockedCheque->payments()->pluck('document_id'))->merge(
                     Document::withoutGlobalScopes()->where('documentable_type', $lockedCheque->getMorphClass())->where('documentable_id', $lockedCheque->id)->pluck('id')
                 )->filter()->unique();
@@ -314,24 +291,15 @@ class PaymentService
                     DocumentService::deleteDocument((int) $documentId);
                 }
 
-                foreach ($invoices as $invoice) {
-                    $this->syncInvoiceStatus($invoice);
-                }
-
                 return;
             }
 
-            $invoice = $lockedPayment->invoice;
             $documentId = $lockedPayment->document_id;
 
             $lockedPayment->delete();
 
             if ($documentId) {
                 DocumentService::deleteDocument((int) $documentId);
-            }
-
-            if ($invoice) {
-                $this->syncInvoiceStatus($invoice);
             }
         });
     }
@@ -394,8 +362,6 @@ class PaymentService
 
             DocumentService::syncDocumentable($document, $payment);
 
-            $this->syncInvoiceStatus($invoice);
-
             return $decision;
         });
     }
@@ -428,10 +394,6 @@ class PaymentService
             $payment->status = PaymentStatus::UNAPPROVED;
             $payment->invoice_unapproved_at = $becauseInvoiceWasUnapproved ? now() : null;
             $payment->save();
-
-            if (! $becauseInvoiceWasUnapproved) {
-                $this->syncInvoiceStatus($invoice);
-            }
         });
     }
 }

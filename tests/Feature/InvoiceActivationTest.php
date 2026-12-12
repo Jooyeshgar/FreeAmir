@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Customer;
@@ -179,7 +180,7 @@ class InvoiceActivationTest extends TestCase
         $this->assertFalse($paymentDecision->hasErrors(), $paymentDecision->toText());
         $payment = $invoice->payments()->sole();
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $payment)->hasErrors());
-        $this->assertSame(InvoiceStatus::PAID, $invoice->fresh()->status);
+        $this->assertSame(InvoicePaymentStatus::PAID, app(PaymentService::class)->settlementStatus($invoice));
 
         $this->grantMoadianInvoiceEditPermission();
         $historyBefore = $invoice->moadianHistories()->orderBy('id')->get()->map(fn ($history) => [
@@ -218,7 +219,8 @@ class InvoiceActivationTest extends TestCase
         $updated = $invoice->fresh(['document.transactions', 'items', 'payments', 'moadianHistories']);
         $paymentAfter = $updated->payments()->sole();
         $this->assertSame('Updated Moadian invoice', $updated->title);
-        $this->assertSame(InvoiceStatus::PARTIALLY_PAID, $updated->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $updated->status);
+        $this->assertSame(InvoicePaymentStatus::PARTIALLY_PAID, app(PaymentService::class)->settlementStatus($updated));
         $this->assertEqualsWithDelta(250, (float) $updated->amount, 0.001);
         $this->assertEqualsWithDelta(8, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(8, (float) $product->warehouseStocks()->firstOrFail()->quantity, 0.001);
@@ -769,20 +771,20 @@ class InvoiceActivationTest extends TestCase
 
     public function test_detail_reactivation_restores_settlement_status_without_payments(): void
     {
-        $this->detailReactivationRestoresSettlementStatus(0, InvoiceStatus::APPROVED);
+        $this->detailReactivationRestoresSettlementStatus(0, InvoicePaymentStatus::UNPAID);
     }
 
     public function test_detail_reactivation_restores_settlement_status_with_partial_payment(): void
     {
-        $this->detailReactivationRestoresSettlementStatus(0.5, InvoiceStatus::PARTIALLY_PAID);
+        $this->detailReactivationRestoresSettlementStatus(0.5, InvoicePaymentStatus::PARTIALLY_PAID);
     }
 
     public function test_detail_reactivation_restores_settlement_status_with_full_payment(): void
     {
-        $this->detailReactivationRestoresSettlementStatus(1, InvoiceStatus::PAID);
+        $this->detailReactivationRestoresSettlementStatus(1, InvoicePaymentStatus::PAID);
     }
 
-    private function detailReactivationRestoresSettlementStatus(float $paidFraction, InvoiceStatus $expectedStatus): void
+    private function detailReactivationRestoresSettlementStatus(float $paidFraction, InvoicePaymentStatus $expectedStatus): void
     {
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
@@ -805,7 +807,8 @@ class InvoiceActivationTest extends TestCase
             $oldPaymentDocumentId = $payment->fresh()->document_id;
             $this->assertNotNull($oldPaymentDocumentId);
         }
-        $this->assertSame($expectedStatus, $invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($expectedStatus, app(PaymentService::class)->settlementStatus($invoice));
         $quantity = (float) $product->fresh()->quantity;
 
         // Retained payments also occur when dependency resolution deactivates an invoice.
@@ -824,7 +827,8 @@ class InvoiceActivationTest extends TestCase
             ->assertRedirect($url)->assertSessionHas('success', 'Invoice activated successfully.');
 
         $invoice->refresh();
-        $this->assertSame($expectedStatus, $invoice->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertSame($expectedStatus, app(PaymentService::class)->settlementStatus($invoice));
         $this->assertNotNull($invoice->document_id);
         $this->assertEqualsWithDelta(0, $invoice->document->transactions()->sum('value'), 0.01);
         $this->assertEqualsWithDelta($quantity, $product->fresh()->quantity, 0.001);

@@ -209,9 +209,9 @@ class FiscalYearTransferService
         }
 
         $warnings = [];
-        $postInTarget = $invoice->status->isApprovedOrSettled() || $invoice->isSentToMoadian();
+        $postInTarget = $invoice->status->isApproved() || $invoice->isSentToMoadian();
         // Keep the existing atomic transfer for sent invoices that have never been posted locally.
-        $strictPosting = $invoice->isSentToMoadian() && ! $invoice->status->isApprovedOrSettled();
+        $strictPosting = $invoice->isSentToMoadian() && ! $invoice->status->isApproved();
 
         $targetOriginal = null;
         if ($returnedCheck['exists']) {
@@ -219,7 +219,7 @@ class FiscalYearTransferService
         } elseif ($returnedCheck['needed']) {
             $targetOriginal = self::_transferInvoiceRecord(
                 $original, $targetFiscalYearId, $user, $returnedCheck['validation'], $originalAncillaryValidations,
-                $transferDependencies, $postInTarget || $original->status->isApprovedOrSettled() || $original->isSentToMoadian(),
+                $transferDependencies, $postInTarget || $original->status->isApproved() || $original->isSentToMoadian(),
                 $strictPosting, $warnings,
             );
             $warnings[] = __('Source invoice #:number was created in the target fiscal year.', ['number' => $original->number]);
@@ -298,7 +298,7 @@ class FiscalYearTransferService
                 $costValidation = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => self::_materializeAncillaryCostDependencies($costValidation, $targetFiscalYearId));
             }
             $newCost = self::_createAncillaryCostInTarget($cost, $targetFiscalYearId, $target->id, $costValidation);
-            if ($target->status->isApprovedOrSettled() && $cost->status->isApproved()) {
+            if ($target->status->isApproved() && $cost->status->isApproved()) {
                 try {
                     self::_withPostingContext($targetFiscalYearId, function () use ($newCost, $user) {
                         $decision = AncillaryCostService::getChangeStatusValidation($newCost);
@@ -319,7 +319,6 @@ class FiscalYearTransferService
         self::_transferBankServiceFeeConfig($source, $targetFiscalYearId);
         self::_withPostingContext($targetFiscalYearId, function () use ($source, $target, $targetFiscalYearId, $user, $validation, &$warnings) {
             self::_transferInvoicePayments($source, $target, $targetFiscalYearId, $user, $validation['customer_id'], $warnings);
-            app(PaymentService::class)->syncInvoiceStatus($target->refresh());
         });
 
         return $target;
@@ -355,7 +354,7 @@ class FiscalYearTransferService
             }
             $newPayment->save();
 
-            if (! $targetInvoice->status->isApprovedOrSettled() || ! $payment->document) {
+            if (! $targetInvoice->status->isApproved() || ! $payment->document) {
                 continue;
             }
 

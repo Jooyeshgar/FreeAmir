@@ -97,10 +97,10 @@ When editing, stored tax appears as an amount; do not mistake it for the percent
 | Approval revoked | Earlier approval effects have been reversed |
 | Approved inactive | Not deleted, but removed from the active list |
 | Rejected | Invoice was rejected |
-| Partially settled | Part of the amount has been paid |
-| Settled | Payments total the invoice amount |
 
-A status change may depend on payments, returns, ancillary costs, later documents, or fiscal-year transfer. An `HTTP 409` response is usually a conflict warning: read it instead of blindly repeating the action.
+The payment icon is displayed beside the invoice status. See the [invoice payments guide](payments/payments.en.md).
+
+A status change may depend on returns, ancillary costs, later documents, or fiscal-year transfer. An `HTTP 409` response is usually a conflict warning: read it instead of blindly repeating the action.
 
 ## Checks after saving
 

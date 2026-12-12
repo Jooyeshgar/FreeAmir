@@ -16,6 +16,10 @@ Open **Invoices → Payments** to see invoice payments and independent cheques f
 
 Use **Approve**, **Reject**, or **Unapprove** with the separate payment status permission. For example, recording a payment of 400 against an invoice for 1,000 leaves the outstanding balance at 1,000 until approval. After approval, it drops to 600. Check the payment document number and balance separately from the invoice document.
 
-## Unapprove an invoice
+## Payment status and invoice edits
 
-If the invoice has approved regular payments, read the warning and confirm the action. The app removes those payment documents and sets their payments to **Not approved**. Approving the invoice again restores the documents for the payments reversed in this step. Pending payments, payments rejected earlier, and the cheque workflow stay as they were.
+The icon beside the invoice status shows whether the invoice is **Unpaid**, **Partially paid**, **Paid**, or **Overpaid**. It compares posted payments with the payable amount. For a purchase invoice, the payable amount includes approved ancillary costs.
+
+To edit an approved invoice, select **Unapprove**, then **Edit invoice**. Existing payment records and their accounting documents stay in place. If you save a total below the amount already paid, the invoice shows **Overpaid**. With the appropriate permission, you can edit or delete an existing payment in the **Payments** section.
+
+Saving leaves the invoice unapproved. Select **Save and approve** to start its approval workflow again. A sales invoice moves to **Ready to approve** and requires final approval.

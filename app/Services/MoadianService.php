@@ -190,7 +190,7 @@ class MoadianService
             ]);
         }
 
-        if (! $invoice->status->isApprovedOrSettled()) {
+        if (! $invoice->status->isApproved()) {
             $decision->addMessage('error', __('Cannot send an unapproved invoice to moadian.'));
         }
 

@@ -5,10 +5,12 @@ namespace App\Models;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\MoadianStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Invoice extends Model
 {
@@ -131,9 +133,19 @@ class Invoice extends Model
         });
     }
 
-    public function payments()
+    public function payments(): HasMany
     {
         return $this->hasMany(Payment::class, 'invoice_id');
+    }
+
+    public function postedPayments(): HasMany
+    {
+        return $this->payments()->whereNotNull('document_id')->where(fn ($query) => $query->where('status', PaymentStatus::APPROVED)->orWhereNotNull('cheque_id'));
+    }
+
+    public function approvedAncillaryCosts(): HasMany
+    {
+        return $this->ancillaryCosts()->where('status', InvoiceStatus::APPROVED);
     }
 
     public function latestMoadianHistory()

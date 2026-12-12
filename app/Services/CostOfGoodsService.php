@@ -47,7 +47,7 @@ class CostOfGoodsService
 
             $isReturnBuy = $invoice->invoice_type === InvoiceType::RETURN_BUY;
 
-            if ($isReturnBuy && ! $invoice->status->isApprovedOrSettled()) {
+            if ($isReturnBuy && ! $invoice->status->isApproved()) {
                 self::restoreAverageCostAfterUnapprovingReturnBuy($invoice, $invoiceItem, $product);
 
                 continue;
@@ -88,7 +88,7 @@ class CostOfGoodsService
         $quantity = (float) $invoiceItem->quantity;
         $baseCost = (float) $invoiceItem->amount - (float) ($invoiceItem->vat ?? 0);
 
-        if ($invoice->status->isApprovedOrSettled()) {
+        if ($invoice->status->isApproved()) {
             $quantityBefore = max(0.0, (float) $product->quantity - $quantity);
             $quantityAfter = $quantityBefore + $quantity;
             $valueAfter = ($quantityBefore * (float) $product->average_cost) + $baseCost;
@@ -129,7 +129,7 @@ class CostOfGoodsService
     {
         // Voiding a sell invoice fully reverses the sale, so inventory returns at the
         // original COG snapshot stored on the sell item rather than the selling price.
-        if ($invoice->status->isApprovedOrSettled() && $invoice->invoice_type === InvoiceType::VOID) {
+        if ($invoice->status->isApproved() && $invoice->invoice_type === InvoiceType::VOID) {
             return [
                 'baseCost' => (float) $invoiceItem->cog_after * (float) $invoiceItem->quantity,
                 'availableQuantity' => (float) self::sumQuantityApprovedPreviousInvoices($invoice, $invoiceItem),
@@ -139,7 +139,7 @@ class CostOfGoodsService
         }
 
         // use current invoice item and invoice ancillary costs.
-        if ($invoice->status->isApprovedOrSettled()) {
+        if ($invoice->status->isApproved()) {
             return [
                 'baseCost' => (float) $invoiceItem->amount - (float) ($invoiceItem->vat ?? 0),
                 'availableQuantity' => (float) self::sumQuantityApprovedPreviousInvoices($invoice, $invoiceItem),
@@ -181,7 +181,7 @@ class CostOfGoodsService
     {
         $buildQuery = function (array $invoiceTypes) use ($invoice, $invoiceItem) {
             return Invoice::whereIn('invoice_type', $invoiceTypes)
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                ->where('status', InvoiceStatus::APPROVED)
                 ->where(function ($q) use ($invoice) {
                     $q->where('date', '<', $invoice->date)
                         ->orWhere(function ($q2) use ($invoice) {
@@ -228,7 +228,7 @@ class CostOfGoodsService
 
         // Incoming invoice recalculations need the historical COG snapshot. A return buy
         // removes value from the current inventory pool, so it keeps the current average.
-        if ($invoice->status->isApprovedOrSettled()) {
+        if ($invoice->status->isApproved()) {
             $previousInvoiceItem = $previousInvoice->items->where('itemable_id', $productId)->first();
 
             if (! $previousInvoiceItem) {
@@ -328,7 +328,7 @@ class CostOfGoodsService
             default => [],
         };
 
-        return Invoice::whereIn('status', InvoiceStatus::approvedOrSettled())
+        return Invoice::where('status', InvoiceStatus::APPROVED)
             ->where(function ($query) use ($invoice) {
                 $query->where('date', '<', $invoice->date)
                     ->orWhere(function ($sameDateQuery) use ($invoice) {

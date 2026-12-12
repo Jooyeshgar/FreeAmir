@@ -203,10 +203,10 @@ class FiscalYearOverviewServiceTest extends TestCase
         $this->assertSame(2, $result->last()['quantity']);
     }
 
-    public function test_total_buy_amount_uses_only_approved_or_settled_purchases(): void
+    public function test_total_buy_amount_uses_only_approved_purchases(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, 100);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::PAID, 300);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, 300);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::BUY, InvoiceStatus::UNAPPROVED, 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 4, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, 8000);
 

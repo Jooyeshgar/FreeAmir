@@ -183,7 +183,7 @@ class McpInvoiceAndCustomerReadToolsTest extends TestCase
             'document_id' => $document->id,
             'number' => 500,
             'invoice_type' => InvoiceType::SELL,
-            'status' => InvoiceStatus::PAID,
+            'status' => InvoiceStatus::APPROVED,
             'date' => '2026-04-12',
             'amount' => 2200000,
             'vat' => 200000,

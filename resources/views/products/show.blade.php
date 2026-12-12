@@ -163,7 +163,7 @@
                             @php
                                 $isBeginningInventory = $item->invoice->invoice_type->isBeginningInventory();
                                 $isInventoryApplied =
-                                    $isBeginningInventory || $item->invoice->status?->isApprovedOrSettled();
+                                    $isBeginningInventory || $item->invoice->status?->isApproved();
                             @endphp
                             <tr @class([
                                 'hover:bg-base-300' => !$isBeginningInventory,

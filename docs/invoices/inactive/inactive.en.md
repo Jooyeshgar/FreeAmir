@@ -26,7 +26,7 @@ From an invoice's details page, you can deactivate an approved invoice and react
 1. Go to **Invoices → Activate Confirmed Invoices** and open the inactive invoice by its number. [Open the list in the app]({{ site.app_url }}/invoices/inactive).
 2. Review the invoice, its ancillary costs, and retained payments, then select **Activate**.
 3. Review any warnings. If a blocking conflict appears, investigate its cause on the conflicts page first.
-4. Check for **“Invoice activated successfully.”** The invoice document is recreated, and the final status becomes approved, partially paid, or paid according to its effective payments.
+4. Check for **“Invoice activated successfully.”** The invoice document is recreated and its status becomes **Approved**. The payment icon shows the invoice’s payment status.
 
 Reactivation first restores this invoice's previously approved inactive ancillary costs in date order, then by ID, and then restores the documents for regular payments reversed by deactivation. Unapproved costs are not approved by this operation. If restoring a cost or payment fails, the entire reactivation is rolled back: the invoice remains inactive, and no partial changes to its documents, inventory, or related records are saved.
 
@@ -47,7 +47,7 @@ For example, deactivating a purchase of 10 units without conflicts reduces the p
 
 ## Payments and operation restrictions
 
-- **Invoices with payments:** The direct **Approve inactive** action is unavailable for invoices with **Partially paid** or **Paid** status. This feature does not introduce a new direct deactivation path for settled invoices; use ordinary **Unapprove** or the permitted dependency resolution flow. During dependency deactivation, payment records and amounts are retained. Reactivation restores only the regular payments reversed by deactivation. Manage cheque payments in the cheque workflow. See the [invoice payments guide](../payments/payments.en.md).
+- **Invoices with payments:** Use **Unapprove** or the permitted dependency resolution workflow for invoices with posted payments. Ordinary unapproval preserves payment records and their documents. During dependency deactivation, payment records and amounts are retained. Reactivation restores only the regular payments reversed by deactivation. Manage cheque payments in the cheque workflow. See the [invoice payments guide](../payments/payments.en.md).
 - **Closed fiscal year or insufficient access:** Neither direction is permitted. Check with the system administrator that the fiscal year is open and you have the required permissions. The invoice must belong to the active fiscal year and be accessible to you.
 - **Successful Moadian submission:** **Approve inactive** is hidden for an invoice with a successful submission result, and a deactivation request is also rejected. Review its [Moadian history](../sells/moadian-histories/moadian-histories.en.md).
 - **Returns, voids, and chronological dependencies:** A related return or void invoice, a later approved invoice for the same goods, or a related ancillary cost may block the operation. Reactivation also checks stock restrictions for sales and purchase returns. Retrying the request does not resolve the error; review the related invoices and the stated cause.
@@ -66,7 +66,7 @@ To activate one invoice, open its number and use **Activate** on its details pag
 - After deactivation, verify the inactive status and the absence of the invoice document and documents for reversed costs.
 - Reconcile product and warehouse quantities, average costs, and the customer or supplier balance with the effects of reversing or recreating the documents.
 - After reactivation, the invoice document, restored cost documents, and eligible payment documents should exist and be balanced.
-- Compare the amounts and number of payment records; do not enter duplicate payments. Expect approved status without effective payments, **Partially paid** for partial settlement, and **Paid** for full settlement.
+- Compare the amounts and number of payment records; do not enter duplicate payments. After reactivation, check the **Approved** invoice status and the separate payment icon.
 
 The [general invoices guide](../README.en.md), [purchase ancillary costs guide](../purchases/ancillary-costs/ancillary-costs.en.md), and [inventory costing guide](../../warehouse/products/inventory-costing.en.md) explain the related checks.
 

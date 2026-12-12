@@ -113,7 +113,7 @@ class McpProductMovementsToolTest extends TestCase
         $this->invoice('2026-03-28', InvoiceType::SELL, 4, 10, unitPrice: 1000, discount: 50);
         $this->invoice('2026-03-29', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::PRE_INVOICE]);
         $this->invoice('2026-03-30', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::REJECTED]);
-        $this->invoice('2026-04-01', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::PAID]);
+        $this->invoice('2026-04-01', InvoiceType::SELL, 1, 6, ['status' => InvoiceStatus::APPROVED]);
 
         $data = $this->callTool(['product_id' => $this->product->id]);
 
@@ -131,7 +131,7 @@ class McpProductMovementsToolTest extends TestCase
         self::assertFalse($data['stock_reconstructed']);
         self::assertSame('zero_snapshot', $first['stock_source']);
         self::assertSame('recorded', $second['stock_source']);
-        self::assertSame(['approved', 'partially_paid', 'paid'], $data['filter_applied']['status_codes']);
+        self::assertSame(['approved'], $data['filter_applied']['status_codes']);
     }
 
     public function test_looks_up_by_code_and_filters_types_and_range(): void

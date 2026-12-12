@@ -81,11 +81,11 @@
                                 @if ($invoice->changeStatusValidation->hasErrors())
                                     <a class="btn btn-sm btn-accent" href="{{ route('invoices.conflicts', $invoice) }}">{{ __('Fix Conflict') }}</a>
                                 @else
-                                    <form action="{{ route('invoices.change-status', [$invoice, $invoice->status->isApprovedOrSettled() ? 'unapproved' : 'approved']) }}{{ $invoice->changeStatusValidation->hasWarning() ? '?confirm=1' : '' }}"
+                                    <form action="{{ route('invoices.change-status', [$invoice, $invoice->status->isApproved() ? 'unapproved' : 'approved']) }}{{ $invoice->changeStatusValidation->hasWarning() ? '?confirm=1' : '' }}"
                                         method="POST" class="{{ $invoice->changeStatusValidation->hasWarning() ? 'change-status-form' : '' }}">
                                         @csrf
-                                        <button @disabled($fiscalYearClosed) class="btn btn-sm {{ $invoice->status->isApprovedOrSettled() ? 'btn-warning' : 'btn-success' }} {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}" type="submit" title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">
-                                            {{ $invoice->status->isApprovedOrSettled() ? __('Unapprove') : __('Approve') }}
+                                        <button @disabled($fiscalYearClosed) class="btn btn-sm {{ $invoice->status->isApproved() ? 'btn-warning' : 'btn-success' }} {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}" type="submit" title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">
+                                            {{ $invoice->status->isApproved() ? __('Unapprove') : __('Approve') }}
                                         </button>
                                     </form>
                                 @endif
@@ -98,7 +98,7 @@
                                 @endif
                             @endcan
                             @can('invoices.destroy')
-                                @if(!$invoice->status->isApprovedOrSettled() && !$fiscalYearClosed)
+                                @if(!$invoice->status->isApproved() && !$fiscalYearClosed)
                                     <form action="{{ route('invoices.destroy', $invoice) }}" method="POST">
                                         @csrf
                                         @method('DELETE')

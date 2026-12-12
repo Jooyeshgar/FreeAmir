@@ -226,7 +226,7 @@ class ProductService
         $invoices = Invoice::query()
             ->where('fiscal_year_id', $product->fiscal_year_id)
             ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereKeyNot([$sale->id, $void->id])
             ->whereHas('items', $productItems)
             ->with(['items' => $productItems])
@@ -254,11 +254,11 @@ class ProductService
         }
 
         $saleItems = $sale->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
-        $saleQuantity = $sale->status->isApprovedOrSettled() ? (float) $saleItems->sum('quantity') : 0.0;
+        $saleQuantity = $sale->status->isApproved() ? (float) $saleItems->sum('quantity') : 0.0;
         $voidItems = $void->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
-        $voidQuantity = $void->status->isApprovedOrSettled() ? (float) $voidItems->sum('quantity') : 0.0;
+        $voidQuantity = $void->status->isApproved() ? (float) $voidItems->sum('quantity') : 0.0;
         $voidValue = $voidItems->sum(fn (InvoiceItem $item) => (float) $item->quantity * self::invoiceItemIncomingUnitCost($void, $item));
-        $previousWarehouseId = $previousVoid?->status->isApprovedOrSettled()
+        $previousWarehouseId = $previousVoid?->status->isApproved()
             ? (int) ($previousVoid->warehouse_id ?? $fallbackWarehouseId)
             : null;
 
@@ -522,7 +522,7 @@ class ProductService
             $stockQuantity = (float) $stock->quantity;
             $incomingUnitCost = self::invoiceItemIncomingUnitCost($invoice, $invoiceItem);
 
-            if ($invoice->status->isApprovedOrSettled()) {
+            if ($invoice->status->isApproved()) {
                 if (in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY], true)) {
                     $quantityBefore = max(0.0, $stockQuantity - $quantity);
                     $stock->average_cost = $stockQuantity > 0
@@ -621,7 +621,7 @@ class ProductService
 
             $invoices = Invoice::withoutGlobalScopes()
                 ->where(function ($query) {
-                    $query->whereIn('status', InvoiceStatus::approvedOrSettled());
+                    $query->where('status', InvoiceStatus::APPROVED);
                 })
                 ->whereHas('items', function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
@@ -800,7 +800,7 @@ class ProductService
     {
         $sum = fn ($type) => $product->invoiceItems()
             ->whereHas('invoice', fn ($q) => $q->where('invoice_type', $type)
-                ->whereNotIn('status', InvoiceStatus::approvedOrSettled())
+                ->where('status', '!=', InvoiceStatus::APPROVED)
             )
             ->sum('quantity');
 
@@ -811,7 +811,7 @@ class ProductService
     {
         return $product->invoiceItems()
             ->whereHas('invoice', fn ($q) => $q->where('invoice_type', InvoiceType::SELL)
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                ->where('status', InvoiceStatus::APPROVED)
             )
             ->sum('quantity');
     }
@@ -820,7 +820,7 @@ class ProductService
     {
         $item = $product->invoiceItems()
             ->whereHas('invoice', fn ($q) => $q->where('invoice_type', InvoiceType::BUY)
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())
+                ->where('status', InvoiceStatus::APPROVED)
             )
             ->with('invoice:id,date')
             ->get()

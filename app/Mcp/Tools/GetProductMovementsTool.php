@@ -165,7 +165,7 @@ class GetProductMovementsTool extends AccountingTool
             'period' => ['mode' => $periodMode, 'start_date' => $start, 'end_date' => $end],
             'filter_applied' => [
                 'types' => array_map(fn (InvoiceType $type) => $type->valueName(), $types),
-                'status_codes' => array_map(fn (InvoiceStatus $status) => $status->valueName(), InvoiceStatus::approvedOrSettled()),
+                'status_codes' => [InvoiceStatus::APPROVED->valueName()],
             ],
             'stock_reconstructed' => $reconstructed,
             'stock_note' => __('Stock is assumed constant between invoices and warehouse transfers. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for invoices and transfers on the same date.'),
@@ -235,7 +235,7 @@ class GetProductMovementsTool extends AccountingTool
     {
         $invoices = Invoice::query()
             ->withCasts(['number' => 'decimal:2'])
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereIn('invoice_type', array_map(fn (InvoiceType $type) => $type->value, [
                 InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY,
             ]))

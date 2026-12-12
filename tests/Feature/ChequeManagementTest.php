@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\ChequeType;
 use App\Enums\CustomerType;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Middleware\CheckPermission;
@@ -903,7 +904,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame($history->document_id, $payment->document_id);
         $this->assertSame($history->payment_id, $payment->id);
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_deleting_invoice_cheque_payment_removes_cheque_and_accounting_document(): void
@@ -933,7 +934,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame(ChequeType::PAYABLE, $payment->cheque->direction);
         $this->assertSame($invoice->customer_id, $payment->cheque->customer_id);
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_received_cheque_can_exceed_invoice_total(): void
@@ -954,15 +955,20 @@ class ChequeManagementTest extends TestCase
         $this->assertEquals(1001, $payment->document->transactions->where('subject_id', $invoice->customer->subject_id)->sum('value'));
         $this->assertBalanced($payment->document);
         $this->assertEquals(0, app(PaymentService::class)->remainingAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
-    public function test_updating_invoice_cheque_rebuilds_payment_document_and_invoice_balance(): void
+    public function test_updating_cheque_on_unapproved_invoice_rebuilds_payment_document_and_invoice_balance(): void
     {
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
         $cheque = $this->service->register($this->user, $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 1000));
         $payment = $invoice->payments()->firstOrFail();
         $oldDocumentId = $payment->document_id;
+
+        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'unapproved');
+        $this->assertSame($oldDocumentId, $payment->fresh()->document_id);
+        $this->assertModelExists($payment->document);
+
         $data = $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 600);
         $data['sayad_number'] = $cheque->sayad_number;
 
@@ -974,7 +980,8 @@ class ChequeManagementTest extends TestCase
         $this->assertNotSame($oldDocumentId, $payment->document_id);
         $this->assertNull(Document::find($oldDocumentId));
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertSame(InvoicePaymentStatus::PARTIALLY_PAID, app(PaymentService::class)->settlementStatus($invoice));
         $this->assertEqualsWithDelta(400, app(PaymentService::class)->remainingAmount($invoice), 0.01);
     }
 
@@ -1020,7 +1027,7 @@ class ChequeManagementTest extends TestCase
         foreach ($histories->pluck('document') as $document) {
             $this->assertBalanced($document);
         }
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
     }
 
     public function test_deleting_invoice_cheque_payment_removes_all_cheque_records_and_restores_invoice_status(): void
@@ -1081,7 +1088,7 @@ class ChequeManagementTest extends TestCase
         $this->assertNull($cheque->chequebook_id);
         $this->assertSame($invoice->date->toDateString(), $cheque->write_date->toDateString());
         $this->assertSame($invoice->date->copy()->addMonth()->toDateString(), $cheque->due_date->toDateString());
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_invoice_cheque_modal_has_stable_date_fields_and_cheque_number(): void
@@ -1194,7 +1201,7 @@ class ChequeManagementTest extends TestCase
 
         $response->assertRedirect(route('invoices.show', $invoice));
         $this->assertTrue($invoice->payments()->firstOrFail()->cheque->chequebook->is($chequebook));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_deleting_invoice_removes_its_cheque_payment_histories_and_accounting_documents(): void
@@ -1496,7 +1503,7 @@ class ChequeManagementTest extends TestCase
         $expectedCustomer = ($direction === ChequeType::RECEIVABLE ? 100 : -100) + 2;
         $this->assertEquals($expectedCustomer, $transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
         $this->assertEquals($direction === ChequeType::RECEIVABLE ? -100 : 100, $transactions->where('subject_id', $payment->settlement_subject_id)->sum('value'));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $this->assertSame(1, $cheque->histories()->count());
     }
 
@@ -1513,7 +1520,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame('2.00', $payment->bank_service_fee);
         $this->assertEquals(-2, $cheque->histories()->firstOrFail()->document->transactions->where('subject_id', $expenseId)->sum('value'));
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
         $this->assertEquals(40, app(PaymentService::class)->remainingAmount($invoice));
     }
 
@@ -1569,7 +1576,7 @@ class ChequeManagementTest extends TestCase
         $this->assertEquals(-2, $transactions->where('subject_id', $expenseSubjectId)->sum('value'));
         $this->assertBalanced($payment->document);
         $this->assertEquals(101, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
     public function test_invoice_cheque_http_accepts_optional_fee_blank(): void
@@ -1874,7 +1881,7 @@ class ChequeManagementTest extends TestCase
         ]);
         $this->assertEquals(10, $cheque->histories()->sum('bank_service_fee'));
         $this->assertEquals(100, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $documentIds = $cheque->histories()->pluck('document_id')->filter();
         $this->assertEquals(-10, Transaction::whereIn('document_id', $documentIds)->where('subject_id', $expenseId)->sum('value'));
         app(PaymentService::class)->deletePayment($invoice->payments()->firstOrFail());
@@ -1985,7 +1992,7 @@ class ChequeManagementTest extends TestCase
         $this->assertNull($payment->cheque->bank_account_id);
         $this->assertEquals(100, $payment->amount);
         $this->assertEquals(100, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $this->assertBalanced($payment->document);
         $this->assertEquals(-2, $payment->document->transactions->where('subject_id', $expenseId)->sum('value'));
         $this->assertEquals(102, $payment->document->transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
@@ -2162,5 +2169,11 @@ class ChequeManagementTest extends TestCase
         $this->assertNotNull($document);
         $this->assertNotNull($document->approved_at);
         $this->assertEqualsWithDelta(0, $document->transactions()->sum('value'), 0.001);
+    }
+
+    private function assertSettlementStatus(Invoice $invoice, InvoicePaymentStatus $status): void
+    {
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($invoice));
     }
 }

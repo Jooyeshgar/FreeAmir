@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Bank;
@@ -98,9 +99,10 @@ class McpInvoicePaymentTest extends TestCase
             ...$this->paymentArguments($invoice),
             'amount' => 59.75,
         ]));
-        $this->assertSame('partially_paid', $full['status']);
+        $this->assertSame('approved', $full['status']);
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
-        $this->assertSame(InvoiceStatus::PAID, $invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame(InvoicePaymentStatus::PAID, app(PaymentService::class)->settlementStatus($invoice));
         $this->callTool('create_invoice_payment', $this->paymentArguments($invoice))->assertOk()
             ->assertJsonPath('result.isError', true);
 
