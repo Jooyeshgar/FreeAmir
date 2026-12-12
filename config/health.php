@@ -1,5 +1,6 @@
 <?php
 
+use App\Health\HealthLogChannel;
 use Spatie\Health\Models\HealthCheckResultHistoryItem;
 use Spatie\Health\Notifications\CheckFailedNotification;
 use Spatie\Health\Notifications\Notifiable;
@@ -13,7 +14,7 @@ return [
      */
     'result_stores' => [
         EloquentHealthResultStore::class => [
-            'connection' => env('HEALTH_DB_CONNECTION', env('DB_CONNECTION')),
+            'connection' => env('HEALTH_DB_CONNECTION'),
             'model' => HealthCheckResultHistoryItem::class,
             'keep_history_for_days' => 5,
         ],
@@ -33,12 +34,15 @@ return [
      */
     'notifications' => [
         /*
-         * Notifications will only get sent if this option is set to `true`.
+         * Enabled notifications always log locally before trying optional delivery channels.
          */
-        'enabled' => env('HEALTH_NOTIFICATIONS_ENABLED', false),
+        'enabled' => env('HEALTH_NOTIFICATIONS_ENABLED', true),
 
         'notifications' => [
-            CheckFailedNotification::class => array_values(array_filter(array_map('trim', explode(',', (string) env('HEALTH_NOTIFICATION_CHANNELS', 'mail'))))),
+            CheckFailedNotification::class => [
+                HealthLogChannel::class,
+                ...array_values(array_filter(array_map('trim', explode(',', (string) env('HEALTH_NOTIFICATION_CHANNELS'))))),
+            ],
         ],
 
         /*
@@ -168,7 +172,7 @@ return [
      * Environment check is enforced, and for "production" the DebugMode check as well.
      * Leave empty on local/dev so those checks are skipped.
      */
-    'expected_environment' => env('HEALTH_EXPECTED_ENVIRONMENT'),
+    'expected_environment' => env('HEALTH_EXPECTED_ENVIRONMENT', env('APP_ENV') === 'production' ? 'production' : null),
 
 /**
  * By default, conditionally skipped health checks are treated as failures.

@@ -3,17 +3,15 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use Spatie\Health\Models\HealthCheckResultHistoryItem;
 use Spatie\Health\ResultStores\EloquentHealthResultStore;
 
 return new class extends Migration
 {
-    public function up()
+    public function up(): void
     {
-        $connection = (new HealthCheckResultHistoryItem)->getConnectionName();
-        $tableName = EloquentHealthResultStore::getHistoryItemInstance()->getTable();
+        $history = EloquentHealthResultStore::getHistoryItemInstance();
 
-        Schema::connection($connection)->create($tableName, function (Blueprint $table) {
+        Schema::connection($history->getConnectionName())->create($history->getTable(), function (Blueprint $table) {
             $table->id();
 
             $table->string('check_name');
@@ -26,11 +24,15 @@ return new class extends Migration
             $table->uuid('batch');
 
             $table->timestamps();
-        });
-
-        Schema::connection($connection)->table($tableName, function (Blueprint $table) {
             $table->index('created_at');
             $table->index('batch');
         });
+    }
+
+    public function down(): void
+    {
+        $history = EloquentHealthResultStore::getHistoryItemInstance();
+
+        Schema::connection($history->getConnectionName())->dropIfExists($history->getTable());
     }
 };

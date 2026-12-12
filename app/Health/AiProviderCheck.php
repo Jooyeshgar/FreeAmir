@@ -23,17 +23,23 @@ class AiProviderCheck extends Check
         $result = Result::make();
         $service = app(AiConfigService::class);
 
-        if (! $service->isConfigured()) {
-            return $result->ok()->shortSummary('skipped')->notificationMessage('AI is disabled or not configured.');
-        }
-
         try {
-            // A successful probe is reused for a while so the 5-minute schedule does not send
-            // a paid LLM request every run; failures are never cached so recovery shows up fast.
-            $test = Cache::get(self::CACHE_KEY) ?? $service->testConnection();
+            if (! $service->isConfigured()) {
+                return $result->ok()->shortSummary('skipped');
+            }
 
-            if ($test['ok']) {
-                Cache::put(self::CACHE_KEY, $test, now()->addMinutes(self::SUCCESS_CACHE_MINUTES));
+            $runtime = $service->applyRuntimeConfig();
+            $provider = config("ai.providers.{$runtime['provider']}");
+            $fingerprint = hash_hmac('sha256', serialize([$runtime, $provider]), (string) config('app.key'));
+            $cacheKey = self::CACHE_KEY.':'.$fingerprint;
+            $test = Cache::get($cacheKey);
+
+            if ($test === null) {
+                $test = $service->testConnection();
+
+                if ($test['ok']) {
+                    Cache::put($cacheKey, $test, now()->addMinutes(self::SUCCESS_CACHE_MINUTES));
+                }
             }
         } catch (Throwable $exception) {
             return $result->failed("AI provider check crashed: {$exception->getMessage()}");

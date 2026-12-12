@@ -2,13 +2,14 @@
 
 namespace App\Health;
 
+use Illuminate\Support\ConfigurationUrlParser;
 use RuntimeException;
 use Spatie\Health\Checks\Check;
 use Spatie\Health\Checks\Result;
 use Throwable;
 
 /**
- * Verifies the default SMTP mailer is reachable and speaks SMTP (banner + EHLO).
+ * Verifies the default SMTP mailer's EHLO and TLS handshake.
  * No mail is sent and no credentials are used.
  */
 class SmtpCheck extends Check
@@ -29,23 +30,43 @@ class SmtpCheck extends Check
         $config = config("mail.mailers.{$mailer}");
 
         if (! is_array($config) || ($config['transport'] ?? null) !== 'smtp') {
-            return $result->ok()->shortSummary('skipped')->notificationMessage("Mailer [{$mailer}] is not SMTP.");
+            return $result->ok()->shortSummary('skipped');
+        }
+
+        if (filled($config['url'] ?? null)) {
+            try {
+                $config = (new ConfigurationUrlParser)->parseConfiguration($config);
+            } catch (Throwable) {
+                return $result->failed('SMTP URL is invalid (MAIL_URL).');
+            }
         }
 
         $host = (string) ($config['host'] ?? '');
-        $port = (int) ($config['port'] ?? 25);
-        $implicitTls = ($config['scheme'] ?? null) === 'smtps'
-            || ($config['encryption'] ?? null) === 'ssl'
-            || $port === 465;
+        $scheme = $config['driver'] ?? $config['scheme'] ?? null;
+        $encryption = $config['encryption'] ?? null;
+        $implicitTls = $scheme === 'smtps' || $encryption === 'ssl' || (int) ($config['port'] ?? 0) === 465;
+        $port = (int) ($config['port'] ?? ($implicitTls ? 465 : 25));
+        $domain = ($config['local_domain'] ?? null) ?: parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
 
         if ($host === '') {
             return $result->failed('SMTP host is not configured (MAIL_HOST).');
         }
 
+        if (preg_match('/\s/', $domain)) {
+            return $result->failed('SMTP EHLO domain is invalid.');
+        }
+
         $result->meta(['host' => $host, 'port' => $port]);
 
         try {
-            $this->handshake($host, $port, $implicitTls);
+            $this->handshake(
+                $host,
+                $port,
+                $domain,
+                $implicitTls,
+                ($config['require_tls'] ?? false) || $encryption === 'tls',
+                (bool) ($config['auto_tls'] ?? true),
+            );
         } catch (Throwable $exception) {
             return $result->failed("SMTP {$host}:{$port} check failed: {$exception->getMessage()}");
         }
@@ -53,7 +74,7 @@ class SmtpCheck extends Check
         return $result->ok()->shortSummary("{$host}:{$port}");
     }
 
-    private function handshake(string $host, int $port, bool $implicitTls): void
+    private function handshake(string $host, int $port, string $domain, bool $implicitTls, bool $requireTls, bool $autoTls): void
     {
         $target = ($implicitTls ? 'ssl://' : 'tcp://').$host.':'.$port;
         $socket = @stream_socket_client($target, $errno, $error, $this->timeoutSeconds);
@@ -70,16 +91,43 @@ class SmtpCheck extends Check
                 throw new RuntimeException('unexpected banner: '.trim($banner));
             }
 
-            fwrite($socket, 'EHLO '.(config('mail.mailers.smtp.local_domain') ?: parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost')."\r\n");
-            $ehlo = $this->readReply($socket);
-            if (! str_starts_with($ehlo, '250')) {
-                throw new RuntimeException('EHLO rejected: '.trim($ehlo));
+            $ehlo = $this->ehlo($socket, $domain);
+            $offersStartTls = preg_match('/^250[ -]STARTTLS[ \t\r]*$/mi', $ehlo) === 1;
+
+            if (! $implicitTls && ($requireTls || ($autoTls && $offersStartTls))) {
+                if (! $offersStartTls) {
+                    throw new RuntimeException('server does not offer required STARTTLS');
+                }
+
+                fwrite($socket, "STARTTLS\r\n");
+                if (! str_starts_with($this->readReply($socket), '220')) {
+                    throw new RuntimeException('STARTTLS rejected by the server');
+                }
+
+                if (@stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
+                    throw new RuntimeException('STARTTLS handshake failed');
+                }
+
+                $this->ehlo($socket, $domain);
             }
 
             fwrite($socket, "QUIT\r\n");
         } finally {
             fclose($socket);
         }
+    }
+
+    /** @param resource $socket */
+    private function ehlo($socket, string $domain): string
+    {
+        fwrite($socket, "EHLO {$domain}\r\n");
+        $reply = $this->readReply($socket);
+
+        if (! str_starts_with($reply, '250')) {
+            throw new RuntimeException('EHLO rejected: '.trim($reply));
+        }
+
+        return $reply;
     }
 
     /**
