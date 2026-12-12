@@ -905,7 +905,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice, User $user): void
+    private function approveInvoice(Invoice $invoice, User $user, ?Invoice $legacySale = null): void
     {
         // Conflict resolution locks the sale before acquiring the fiscal-year lock.
         $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
@@ -928,11 +928,16 @@ class InvoiceService
         $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
-        ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
+        ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type, adjustWarehouse: $legacySale === null);
         self::syncInvoiceItems($invoice, self::itemsFormatterForSyncingInvoiceItems($invoice));
         $invoice->load('items.itemable');
         CostOfGoodsService::updateProductsAverageCost($invoice);
-        ProductService::updateWarehouseAverageCosts($invoice);
+        if ($legacySale === null) {
+            ProductService::updateWarehouseAverageCosts($invoice);
+        } else {
+            // Reconcile the sale and cancellation together, including when the selected warehouse is empty.
+            ProductService::assignWarehouseToLegacySale($legacySale, $invoice);
+        }
         self::syncCOGAfterForInvoiceItems($invoice);
         self::shiftLaterSellSnapshots($invoice, true);
     }
@@ -1980,9 +1985,7 @@ class InvoiceService
 
             $dateChanged = $date !== $invoice->date->toDateString();
             $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
-            $sentToMoadian = $invoice->isSentToMoadian();
-            $warehouseChanged = ! $sentToMoadian && $warehouseId !== (int) $invoice->warehouse_id;
-            $wasApproved = $invoice->status->isApprovedOrSettled();
+            $warehouseChanged = $warehouseId !== (int) $invoice->warehouse_id;
             Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
 
             if ($numberChanged && ($message = MoadianService::invoiceSerialError($number)) !== null) {
@@ -2026,24 +2029,18 @@ class InvoiceService
             }
 
             $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
-            if ($warehouseChanged && $wasApproved) {
-                $this->unapproveInvoice($invoice);
-            }
-
+            $originalVoid = clone $invoice;
             $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
-            if ($sale !== null && $sale->warehouse_id === null) {
-                $sale->warehouse_id = $warehouseId;
-                $sale->save();
-            }
             if ($numberChanged) {
                 $invoice->number = $number;
             }
             $invoice->save();
-            if ($warehouseChanged && $wasApproved) {
-                $this->approveInvoice($invoice, auth()->user());
-            } else {
-                $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
+            if ($sale !== null && $sale->warehouse_id === null) {
+                ProductService::assignWarehouseToLegacySale($sale, $invoice, $originalVoid);
+            } elseif ($warehouseChanged && $invoice->status->isApprovedOrSettled()) {
+                ProductService::replaceSalesReturnStock($originalVoid, $invoice);
             }
+            $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
 
             return null;
         }, 5);
@@ -2154,8 +2151,8 @@ class InvoiceService
                 ])->toArray()
             );
 
-            $this->approveInvoice($voidInvoice, $user);
-        });
+            $this->approveInvoice($voidInvoice, $user, $invoice->warehouse_id === null ? $invoice : null);
+        }, 5);
 
         return [
             'invoice' => $voidInvoice,

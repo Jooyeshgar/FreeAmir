@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -104,7 +105,7 @@ class ProductService
         $product->inventorySubject?->delete();
     }
 
-    public static function addProductsQuantities(array $invoiceItems, InvoiceType $invoice_type): void
+    public static function addProductsQuantities(array $invoiceItems, InvoiceType $invoice_type, bool $adjustWarehouse = true): void
     {
         foreach ($invoiceItems as $invoiceItem) {
             // When editing an existing invoice, itemable_type is set to Product::class or Service::class.
@@ -117,14 +118,12 @@ class ProductService
                 continue;
             }
 
-            self::adjustForInvoice(
-                $product,
-                self::resolveWarehouseId($invoiceItem, $product),
-                (float) $invoiceItem['quantity'],
-                in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid()
-            );
+            $incoming = in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid();
+            if ($adjustWarehouse) {
+                self::adjustForInvoice($product, self::resolveWarehouseId($invoiceItem, $product), (float) $invoiceItem['quantity'], $incoming);
+            }
 
-            if (in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid()) {
+            if ($incoming) {
                 $product->quantity += $invoiceItem['quantity'];
             } elseif ($invoice_type === InvoiceType::SELL || $invoice_type === InvoiceType::RETURN_BUY) {
                 $product->quantity -= $invoiceItem['quantity'];
@@ -172,8 +171,9 @@ class ProductService
         foreach ([[$original, -1], [$replacement, 1]] as [$invoice, $direction]) {
             foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
                 $quantity = (float) $item->quantity * $direction;
-                $change = $changes[$item->itemable_id][$invoice->warehouse_id] ?? ['quantity' => 0, 'value' => 0];
-                $changes[$item->itemable_id][$invoice->warehouse_id] = [
+                $warehouseId = $invoice->warehouse_id ?? self::fallbackWarehouseId($invoice->fiscal_year_id);
+                $change = $changes[$item->itemable_id][$warehouseId] ?? ['quantity' => 0, 'value' => 0];
+                $changes[$item->itemable_id][$warehouseId] = [
                     'quantity' => $change['quantity'] + $quantity,
                     'value' => $change['value'] + $quantity * self::invoiceItemIncomingUnitCost($invoice, $item),
                 ];
@@ -199,6 +199,197 @@ class ProductService
                 $product->increment('quantity', $productDelta);
             }
         }
+    }
+
+    public static function assignWarehouseToLegacySale(Invoice $sale, Invoice $void, ?Invoice $previousVoid = null): void
+    {
+        $fallbackWarehouseId = self::fallbackWarehouseId($sale->fiscal_year_id);
+        $sale->update(['warehouse_id' => $void->warehouse_id]);
+        $warehouseIds = collect([$void->warehouse_id, $previousVoid?->warehouse_id, $fallbackWarehouseId])
+            ->filter()->unique()->sort()->values()->all();
+        $sale->items->where('itemable_type', Product::class)->pluck('itemable_id')->unique()->sort()
+            ->each(fn ($productId) => self::reconcileLegacyWarehouseBalances(
+                Product::findOrFail($productId), $warehouseIds, $fallbackWarehouseId, $sale, $void, $previousVoid
+            ));
+    }
+
+    private static function reconcileLegacyWarehouseBalances(Product $product, array $warehouseIds, int $fallbackWarehouseId, Invoice $sale, Invoice $void, ?Invoice $previousVoid): void
+    {
+        $stocks = collect($warehouseIds)->mapWithKeys(function (int $warehouseId) use ($product) {
+            $key = ['product_id' => $product->id, 'warehouse_id' => $warehouseId];
+            WarehouseProductStock::query()->firstOrCreate($key);
+
+            return [$warehouseId => WarehouseProductStock::query()->where($key)->lockForUpdate()->firstOrFail()];
+        });
+
+        $productItems = fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
+        $invoices = Invoice::query()
+            ->where('fiscal_year_id', $product->fiscal_year_id)
+            ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
+            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->whereKeyNot([$sale->id, $void->id])
+            ->whereHas('items', $productItems)
+            ->with(['items' => $productItems])
+            ->lockForUpdate()->get();
+        $transfers = WarehouseTransfer::query()
+            ->where('fiscal_year_id', $product->fiscal_year_id)
+            ->where('product_id', $product->id)
+            ->where(fn ($query) => $query->whereIn('from_warehouse_id', $warehouseIds)->orWhereIn('to_warehouse_id', $warehouseIds))
+            ->lockForUpdate()->get();
+
+        // Rebuild quantities in case an older recalculation omitted warehouse-less invoices.
+        $quantities = array_fill_keys($warehouseIds, 0.0);
+        foreach ($invoices as $invoice) {
+            $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
+            $outgoing = in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true);
+            $quantities[$warehouseId] += ($outgoing ? -1 : 1) * (float) $invoice->items->sum('quantity');
+        }
+        foreach ($transfers as $transfer) {
+            if (isset($quantities[$transfer->from_warehouse_id])) {
+                $quantities[$transfer->from_warehouse_id] -= (float) $transfer->quantity;
+            }
+            if (isset($quantities[$transfer->to_warehouse_id])) {
+                $quantities[$transfer->to_warehouse_id] += (float) $transfer->quantity;
+            }
+        }
+
+        $saleItems = $sale->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
+        $saleQuantity = $sale->status->isApprovedOrSettled() ? (float) $saleItems->sum('quantity') : 0.0;
+        $voidItems = $void->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
+        $voidQuantity = $void->status->isApprovedOrSettled() ? (float) $voidItems->sum('quantity') : 0.0;
+        $voidValue = $voidItems->sum(fn (InvoiceItem $item) => (float) $item->quantity * self::invoiceItemIncomingUnitCost($void, $item));
+        $previousWarehouseId = $previousVoid?->status->isApprovedOrSettled()
+            ? (int) ($previousVoid->warehouse_id ?? $fallbackWarehouseId)
+            : null;
+
+        $saleWarehouseCosts = null;
+        if ($previousVoid === null && $saleQuantity > 0) {
+            $saleWarehouseCosts = [];
+            foreach (array_unique([$fallbackWarehouseId, (int) $sale->warehouse_id]) as $warehouseId) {
+                $currentQuantity = $quantities[$warehouseId]
+                    - ($warehouseId === $fallbackWarehouseId ? $saleQuantity : 0.0);
+                $saleWarehouseCosts[$warehouseId] = self::averageCostBeforeLegacySale(
+                    $warehouseId,
+                    $sale,
+                    (float) $stocks[$warehouseId]->average_cost,
+                    $currentQuantity,
+                    $invoices,
+                    $transfers,
+                    $fallbackWarehouseId,
+                    $warehouseId === $fallbackWarehouseId
+                );
+                if ($saleWarehouseCosts[$warehouseId] === null) {
+                    $saleWarehouseCosts = null;
+                    break;
+                }
+            }
+        }
+
+        foreach ($stocks as $warehouseId => $stock) {
+            $previousReturn = $warehouseId === $previousWarehouseId ? $voidQuantity : 0.0;
+            $newReturn = $warehouseId === (int) $void->warehouse_id ? $voidQuantity : 0.0;
+            $beforeSaleMove = $quantities[$warehouseId] - ($warehouseId === $fallbackWarehouseId ? $saleQuantity : 0.0);
+            $afterSaleMove = $quantities[$warehouseId] - ($warehouseId === (int) $sale->warehouse_id ? $saleQuantity : 0.0);
+            $quantity = $afterSaleMove + $newReturn;
+            self::ensureWarehouseQuantityAvailable($product, $quantity);
+
+            $averageCost = (float) $stock->average_cost;
+            $previousReturnWasValued = $previousReturn > 0 && $previousVoid?->warehouse_id !== null;
+            $unvaluedReturnNeedsCost = $previousReturn > 0 && ! $previousReturnWasValued;
+            if ($saleWarehouseCosts !== null) {
+                $currentQuantity = $quantities[$warehouseId]
+                    - ($warehouseId === $fallbackWarehouseId ? $saleQuantity : 0.0);
+                $currentValue = $currentQuantity * $averageCost;
+                $valueDelta = 0.0;
+                if ($warehouseId === $fallbackWarehouseId) {
+                    $valueDelta += $saleQuantity * $saleWarehouseCosts[$fallbackWarehouseId];
+                }
+                if ($warehouseId === (int) $sale->warehouse_id) {
+                    $valueDelta -= $saleQuantity * $saleWarehouseCosts[$warehouseId];
+                }
+                if ($newReturn > 0) {
+                    $valueDelta += $voidValue;
+                }
+                $averageCost = $quantity > 0 ? max(0.0, $currentValue + $valueDelta) / $quantity : 0.0;
+            } elseif ($beforeSaleMove !== $afterSaleMove || $previousReturn !== $newReturn || $unvaluedReturnNeedsCost) {
+                // Transfers do not record a cross-table posting order or historical unit cost.
+                // Keep the posted-average fallback for histories that cannot be replayed safely.
+                if ($previousReturnWasValued) {
+                    $valueWithoutReturn = max(0.0, ($beforeSaleMove + $previousReturn) * $averageCost - $voidValue);
+                    $averageCost = $beforeSaleMove > 0 ? $valueWithoutReturn / $beforeSaleMove : 0.0;
+                }
+                if ($newReturn > 0 && $quantity > 0) {
+                    $available = max(0.0, $afterSaleMove);
+                    $averageCost = ($available * $averageCost + ($quantity - $available) * ($voidValue / $newReturn)) / $quantity;
+                }
+            }
+
+            $stock->update(['quantity' => $quantity, 'average_cost' => $quantity > 0 ? $averageCost : 0]);
+        }
+    }
+
+    private static function averageCostBeforeLegacySale(int $warehouseId, Invoice $sale, float $currentAverageCost, float $currentQuantity, Collection $invoices, Collection $transfers, int $fallbackWarehouseId, bool $saleWasPostedHere): ?float
+    {
+        $saleDate = $sale->date->toDateString();
+        if ($transfers->contains(fn (WarehouseTransfer $transfer) => $transfer->transferred_at->toDateString() >= $saleDate)) {
+            return null;
+        }
+
+        $laterInvoices = $invoices->filter(function (Invoice $invoice) use ($sale, $saleDate, $warehouseId, $fallbackWarehouseId): bool {
+            $invoiceDate = $invoice->date->toDateString();
+            $isLater = $invoiceDate > $saleDate || ($invoiceDate === $saleDate && $invoice->id > $sale->id);
+            $invoiceWarehouseId = (int) ($invoice->warehouse_id ?? $fallbackWarehouseId);
+
+            return $isLater && $invoiceWarehouseId === $warehouseId;
+        })->sort(function (Invoice $left, Invoice $right): int {
+            $dateOrder = strcmp($right->date->toDateString(), $left->date->toDateString());
+
+            return $dateOrder !== 0 ? $dateOrder : $right->id <=> $left->id;
+        });
+
+        foreach ($laterInvoices as $invoice) {
+            $incoming = in_array($invoice->invoice_type, [
+                InvoiceType::BUY,
+                InvoiceType::RETURN_SELL,
+                InvoiceType::VOID,
+                InvoiceType::BEGINNING_INVENTORY,
+            ], true);
+
+            foreach ($invoice->items->where('itemable_type', Product::class)->sortByDesc('id') as $item) {
+                $itemQuantity = (float) $item->quantity;
+                if (! $incoming) {
+                    if ($currentQuantity <= 0) {
+                        return null;
+                    }
+
+                    $currentQuantity += $itemQuantity;
+
+                    continue;
+                }
+
+                $quantityBefore = $currentQuantity - $itemQuantity;
+                if ($quantityBefore < 0) {
+                    return null;
+                }
+                if ($quantityBefore === 0.0) {
+                    $currentAverageCost = 0.0;
+                } else {
+                    $valueBefore = $currentQuantity * $currentAverageCost
+                        - $itemQuantity * self::invoiceItemIncomingUnitCost($invoice, $item);
+                    if ($valueBefore < 0) {
+                        return null;
+                    }
+                    $currentAverageCost = $valueBefore / $quantityBefore;
+                }
+                $currentQuantity = $quantityBefore;
+            }
+        }
+
+        if ($saleWasPostedHere && $currentQuantity <= 0) {
+            return null;
+        }
+
+        return max(0.0, $currentAverageCost);
     }
 
     private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false, ?float $valueDelta = null): void
@@ -233,14 +424,7 @@ class ProductService
 
         $quantityBefore = (float) $stock->quantity;
         $quantityAfter = $quantityBefore + $delta;
-        if (! $product->oversell && $quantityAfter < 0) {
-            throw ValidationException::withMessages([
-                'quantity' => __('The selected warehouse does not have enough stock for product :name (code: :code).', [
-                    'name' => $product->name,
-                    'code' => $product->code,
-                ]),
-            ]);
-        }
+        self::ensureWarehouseQuantityAvailable($product, $quantityAfter);
 
         if ($valueDelta !== null) {
             $value = $quantityBefore * (float) $stock->average_cost + $valueDelta;
@@ -251,6 +435,18 @@ class ProductService
         $stock->save();
     }
 
+    private static function ensureWarehouseQuantityAvailable(Product $product, float $quantity): void
+    {
+        if (! $product->oversell && $quantity < 0) {
+            throw ValidationException::withMessages([
+                'quantity' => __('The selected warehouse does not have enough stock for product :name (code: :code).', [
+                    'name' => $product->name,
+                    'code' => $product->code,
+                ]),
+            ]);
+        }
+    }
+
     private static function resolveWarehouseId(array $invoiceItem, Product $product): ?int
     {
         if (isset($invoiceItem['warehouse_id'])) {
@@ -259,7 +455,12 @@ class ProductService
 
         $invoiceWarehouseId = isset($invoiceItem['invoice_id']) ? Invoice::query()->whereKey($invoiceItem['invoice_id'])->value('warehouse_id') : null;
 
-        return $invoiceWarehouseId ?? Warehouse::query()->where('fiscal_year_id', $product->fiscal_year_id)->orderBy('id')->value('id');
+        return $invoiceWarehouseId ?? self::fallbackWarehouseId($product->fiscal_year_id);
+    }
+
+    private static function fallbackWarehouseId(int $fiscalYearId): ?int
+    {
+        return Warehouse::query()->where('fiscal_year_id', $fiscalYearId)->orderBy('id')->value('id');
     }
 
     public static function adjustWarehouseAverageCostForAncillaryCost(AncillaryCost $ancillaryCost, bool $reverse = false): void
@@ -435,10 +636,11 @@ class ProductService
 
             $quantity = 0.0;
             $warehouseQuantities = [];
+            $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
 
             foreach ($invoices as $invoice) {
                 foreach ($invoice->items as $item) {
-                    $warehouseId = $invoice->warehouse_id;
+                    $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
                     $item->quantity_at = $quantity;
                     $item->save();
 

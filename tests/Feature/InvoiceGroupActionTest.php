@@ -378,7 +378,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertTrue($invoice->document->transactions->contains('subject_id', $customerSubject->id));
     }
 
-    public function test_status_change_is_blocked_for_original_buy_when_return_invoice_exists(): void
+    public function test_status_change_is_blocked_for_original_buy_when_posted_return_invoice_exists(): void
     {
         $product = $this->createProduct(['quantity' => 200]);
         $baseDate = now()->startOfDay();
@@ -388,19 +388,42 @@ class InvoiceGroupActionTest extends TestCase
         $returnBuyInvoice = $this->returnBuy(
             [$this->productItem($product, 5, 100)],
             $buyInvoice->id,
-            false,
+            true,
             2302,
             $baseDate->copy()->addDay()->toDateString()
         )['invoice'];
 
         $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($buyInvoice->id), 'unapproved');
 
-        // $this->assertTrue($decision->hasErrors()); #TODO: Check to pass or not!
-        // $this->assertFalse($decision->canProceed);  #TODO: Check to pass or not!
-        // $this->assertSame(  #TODO: Check to pass or not!
-        //     __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $returnBuyInvoice->number]),
-        //     $decision->messages->first(fn ($m) => $m->type === 'error')?->text
-        // );
+        $this->assertTrue($decision->hasErrors());
+        $this->assertFalse($decision->canProceed);
+        $this->assertSame(
+            __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $returnBuyInvoice->number]),
+            $decision->messages->first(fn ($m) => $m->type === 'error')?->text
+        );
+    }
+
+    public function test_status_change_allows_original_buy_when_return_invoice_is_unapproved(): void
+    {
+        $product = $this->createProduct(['quantity' => 200]);
+        $baseDate = now()->startOfDay();
+
+        $buyInvoice = $this->buy([$this->productItem($product, 40, 100)], true, 2303, $baseDate->toDateString())['invoice'];
+        $this->returnBuy(
+            [$this->productItem($product, 5, 100)],
+            $buyInvoice->id,
+            false,
+            2304,
+            $baseDate->copy()->addDay()->toDateString()
+        );
+
+        $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($buyInvoice->id), 'unapproved');
+
+        $this->assertFalse($decision->hasErrors());
+        $this->assertTrue($decision->canProceed);
+
+        $this->changeInvoiceStatus($buyInvoice, 'unapproved');
+        $this->assertInvoiceStatus($buyInvoice->id, InvoiceStatus::UNAPPROVED);
     }
 
     public function test_status_change_blocks_for_return_buy_when_original_invoice_date_is_later(): void
