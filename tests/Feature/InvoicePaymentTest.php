@@ -156,11 +156,11 @@ class InvoicePaymentTest extends TestCase
     {
         $this->withoutVite();
         $invoice = $this->approvedSell(1000, 2);
-        foreach (['invoices.approve', 'invoices.payments.store', 'payments.index'] as $permission) {
+        foreach (['invoices.approve', 'payments.store', 'payments.index'] as $permission) {
             $this->user->givePermissionTo(Permission::findOrCreate($permission));
         }
 
-        $this->post(route('invoices.payments.store', $invoice), [
+        $this->post(route('payments.store', $invoice), [
             'amount' => 500, 'subject_id' => $this->cashSubjectId(),
         ])->assertSessionHasNoErrors();
         $payment = $invoice->payments()->sole();
@@ -201,6 +201,24 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(0.0, $this->paymentService->paidAmount($invoice));
         $this->get(route('payments.index'))->assertOk()
             ->assertSee('badge-error">'.e(PaymentStatus::UNAPPROVED->label()), false);
+    }
+
+    public function test_payments_wildcard_authorizes_invoice_payment_list_and_status_routes(): void
+    {
+        $this->withoutVite();
+        $invoice = $this->approvedSell(1000, 2);
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.*', 'web'));
+
+        $this->post(route('payments.store', $invoice), [
+            'amount' => 500, 'subject_id' => $this->cashSubjectId(),
+        ])->assertSessionHasNoErrors();
+
+        $payment = $invoice->payments()->sole();
+        $this->get(route('payments.index'))->assertOk();
+        $this->post(route('payments.change-status', [$payment, 'reject']))
+            ->assertSessionHas('success');
+
+        $this->assertSame(PaymentStatus::UNAPPROVED, $payment->fresh()->status);
     }
 
     public function test_invoice_reapproval_restores_only_payments_reversed_with_it(): void
@@ -392,7 +410,7 @@ class InvoicePaymentTest extends TestCase
         $sell = $this->approvedSell(1000, 2);
         $cashSubjectId = $this->cashSubjectId();
 
-        $this->post(route('invoices.payments.store', $sell), [
+        $this->post(route('payments.store', $sell), [
             'amount' => '۲,۵۰۰', 'subject_id' => $cashSubjectId,
         ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $sell));
 
@@ -478,13 +496,13 @@ class InvoicePaymentTest extends TestCase
     {
         $sell = $this->approvedSell(1000, 2);
         $subject = Subject::factory()->withParent(Subject::whereNull('parent_id')->firstOrFail())->create(['name' => 'Remote settlement subject']);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.search-subjects'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.search-subjects'));
 
-        $this->getJson(route('invoices.payments.search-subjects', [$sell, 'q' => 'Remote settlement']))
+        $this->getJson(route('payments.search-subjects', [$sell, 'q' => 'Remote settlement']))
             ->assertOk()->assertJsonPath('0.options.0.id', $subject->id);
 
-        $this->user->revokePermissionTo('invoices.payments.search-subjects');
-        $this->getJson(route('invoices.payments.search-subjects', [$sell, 'q' => 'Remote settlement']))->assertForbidden();
+        $this->user->revokePermissionTo('payments.search-subjects');
+        $this->getJson(route('payments.search-subjects', [$sell, 'q' => 'Remote settlement']))->assertForbidden();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
@@ -805,7 +823,7 @@ class InvoicePaymentTest extends TestCase
         $this->withoutMiddleware(CheckPermission::class);
         $this->feeSubjectId();
         $invoice = $this->approvedSell(100, 1);
-        $this->post(route('invoices.payments.store', $invoice), [
+        $this->post(route('payments.store', $invoice), [
             'subject_id' => $this->cashSubjectId(), 'amount' => '۱۰۰', 'bank_service_fee' => $fee,
         ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
         $payment = $invoice->payments()->firstOrFail();
@@ -834,7 +852,7 @@ class InvoicePaymentTest extends TestCase
     {
         $this->withoutMiddleware(CheckPermission::class);
         $invoice = $this->approvedSell(100, 1);
-        $this->post(route('invoices.payments.store', $invoice), [
+        $this->post(route('payments.store', $invoice), [
             'subject_id' => $this->cashSubjectId(), 'amount' => 100, 'bank_service_fee' => $fee,
         ])->assertSessionHasErrors('bank_service_fee');
         $this->assertSame(0, $invoice->payments()->count());
@@ -888,7 +906,7 @@ class InvoicePaymentTest extends TestCase
     public function test_invoice_page_renders_fee_input_and_recorded_fee(): void
     {
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.show'), Permission::findOrCreate('invoices.payments.store'),
+            Permission::findOrCreate('invoices.show'), Permission::findOrCreate('payments.store'), Permission::findOrCreate('customers.show'),
         ]);
         $this->feeSubjectId();
         $invoice = $this->approvedSell(100, 1);
@@ -898,7 +916,11 @@ class InvoicePaymentTest extends TestCase
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee(__('Bank service fee'))
             ->assertSee('name="bank_service_fee"', false)
-            ->assertSee('id="invoice_payment_fee"', false);
+            ->assertSee('id="invoice_payment_fee"', false)
+            ->assertSee('dark:text-white', false)
+            ->assertSee('dark:text-slate-200', false)
+            ->assertSee('dark:text-slate-100', false)
+            ->assertSee('href="'.route('customers.show', $invoice->customer).'"', false);
     }
 
     public function test_recreating_fee_payment_document_rejects_overpayment_after_a_new_payment(): void
@@ -927,7 +949,7 @@ class InvoicePaymentTest extends TestCase
         $document = $payment->document;
         $bank = $this->bankAccountSubjectId();
         $before = Document::count();
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
 
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee('<button type="button" x-data="{}" class="btn btn-xs btn-outline" data-payment-id="'.$payment->id.'"', false)
@@ -935,7 +957,7 @@ class InvoicePaymentTest extends TestCase
             ->assertSee('id="payment_modal"', false)
             ->assertSee('name="bank_service_fee"', false)
             ->assertSee('name="subject_id"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => '۶۰', 'bank_service_fee' => '۳٫۵۰', 'subject_id' => $bank,
             'date' => '1405/07/01', 'description' => 'اصلاح پرداخت', 'reference_number' => 'new-ref',
         ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
@@ -1001,7 +1023,7 @@ class InvoicePaymentTest extends TestCase
         $documentId = $payment->document_id;
         $this->recordPayment($invoice->fresh(), ['amount' => 60, 'subject_id' => $subjectId]);
 
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 41, 'subject_id' => $subjectId,
         ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $invoice));
 
@@ -1055,10 +1077,10 @@ class InvoicePaymentTest extends TestCase
         $invoice = $this->approvedSell(100, 1);
         $other = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($other, ['amount' => 40, 'subject_id' => $this->cashSubjectId()]);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 10, 'subject_id' => $this->cashSubjectId(),
         ])->assertNotFound();
         $this->assertSame('40.00', $payment->fresh()->amount);
@@ -1072,11 +1094,11 @@ class InvoicePaymentTest extends TestCase
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
         $data = ['amount' => 60, 'subject_id' => $this->cashSubjectId()];
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), $data)->assertForbidden();
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->put(route('payments.update', [$invoice, $payment]), $data)->assertForbidden();
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee('data-payment-id="'.$payment->id.'"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), $data)
+        $this->put(route('payments.update', [$invoice, $payment]), $data)
             ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
         $this->assertSame('60.00', $payment->fresh()->amount);
     }
@@ -1099,7 +1121,7 @@ class InvoicePaymentTest extends TestCase
     public function test_closed_invoice_disables_payment_editing_and_displays_one_closure_banner(): void
     {
         $this->withoutMiddleware(CheckPermission::class);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $invoice = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
         FiscalYear::findOrFail($this->fiscalYearId)->update(['closed_at' => now()]);
@@ -1140,20 +1162,20 @@ class InvoicePaymentTest extends TestCase
 
     public function test_payment_wildcard_grants_editing_through_a_role_or_direct_assignment(): void
     {
-        $wildcard = Permission::findOrCreate('invoices.payments.*', 'web');
+        $wildcard = Permission::findOrCreate('payments.*', 'web');
         $role = Role::create(['name' => 'Payment recorder', 'guard_name' => 'web']);
         $role->givePermissionTo($wildcard);
         $this->user->assignRole($role);
 
-        $this->assertDatabaseMissing('permissions', ['name' => 'invoices.payments.update']);
-        $this->assertTrue($this->user->fresh()->can('invoices.payments.update'));
+        $this->assertDatabaseMissing('permissions', ['name' => 'payments.update']);
+        $this->assertTrue($this->user->fresh()->can('payments.update'));
         $this->assertFalse($this->user->fresh()->can('roles.update'));
 
         $unprivileged = User::factory()->create();
-        $this->assertFalse($unprivileged->can('invoices.payments.update'));
+        $this->assertFalse($unprivileged->can('payments.update'));
 
         $directUser = User::factory()->create();
         $directUser->givePermissionTo($wildcard);
-        $this->assertTrue($directUser->can('invoices.payments.update'));
+        $this->assertTrue($directUser->can('payments.update'));
     }
 }

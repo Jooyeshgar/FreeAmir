@@ -346,6 +346,16 @@ class InvoiceActivationTest extends TestCase
         }
     }
 
+    public function test_seller_role_can_create_and_edit_invoice_payments(): void
+    {
+        app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
+        $sellerRole = Role::findByName(__('Seller'), 'web');
+        $this->user->assignRole($sellerRole);
+
+        $this->assertTrue($this->user->fresh()->can('payments.store'));
+        $this->assertTrue($this->user->fresh()->can('payments.update'));
+    }
+
     public function test_change_status_is_blocked_for_invoices_sent_to_moadian(): void
     {
         $product = $this->createProduct(['quantity' => 10]);

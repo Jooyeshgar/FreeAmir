@@ -104,38 +104,43 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
-                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500">{{ __('Customer') }}</h3>
-                                <p class="text-lg font-semibold text-gray-800">{{ $ancillaryCost->customer->name }}</p>
+                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">{{ __('Customer') }}</h3>
+                                @can('customers.show')
+                                    <a class="link link-hover text-blue-700 dark:text-sky-300 text-lg font-semibold"
+                                        href="{{ route('customers.show', $ancillaryCost->customer) }}">{{ $ancillaryCost->customer->name }}</a>
+                                @else
+                                    <p class="text-lg font-semibold text-gray-800 dark:text-white">{{ $ancillaryCost->customer->name }}</p>
+                                @endcan
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
-                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500">{{ __('Phone') }}</h3>
-                                <p class="text-lg font-semibold text-gray-800">
+                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">{{ __('Phone') }}</h3>
+                                <p class="text-lg font-semibold text-gray-800 dark:text-white">
                                     {{ $ancillaryCost->customer->phone ? localizeNumber($ancillaryCost->customer->phone) : '—' }}
                                 </p>
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
-                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500">{{ __('Economic code') }}</h3>
-                                <p class="text-lg font-semibold text-gray-800">
+                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">{{ __('Economic code') }}</h3>
+                                <p class="text-lg font-semibold text-gray-800 dark:text-white">
                                     {{ $ancillaryCost->customer->ecnmcs_code ? localizeNumber($ancillaryCost->customer->ecnmcs_code) : '—' }}
                                 </p>
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
-                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500">{{ __('Postal code') }}</h3>
-                                <p class="text-lg font-semibold text-gray-800">
+                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">{{ __('Postal code') }}</h3>
+                                <p class="text-lg font-semibold text-gray-800 dark:text-white">
                                     {{ $ancillaryCost->customer->postal_code ? localizeNumber($ancillaryCost->customer->postal_code) : '—' }}
                                 </p>
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow md:col-span-2 lg:col-span-4">
                             <div class="card-body p-4">
-                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500">{{ __('Address') }}</h3>
-                                <p class="text-sm font-medium text-gray-700 leading-relaxed">
+                                <h3 class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">{{ __('Address') }}</h3>
+                                <p class="text-sm font-medium text-gray-700 dark:text-slate-100 leading-relaxed">
                                     {{ $ancillaryCost->customer->address ?: '—' }}
                                 </p>
                             </div>

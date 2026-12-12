@@ -181,18 +181,23 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Customer') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
-                                    {{ $invoice->customer->name }}</p>
+                                @can('customers.show')
+                                    <a class="link link-hover text-blue-700 dark:text-sky-300 text-sm md:text-base lg:text-lg break-words font-semibold"
+                                        href="{{ route('customers.show', $invoice->customer) }}">{{ $invoice->customer->name }}</a>
+                                @else
+                                    <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
+                                        {{ $invoice->customer->name }}</p>
+                                @endcan
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Phone') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->phone ? localizeNumber($invoice->customer->phone) : '—' }}
                                 </p>
                             </div>
@@ -200,9 +205,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Mobile') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->mobile ? localizeNumber($invoice->customer->mobile) : '—' }}
                                 </p>
                             </div>
@@ -210,9 +215,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Economic code') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->ecnmcs_code ? localizeNumber($invoice->customer->ecnmcs_code) : '—' }}
                                 </p>
                             </div>
@@ -220,9 +225,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Postal code') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->postal_code ? localizeNumber($invoice->customer->postal_code) : '—' }}
                                 </p>
                             </div>
@@ -230,9 +235,9 @@
                         <div class="card bg-base-200 shadow md:col-span-2 lg:col-span-5">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Address') }}</h3>
-                                <p class="text-sm font-medium text-gray-700 dark:text-slate-200 leading-relaxed">
+                                <p class="text-sm font-medium text-gray-700 dark:text-slate-100 leading-relaxed">
                                     {{ $invoice->customer->address ?: '—' }}</p>
                             </div>
                         </div>
@@ -821,7 +826,7 @@
                                                 @endif
 
                                                 @if ($payment->cheque)
-                                                    @can('invoices.payments.update')
+                                                    @can('payments.update')
                                                         @php
                                                             $initialChequeHistory = $payment->cheque->histories->firstWhere('from_status', null);
                                                         @endphp
@@ -845,7 +850,7 @@
                                                         </button>
                                                     @endcan
                                                 @else
-                                                    @can('invoices.payments.update')
+                                                    @can('payments.update')
                                                         <button type="button" x-data="{}" class="btn btn-xs btn-outline" data-payment-id="{{ $payment->id }}"
                                                             @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}"
                                                             @click="$dispatch('invoice-payment-edit', {
@@ -861,8 +866,8 @@
                                                             })">{{ __('Edit') }}</button>
                                                     @endcan
                                                 @endif
-                                                @can('invoices.payments.destroy')
-                                                    <form class="m-0" method="POST" action="{{ route('invoices.payments.destroy', [$invoice, $payment]) }}"
+                                                @can('payments.destroy')
+                                                    <form class="m-0" method="POST" action="{{ route('payments.destroy', [$invoice, $payment]) }}"
                                                         onsubmit="return confirm('{{ __('Are you sure you want to remove this payment? Its accounting document will be reversed.') }}')">
                                                         @csrf
                                                         @method('DELETE')
@@ -884,8 +889,8 @@
                     </div>
                 @endif
 
-                @if (auth()->user()->can('invoices.payments.store') || auth()->user()->can('invoices.payments.update'))
-                    @can('invoices.payments.store')
+                @if (auth()->user()->can('payments.store') || auth()->user()->can('payments.update'))
+                    @can('payments.store')
                         <div class="flex flex-wrap gap-2 mt-4">
                         @if ($fiscalYearClosed || $fiscalYearClosed || $paymentDecision->hasErrors())
                             <span class="tooltip"
@@ -904,7 +909,7 @@
                                 {{ __('Record Payment') }}
                             </button>
                             @if($chequeDirection)
-                                @can('invoices.payments.store-cheque')
+                                @can('payments.store-cheque')
                                     <button type="button" @disabled($fiscalYearClosed)
                                         class="btn btn-sm lg:btn-md btn-secondary gap-2 {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
                                         title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}" onclick="window.dispatchEvent(new CustomEvent('invoice-cheque-create'))">
@@ -940,7 +945,7 @@
                             'closed' => $fiscalYearClosed,
                         ];
                     @endphp
-                    <dialog id="payment_modal" class="modal" x-data="invoicePaymentForm(@js($paymentModalState), @js(route('invoices.payments.store', $invoice)), @js(route('invoices.payments.update', [$invoice, '__PAYMENT__'])))" x-on:invoice-payment-edit.window="edit($event.detail)" x-on:invoice-payment-create.window="create()" x-init="restore()">
+                    <dialog id="payment_modal" class="modal" x-data="invoicePaymentForm(@js($paymentModalState), @js(route('payments.store', $invoice)), @js(route('payments.update', [$invoice, '__PAYMENT__'])))" x-on:invoice-payment-edit.window="edit($event.detail)" x-on:invoice-payment-create.window="create()" x-init="restore()">
                         <div class="modal-box">
                             <h3 class="text-sm md:text-base lg:text-lg break-words font-bold mb-4" x-text="editing ? '{{ __('Edit Payment') }}' : '{{ __('Record Payment') }}'"></h3>
                             @php
@@ -970,7 +975,7 @@
                                 <div>
                                     <label class="label"><span
                                             class="label-text">{{ __('Settlement Account') }}</span></label>
-                                    <div x-data="settlementSelect(@js($settlementGroups), @js(route('invoices.payments.search-subjects', $invoice)), @js($paymentModalState['subjectId']), @js($paymentModalState['subjectName']))" @click.outside="open = false" class="relative">
+                                    <div x-data="settlementSelect(@js($settlementGroups), @js(route('payments.search-subjects', $invoice)), @js($paymentModalState['subjectId']), @js($paymentModalState['subjectName']))" @click.outside="open = false" class="relative">
                                         <input type="hidden" name="subject_id" :value="selectedId">
                                         <button type="button" @click="toggle()"
                                             class="input input-bordered w-full flex items-center justify-between text-left">
@@ -1063,7 +1068,7 @@
                     </dialog>
                     @if($chequeDirection && ($chequePaymentModalState['canCreate'] || $chequePaymentModalState['canEdit']))
                         <dialog id="cheque_payment_modal" class="modal"
-                            x-data="invoiceChequeForm(@js($chequePaymentModalState), @js(route('invoices.payments.store-cheque', $invoice)), @js(route('invoices.payments.update', [$invoice, '__PAYMENT__'])))"
+                            x-data="invoiceChequeForm(@js($chequePaymentModalState), @js(route('payments.store-cheque', $invoice)), @js(route('payments.update', [$invoice, '__PAYMENT__'])))"
                             x-on:invoice-cheque-create.window="create()" x-on:invoice-cheque-edit.window="edit($event.detail)" x-init="restore()">
                             <div class="modal-box max-w-3xl">
                                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">

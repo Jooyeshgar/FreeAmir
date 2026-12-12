@@ -63,7 +63,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'invoices',
             'ancillary-costs',
             'invoices.ancillary-costs',
-            'invoices.payments',
+            'payments',
             'users',
             'permissions',
             'roles',
@@ -91,8 +91,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports',
             'commercial-ledgers',
             'api-tokens',
-            'payments.index',
-            'payments.change-status',
             'home',
             'employee-portal',
             'employee-portal.personnel-requests',
@@ -171,6 +169,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->orWhere('name', 'LIKE', 'customers.%')
                     ->orWhere('name', 'LIKE', 'customer-groups.%')
                     ->orWhere('name', 'LIKE', 'crm.%')
+                    ->orWhere('name', 'LIKE', 'payments.%')
                     ->orWhereIn('name', ['home', 'home.*']))
                 ->where('name', '!=', 'moadian.edit-sent-invoices')
         );

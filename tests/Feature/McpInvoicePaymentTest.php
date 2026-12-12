@@ -44,10 +44,10 @@ class McpInvoicePaymentTest extends TestCase
 
         $this->user = User::factory()->create();
         $this->user->fiscalYears()->attach($this->year);
-        foreach (['api.access', 'invoices.show', 'invoices.payments.store'] as $permission) {
+        foreach (['api.access', 'invoices.show', 'payments.store'] as $permission) {
             $this->user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
         }
-        $this->token = $this->user->createToken('Payments', ['invoices.show', 'invoices.payments.store'])->plainTextToken;
+        $this->token = $this->user->createToken('Payments', ['invoices.show', 'payments.store'])->plainTextToken;
 
         $parent = Subject::factory()->create(['is_permanent' => true]);
         $this->settlement = Subject::factory()->withParent($parent)->create();
@@ -203,11 +203,11 @@ class McpInvoicePaymentTest extends TestCase
         $readToken = $this->user->createToken('Read only', ['invoices.show'])->plainTextToken;
         $this->callTool('create_invoice_payment', $this->paymentArguments($invoice), $readToken)->assertBadRequest();
 
-        $this->user->revokePermissionTo('invoices.payments.store');
+        $this->user->revokePermissionTo('payments.store');
         $this->callTool('create_invoice_payment', $this->paymentArguments($invoice))->assertBadRequest();
 
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.*', 'web'));
-        $this->assertContains('invoices.payments.store', app(ApiTokenAbilityService::class)->grantableAbilities($this->user));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.*', 'web'));
+        $this->assertContains('payments.store', app(ApiTokenAbilityService::class)->grantableAbilities($this->user));
         $tools = $this->withToken($this->token)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
         ])->assertOk()->json('result.tools');

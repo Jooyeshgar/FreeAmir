@@ -33,7 +33,7 @@ class ClosedYearNestedOperationControlsTest extends TestCase
         config(['active-fiscal-year-id' => $this->year->id]);
         $user = User::factory()->create();
         $user->fiscalYears()->attach($this->year);
-        foreach (['ancillary-costs.show', 'ancillary-costs.delete', 'ancillary-costs.edit', 'ancillary-costs.approve', 'invoices.moadian-check-status', 'invoices.send-moadian'] as $permission) {
+        foreach (['ancillary-costs.show', 'ancillary-costs.delete', 'ancillary-costs.edit', 'ancillary-costs.approve', 'customers.show', 'invoices.moadian-check-status', 'invoices.send-moadian'] as $permission) {
             $user->givePermissionTo(Permission::findOrCreate($permission));
         }
         $this->actingAs($user)->withoutMiddleware(CheckPermission::class);
@@ -61,6 +61,13 @@ class ClosedYearNestedOperationControlsTest extends TestCase
             'number' => 1, 'type' => 1, 'status' => InvoiceStatus::UNAPPROVED,
             'date' => now()->toDateString(), 'amount' => 10, 'vat' => 0,
         ]);
+        $this->get(route('invoices.ancillary-costs.show', [$this->invoice, $cost]))
+            ->assertOk()
+            ->assertSee('dark:text-white', false)
+            ->assertSee('dark:text-slate-200', false)
+            ->assertSee('dark:text-slate-100', false)
+            ->assertSee('href="'.route('customers.show', $cost->customer).'"', false);
+
         // Editing is available before closure.
         $this->get(route('ancillary-costs.index'))->assertOk()
             ->assertSee(route('invoices.ancillary-costs.edit', [$this->invoice, $cost]));

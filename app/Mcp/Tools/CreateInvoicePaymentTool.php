@@ -20,17 +20,17 @@ class CreateInvoicePaymentTool extends AccountingTool
 {
     protected string $name = 'create_invoice_payment';
 
-    protected string $description = 'Record a cash or bank payment for an eligible invoice in the selected authorized open fiscal year. The payment awaits approval before it posts an accounting document or contributes to the paid amount. Only call when the user explicitly asks to record a payment. Retrying can record a duplicate payment. Before retrying, verify the invoice payments with get_invoice, which requires invoices.show. Grant both invoices.payments.store and invoices.show when creating a restricted payment token.';
+    protected string $description = 'Record a cash or bank payment for an eligible invoice in the selected authorized open fiscal year. The payment awaits approval before it posts an accounting document or contributes to the paid amount. Only call when the user explicitly asks to record a payment. Retrying can record a duplicate payment. Before retrying, verify the invoice payments with get_invoice, which requires invoices.show. Grant both payments.store and invoices.show when creating a restricted payment token.';
 
     protected bool $readOnlyHint = false;
 
     public function shouldRegister(): bool
     {
         $context = ContextResolver::authContext();
-        $permission = 'invoices.payments.store';
+        $permission = 'payments.store';
 
         return $context?->userCan('api.access')
-            && ($context->userCan($permission) || $context->userCan('invoices.payments.*'))
+            && $context->userCan($permission)
             && collect($context->abilities)->contains(fn (string $ability) => Str::is($ability, $permission));
     }
 
