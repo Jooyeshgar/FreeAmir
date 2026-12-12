@@ -148,4 +148,4 @@ side's details page lists cheques where that account side is either the original
 
 Cheque pages use the `cheques.*` CRUD, `cheques.report`, and `cheques.transition` permissions. Chequebook pages
 use the `chequebooks.*` CRUD permissions. The invoice payment flow uses the separate
-`invoices.payments.store-cheque` permission.
+`payments.store-cheque` permission.

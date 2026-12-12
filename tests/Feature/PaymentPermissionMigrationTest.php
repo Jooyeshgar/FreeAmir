@@ -2,9 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\Auth\AuthContext;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -69,18 +69,66 @@ class PaymentPermissionMigrationTest extends TestCase
         $this->assertTrue($user->can('payments.store'));
         $this->assertFalse($user->can('payments.update'));
         $this->assertFalse($user->can('payments.change-status'));
-        $this->assertDatabaseMissing('permissions', ['name' => 'invoices.payments.*', 'guard_name' => 'web']);
-        $this->assertDatabaseMissing('permissions', ['name' => 'invoices.payments.store', 'guard_name' => 'web']);
-        $this->assertSame(self::INVOICE_PAYMENT_ACTIONS, $paymentToken->accessToken->fresh()->abilities);
-        $this->assertSame(['payments.store', 'payments.store-cheque'], $patternToken->accessToken->fresh()->abilities);
+        $this->assertSame(['invoices.payments.*', ...self::INVOICE_PAYMENT_ACTIONS], $paymentToken->accessToken->fresh()->abilities);
+        $this->assertSame(['invoices.payments.st*', 'payments.store', 'payments.store-cheque'], $patternToken->accessToken->fresh()->abilities);
         $this->assertSame(['invoices.*', ...self::INVOICE_PAYMENT_ACTIONS], $sellerToken->accessToken->fresh()->abilities);
-        $this->assertSame([...self::INVOICE_PAYMENT_ACTIONS, 'payments.change-status'], $approverToken->accessToken->fresh()->abilities);
-        $this->assertSame(
-            ['payments.store'],
-            json_decode(DB::table('personal_access_tokens')->where('id', $token->accessToken->id)->value('abilities'), true)
-        );
+        $this->assertSame(['invoices.payments.*', 'payments.change-status', ...self::INVOICE_PAYMENT_ACTIONS], $approverToken->accessToken->fresh()->abilities);
+        $this->assertSame(['invoices.payments.store', 'payments.store'], $token->accessToken->fresh()->abilities);
         $this->assertSame($paymentColumns, Schema::getColumnListing('payments'));
         $this->assertContains('status', $paymentColumns);
         $this->assertContains('invoice_unapproved_at', $paymentColumns);
+    }
+
+    public function test_existing_role_and_restricted_token_work_in_both_releases_against_the_upgraded_database(): void
+    {
+        $role = Role::create(['name' => 'Invoice payment recorder', 'guard_name' => 'web']);
+        $role->givePermissionTo(Permission::findOrCreate('invoices.payments.store', 'web'));
+        $user = User::factory()->create()->assignRole($role);
+        $token = $user->createToken('Restricted payment token', ['invoices.payments.store'])->accessToken;
+
+        $migration = require database_path('migrations/2026_12_12_000001_unify_payment_permissions.php');
+        $migration->up();
+
+        // A release rollback serves the old code against the upgraded database without running down().
+        $context = new AuthContext($user->fresh(), $token->fresh()->abilities);
+        $this->assertTrue($context->can('invoices.payments.store'));
+        $this->assertTrue($context->can('payments.store'));
+        $this->assertFalse($context->can('payments.change-status'));
+        $this->assertFalse($context->can('payments.update'));
+
+        $migration->down();
+        $migration->up();
+
+        $this->assertSame(['invoices.payments.store', 'payments.store'], $token->fresh()->abilities);
+        $this->assertTrue($user->fresh()->can('invoices.payments.store'));
+        $this->assertTrue($user->fresh()->can('payments.store'));
+    }
+
+    public function test_bare_parent_and_combined_legacy_grants_preserve_their_original_scope(): void
+    {
+        $parent = User::factory()->create()->givePermissionTo(Permission::findOrCreate('invoices.payments'));
+        $combined = User::factory()->create()->givePermissionTo(Permission::findOrCreate('invoices.payments,ancillary-costs.store'));
+        $this->assertTrue($parent->can('invoices.payments.destroy'));
+        $this->assertTrue($combined->can('invoices.payments.store'));
+        $this->assertTrue($combined->can('invoices.ancillary-costs.store'));
+        $this->assertFalse($combined->can('invoices.payments.update'));
+
+        $migration = require database_path('migrations/2026_12_12_000001_unify_payment_permissions.php');
+        $migration->up();
+
+        $parent = $parent->fresh();
+        foreach (self::INVOICE_PAYMENT_ACTIONS as $ability) {
+            $this->assertTrue($parent->can($ability), $ability);
+        }
+
+        $combined = $combined->fresh();
+        $this->assertTrue($combined->can('payments.store'));
+        $this->assertTrue($combined->can('invoices.ancillary-costs.store'));
+        $this->assertFalse($combined->can('payments.update'));
+        foreach ([$parent, $combined] as $user) {
+            $this->assertTrue($user->can('invoices.payments.store'));
+            $this->assertFalse($user->can('payments.index'));
+            $this->assertFalse($user->can('payments.change-status'));
+        }
     }
 }

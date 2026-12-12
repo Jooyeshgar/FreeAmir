@@ -1,10 +1,15 @@
 <?php
 
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Spatie\Permission\Exceptions\WildcardPermissionNotProperlyFormatted;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
+use Spatie\Permission\WildcardPermission;
 
 return new class extends Migration
 {
@@ -21,21 +26,10 @@ return new class extends Migration
         DB::transaction(function (): void {
             $this->ensurePermission('payments.*', 'web');
 
-            $permissionTable = config('permission.table_names.permissions', 'permissions');
-            $legacyPaymentPermissions = DB::table($permissionTable)
-                ->where(function ($query): void {
-                    $query->where('name', 'like', 'invoices.payments.%')
-                        ->orWhereIn('name', ['invoices.*', 'payments.index.*', 'payments.change-status.*']);
-                })
-                ->get();
-
-            foreach ($legacyPaymentPermissions as $legacyPermission) {
-                foreach ($this->replacementPermissions($legacyPermission->name) as $replacementName) {
+            // Keep the original grants for a release rollback against the same database.
+            foreach (Permission::all(['id', 'name', 'guard_name']) as $legacyPermission) {
+                foreach ($this->replacementPermissions($legacyPermission) as $replacementName) {
                     $this->copyPermissionRecord($legacyPermission, $replacementName);
-                }
-
-                if ($legacyPermission->name !== 'invoices.*') {
-                    DB::table($permissionTable)->where('id', $legacyPermission->id)->delete();
                 }
             }
 
@@ -47,31 +41,27 @@ return new class extends Migration
 
     public function down(): void
     {
-        // Grants and token abilities may now rely on the unified payment names.
+        // Both releases can still use their respective grants and token abilities.
     }
 
-    private function replacementPermissions(string $name): array
+    private function replacementPermissions(Permission $permission): array
     {
-        if ($name === 'invoices.*') {
-            return self::INVOICE_PAYMENT_PERMISSIONS;
-        }
+        $record = (new User)
+            ->setRelation('permissions', new Collection([$permission]))
+            ->setRelation('roles', new Collection);
+        $matcher = app(config('permission.wildcard_permission', WildcardPermission::class), ['record' => $record]);
 
-        if (! str_starts_with($name, 'invoices.payments.')) {
-            return [Str::beforeLast($name, '.*')];
-        }
-
-        $actionList = Str::after($name, 'invoices.payments.');
-        if (str_contains($actionList, '.')) {
+        try {
+            $index = $matcher->getIndex();
+        } catch (WildcardPermissionNotProperlyFormatted) {
             return [];
         }
 
-        $actions = explode(',', $actionList);
-
-        return array_filter(self::INVOICE_PAYMENT_PERMISSIONS, fn (string $permission) => in_array('*', $actions, true)
-            || in_array(Str::after($permission, 'payments.'), $actions, true));
+        return array_filter(self::INVOICE_PAYMENT_PERMISSIONS, fn (string $action) => $matcher->implies('invoices.'.$action, $permission->guard_name, $index)
+            && ! $matcher->implies($action, $permission->guard_name, $index));
     }
 
-    private function copyPermissionRecord(object $legacyPermission, string $replacementName): void
+    private function copyPermissionRecord(Permission $legacyPermission, string $replacementName): void
     {
         $replacementId = $this->ensurePermission($replacementName, $legacyPermission->guard_name);
         $tableNames = config('permission.table_names');
@@ -119,32 +109,23 @@ return new class extends Migration
             return;
         }
 
-        foreach (DB::table('personal_access_tokens')->whereNotNull('abilities')->get(['id', 'abilities']) as $token) {
+        $tokens = DB::table('personal_access_tokens')->whereNotNull('abilities')->select('id', 'abilities');
+
+        foreach ($tokens->lazyById() as $token) {
             $abilities = json_decode($token->abilities, true);
 
             if (! is_array($abilities)) {
                 continue;
             }
 
-            $mappedAbilities = [];
+            $mappedAbilities = $abilities;
+            $patterns = array_filter($abilities, 'is_string');
 
-            foreach ($abilities as $ability) {
-                if (! is_string($ability) || ! str_starts_with($ability, 'invoices.payments.')) {
-                    $mappedAbilities[] = $ability;
-                }
-
-                if (! is_string($ability) || $ability === '*') {
-                    continue;
-                }
-
-                foreach (self::INVOICE_PAYMENT_PERMISSIONS as $permission) {
-                    if (Str::is($ability, 'invoices.'.$permission)) {
-                        $mappedAbilities[] = $permission;
-                    }
+            foreach (self::INVOICE_PAYMENT_PERMISSIONS as $permission) {
+                if (Str::is($patterns, 'invoices.'.$permission) && ! Str::is($patterns, $permission)) {
+                    $mappedAbilities[] = $permission;
                 }
             }
-
-            $mappedAbilities = array_values(array_unique($mappedAbilities));
 
             if ($mappedAbilities !== $abilities) {
                 DB::table('personal_access_tokens')->where('id', $token->id)->update([
