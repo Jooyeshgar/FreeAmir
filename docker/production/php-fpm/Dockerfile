@@ -74,6 +74,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     libfcgi-bin \
     procps \
+    supervisor \
     && apt-get autoremove -y && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # Install php-fpm health-check script
@@ -94,6 +95,7 @@ COPY docker/production/php-fpm/php.ini /usr/local/etc/php/conf.d/99-app.ini
 
 # PHP-FPM pool config (enables /status endpoint for healthcheck)
 COPY docker/production/php-fpm/php-fpm.conf /usr/local/etc/php-fpm.d/zz-app.conf
+COPY docker/production/php-fpm/supervisord.conf /etc/supervisor/freeamir.conf
 
 # Copy bootstrap/entrypoint
 COPY docker/production/php-fpm/bootstrap.sh /usr/local/bin/bootstrap.sh
@@ -127,4 +129,5 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
     CMD php-fpm-healthcheck || exit 1
 
 ENTRYPOINT ["/usr/local/bin/bootstrap.sh"]
-CMD ["php-fpm"]
+STOPSIGNAL SIGTERM
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/freeamir.conf"]

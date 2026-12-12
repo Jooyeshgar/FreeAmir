@@ -51,14 +51,8 @@ return [
          */
         'notifiable' => Notifiable::class,
 
-        /*
-         * When checks start failing, you could potentially end up getting
-         * a notification every minute.
-         *
-         * With this setting, notifications are throttled. By default, you'll
-         * only get one notification per hour.
-         */
-        'throttle_notifications_for_minutes' => 60,
+        // Spatie throttles the whole channel, which can hide a new failure after an unrelated warning.
+        'throttle_notifications_for_minutes' => 0,
         'throttle_notifications_key' => 'health:latestNotificationSentAt:',
 
         /*

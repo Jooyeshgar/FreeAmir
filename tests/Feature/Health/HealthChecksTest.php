@@ -11,6 +11,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
+use Spatie\Health\Checks\Check;
+use Spatie\Health\Checks\Result;
 use Spatie\Health\Enums\Status;
 use Spatie\Health\Facades\Health;
 use Spatie\Health\ResultStores\EloquentHealthResultStore;
@@ -77,7 +79,7 @@ class HealthChecksTest extends TestCase
         $this->assertFalse($schema->hasTable($table));
     }
 
-    public function test_smtp_failure_is_logged_by_the_health_command(): void
+    public function test_smtp_failure_is_logged_even_after_an_unrelated_warning(): void
     {
         config([
             'cache.default' => 'array',
@@ -86,8 +88,20 @@ class HealthChecksTest extends TestCase
             'mail.mailers.smtp.url' => null,
             'mail.mailers.smtp.host' => '',
         ]);
-        Health::clearChecks();
-        Health::checks([SmtpCheck::new()]);
+        $disk = new class extends Check
+        {
+            public function run(): Result
+            {
+                return Result::make()->warning('Disk space is low.');
+            }
+        };
+        $disk->name('Disk');
+
+        Log::shouldReceive('log')->once()->with('warning', 'Health check {check}: {status}', [
+            'check' => 'Disk',
+            'status' => 'warning',
+            'message' => 'Disk space is low.',
+        ]);
 
         Log::shouldReceive('log')->once()->with('error', 'Health check {check}: {status}', [
             'check' => 'Smtp',
@@ -95,7 +109,16 @@ class HealthChecksTest extends TestCase
             'message' => 'SMTP host is not configured (MAIL_HOST).',
         ]);
 
-        $this->artisan('health:check', ['--do-not-store-results' => true])->assertSuccessful();
+        $this->freezeTime(function () use ($disk) {
+            Health::clearChecks();
+            Health::checks([$disk]);
+            $this->artisan('health:check', ['--do-not-store-results' => true])->assertSuccessful();
+
+            $this->travel(5)->minutes();
+            Health::clearChecks();
+            Health::checks([SmtpCheck::new()]);
+            $this->artisan('health:check', ['--do-not-store-results' => true])->assertSuccessful();
+        });
     }
 
     public function test_smtp_check_is_skipped_for_non_smtp_mailer(): void
@@ -173,16 +196,37 @@ class HealthChecksTest extends TestCase
         $this->assertStringContainsString('STARTTLS handshake failed', $result->notificationMessage);
     }
 
-    public function test_ai_provider_check_is_skipped_when_not_configured(): void
+    public function test_ai_provider_check_is_skipped_when_disabled(): void
     {
-        $this->mockAiService(configured: false);
+        $this->mock(AiConfigService::class)
+            ->shouldReceive('all')->once()->andReturn(['enabled' => false]);
 
-        $this->assertSame('skipped', AiProviderCheck::new()->run()->shortSummary);
+        $result = AiProviderCheck::new()->run();
+
+        $this->assertSame(Status::ok(), $result->status);
+        $this->assertSame('skipped', $result->shortSummary);
+    }
+
+    public function test_enabled_openrouter_without_a_token_fails_the_probe(): void
+    {
+        app(AiConfigService::class)->update([
+            'ai_enabled' => true,
+            'ai_provider' => 'openrouter',
+            'ai_model' => 'openai/gpt-4.1-mini',
+            'ai_default_user_daily_tokens' => 100,
+            'ai_default_company_daily_tokens' => 1000,
+            'ai_default_rpm' => 10,
+        ]);
+
+        $result = AiProviderCheck::new()->run();
+
+        $this->assertSame(Status::failed(), $result->status);
+        $this->assertSame(__('API token is required for the selected provider.'), $result->notificationMessage);
     }
 
     public function test_ai_provider_check_reports_provider_failure(): void
     {
-        $this->mockAiService(configured: true, test: [
+        $this->mockAiService([
             'ok' => false,
             'message' => 'AI connection failed: HTTP request returned status code 403',
             'latency_ms' => 12,
@@ -198,7 +242,7 @@ class HealthChecksTest extends TestCase
 
     public function test_ai_provider_check_passes_when_provider_answers(): void
     {
-        $this->mockAiService(configured: true, test: [
+        $this->mockAiService([
             'ok' => true,
             'message' => 'ok',
             'latency_ms' => 250,
@@ -228,7 +272,7 @@ class HealthChecksTest extends TestCase
         ];
         $failure = array_replace($success, ['ok' => false, 'message' => 'Invalid API key']);
         $mock = $this->mock(AiConfigService::class);
-        $mock->shouldReceive('isConfigured')->andReturn(true);
+        $mock->shouldReceive('all')->andReturn(['enabled' => true]);
         $mock->shouldReceive('applyRuntimeConfig')->andReturnUsing(function () use (&$runtime) {
             return $runtime;
         });
@@ -263,22 +307,19 @@ class HealthChecksTest extends TestCase
         (new AppServiceProvider($this->app))->registerHealthChecks();
     }
 
-    private function mockAiService(bool $configured, ?array $test = null): void
+    private function mockAiService(array $test): void
     {
         config(['cache.default' => 'array']);
 
         $mock = Mockery::mock(AiConfigService::class);
-        $mock->shouldReceive('isConfigured')->andReturn($configured);
-
-        if ($test !== null) {
-            $mock->shouldReceive('applyRuntimeConfig')->andReturn([
-                'provider' => $test['provider'],
-                'model' => $test['model'],
-                'base_url' => null,
-                'token' => 'test-key',
-            ]);
-            $mock->shouldReceive('testConnection')->andReturn($test);
-        }
+        $mock->shouldReceive('all')->andReturn(['enabled' => true]);
+        $mock->shouldReceive('applyRuntimeConfig')->andReturn([
+            'provider' => $test['provider'],
+            'model' => $test['model'],
+            'base_url' => null,
+            'token' => 'test-key',
+        ]);
+        $mock->shouldReceive('testConnection')->andReturn($test);
 
         $this->app->instance(AiConfigService::class, $mock);
     }

@@ -24,7 +24,7 @@ class AiProviderCheck extends Check
         $service = app(AiConfigService::class);
 
         try {
-            if (! $service->isConfigured()) {
+            if (! $service->all()['enabled']) {
                 return $result->ok()->shortSummary('skipped');
             }
 
