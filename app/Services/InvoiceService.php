@@ -1410,8 +1410,7 @@ class InvoiceService
             $linkedInvoices = Invoice::where('returned_invoice_id', $invoice->id)
                 // A concurrent return approval may have posted after the group was collected.
                 ->when($reversedConflictInvoiceIds !== null, fn ($query) => $query->lockForUpdate())
-                ->where(fn ($query) => $query->where('invoice_type', '!=', InvoiceType::VOID)
-                    ->orWhereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE]))
+                ->whereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE])
                 ->get();
             foreach ($linkedInvoices as $linkedInvoice) {
                 if ($reversedConflictInvoiceIds !== null) {

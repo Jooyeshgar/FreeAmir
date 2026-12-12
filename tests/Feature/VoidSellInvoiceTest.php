@@ -1240,6 +1240,22 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $sell->fresh()->status);
     }
 
+    public function test_original_sell_invoice_can_be_unapproved_when_return_sell_is_unapproved(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7107, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7108, '2026-07-02')['invoice'];
+        $this->returnSell([$this->productItem($product, 1, 180)], $sell->id, false, 7109, '2026-07-03');
+
+        $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($sell->id), 'unapproved');
+
+        $this->assertFalse($decision->hasErrors());
+        $this->assertTrue($decision->canProceed);
+
+        $this->post(route('invoices.change-status', [$sell, 'unapproved']))->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $sell->fresh()->status);
+    }
+
     public function test_void_form_is_blocked_for_ineligible_sell_invoice_from_ui_flow(): void
     {
         $product = $this->createProduct();
