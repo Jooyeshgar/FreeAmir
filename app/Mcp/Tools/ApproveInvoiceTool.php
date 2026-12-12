@@ -71,7 +71,7 @@ class ApproveInvoiceTool extends AccountingTool
             return $this->error(__('Invalid status action.'));
         }
 
-        if ($invoice->status->isApprovedOrSettled()) {
+        if ($invoice->status->isApproved()) {
             return $this->error(__('Invoice is already approved.'));
         }
 

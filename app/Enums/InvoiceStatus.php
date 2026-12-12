@@ -20,10 +20,6 @@ enum InvoiceStatus: int
 
     case READY_TO_APPROVE = 7;
 
-    case PARTIALLY_PAID = 8;
-
-    case PAID = 9;
-
     public function label(): string
     {
         return match ($this) {
@@ -34,8 +30,6 @@ enum InvoiceStatus: int
             self::APPROVED_INACTIVE => __('approved inactive'),
             self::REJECTED => __('rejected'),
             self::READY_TO_APPROVE => __('ready to approve'),
-            self::PARTIALLY_PAID => __('Partially paid'),
-            self::PAID => __('Paid'),
         };
     }
 
@@ -49,8 +43,6 @@ enum InvoiceStatus: int
             self::APPROVED_INACTIVE => 'approved_inactive',
             self::REJECTED => 'rejected',
             self::READY_TO_APPROVE => 'ready_to_approve',
-            self::PARTIALLY_PAID => 'partially_paid',
-            self::PAID => 'paid',
         };
     }
 
@@ -122,26 +114,6 @@ enum InvoiceStatus: int
     {
         return 'One or several comma-separated values from: '.implode(', ', self::valueNames()).'. The alias "'.self::AWAITING_APPROVAL_ALIAS.'" means every invoice not yet approved ('
             .implode(', ', array_map(fn (self $status) => $status->valueName(), self::awaitingApproval())).'); use it for questions about unapproved or pending invoices. Numeric status values are also accepted.';
-    }
-
-    public static function approvedOrSettled(): array
-    {
-        return [self::APPROVED, self::PARTIALLY_PAID, self::PAID];
-    }
-
-    public function isApprovedOrSettled(): bool
-    {
-        return in_array($this, self::approvedOrSettled(), true);
-    }
-
-    public function isPartiallyPaid(): bool
-    {
-        return $this === self::PARTIALLY_PAID;
-    }
-
-    public function isPaid(): bool
-    {
-        return $this === self::PAID;
     }
 
     public function isPending(): bool

@@ -25,7 +25,6 @@ use App\Services\ProductService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -202,12 +201,10 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(300, $this->stockCost($product, $this->otherWarehouse), 0.001);
     }
 
-    #[DataProvider('postedOpeningStatuses')]
-    public function test_opening_rebuild_preserves_posted_stock_in_other_warehouses(InvoiceStatus $status): void
+    public function test_opening_rebuild_preserves_posted_stock_in_other_warehouses(): void
     {
         // Invoice numbers deliberately oppose date/internal-ID order.
         $first = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 100, true, 2, '2026-01-01');
-        $first->update(['status' => $status]);
         $this->setStock($this->product, $this->otherWarehouse, 99, 175);
         $this->product->update(['quantity' => 104]);
         $pending = $this->createBeginningInventory($this->product, 20, $this->warehouse('Pending'), 800, false, 3, '2026-01-01');
@@ -233,15 +230,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertQuantity($this->product, $this->mainWarehouse, 5);
         $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(0, $this->stockCost($this->product, $this->otherWarehouse), 0.001);
-    }
-
-    public static function postedOpeningStatuses(): array
-    {
-        return [
-            'approved' => [InvoiceStatus::APPROVED],
-            'partially paid' => [InvoiceStatus::PARTIALLY_PAID],
-            'paid' => [InvoiceStatus::PAID],
-        ];
     }
 
     public function test_approved_correction_rebuilds_quantities_before_updating_cost_and_snapshots(): void
@@ -543,7 +531,7 @@ class BeginningInventoryTest extends TestCase
             ]);
             $this->assertFalse($decision->hasErrors(), $decision->toText());
             $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
-            $this->assertSame(InvoiceStatus::PAID, $invoice->fresh()->status);
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         }
         $opening = $this->createBeginningInventory($product, 10, $this->mainWarehouse, 300, false, 1, '2026-01-01');
         $oldDocumentIds = [$buy->document_id, $sale->document_id, $ancillary->document_id, ...$buy->payments()->pluck('document_id'), ...$sale->payments()->pluck('document_id')];
@@ -581,8 +569,8 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta($cost, (float) $product->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta($cost, $this->stockCost($product, $this->mainWarehouse), 0.001);
         $this->assertEqualsWithDelta($cost, (float) $sale->fresh('items')->items->first()->cog_after, 0.001);
-        $this->assertSame(InvoiceStatus::PAID, $buy->fresh()->status);
-        $this->assertSame(InvoiceStatus::PAID, $sale->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $buy->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $ancillary->fresh()->status);
         $this->assertDatabaseHas('transactions', ['document_id' => $sale->fresh()->document_id, 'subject_id' => $product->cogs_subject_id, 'value' => -4 * $cost]);
         foreach (Document::with('transactions')->get() as $document) {
@@ -702,16 +690,13 @@ class BeginningInventoryTest extends TestCase
         $approvedOpening = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 100, true, 1, '2026-01-01');
         $buy = $this->createApprovedInvoice($product, $customer, InvoiceType::BUY, $this->otherWarehouse, 5, 200, 1, '2026-01-02');
         $opening = $this->createBeginningInventory($this->product, 5, $this->otherWarehouse, 100, false, 2, '2026-01-01');
-        foreach (InvoiceStatus::approvedOrSettled() as $status) {
-            $buy->update(['status' => $status]);
-            $decision = InvoiceService::getChangeStatusDecision($opening->fresh(), 'approved');
-            $this->assertTrue($decision->hasErrors());
-            $this->assertTrue($decision->conflicts->contains('id', $buy->id));
-            $this->assertOpeningRejected(fn () => (new InvoiceService)->changeInvoiceStatus($opening->fresh(), 'approved'));
-            $this->assertOpeningRejected(fn () => (new InvoiceService)->changeInvoiceStatus($approvedOpening->fresh(), 'unapproved'));
-            $this->assertOpeningRejected(fn () => InvoiceService::updateInvoice($approvedOpening->id,
-                [...$this->invoiceData($this->mainWarehouse, 1), 'date' => '2026-01-01'], [$this->item($this->product, 10, 100)], true));
-        }
+        $decision = InvoiceService::getChangeStatusDecision($opening->fresh(), 'approved');
+        $this->assertTrue($decision->hasErrors());
+        $this->assertTrue($decision->conflicts->contains('id', $buy->id));
+        $this->assertOpeningRejected(fn () => (new InvoiceService)->changeInvoiceStatus($opening->fresh(), 'approved'));
+        $this->assertOpeningRejected(fn () => (new InvoiceService)->changeInvoiceStatus($approvedOpening->fresh(), 'unapproved'));
+        $this->assertOpeningRejected(fn () => InvoiceService::updateInvoice($approvedOpening->id,
+            [...$this->invoiceData($this->mainWarehouse, 1), 'date' => '2026-01-01'], [$this->item($this->product, 10, 100)], true));
         $this->assertSame(InvoiceStatus::PENDING, $opening->fresh()->status);
         $this->assertNull($opening->fresh()->document_id);
         $this->assertQuantity($this->product, $this->mainWarehouse, 5);

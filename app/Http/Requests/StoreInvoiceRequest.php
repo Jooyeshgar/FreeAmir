@@ -135,7 +135,7 @@ class StoreInvoiceRequest extends FormRequest
             $inputDate = $this->input('date');
             $invoice = $this->routeInvoice();
             $isApproved = $this->has('approve')
-                || ($invoice?->status->isApprovedOrSettled() && InvoiceService::canEditSentToMoadian($invoice, $this->user()));
+                || ($invoice?->status->isApproved() && InvoiceService::canEditSentToMoadian($invoice, $this->user()));
 
             if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
                 $numbers = app(InvoiceNumberService::class);
@@ -337,7 +337,7 @@ class StoreInvoiceRequest extends FormRequest
                         ->where('warehouse_id', $this->input('warehouse_id'))
                         ->value('quantity');
 
-                    if ($invoice && $invoice->status->isApprovedOrSettled()) {
+                    if ($invoice && $invoice->status->isApproved()) {
                         $oldItem = $invoice->items()
                             ->where('itemable_type', Product::class)
                             ->where('itemable_id', $transaction['item_id'])

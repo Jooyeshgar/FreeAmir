@@ -42,9 +42,9 @@
                     }
                 });
             });
-            document.querySelectorAll('.delete-settled-form').forEach(form => {
+            document.querySelectorAll('.delete-invoice-with-payments').forEach(form => {
                 form.addEventListener('submit', function(e) {
-                    if (!confirm('{{ __('Deleting this paid or partially paid invoice will remove its payments and accounting documents. Are you sure?') }}')) {
+                    if (!confirm('{{ __('Deleting this invoice also deletes its payments and accounting documents. Confirm to proceed.') }}')) {
                         e.preventDefault();
                     }
                 });

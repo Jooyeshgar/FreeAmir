@@ -218,7 +218,7 @@ class InvoiceGroupActionTest extends TestCase
 
         $this->assertFalse($paymentDecision->hasErrors());
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $sellInv->payments()->latest('id')->firstOrFail())->hasErrors());
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED);
 
         $this->withoutVite();
         $this->user->givePermissionTo([
@@ -230,7 +230,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->post($action)->assertRedirect($conflicts)
             ->assertSessionHas('warning')->assertSessionHas('confirm_payment_reversal', true);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED);
         $this->assertNotNull($sellInv->payments()->sole()->document_id);
         $this->get($conflicts)->assertOk()->assertSee('name="confirm_payment_reversal"', false);
         $this->post($action, ['confirm_payment_reversal' => true])->assertRedirect(route('invoices.show', $buyInv2));
@@ -245,7 +245,7 @@ class InvoiceGroupActionTest extends TestCase
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($returnBuyInv->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($returnSellInv->id, InvoiceStatus::APPROVED);
     }

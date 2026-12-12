@@ -78,8 +78,6 @@ class GroupActionService
                         ]);
                     }
                 }
-
-                $this->paymentService->syncInvoiceStatus($invoice->fresh());
             }
         });
     }
@@ -90,7 +88,7 @@ class GroupActionService
     public function sentDependentInvoices(Invoice $invoice): Collection
     {
         return collect($this->getConflictingInvoices($invoice))->unique('id')
-            ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApprovedOrSettled() && $conflict->isSentToMoadian())
+            ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApproved() && $conflict->isSentToMoadian())
             ->values();
     }
 
@@ -104,7 +102,7 @@ class GroupActionService
 
         // Reverse the approval order so later inventory movements are undone first.
         $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApprovedOrSettled())->sortBy([
+            ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
                 ['date', 'desc'],
                 ['id', 'desc'],
             ])->values()->all();
@@ -118,7 +116,7 @@ class GroupActionService
                 }
 
                 $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
-                if ($conflictInvoice->status->isApprovedOrSettled()) {
+                if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
                 }
             }
@@ -148,6 +146,11 @@ class GroupActionService
                         $ancillaryCost->status = InvoiceStatus::APPROVED_INACTIVE;
                         $ancillaryCost->save();
                     }
+                }
+
+                foreach ($conflictInvoice->payments()->where('status', PaymentStatus::APPROVED)
+                    ->whereNull('cheque_id')->whereNotNull('document_id')->get() as $payment) {
+                    $this->paymentService->unapprovePayment($payment, becauseInvoiceWasUnapproved: true);
                 }
 
                 // Then unapprove the invoice itself
@@ -234,7 +237,7 @@ class GroupActionService
                             ->where('id', '>', $invoice->id);
                     });
             })
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
@@ -245,7 +248,7 @@ class GroupActionService
 
         if ($invoice->invoice_type->isBeginningInventory()) {
             $subsequentInvoices = $subsequentInvoices->merge(Invoice::normalInventoryMovements()
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())->get())->unique('id');
+                ->where('status', InvoiceStatus::APPROVED)->get())->unique('id');
         }
 
         // Recursively find conflicts for each subsequent invoice

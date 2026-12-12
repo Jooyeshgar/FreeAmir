@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\AncillaryCostType;
 use App\Enums\ChequeType;
 use App\Enums\CustomerType;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
@@ -736,7 +737,7 @@ class FiscalYearTransferTest extends TestCase
     }
 
     #[DataProvider('settlementPayments')]
-    public function test_invoice_transfer_posts_payments_and_derives_destination_status(int $amount, InvoiceStatus $status): void
+    public function test_invoice_transfer_posts_payments_and_derives_destination_status(int $amount, InvoicePaymentStatus $status): void
     {
         [$invoice] = $this->makeSaleForTransfer();
         $this->recordTransferPayment($invoice, $amount, fee: 2);
@@ -751,7 +752,8 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEmpty($result['warnings']);
         $this->activate($this->target);
         $copy = Invoice::sole();
-        $this->assertSame($status, $copy->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->fresh()->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($copy));
         $this->assertEquals($amount, app(PaymentService::class)->paidAmount($copy));
         $this->assertEquals(10, $copy->payments()->whereNull('document_id')->sole()->amount);
         $payment = $copy->payments()->whereNotNull('document_id')->sole();
@@ -1355,7 +1357,7 @@ class FiscalYearTransferTest extends TestCase
         $this->assertNull($payment->cheque_id);
         $this->assertNotNull($payment->document->approved_at);
         $this->assertEquals(0, $payment->document->transactions()->sum('value'));
-        $this->assertSame(InvoiceStatus::PARTIALLY_PAID, $copy->status);
+        $this->assertSame(InvoicePaymentStatus::PARTIALLY_PAID, app(PaymentService::class)->settlementStatus($copy));
         $this->assertSame(0, Cheque::count());
     }
 
@@ -1509,7 +1511,7 @@ class FiscalYearTransferTest extends TestCase
     }
 
     #[DataProvider('settlementPayments')]
-    public function test_sent_sale_transfer_syncs_status_from_copied_payments(int $amount, InvoiceStatus $status): void
+    public function test_sent_sale_transfer_syncs_status_from_copied_payments(int $amount, InvoicePaymentStatus $status): void
     {
         [$invoice] = $this->makeSentSaleForTransfer();
         $invoice->update(['status' => InvoiceStatus::APPROVED]);
@@ -1520,26 +1522,29 @@ class FiscalYearTransferTest extends TestCase
         $paymentService = app(PaymentService::class);
         $paymentService->createPayment($this->user, $invoice, ['amount' => $amount, 'subject_id' => $cash->id]);
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $invoice->payments()->latest('id')->firstOrFail())->hasErrors());
-        $this->assertSame($status, $invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($invoice));
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $this->target->id, $this->user);
 
         $this->assertTrue($result['success'], json_encode($result));
-        $this->assertSame($status, $invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($invoice));
         $this->activate($this->target);
         $copy = Invoice::query()->sole();
         $this->assertNotNull($copy->document->approved_at);
         $this->assertNotNull($copy->payments()->sole()->document);
         $this->assertEquals($amount, $paymentService->paidAmount($copy));
         $this->assertEquals(100 - $amount, $paymentService->remainingAmount($copy));
-        $this->assertSame($status, $copy->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->fresh()->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($copy));
     }
 
     public static function settlementPayments(): array
     {
         return [
-            'partially paid' => [60, InvoiceStatus::PARTIALLY_PAID],
-            'paid' => [100, InvoiceStatus::PAID],
+            'partially paid' => [60, InvoicePaymentStatus::PARTIALLY_PAID],
+            'paid' => [100, InvoicePaymentStatus::PAID],
         ];
     }
 
@@ -1704,7 +1709,7 @@ class FiscalYearTransferTest extends TestCase
     }
 
     #[DataProvider('settlementPayments')]
-    public function test_sent_return_transfer_rejects_excess_quantity_after_a_prior_return_is_settled(int $amount, InvoiceStatus $status): void
+    public function test_sent_return_transfer_rejects_excess_quantity_after_a_prior_return_is_settled(int $amount, InvoicePaymentStatus $status): void
     {
         [$sale, $product, $warehouse] = $this->makeSentSaleForTransfer();
         $saleItem = $sale->items->sole();
@@ -1740,7 +1745,8 @@ class FiscalYearTransferTest extends TestCase
         ]);
         $this->assertFalse($payment->hasErrors(), $payment->toText());
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $postedReturn->payments()->latest('id')->firstOrFail())->hasErrors());
-        $this->assertSame($status, $postedReturn->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $postedReturn->fresh()->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($postedReturn));
 
         $stock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
         $this->assertEquals(10, $stock->quantity);
