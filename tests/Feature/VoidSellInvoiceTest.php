@@ -430,6 +430,50 @@ class VoidSellInvoiceTest extends TestCase
         return ['as posted' => [false], 'after recalculation' => [true]];
     }
 
+    public function test_void_reassignment_reprices_purchases_posted_after_the_legacy_sale(): void
+    {
+        $product = $this->createProduct();
+        $fallbackStock = $product->warehouseStocks()->sole();
+        $selectedWarehouse = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $selectedPurchase = $this->productItem($product, 10, 300);
+        $selectedPurchase['warehouse_id'] = $selectedWarehouse->id;
+        $this->buy([$selectedPurchase], true, 7012, '2026-07-01');
+
+        $saleItem = $this->productItem($product, 4, 400);
+        $saleItem['warehouse_id'] = null;
+        $sale = $this->sell([$saleItem], true, 7013, '2026-07-02')['invoice'];
+        $this->assertEqualsWithDelta(200, $sale->items()->sole()->cog_after, 0.001);
+
+        $laterFallbackPurchase = $this->productItem($product, 10, 300);
+        $this->buy([$laterFallbackPurchase], true, 7014, '2026-07-03');
+        $laterSelectedPurchase = $this->productItem($product, 10, 500);
+        $laterSelectedPurchase['warehouse_id'] = $selectedWarehouse->id;
+        $this->buy([$laterSelectedPurchase], true, 7015, '2026-07-03');
+
+        $this->assertEqualsWithDelta(16, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(225, $fallbackStock->fresh()->average_cost, 0.001);
+        $selectedStock = $product->warehouseStocks()->where('warehouse_id', $selectedWarehouse->id)->sole();
+        $this->assertEqualsWithDelta(20, $selectedStock->quantity, 0.001);
+        $this->assertEqualsWithDelta(400, $selectedStock->average_cost, 0.001);
+
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/13',
+            'invoice_number' => 7016,
+            'warehouse_id' => $selectedWarehouse->id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+
+        $this->assertSame($selectedWarehouse->id, (int) $sale->fresh()->warehouse_id);
+        $this->assertSame($selectedWarehouse->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
+        $this->assertEqualsWithDelta(20, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(200, $fallbackStock->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta(20, $selectedStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(380, $selectedStock->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta(40, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(40, $product->warehouseStocks()->sum('quantity'), 0.001);
+    }
+
     #[DataProvider('sameSecondWarehouseMovementCases')]
     public function test_void_uses_the_posted_cost_after_a_same_second_transfer_and_purchase(bool $useSelectedWarehouse): void
     {

@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -261,6 +262,29 @@ class ProductService
             ? (int) ($previousVoid->warehouse_id ?? $fallbackWarehouseId)
             : null;
 
+        $saleWarehouseCosts = null;
+        if ($previousVoid === null && $saleQuantity > 0) {
+            $saleWarehouseCosts = [];
+            foreach (array_unique([$fallbackWarehouseId, (int) $sale->warehouse_id]) as $warehouseId) {
+                $currentQuantity = $quantities[$warehouseId]
+                    - ($warehouseId === $fallbackWarehouseId ? $saleQuantity : 0.0);
+                $saleWarehouseCosts[$warehouseId] = self::averageCostBeforeLegacySale(
+                    $warehouseId,
+                    $sale,
+                    (float) $stocks[$warehouseId]->average_cost,
+                    $currentQuantity,
+                    $invoices,
+                    $transfers,
+                    $fallbackWarehouseId,
+                    $warehouseId === $fallbackWarehouseId
+                );
+                if ($saleWarehouseCosts[$warehouseId] === null) {
+                    $saleWarehouseCosts = null;
+                    break;
+                }
+            }
+        }
+
         foreach ($stocks as $warehouseId => $stock) {
             $previousReturn = $warehouseId === $previousWarehouseId ? $voidQuantity : 0.0;
             $newReturn = $warehouseId === (int) $void->warehouse_id ? $voidQuantity : 0.0;
@@ -269,11 +293,27 @@ class ProductService
             $quantity = $afterSaleMove + $newReturn;
             self::ensureWarehouseQuantityAvailable($product, $quantity);
 
-            // Use the posted average because historical transfers and invoices have no shared posting sequence.
             $averageCost = (float) $stock->average_cost;
             $previousReturnWasValued = $previousReturn > 0 && $previousVoid?->warehouse_id !== null;
             $unvaluedReturnNeedsCost = $previousReturn > 0 && ! $previousReturnWasValued;
-            if ($beforeSaleMove !== $afterSaleMove || $previousReturn !== $newReturn || $unvaluedReturnNeedsCost) {
+            if ($saleWarehouseCosts !== null) {
+                $currentQuantity = $quantities[$warehouseId]
+                    - ($warehouseId === $fallbackWarehouseId ? $saleQuantity : 0.0);
+                $currentValue = $currentQuantity * $averageCost;
+                $valueDelta = 0.0;
+                if ($warehouseId === $fallbackWarehouseId) {
+                    $valueDelta += $saleQuantity * $saleWarehouseCosts[$fallbackWarehouseId];
+                }
+                if ($warehouseId === (int) $sale->warehouse_id) {
+                    $valueDelta -= $saleQuantity * $saleWarehouseCosts[$warehouseId];
+                }
+                if ($newReturn > 0) {
+                    $valueDelta += $voidValue;
+                }
+                $averageCost = $quantity > 0 ? max(0.0, $currentValue + $valueDelta) / $quantity : 0.0;
+            } elseif ($beforeSaleMove !== $afterSaleMove || $previousReturn !== $newReturn || $unvaluedReturnNeedsCost) {
+                // Transfers do not record a cross-table posting order or historical unit cost.
+                // Keep the posted-average fallback for histories that cannot be replayed safely.
                 if ($previousReturnWasValued) {
                     $valueWithoutReturn = max(0.0, ($beforeSaleMove + $previousReturn) * $averageCost - $voidValue);
                     $averageCost = $beforeSaleMove > 0 ? $valueWithoutReturn / $beforeSaleMove : 0.0;
@@ -286,6 +326,70 @@ class ProductService
 
             $stock->update(['quantity' => $quantity, 'average_cost' => $quantity > 0 ? $averageCost : 0]);
         }
+    }
+
+    private static function averageCostBeforeLegacySale(int $warehouseId, Invoice $sale, float $currentAverageCost, float $currentQuantity, Collection $invoices, Collection $transfers, int $fallbackWarehouseId, bool $saleWasPostedHere): ?float
+    {
+        $saleDate = $sale->date->toDateString();
+        if ($transfers->contains(fn (WarehouseTransfer $transfer) => $transfer->transferred_at->toDateString() >= $saleDate)) {
+            return null;
+        }
+
+        $laterInvoices = $invoices->filter(function (Invoice $invoice) use ($sale, $saleDate, $warehouseId, $fallbackWarehouseId): bool {
+            $invoiceDate = $invoice->date->toDateString();
+            $isLater = $invoiceDate > $saleDate || ($invoiceDate === $saleDate && $invoice->id > $sale->id);
+            $invoiceWarehouseId = (int) ($invoice->warehouse_id ?? $fallbackWarehouseId);
+
+            return $isLater && $invoiceWarehouseId === $warehouseId;
+        })->sort(function (Invoice $left, Invoice $right): int {
+            $dateOrder = strcmp($right->date->toDateString(), $left->date->toDateString());
+
+            return $dateOrder !== 0 ? $dateOrder : $right->id <=> $left->id;
+        });
+
+        foreach ($laterInvoices as $invoice) {
+            $incoming = in_array($invoice->invoice_type, [
+                InvoiceType::BUY,
+                InvoiceType::RETURN_SELL,
+                InvoiceType::VOID,
+                InvoiceType::BEGINNING_INVENTORY,
+            ], true);
+
+            foreach ($invoice->items->where('itemable_type', Product::class)->sortByDesc('id') as $item) {
+                $itemQuantity = (float) $item->quantity;
+                if (! $incoming) {
+                    if ($currentQuantity <= 0) {
+                        return null;
+                    }
+
+                    $currentQuantity += $itemQuantity;
+
+                    continue;
+                }
+
+                $quantityBefore = $currentQuantity - $itemQuantity;
+                if ($quantityBefore < 0) {
+                    return null;
+                }
+                if ($quantityBefore === 0.0) {
+                    $currentAverageCost = 0.0;
+                } else {
+                    $valueBefore = $currentQuantity * $currentAverageCost
+                        - $itemQuantity * self::invoiceItemIncomingUnitCost($invoice, $item);
+                    if ($valueBefore < 0) {
+                        return null;
+                    }
+                    $currentAverageCost = $valueBefore / $quantityBefore;
+                }
+                $currentQuantity = $quantityBefore;
+            }
+        }
+
+        if ($saleWasPostedHere && $currentQuantity <= 0) {
+            return null;
+        }
+
+        return max(0.0, $currentAverageCost);
     }
 
     private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false, ?float $valueDelta = null): void

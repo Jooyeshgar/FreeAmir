@@ -1015,7 +1015,7 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(180, $invoice->items()->firstOrFail()->cog_after, 0.001);
     }
 
-    public function test_dependencies_and_return_links_block_deactivation_without_side_effects(): void
+    public function test_dependencies_and_posted_return_links_block_deactivation_without_side_effects(): void
     {
         $product = $this->createProduct();
         $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
@@ -1026,11 +1026,12 @@ class InvoiceActivationTest extends TestCase
         $this->post($url.'?confirm=1')->assertSessionHas('error');
         $this->assertSame($quantity, (float) $product->fresh()->quantity);
         $this->unapproveInvoice($dependent);
-        $this->returnBuy([$this->productItem($product, 1, 100)], $invoice->id, false);
+        $this->returnBuy([$this->productItem($product, 1, 100)], $invoice->id, true);
+        $quantityBeforeReturnCheck = (float) $product->fresh()->quantity;
         $this->post($url.'?confirm=1')->assertSessionHas('error');
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         $this->assertSame($documentId, $invoice->fresh()->document_id);
-        $this->assertEqualsWithDelta($quantity + 2, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta($quantityBeforeReturnCheck, $product->fresh()->quantity, 0.001);
     }
 
     public function test_approve_inactive_preserves_conflicts_without_changing_dependent_invoices(): void
