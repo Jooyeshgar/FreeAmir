@@ -172,8 +172,9 @@ class ProductService
         foreach ([[$original, -1], [$replacement, 1]] as [$invoice, $direction]) {
             foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
                 $quantity = (float) $item->quantity * $direction;
-                $change = $changes[$item->itemable_id][$invoice->warehouse_id] ?? ['quantity' => 0, 'value' => 0];
-                $changes[$item->itemable_id][$invoice->warehouse_id] = [
+                $warehouseId = $invoice->warehouse_id ?? self::fallbackWarehouseId($invoice->fiscal_year_id);
+                $change = $changes[$item->itemable_id][$warehouseId] ?? ['quantity' => 0, 'value' => 0];
+                $changes[$item->itemable_id][$warehouseId] = [
                     'quantity' => $change['quantity'] + $quantity,
                     'value' => $change['value'] + $quantity * self::invoiceItemIncomingUnitCost($invoice, $item),
                 ];
@@ -199,6 +200,21 @@ class ProductService
                 $product->increment('quantity', $productDelta);
             }
         }
+    }
+
+    public static function assignWarehouseToLegacySale(Invoice $sale, int $warehouseId): void
+    {
+        $fallbackWarehouseId = self::fallbackWarehouseId($sale->fiscal_year_id);
+        if ($sale->status->isApprovedOrSettled() && $fallbackWarehouseId !== $warehouseId) {
+            foreach ($sale->items->where('itemable_type', Product::class)->sortBy('itemable_id') as $item) {
+                $quantity = (float) $item->quantity;
+                $value = $quantity * (float) $item->cog_after;
+                self::adjustForInvoice($item->itemable, $fallbackWarehouseId, $quantity, true, valueDelta: $value);
+                self::adjustForInvoice($item->itemable, $warehouseId, $quantity, false, valueDelta: -$value);
+            }
+        }
+
+        $sale->update(['warehouse_id' => $warehouseId]);
     }
 
     private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false, ?float $valueDelta = null): void
@@ -259,7 +275,12 @@ class ProductService
 
         $invoiceWarehouseId = isset($invoiceItem['invoice_id']) ? Invoice::query()->whereKey($invoiceItem['invoice_id'])->value('warehouse_id') : null;
 
-        return $invoiceWarehouseId ?? Warehouse::query()->where('fiscal_year_id', $product->fiscal_year_id)->orderBy('id')->value('id');
+        return $invoiceWarehouseId ?? self::fallbackWarehouseId($product->fiscal_year_id);
+    }
+
+    private static function fallbackWarehouseId(int $fiscalYearId): ?int
+    {
+        return Warehouse::query()->where('fiscal_year_id', $fiscalYearId)->orderBy('id')->value('id');
     }
 
     public static function adjustWarehouseAverageCostForAncillaryCost(AncillaryCost $ancillaryCost, bool $reverse = false): void

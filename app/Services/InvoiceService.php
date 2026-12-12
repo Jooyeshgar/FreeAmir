@@ -1405,7 +1405,8 @@ class InvoiceService
             $linkedInvoices = Invoice::where('returned_invoice_id', $invoice->id)
                 // A concurrent return approval may have posted after the group was collected.
                 ->when($reversedConflictInvoiceIds !== null, fn ($query) => $query->lockForUpdate())
-                ->whereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE])
+                ->where(fn ($query) => $query->where('invoice_type', '!=', InvoiceType::VOID)
+                    ->orWhereIn('status', [...InvoiceStatus::approvedOrSettled(), InvoiceStatus::APPROVED_INACTIVE]))
                 ->get();
             foreach ($linkedInvoices as $linkedInvoice) {
                 if ($reversedConflictInvoiceIds !== null) {
@@ -1980,9 +1981,7 @@ class InvoiceService
 
             $dateChanged = $date !== $invoice->date->toDateString();
             $numberChanged = $number !== InvoiceNumberService::decimalNumber($invoice->number);
-            $sentToMoadian = $invoice->isSentToMoadian();
-            $warehouseChanged = ! $sentToMoadian && $warehouseId !== (int) $invoice->warehouse_id;
-            $wasApproved = $invoice->status->isApprovedOrSettled();
+            $warehouseChanged = $warehouseId !== (int) $invoice->warehouse_id;
             Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
 
             if ($numberChanged && ($message = MoadianService::invoiceSerialError($number)) !== null) {
@@ -2026,24 +2025,20 @@ class InvoiceService
             }
 
             $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
-            if ($warehouseChanged && $wasApproved) {
-                $this->unapproveInvoice($invoice);
+            $originalVoid = clone $invoice;
+            $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
+            if ($warehouseChanged && $invoice->status->isApprovedOrSettled()) {
+                ProductService::replaceSalesReturnStock($originalVoid, $invoice);
+            }
+            if ($sale !== null && $sale->warehouse_id === null) {
+                ProductService::assignWarehouseToLegacySale($sale, $warehouseId);
             }
 
-            $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
-            if ($sale !== null && $sale->warehouse_id === null) {
-                $sale->warehouse_id = $warehouseId;
-                $sale->save();
-            }
             if ($numberChanged) {
                 $invoice->number = $number;
             }
             $invoice->save();
-            if ($warehouseChanged && $wasApproved) {
-                $this->approveInvoice($invoice, auth()->user());
-            } else {
-                $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
-            }
+            $invoice->document?->update(['date' => $date, 'title' => self::voidDocumentTitle($invoice)]);
 
             return null;
         }, 5);
@@ -2155,6 +2150,11 @@ class InvoiceService
             );
 
             $this->approveInvoice($voidInvoice, $user);
+
+            if ($invoice->warehouse_id === null) {
+                // Post the cancellation first so the pair can be assigned to an empty warehouse.
+                ProductService::assignWarehouseToLegacySale($invoice, $warehouseId);
+            }
         });
 
         return [

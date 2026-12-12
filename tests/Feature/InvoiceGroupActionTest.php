@@ -395,12 +395,12 @@ class InvoiceGroupActionTest extends TestCase
 
         $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($buyInvoice->id), 'unapproved');
 
-        // $this->assertTrue($decision->hasErrors()); #TODO: Check to pass or not!
-        // $this->assertFalse($decision->canProceed);  #TODO: Check to pass or not!
-        // $this->assertSame(  #TODO: Check to pass or not!
-        //     __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $returnBuyInvoice->number]),
-        //     $decision->messages->first(fn ($m) => $m->type === 'error')?->text
-        // );
+        $this->assertTrue($decision->hasErrors());
+        $this->assertFalse($decision->canProceed);
+        $this->assertSame(
+            __('invoices.status_change.blocked_by_return_invoice', ['invoice' => $returnBuyInvoice->number]),
+            $decision->messages->first(fn ($m) => $m->type === 'error')?->text
+        );
     }
 
     public function test_status_change_blocks_for_return_buy_when_original_invoice_date_is_later(): void

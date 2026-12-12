@@ -69,6 +69,7 @@ class VoidSellInvoiceTest extends TestCase
             Permission::firstOrCreate(['name' => 'invoices.show']),
             Permission::firstOrCreate(['name' => 'invoices.edit']),
             Permission::firstOrCreate(['name' => 'invoices.update']),
+            Permission::firstOrCreate(['name' => 'invoices.change-status']),
             Permission::firstOrCreate(['name' => 'products.show']),
             Permission::firstOrCreate(['name' => 'products.update']),
             Permission::firstOrCreate(['name' => 'products.recalculate-quantity']),
@@ -246,6 +247,53 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame(10.0, (float) $this->findProduct($product->id)->quantity);
     }
 
+    public function test_void_creation_can_return_stock_to_a_different_warehouse(): void
+    {
+        $product = $this->createProduct();
+        $sourceStock = $product->warehouseStocks()->sole();
+        $destination = Warehouse::create(['name' => 'انبار مقصد', 'code' => 'DESTINATION']);
+
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $destinationItem = $this->productItem($product, 10, 200);
+        $destinationItem['warehouse_id'] = $destination->id;
+        $this->buy([$destinationItem], true, 7012, '2026-07-02');
+        $sale = $this->sell([$this->productItem($product, 4, 250)], true, 7013, '2026-07-03')['invoice'];
+        $saleCost = (float) $sale->items()->sole()->cog_after;
+
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/13',
+            'invoice_number' => 7014,
+            'warehouse_id' => $destination->id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+
+        $this->assertSame((int) $sourceStock->warehouse_id, (int) $sale->fresh()->warehouse_id);
+        $this->assertSame($destination->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
+        $this->assertEqualsWithDelta(6, $sourceStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $sourceStock->fresh()->average_cost, 0.001);
+        $destinationStock = $product->warehouseStocks()->where('warehouse_id', $destination->id)->sole();
+        $this->assertEqualsWithDelta(14, $destinationStock->quantity, 0.001);
+        $this->assertEqualsWithDelta(round((10 * 200 + 4 * $saleCost) / 14, 2), $destinationStock->average_cost, 0.001);
+        $this->assertEqualsWithDelta(20, $product->fresh()->quantity, 0.001);
+    }
+
+    public function test_sent_moadian_original_sale_can_be_edited_after_void_is_unapproved(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $sell->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
+        $void = $sell->voidInvoice()->firstOrFail();
+
+        $this->from(route('invoices.show', $sell))->get(route('invoices.edit', $sell))
+            ->assertRedirect(route('invoices.show', $sell))->assertSessionHas('error');
+        $this->post(route('invoices.change-status', [$void, 'unapproved', 'confirm' => 1]))->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
+        $this->get(route('invoices.edit', $sell))->assertOk();
+    }
+
     public function test_sent_moadian_void_invoice_can_be_edited_with_moadian_permission(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
@@ -255,7 +303,18 @@ class VoidSellInvoiceTest extends TestCase
         $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
         $void = $sell->voidInvoice()->firstOrFail();
-        MoadianHistory::create(['invoice_id' => $void->id, 'data' => ['status' => 'SUCCESS']]);
+        $history = $void->moadianHistories()->create(['data' => [
+            'status' => 'SUCCESS',
+            'taxid' => 'submitted-tax-id',
+            'invoice' => ['inno' => '0000001B65'],
+        ]]);
+        $submittedHistory = $history->fresh()->getAttributes();
+        $originalWarehouse = $sell->warehouse;
+        $destination = Warehouse::create(['name' => 'انبار مقصد', 'code' => 'DESTINATION']);
+
+        $this->post(route('invoices.change-status', [$void, 'unapproved', 'confirm' => 1]))
+            ->assertSessionHas('error', __('The status of invoices sent to Moadian cannot be changed here.'));
+        $this->assertSame(InvoiceStatus::APPROVED, $void->fresh()->status);
 
         $this->get(route('invoices.edit', $void))->assertOk()->assertViewIs('invoices.edit-void');
 
@@ -263,25 +322,33 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/13',
             'invoice_number' => '7014',
             'title' => 'ویرایش مودیان',
-            'warehouse_id' => $void->warehouse_id,
+            'warehouse_id' => $destination->id,
         ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
 
         $edited = $void->fresh();
         $this->assertSame('2026-07-04', $edited->date->toDateString());
         $this->assertEquals(7014, $edited->number);
         $this->assertSame('ویرایش مودیان', $edited->title);
+        $this->assertSame($destination->id, (int) $edited->warehouse_id);
+        $this->assertSame($originalWarehouse->id, (int) $sell->fresh()->warehouse_id);
+        $this->assertSame($void->document_id, $edited->document_id);
+        $this->assertSame($submittedHistory, $edited->moadianHistories()->sole()->getAttributes());
+        $this->assertEqualsWithDelta(6, $product->warehouseStocks()->where('warehouse_id', $originalWarehouse->id)->sole()->quantity, 0.001);
+        $destinationStock = $product->warehouseStocks()->where('warehouse_id', $destination->id)->sole();
+        $this->assertEqualsWithDelta(4, $destinationStock->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $destinationStock->average_cost, 0.001);
     }
 
-    public function test_moadian_void_edit_assigns_selected_warehouse_to_original_sale_when_missing(): void
+    public function test_void_creation_assigns_the_selected_warehouse_and_relocates_the_legacy_sale(): void
     {
-        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
-
         $product = $this->createProduct();
         $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
-        $saleItem = $this->productItem($product, 4, 180);
+        $saleItem = $this->productItem($product, 10, 180);
         $saleItem['warehouse_id'] = null;
         $sale = $this->sell([$saleItem], true, 7012, '2026-07-02')['invoice'];
         $this->assertNull($sale->warehouse_id);
+        $fallbackStock = $product->warehouseStocks()->sole();
+        $this->assertEqualsWithDelta(0, $fallbackStock->quantity, 0.001);
 
         $warehouse = Warehouse::create([
             'name' => 'انبار انتخابی',
@@ -292,8 +359,35 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7013,
             'warehouse_id' => $warehouse->id,
-        ]);
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
         $void = $sale->voidInvoice()->firstOrFail();
+        $this->assertSame($warehouse->id, (int) $void->warehouse_id);
+        $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
+        $this->assertSame($sale->document_id, $sale->fresh()->document_id);
+        $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $fallbackStock->fresh()->average_cost, 0.001);
+        $selectedStock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
+        $this->assertEqualsWithDelta(0, $selectedStock->quantity, 0.001);
+        $this->assertEqualsWithDelta(0, $selectedStock->average_cost, 0.001);
+        $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
+    }
+
+    public function test_moadian_void_edit_syncs_a_legacy_sale_with_a_missing_warehouse(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('moadian.edit-sent-invoices'));
+
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([$this->productItem($product, 4, 180)], true, 7012, '2026-07-02')['invoice'];
+        $warehouse = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7013,
+            'warehouse_id' => $warehouse->id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+        $void = $sale->voidInvoice()->firstOrFail();
+        // Simulate older voids where the source sale's warehouse was never synchronized.
+        $sale->update(['warehouse_id' => null]);
         $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
 
         $this->get(route('invoices.edit', $void))->assertOk()->assertSee(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.'));
@@ -861,6 +955,7 @@ class VoidSellInvoiceTest extends TestCase
 
     public function test_void_index_lists_a_voided_service_sale(): void
     {
+        $warehouse = Warehouse::create(['name' => 'انبار اصلی', 'code' => 'MAIN']);
         $serviceGroup = ServiceGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
         $service = Service::factory()->withGroup($serviceGroup)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
         $sell = $this->sell([[
@@ -875,12 +970,13 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('invoices.void', $sell), [
             'date' => '1405/04/11',
             'invoice_number' => 7162,
-        ])->assertRedirect(); // 2026-07-02
+            'warehouse_id' => $warehouse->id,
+        ])->assertRedirect(route('invoices.show', $sell))->assertSessionHasNoErrors(); // 2026-07-02
 
         $response = $this->get(route('invoices.index', ['invoice_type' => 'void']));
 
         $response->assertOk();
-        // $response->assertSee((string) formatDocumentNumber(7162)); #TODO: Must pass
+        $response->assertSee((string) formatDocumentNumber(7162));
     }
 
     public function test_voiding_is_blocked_for_unapproved_sell_invoice(): void
@@ -975,6 +1071,26 @@ class VoidSellInvoiceTest extends TestCase
             (string) $sell->voidInvoice()->firstOrFail()->number,
             $decision->messages->first(fn ($message) => $message->type === 'error')?->text ?? ''
         );
+    }
+
+    public function test_original_sell_invoice_can_be_unapproved_after_void_invoice_is_unapproved(): void
+    {
+        $product = $this->createProduct();
+        $this->buy([$this->productItem($product, 10, 100)], true, 7104, '2026-07-01');
+        $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7105, '2026-07-02')['invoice'];
+        $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7106]);
+
+        $void = $sell->voidInvoice()->firstOrFail();
+        $this->post(route('invoices.change-status', [$void, 'unapproved', 'confirm' => 1]))->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
+
+        $decision = InvoiceService::getChangeStatusDecision($this->findInvoice($sell->id), 'unapproved');
+
+        $this->assertFalse($decision->hasErrors());
+        $this->assertTrue($decision->canProceed);
+
+        $this->post(route('invoices.change-status', [$sell, 'unapproved']))->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $sell->fresh()->status);
     }
 
     public function test_void_form_is_blocked_for_ineligible_sell_invoice_from_ui_flow(): void
