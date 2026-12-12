@@ -24,7 +24,11 @@ A wildcard does not deny a permission. If a user has `payments.*`, removing `pay
 
 On a fresh installation, `RolesAndPermissionsSeeder` creates resource wildcards such as `users.*`, `roles.*`, `permissions.*`, `activity-logs.*`, `products.*`, `companies.*`, `invoices.*`, and `reports.*` with the `web` guard. It also declares standalone `home`, `change-company`, `report`, `access-super-admin-panel`, `update-global-configs`, and `api.*`. The source of truth is `database/seeders/RolesAndPermissionsSeeder.php`.
 
-When upgrading an existing installation, the payment permission migration copies existing invoice payment grants to the corresponding `payments.*` actions. Review these examples when configuring a restricted role:
+When upgrading an existing installation, the payment permission migration copies existing invoice payment grants and API token abilities to their corresponding `payments.*` names. This is a one-time copy. Manage subsequent changes using the new names.
+
+Apply a forward fix if an upgrade problem occurs. Running the previous release against the upgraded database can restore payment access revoked after the upgrade or break restricted payment tokens issued after it.
+
+Review these examples when configuring a restricted role.
 
 - Check for `cheques.*`, `chequebooks.*`, and `budgets.*` in older installations; migrations no longer add them.
 - A resource wildcard such as `products.*` covers new operations such as `products.recalculate-quantity`; no separate exact record is needed.
