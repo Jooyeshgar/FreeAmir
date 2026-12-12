@@ -363,7 +363,7 @@ class VoidSellInvoiceTest extends TestCase
 
         if ($recalculateFirst) {
             $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
-            $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
+            $this->assertEqualsWithDelta(10 - $soldQuantity, $fallbackStock->fresh()->quantity, 0.001);
         }
         $saleCost = (float) $sale->items()->sole()->cog_after;
         $this->post(route('invoices.void', $sale), [
@@ -395,6 +395,90 @@ class VoidSellInvoiceTest extends TestCase
             'different warehouse costs' => [false, 4, 10, 300],
             'different costs after recalculation' => [true, 4, 10, 300],
         ];
+    }
+
+    #[DataProvider('legacySaleRecalculationCases')]
+    public function test_void_keeps_other_warehouse_less_sales_in_fallback_stock(bool $recalculateFirst): void
+    {
+        $product = $this->createProduct();
+        $fallbackStock = $product->warehouseStocks()->sole();
+        $selected = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $sale = $this->sell([array_replace($this->productItem($product, 4, 400), ['warehouse_id' => null])], true, 7012, '2026-07-02')['invoice'];
+        $otherSale = $this->sell([array_replace($this->productItem($product, 2, 400), ['warehouse_id' => null])], true, 7013, '2026-07-02')['invoice'];
+
+        if ($recalculateFirst) {
+            $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
+            $this->assertEqualsWithDelta(4, $fallbackStock->fresh()->quantity, 0.001);
+        }
+
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7014,
+            'warehouse_id' => $selected->id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+
+        $this->assertNull($otherSale->fresh()->warehouse_id);
+        $this->assertEqualsWithDelta(8, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $fallbackStock->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta(0, $product->warehouseStocks()->where('warehouse_id', $selected->id)->sole()->quantity, 0.001);
+        $this->assertEqualsWithDelta(8, $product->fresh()->quantity, 0.001);
+    }
+
+    public static function legacySaleRecalculationCases(): array
+    {
+        return ['as posted' => [false], 'after recalculation' => [true]];
+    }
+
+    public function test_void_preserves_the_posted_cost_after_a_same_day_transfer_and_purchase(): void
+    {
+        $product = $this->createProduct();
+        $fallbackStock = $product->warehouseStocks()->sole();
+        $transferDestination = Warehouse::create(['name' => 'انبار انتقال', 'code' => 'TRANSFER']);
+        $selected = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
+        $this->travelTo(now()->setDate(2026, 7, 1), function () use ($product, $fallbackStock, $transferDestination) {
+            $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+            app(WarehouseService::class)->transfer($product->fresh(), $fallbackStock->warehouse, $transferDestination, 10);
+            $this->buy([$this->productItem($product, 10, 300)], true, 7012, '2026-07-01');
+        });
+        $sale = $this->sell([array_replace($this->productItem($product, 4, 400), ['warehouse_id' => null])], true, 7013, '2026-07-02')['invoice'];
+        $this->assertEqualsWithDelta(300, $fallbackStock->fresh()->average_cost, 0.001);
+
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7014,
+            'warehouse_id' => $selected->id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+
+        $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(300, $fallbackStock->fresh()->average_cost, 0.001);
+        $transferredStock = $product->warehouseStocks()->where('warehouse_id', $transferDestination->id)->sole();
+        $this->assertEqualsWithDelta(10, $transferredStock->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $transferredStock->average_cost, 0.001);
+    }
+
+    public function test_void_into_the_fallback_warehouse_corrects_an_older_stock_recalculation(): void
+    {
+        $product = $this->createProduct();
+        $fallbackStock = $product->warehouseStocks()->sole();
+        $otherWarehouse = Warehouse::create(['name' => 'انبار دوم', 'code' => 'SECOND']);
+        $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
+        $this->buy([array_replace($this->productItem($product, 10, 300), ['warehouse_id' => $otherWarehouse->id])], true, 7012, '2026-07-01');
+        $sale = $this->sell([array_replace($this->productItem($product, 4, 400), ['warehouse_id' => null])], true, 7013, '2026-07-02')['invoice'];
+        $this->assertEqualsWithDelta(200, $sale->items()->sole()->cog_after, 0.001);
+        // The old stock recalculation omitted the warehouse-less sale from fallback stock.
+        $fallbackStock->update(['quantity' => 10]);
+
+        $this->post(route('invoices.void', $sale), [
+            'date' => '1405/04/12',
+            'invoice_number' => 7014,
+            'warehouse_id' => $fallbackStock->warehouse_id,
+        ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
+
+        $this->assertSame($fallbackStock->warehouse_id, $sale->fresh()->warehouse_id);
+        $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(140, $fallbackStock->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta(20, $product->warehouseStocks()->sum('quantity'), 0.001);
     }
 
     public function test_moadian_void_edit_syncs_a_legacy_sale_with_a_missing_warehouse(): void

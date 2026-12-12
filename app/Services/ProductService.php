@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -104,7 +105,7 @@ class ProductService
         $product->inventorySubject?->delete();
     }
 
-    public static function addProductsQuantities(array $invoiceItems, InvoiceType $invoice_type): void
+    public static function addProductsQuantities(array $invoiceItems, InvoiceType $invoice_type, bool $adjustWarehouse = true): void
     {
         foreach ($invoiceItems as $invoiceItem) {
             // When editing an existing invoice, itemable_type is set to Product::class or Service::class.
@@ -117,14 +118,12 @@ class ProductService
                 continue;
             }
 
-            self::adjustForInvoice(
-                $product,
-                self::resolveWarehouseId($invoiceItem, $product),
-                (float) $invoiceItem['quantity'],
-                in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid()
-            );
+            $incoming = in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid();
+            if ($adjustWarehouse) {
+                self::adjustForInvoice($product, self::resolveWarehouseId($invoiceItem, $product), (float) $invoiceItem['quantity'], $incoming);
+            }
 
-            if (in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid()) {
+            if ($incoming) {
                 $product->quantity += $invoiceItem['quantity'];
             } elseif ($invoice_type === InvoiceType::SELL || $invoice_type === InvoiceType::RETURN_BUY) {
                 $product->quantity -= $invoiceItem['quantity'];
@@ -202,19 +201,19 @@ class ProductService
         }
     }
 
-    public static function assignWarehouseToLegacySale(Invoice $sale, int $warehouseId, ?int $previousVoidWarehouseId = null): void
+    public static function assignWarehouseToLegacySale(Invoice $sale, Invoice $void, ?Invoice $previousVoid = null): void
     {
-        $sale->update(['warehouse_id' => $warehouseId]);
-
-        // A stock rebuild may have already removed the implicit fallback movement.
-        // Replay the assigned history after both invoices have been saved.
-        $warehouseIds = collect([$warehouseId, $previousVoidWarehouseId, self::fallbackWarehouseId($sale->fiscal_year_id)])
+        $fallbackWarehouseId = self::fallbackWarehouseId($sale->fiscal_year_id);
+        $sale->update(['warehouse_id' => $void->warehouse_id]);
+        $warehouseIds = collect([$void->warehouse_id, $previousVoid?->warehouse_id, $fallbackWarehouseId])
             ->filter()->unique()->sort()->values()->all();
         $sale->items->where('itemable_type', Product::class)->pluck('itemable_id')->unique()->sort()
-            ->each(fn ($productId) => self::rebuildWarehouseBalances(Product::findOrFail($productId), $warehouseIds));
+            ->each(fn ($productId) => self::reconcileLegacyWarehouseBalances(
+                Product::findOrFail($productId), $warehouseIds, $fallbackWarehouseId, $sale, $void, $previousVoid
+            ));
     }
 
-    private static function rebuildWarehouseBalances(Product $product, array $warehouseIds): void
+    private static function reconcileLegacyWarehouseBalances(Product $product, array $warehouseIds, int $fallbackWarehouseId, Invoice $sale, Invoice $void, ?Invoice $previousVoid): void
     {
         $stocks = collect($warehouseIds)->mapWithKeys(function (int $warehouseId) use ($product) {
             $key = ['product_id' => $product->id, 'warehouse_id' => $warehouseId];
@@ -226,10 +225,10 @@ class ProductService
         $productItems = fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
         $invoices = Invoice::query()
             ->where('fiscal_year_id', $product->fiscal_year_id)
-            ->whereIn('warehouse_id', $warehouseIds)
+            ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
             ->whereIn('status', InvoiceStatus::approvedOrSettled())
             ->whereHas('items', $productItems)
-            ->with(['items' => fn ($query) => $productItems($query)->orderBy('id'), 'ancillaryCosts.items'])
+            ->with(['items' => fn ($query) => $productItems($query)->orderBy('id'), 'ancillaryCosts.items', 'document'])
             ->lockForUpdate()->get();
         $transfers = WarehouseTransfer::query()
             ->where('fiscal_year_id', $product->fiscal_year_id)
@@ -237,38 +236,64 @@ class ProductService
             ->where(fn ($query) => $query->whereIn('from_warehouse_id', $warehouseIds)->orWhereIn('to_warehouse_id', $warehouseIds))
             ->lockForUpdate()->get();
 
-        foreach ($stocks as $stock) {
-            $stock->fill(['quantity' => 0, 'average_cost' => 0]);
-        }
+        $before = $invoices->toBase()->map(function (Invoice $invoice) use ($sale, $void, $previousVoid) {
+            if ($invoice->is($sale)) {
+                $invoice = clone $invoice;
+                $invoice->warehouse_id = null;
+            } elseif ($invoice->is($void)) {
+                return $previousVoid === null ? null : (clone $invoice)->setRawAttributes($previousVoid->getAttributes());
+            }
 
-        // Invoices have only a business date. For a shared date, apply invoices by ID before transfers by ID.
-        $movements = $invoices->toBase()->concat($transfers)->sortBy(fn (Invoice|WarehouseTransfer $movement) => $movement instanceof Invoice
-            ? [$movement->date->toDateString(), 0, $movement->id]
-            : [$movement->transferred_at->toDateString(), 1, $movement->id]);
+            return $invoice;
+        })->filter();
+        $after = self::replayWarehouseMovements($stocks, $invoices->toBase()->concat($transfers), $fallbackWarehouseId);
+        $before = self::replayWarehouseMovements($stocks, $before->concat($transfers), $fallbackWarehouseId);
+
+        foreach ($stocks as $warehouseId => $stock) {
+            $quantity = (float) $after[$warehouseId]->quantity;
+            self::ensureWarehouseQuantityAvailable($product, $quantity);
+            // Same-second postings can lack a shared sequence. Apply the change in cost to the posted balance so unchanged history cannot reprice stock.
+            $costChange = (float) $after[$warehouseId]->average_cost - (float) $before[$warehouseId]->average_cost;
+            $stock->update([
+                'quantity' => $quantity,
+                'average_cost' => $quantity > 0 ? max(0, (float) $stock->average_cost + $costChange) : 0,
+            ]);
+        }
+    }
+
+    private static function replayWarehouseMovements(Collection $stocks, Collection $movements, int $fallbackWarehouseId): Collection
+    {
+        $balances = $stocks->map(fn (WarehouseProductStock $stock) => (clone $stock)->fill(['quantity' => 0, 'average_cost' => 0]));
+
+        $movements = $movements->sortBy(fn (Invoice|WarehouseTransfer $movement) => $movement instanceof Invoice
+            ? [$movement->date->toDateString(), ($movement->document?->created_at ?? $movement->created_at)?->timestamp, 0, $movement->id]
+            : [$movement->transferred_at->toDateString(), $movement->created_at?->timestamp, 1, $movement->id]);
         foreach ($movements as $movement) {
             if ($movement instanceof WarehouseTransfer) {
-                if ($source = $stocks->get($movement->from_warehouse_id)) {
-                    self::applyWarehouseMovement($source, -(float) $movement->quantity);
+                if ($source = $balances->get($movement->from_warehouse_id)) {
+                    $source->quantity = (float) $source->quantity - (float) $movement->quantity;
                 }
-                if ($destination = $stocks->get($movement->to_warehouse_id)) {
+                if ($destination = $balances->get($movement->to_warehouse_id)) {
                     self::applyWarehouseMovement($destination, (float) $movement->quantity, (float) $movement->unit_cost);
                 }
 
                 continue;
             }
 
-            $stock = $stocks->get($movement->warehouse_id);
+            $stock = $balances->get($movement->warehouse_id ?? $fallbackWarehouseId);
             $outgoing = in_array($movement->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true);
             foreach ($movement->items as $item) {
                 $quantity = (float) $item->quantity;
-                self::applyWarehouseMovement($stock, $outgoing ? -$quantity : $quantity, $outgoing ? 0 : self::invoiceItemIncomingUnitCost($movement, $item));
+                if ($movement->warehouse_id === null) {
+                    // Legacy posting adjusted the fallback quantity without updating its average cost.
+                    $stock->quantity = (float) $stock->quantity + ($outgoing ? -$quantity : $quantity);
+                } else {
+                    self::applyWarehouseMovement($stock, $outgoing ? -$quantity : $quantity, $outgoing ? 0 : self::invoiceItemIncomingUnitCost($movement, $item));
+                }
             }
         }
 
-        foreach ($stocks as $stock) {
-            self::ensureWarehouseQuantityAvailable($product, (float) $stock->quantity);
-            $stock->save();
-        }
+        return $balances;
     }
 
     private static function applyWarehouseMovement(WarehouseProductStock $stock, float $quantity, float $incomingUnitCost = 0): void
@@ -528,10 +553,11 @@ class ProductService
 
             $quantity = 0.0;
             $warehouseQuantities = [];
+            $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
 
             foreach ($invoices as $invoice) {
                 foreach ($invoice->items as $item) {
-                    $warehouseId = $invoice->warehouse_id;
+                    $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
                     $item->quantity_at = $quantity;
                     $item->save();
 

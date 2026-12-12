@@ -905,7 +905,7 @@ class InvoiceService
     /**
      * Approve the given invoice: create document, update quantities and COG.
      */
-    private function approveInvoice(Invoice $invoice, User $user): void
+    private function approveInvoice(Invoice $invoice, User $user, ?Invoice $legacySale = null): void
     {
         // Conflict resolution locks the sale before acquiring the fiscal-year lock.
         $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
@@ -928,11 +928,16 @@ class InvoiceService
         $createdDocument = self::createDocumentFromInvoiceItems($user, $invoice, $voidedDocument);
         $invoice->document_id = $createdDocument->id;
         $invoice->update();
-        ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
+        ProductService::addProductsQuantities($invoice->items->toArray(), $invoice->invoice_type, adjustWarehouse: $legacySale === null);
         self::syncInvoiceItems($invoice, self::itemsFormatterForSyncingInvoiceItems($invoice));
         $invoice->load('items.itemable');
         CostOfGoodsService::updateProductsAverageCost($invoice);
-        ProductService::updateWarehouseAverageCosts($invoice);
+        if ($legacySale === null) {
+            ProductService::updateWarehouseAverageCosts($invoice);
+        } else {
+            // Reconcile the sale and cancellation together, including when the selected warehouse is empty.
+            ProductService::assignWarehouseToLegacySale($legacySale, $invoice);
+        }
         self::syncCOGAfterForInvoiceItems($invoice);
         self::shiftLaterSellSnapshots($invoice, true);
     }
@@ -2032,7 +2037,7 @@ class InvoiceService
             }
             $invoice->save();
             if ($sale !== null && $sale->warehouse_id === null) {
-                ProductService::assignWarehouseToLegacySale($sale, $warehouseId, $originalVoid->warehouse_id);
+                ProductService::assignWarehouseToLegacySale($sale, $invoice, $originalVoid);
             } elseif ($warehouseChanged && $invoice->status->isApprovedOrSettled()) {
                 ProductService::replaceSalesReturnStock($originalVoid, $invoice);
             }
@@ -2147,12 +2152,7 @@ class InvoiceService
                 ])->toArray()
             );
 
-            $this->approveInvoice($voidInvoice, $user);
-
-            if ($invoice->warehouse_id === null) {
-                // Post the cancellation first so the pair can be assigned to an empty warehouse.
-                ProductService::assignWarehouseToLegacySale($invoice, $warehouseId);
-            }
+            $this->approveInvoice($voidInvoice, $user, $invoice->warehouse_id === null ? $invoice : null);
         }, 5);
 
         return [
