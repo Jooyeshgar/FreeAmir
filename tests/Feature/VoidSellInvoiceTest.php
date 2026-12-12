@@ -430,19 +430,33 @@ class VoidSellInvoiceTest extends TestCase
         return ['as posted' => [false], 'after recalculation' => [true]];
     }
 
-    public function test_void_preserves_the_posted_cost_after_a_same_day_transfer_and_purchase(): void
+    #[DataProvider('sameSecondWarehouseMovementCases')]
+    public function test_void_uses_the_posted_cost_after_a_same_second_transfer_and_purchase(bool $useSelectedWarehouse): void
     {
         $product = $this->createProduct();
         $fallbackStock = $product->warehouseStocks()->sole();
         $transferDestination = Warehouse::create(['name' => 'انبار انتقال', 'code' => 'TRANSFER']);
         $selected = Warehouse::create(['name' => 'انبار انتخابی', 'code' => 'SELECTED']);
-        $this->travelTo(now()->setDate(2026, 7, 1), function () use ($product, $fallbackStock, $transferDestination) {
-            $this->buy([$this->productItem($product, 10, 100)], true, 7011, '2026-07-01');
-            app(WarehouseService::class)->transfer($product->fresh(), $fallbackStock->warehouse, $transferDestination, 10);
-            $this->buy([$this->productItem($product, 10, 300)], true, 7012, '2026-07-01');
+        $warehouse = $useSelectedWarehouse ? $selected : $fallbackStock->warehouse;
+        $firstCost = $useSelectedWarehouse ? 300 : 100;
+        $secondCost = $useSelectedWarehouse ? 500 : 300;
+        $transferQuantity = $useSelectedWarehouse ? 6 : 10;
+
+        if ($useSelectedWarehouse) {
+            $this->buy([$this->productItem($product, 10, 100)], true, 7010, '2026-07-01');
+        }
+        $this->travelTo(now()->setDate(2026, 7, 1), function () use ($product, $warehouse, $transferDestination, $firstCost, $secondCost, $transferQuantity) {
+            $firstPurchase = array_replace($this->productItem($product, 10, $firstCost), ['warehouse_id' => $warehouse->id]);
+            $this->buy([$firstPurchase], true, 7011, '2026-07-01');
+            app(WarehouseService::class)->transfer($product->fresh(), $warehouse, $transferDestination, $transferQuantity);
+            $secondPurchase = array_replace($this->productItem($product, $transferQuantity, $secondCost), ['warehouse_id' => $warehouse->id]);
+            $this->buy([$secondPurchase], true, 7012, '2026-07-01');
         });
         $sale = $this->sell([array_replace($this->productItem($product, 4, 400), ['warehouse_id' => null])], true, 7013, '2026-07-02')['invoice'];
-        $this->assertEqualsWithDelta(300, $fallbackStock->fresh()->average_cost, 0.001);
+        $movementStock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
+        $postedCost = $useSelectedWarehouse ? 420 : 300;
+        $this->assertEqualsWithDelta($postedCost, $movementStock->average_cost, 0.001);
+        $saleCost = (float) $sale->items()->sole()->cog_after;
 
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/12',
@@ -450,11 +464,21 @@ class VoidSellInvoiceTest extends TestCase
             'warehouse_id' => $selected->id,
         ])->assertRedirect(route('invoices.show', $sale))->assertSessionHasNoErrors();
 
+        $this->assertSame($selected->id, $sale->fresh()->warehouse_id);
+        $this->assertSame($selected->id, $sale->voidInvoice()->sole()->warehouse_id);
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(300, $fallbackStock->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta($useSelectedWarehouse ? 100 : 300, $fallbackStock->fresh()->average_cost, 0.001);
+        $selectedStock = $product->warehouseStocks()->where('warehouse_id', $selected->id)->sole();
+        $this->assertEqualsWithDelta($useSelectedWarehouse ? 10 : 0, $selectedStock->quantity, 0.001);
+        $this->assertEqualsWithDelta($useSelectedWarehouse ? round((6 * $postedCost + 4 * $saleCost) / 10, 2) : 0, $selectedStock->average_cost, 0.001);
         $transferredStock = $product->warehouseStocks()->where('warehouse_id', $transferDestination->id)->sole();
-        $this->assertEqualsWithDelta(10, $transferredStock->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $transferredStock->average_cost, 0.001);
+        $this->assertEqualsWithDelta($transferQuantity, $transferredStock->quantity, 0.001);
+        $this->assertEqualsWithDelta($firstCost, $transferredStock->average_cost, 0.001);
+    }
+
+    public static function sameSecondWarehouseMovementCases(): array
+    {
+        return ['fallback warehouse' => [false], 'selected warehouse' => [true]];
     }
 
     public function test_void_into_the_fallback_warehouse_corrects_an_older_stock_recalculation(): void
