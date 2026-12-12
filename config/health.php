@@ -168,6 +168,9 @@ return [
      */
     'expected_environment' => env('HEALTH_EXPECTED_ENVIRONMENT', env('APP_ENV') === 'production' ? 'production' : null),
 
+    // The probe runs inference on the configured model and can incur provider charges.
+    'ai_provider_probe_enabled' => env('HEALTH_AI_PROVIDER_PROBE_ENABLED', false),
+
 /**
  * By default, conditionally skipped health checks are treated as failures.
  * You can override this behavior by uncommenting the configuration below.

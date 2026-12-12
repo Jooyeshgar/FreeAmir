@@ -66,8 +66,6 @@ docker compose logs -f php-fpm
 
 Access the application at the `APP_URL` you configured (default: http://localhost).
 
-The PHP container starts the Laravel scheduler after migrations. Every five minutes it runs `health:check` and stores the results. Check the PHP container logs after a five-minute boundary for the scheduled command. Failed checks and warnings are recorded in the Laravel log.
-
 > 💡 **(Optional) Seed demo data** after the containers are running:
 > ```bash
 > docker compose exec php-fpm php artisan db:seed --class DemoSeeder
@@ -100,8 +98,6 @@ docker run -d --name freeamir -p 80:80 -v freeamir-data:/var/lib/mysql ghcr.io/j
 ```
 
 Access the application at http://localhost once startup completes.
-
-The all-in-one container also starts the Laravel scheduler and runs the same five-minute health checks.
 
 > 💡 **(Optional) Seed demo data** after startup:
 > ```bash
@@ -192,14 +188,6 @@ npm run build
 php artisan serve
 ```
 Access the application at http://localhost:8000.
-
-**10. Start the Laravel scheduler.** Add this entry to the crontab of the user that runs the application. Replace the PHP binary and application directory with the paths on your server. For release-based deployments, point to the `current` symlink.
-
-```cron
-* * * * * cd /path/to/freeamir && /usr/bin/php artisan schedule:run
-```
-
-Set `HEALTH_EXPECTED_ENVIRONMENT=production` in the production application's `.env` and rebuild its configuration cache. Use `php artisan schedule:list` to confirm that `health:check` is scheduled every five minutes.
 
 
 ## Default Login

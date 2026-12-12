@@ -83,7 +83,7 @@ class AppServiceProvider extends ServiceProvider
             EnvironmentCheck::new()->expectEnvironment($expectedEnvironment)->if($expectedEnvironment !== ''),
             DebugModeCheck::new()->if($expectedEnvironment === 'production'),
             SmtpCheck::new(),
-            AiProviderCheck::new(),
+            ...(config('health.ai_provider_probe_enabled') ? [AiProviderCheck::new()] : []),
         ]);
     }
 }

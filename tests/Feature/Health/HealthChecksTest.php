@@ -39,9 +39,19 @@ class HealthChecksTest extends TestCase
     {
         $names = collect(Health::registeredChecks())->map->getName()->all();
 
-        foreach (['Database', 'UsedDiskSpace', 'Smtp', 'AiProvider'] as $name) {
+        foreach (['Database', 'UsedDiskSpace', 'Smtp'] as $name) {
             $this->assertContains($name, $names);
         }
+    }
+
+    public function test_ai_provider_probe_is_registered_only_when_opted_in(): void
+    {
+        $this->assertNotContains('AiProvider', collect(Health::registeredChecks())->map->getName()->all());
+
+        config(['health.ai_provider_probe_enabled' => true]);
+        $this->refreshApplicationChecks();
+
+        $this->assertContains('AiProvider', $this->runnableCheckNames());
     }
 
     public function test_environment_and_debug_checks_run_only_when_expected_environment_is_set(): void

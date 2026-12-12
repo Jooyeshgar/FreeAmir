@@ -78,5 +78,5 @@ else
     echo "[bootstrap] Development mode, skipping optimization"
 fi
 
-echo "[bootstrap] Bootstrap complete. Starting application processes..."
+echo "[bootstrap] Bootstrap complete. Starting PHP-FPM..."
 exec "$@"
