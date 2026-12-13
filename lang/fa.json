@@ -3531,7 +3531,7 @@
     "The column product name is always reported.": "ستون نام محصول همیشه گزارش می‌شود.",
     "The combined lower-level forecasts cannot exceed the parent forecast.": "مجموع مبلغ پیش‌بینی زیرمجموعه‌ها نمی‌تواند از پیش‌بینی سرفصل کل بیشتر باشد.",
     "The commercial ledger cannot be generated because these documents are unbalanced: :documents. Balance their debit and credit totals, then generate the file again.": "دفتر الکترونیکی قابل تولید نیست، زیرا سندهای :documents تراز نیستند. جمع بدهکار و بستانکار این سندها را برابر کنید و دوباره فایل را بسازید.",
-    "The commercial ledger file could not be stored.": "ذخیرهٔ فایل دفاتر تجاری امکان‌پذیر نبود.",
+    "The commercial ledger file could not be stored.": "ذخیرهٔ فایل دفتر الکترونیکی امکان‌پذیر نبود.",
     "The company daily AI token limit has been reached.": "سهمیه روزانه توکن هوش مصنوعی شرکت به پایان رسیده است.",
     "The company path parameter is required.": "پارامتر مسیر شرکت مورد نیاز است.",
     "The company path parameter must be a valid company ID.": "پارامتر مسیر شرکت باید یک شناسه معتبر شرکت باشد.",
