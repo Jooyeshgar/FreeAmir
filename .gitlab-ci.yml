@@ -126,7 +126,7 @@ release:
       done
     - >
       tar -czf release.tar.gz
-      app artisan bootstrap composer.json composer.lock config database lang
+      app artisan bootstrap composer.json composer.lock config database docs lang
       public resources routes storage vendor REVISION
     - du -h release.tar.gz
   artifacts:

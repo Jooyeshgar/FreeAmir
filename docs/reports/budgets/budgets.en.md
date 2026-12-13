@@ -1,3 +1,8 @@
+---
+title: "Monthly Income and Expense Forecasting"
+description: "Forecast monthly income and expenses and compare recorded budgets with actual results."
+---
+
 # Monthly Income and Expense Forecasting
 
 **[نسخه فارسی](budgets.md)**

@@ -1,3 +1,8 @@
+---
+title: "Sales return guide"
+description: "Record a customer return against the sales invoice and review its inventory and customer effects."
+---
+
 # Sales return guide
 
 Menu path: **Invoices → Sales → Return Sell List**. A sales return reverses all or part of the lines on a sales invoice. It creates a separate invoice linked to the source; editing or deleting the original sale is not a substitute. For the purchase side, see the [purchase return guide](../../purchases/return-buy/return-buy.en.md).

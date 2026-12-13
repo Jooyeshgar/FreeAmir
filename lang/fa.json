@@ -4150,5 +4150,6 @@
     "Skip this step": "رد کردن این مرحله",
     "Next step": "مرحله بعد",
     "Group": "گروه",
-    "One or more selected subjects are invalid for an opening document.": "یک یا چند حساب انتخاب‌شده برای ثبت سند افتتاحیه معتبر نیستند."
+    "One or more selected subjects are invalid for an opening document.": "یک یا چند حساب انتخاب‌شده برای ثبت سند افتتاحیه معتبر نیستند.",
+    "Guide unavailable. Use list_guides to find a valid guide path.": "راهنما در دسترس نیست. برای پیدا کردن مسیر معتبر راهنما از list_guides استفاده کنید."
 }

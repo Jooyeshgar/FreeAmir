@@ -1,3 +1,8 @@
+---
+title: "Warehouses, Stock, and Transfers"
+description: "Set up warehouses and review stock balances, movements, and transfers between warehouses."
+---
+
 <div dir="ltr">
 
 # Warehouses, Stock, and Transfers
