@@ -131,7 +131,7 @@ class InvoiceActivationTest extends TestCase
         $this->delete(route('invoices.destroy', $invoice))->assertForbidden();
     }
 
-    public function test_moadian_edit_permission_does_not_cover_failed_only_or_void_invoices_or_invoice_wildcards(): void
+    public function test_sent_invoice_edits_require_moadian_permission_and_failed_only_invoices_require_regular_permissions(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
@@ -157,7 +157,7 @@ class InvoiceActivationTest extends TestCase
             ++$this->nextInvoiceNumber
         )['invoice'];
         $voided->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
-        $this->get(route('invoices.edit', $voided))->assertForbidden();
+        $this->get(route('invoices.edit', $voided))->assertOk()->assertViewIs('invoices.edit-void');
     }
 
     public function test_moadian_edit_rebuilds_accounting_and_inventory_and_recalculates_payment_status_without_changing_history(): void
@@ -344,6 +344,21 @@ class InvoiceActivationTest extends TestCase
         foreach ([__('Admin'), __('Accountant'), __('Seller')] as $roleName) {
             $this->assertFalse(Role::findByName($roleName, 'web')->hasPermissionTo($permission));
         }
+    }
+
+    public function test_seller_role_can_manage_invoice_payments_without_listing_or_approving_them(): void
+    {
+        app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
+        $sellerRole = Role::findByName(__('Seller'), 'web');
+        $this->user->assignRole($sellerRole);
+
+        $seller = $this->user->fresh();
+        foreach (['payments.store', 'payments.search-subjects', 'payments.store-cheque', 'payments.update', 'payments.destroy'] as $ability) {
+            $this->assertTrue($seller->can($ability), $ability);
+        }
+
+        $this->assertFalse($seller->can('payments.index'));
+        $this->assertFalse($seller->can('payments.change-status'));
     }
 
     public function test_change_status_is_blocked_for_invoices_sent_to_moadian(): void
@@ -1015,7 +1030,7 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(180, $invoice->items()->firstOrFail()->cog_after, 0.001);
     }
 
-    public function test_dependencies_and_return_links_block_deactivation_without_side_effects(): void
+    public function test_dependencies_and_posted_return_links_block_deactivation_without_side_effects(): void
     {
         $product = $this->createProduct();
         $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
@@ -1026,11 +1041,12 @@ class InvoiceActivationTest extends TestCase
         $this->post($url.'?confirm=1')->assertSessionHas('error');
         $this->assertSame($quantity, (float) $product->fresh()->quantity);
         $this->unapproveInvoice($dependent);
-        $this->returnBuy([$this->productItem($product, 1, 100)], $invoice->id, false);
+        $this->returnBuy([$this->productItem($product, 1, 100)], $invoice->id, true);
+        $quantityBeforeReturnCheck = (float) $product->fresh()->quantity;
         $this->post($url.'?confirm=1')->assertSessionHas('error');
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         $this->assertSame($documentId, $invoice->fresh()->document_id);
-        $this->assertEqualsWithDelta($quantity + 2, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta($quantityBeforeReturnCheck, $product->fresh()->quantity, 0.001);
     }
 
     public function test_approve_inactive_preserves_conflicts_without_changing_dependent_invoices(): void

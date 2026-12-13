@@ -480,11 +480,24 @@ class DocumentController extends Controller
     {
         $this->fiscalYearMutationGuard->ensureOpen();
 
-        $this->ensureDocumentIsNotAnOrdinaryPayment($document);
+        $this->ensureDocumentStatusCanBeChanged($document);
         $status = $document->approved_at ? 'unapproved' : 'approved';
         DocumentService::changeDocumentStatus($document, $request->user(), $status);
 
         return redirect()->route('documents.index')->with('success', __('Document status changed successfully.'));
+    }
+
+    private function ensureDocumentStatusCanBeChanged(Document $document): void
+    {
+        if ($document->documentable && ! $document->isChequeDocument()) {
+            abort(
+                403,
+                __('Cannot change status of this document because it is linked to').' '.
+                __(class_basename($document->documentable_type)).'.'
+            );
+        }
+
+        $this->ensureDocumentIsNotAnOrdinaryPayment($document);
     }
 
     private function ensureDocumentIsNotAnOrdinaryPayment(Document $document): void

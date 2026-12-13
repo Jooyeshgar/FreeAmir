@@ -24,6 +24,7 @@
         "laravel/sanctum": "^4.2",
         "laravel/tinker": "^2.10",
         "spatie/laravel-activitylog": "^4.10",
+        "spatie/laravel-health": "^1.42",
         "spatie/laravel-permission": "^6.4"
     },
     "require-dev": {

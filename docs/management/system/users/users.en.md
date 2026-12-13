@@ -1,3 +1,8 @@
+---
+title: "Users"
+description: "Manage users, roles, and fiscal-year access."
+---
+
 # Users
 
 “Management → System → Users” is for searching users and managing their access to fiscal years. A user-management permission is required to access this section; ordinary managers see only users and fiscal years within their authorized scope.

@@ -1,3 +1,8 @@
+---
+title: "Accounting Documents Guide"
+description: "Find, view, create, edit, or approve accounting documents and check restrictions on linked documents."
+---
+
 # Accounting Documents Guide
 
 This guide is for accountants who want to find, review, approve, correct, copy, or transfer manual or automatic entries in Amir.
@@ -71,6 +76,8 @@ A new document is created as unapproved. You can view and print it, and edit or 
 ### Approval
 
 From the document list, you can approve or unapprove a single document, or choose **Approve All**. Individual approval checks the sum of the entries and rejects an unbalanced document. “Approve All” approves balanced unapproved documents and rejects unbalanced ones; the completion message shows how many were approved and rejected.
+
+An accounting document linked directly to a cheque record or to a payment with a cheque can also be approved or unapproved from the document list or detail page. For invoice settlement, the cheque registration or issue document is linked to that cheque payment and can be changed through the same control. This changes only the accounting document's approval status, not the cheque lifecycle status.
 
 ### Revoking approval
 

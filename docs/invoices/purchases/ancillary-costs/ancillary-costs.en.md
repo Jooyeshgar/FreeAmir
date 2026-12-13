@@ -1,3 +1,8 @@
+---
+title: "Ancillary purchase costs"
+description: "Record and allocate ancillary purchase costs and review their effect on documents and inventory costs."
+---
+
 # Ancillary purchase costs
 
 **[Back to the invoice guide](../../README.en.md)**

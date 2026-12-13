@@ -26,6 +26,7 @@ use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Messages\Message;
 use Laravel\Ai\Promptable;
+use Laravel\Ai\Tools\McpServerTool;
 
 #[MaxSteps(10)]
 class AccountingAssistantAgent implements Agent, Conversational, HasTools
@@ -138,10 +139,11 @@ TEXT;
                         continue;
                     }
 
-                    /** @var AccountingTool $tool */
                     $tool = app($toolClass);
-                    if ($tool->shouldRegister()) {
-                        $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId);
+                    if ($tool->eligibleForRegistration()) {
+                        $adapters[] = $tool instanceof AccountingTool
+                            ? new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId)
+                            : new McpServerTool($tool);
                     }
                 }
 

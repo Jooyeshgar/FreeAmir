@@ -1,5 +1,5 @@
 @php
-    $selectedWarehouseId = old('warehouse_id', $invoice->warehouse_id ?? $warehouses->first()?->id);
+    $selectedWarehouseId = old('warehouse_id', $selectedWarehouseIdOverride ?? ($invoice->warehouse_id ?? $warehouses->first()?->id));
 @endphp
 
 <div class="flex flex-wrap {{ $warehouseClass ?? 'w-full xl:w-1/4' }}">

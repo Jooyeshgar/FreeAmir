@@ -20,6 +20,11 @@
                         x-on:input="invoice_number = $store.utils.convertToEnglish($event.target.value);"
                         x-effect="$el.value = $store.utils.localizeNumber($store.utils.formatNumber(invoice_number));">
                     </x-text-input>
+
+                    @include('invoices.forms.warehouse-select', [
+                        'warehouseClass' => 'w-full',
+                        'selectedWarehouseIdOverride' => old('warehouse_id', $invoice->warehouse_id),
+                    ])
                 </div>
 
                 <div class="card-actions justify-start sm:justify-end">

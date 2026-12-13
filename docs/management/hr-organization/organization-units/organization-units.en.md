@@ -1,3 +1,8 @@
+---
+title: "Organization Units Guide"
+description: "Set up organizational units and their relationships to the structure and employees."
+---
+
 <div dir="ltr" lang="en">
 
 # Organization Units Guide

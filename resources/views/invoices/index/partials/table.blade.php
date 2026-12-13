@@ -60,7 +60,7 @@
         <tbody>
             @foreach ($invoices as $invoice)
                 @php
-                    $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
+                    $isVoided = $isSellWorkflow && $invoice->relationLoaded('voidInvoice') && $invoice->voidInvoice !== null && $invoice->voidInvoice->status->isApprovedOrSettled();
                     $fiscalYearClosed = $invoice->fiscalYear?->isClosed() ?? false;
                     $fiscalYearClosedMessage = __('This fiscal year is already closed.');
                     $isSentToMoadian = $invoice->isSentToMoadian();
@@ -73,11 +73,26 @@
                     $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
                     $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
                     $canChangeStatus = ($canApprove || $canUnapprove) && !$fiscalYearClosed;
-                    $editDisabled = $fiscalYearClosed || $isVoidWorkflow || $isVoided
-                        || (($isSentToMoadian || $invoice->status->isApprovedOrSettled()) && !$canEditMoadianInvoice);
+                    $editDisabled = $fiscalYearClosed || $isVoided || (($isSentToMoadian || (!$isVoidWorkflow && $invoice->status->isApprovedOrSettled())) && !$canEditMoadianInvoice);
                     $deleteDisabled = $fiscalYearClosed || $isSentToMoadian || $invoice->status->isApprovedOrSettled() || $isVoided;
                     $settledTooltip = __('A paid or partially paid invoice cannot change its status until its payments (or their payment documents) are removed.');
-                    $editTooltip = $isSentToMoadian && !$canEditMoadianInvoice ? __('Editing is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoidWorkflow ? __('Editing is not allowed for void invoices.') : ($isVoided ? __('Voided invoices cannot be edited') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to edit')))));
+                    $editTooltip = (
+                        $isSentToMoadian && !$canEditMoadianInvoice
+                            ? __('Editing is not allowed for invoices sent to Moadian.')
+                            : (
+                                $fiscalYearClosed
+                                    ? $fiscalYearClosedMessage
+                                    : (
+                                        $isVoided
+                                            ? __('Voided invoices cannot be edited')
+                                            : (
+                                                $isSettled
+                                                    ? $settledTooltip
+                                                    : __('Unapprove the invoice first to edit')
+                                            )
+                                    )
+                            )
+                    );
                     $deleteTooltip = $isSentToMoadian ? __('Deleting is not allowed for invoices sent to Moadian.') : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($isVoided ? __('Voided invoices cannot be deleted') : ($isSettled ? $settledTooltip : __('Unapprove the invoice first to delete'))));
                     $moadianStatus = $showMoadianColumn ? \App\Enums\MoadianStatus::fromData($invoice->latestMoadianHistory?->data['status'] ?? null) : null;
                 @endphp

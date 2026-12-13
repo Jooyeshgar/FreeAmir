@@ -1,3 +1,8 @@
+---
+title: "Accounts Guide"
+description: "Manage the chart of accounts, posting accounts such as cash, and edit or deletion restrictions."
+---
+
 <div dir="ltr" lang="en">
 
 # Accounts Guide

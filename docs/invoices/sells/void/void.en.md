@@ -1,3 +1,8 @@
+---
+title: "Voiding a sales invoice"
+description: "Check requirements for voiding a sales invoice and the resulting accounting and inventory effects."
+---
+
 # Voiding a sales invoice
 
 Voiding fully reverses an approved sale. It is not the same as deleting, returning, or deactivating an invoice.

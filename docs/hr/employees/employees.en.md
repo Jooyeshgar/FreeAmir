@@ -1,3 +1,8 @@
+---
+title: "Managing Employees"
+description: "Create and edit employee records and review their user and organization associations."
+---
+
 <div dir="ltr" lang="en">
 
 # Managing Employees
