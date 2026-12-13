@@ -1,3 +1,8 @@
+---
+title: "FreeAmir Project Structure"
+description: "Locate FreeAmir’s Laravel layers, domain logic, tests, and configuration."
+---
+
 # FreeAmir Project Structure
 
 This guide explains FreeAmir's overall project structure and how its code is organized.

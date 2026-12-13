@@ -1,3 +1,8 @@
+---
+title: "Salary and Payroll Guide"
+description: "Review payroll inputs and calculations and prepare payslips for a pay period."
+---
+
 # Salary and Payroll Guide
 
 **[نسخه فارسی](payrolls.md)**  

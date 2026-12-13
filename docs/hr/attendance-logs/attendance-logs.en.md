@@ -1,3 +1,8 @@
+---
+title: "Attendance guide"
+description: "Record, review, and correct employee clock-in and clock-out records."
+---
+
 # Attendance guide
 
 **[نسخه فارسی](attendance-logs.md)**  

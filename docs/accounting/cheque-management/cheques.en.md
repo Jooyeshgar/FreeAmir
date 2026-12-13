@@ -1,3 +1,8 @@
+---
+title: "Cheques Guide"
+description: "Record incoming and outgoing cheques and review their statuses, history, and reports."
+---
+
 <div dir="ltr">
 
 # Cheques Guide

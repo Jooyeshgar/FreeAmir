@@ -1,3 +1,8 @@
+---
+title: "Sales invoice guide"
+description: "Create, review, and approve a sales invoice and check its document, stock, and customer balance."
+---
+
 # Sales invoice guide
 
 This guide covers the **sales invoice** workflow only. For rules common to all invoices, see the [Invoices guide](../../README.en.md).

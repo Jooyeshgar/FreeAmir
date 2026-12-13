@@ -1,6 +1,11 @@
+---
+title: "Amir documentation index"
+description: "Browse FreeAmir’s guides by application menu or general topic."
+---
+
 # Amir documentation index
 
-**[نسخه فارسی](README.md)**
+**[نسخه فارسی](documentation.md)**
 
 Task guides follow Amir's main application menus. Installation, development, and product material live under General.
 
