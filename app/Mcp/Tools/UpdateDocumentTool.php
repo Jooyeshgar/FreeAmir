@@ -198,7 +198,7 @@ class UpdateDocumentTool extends AccountingTool
     private function decimalToMinorUnits(string $value): int
     {
         if (! preg_match('/^(-?)(\d+)(?:\.(\d{1,2}))?$/', $value, $matches)) {
-            throw ValidationException::withMessages(['value' => __("Invalid monetary value: {$value}")]);
+            throw ValidationException::withMessages(['value' => __('Invalid monetary value: :value', ['value' => $value])]);
         }
 
         $whole = (int) $matches[2];
