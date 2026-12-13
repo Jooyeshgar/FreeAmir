@@ -200,8 +200,13 @@ class InvoiceController extends Controller
 
         $invoice = $result['invoice'];
 
+        $approvalErrors = [];
         if ($shouldApprove && ! $approveAtCreation) {
-            $invoice = $this->approveAfterCreation($request, $invoice, $validated['document_number'] ?? null);
+            [$invoice, $decision] = $this->approveAfterCreation($request, $invoice, $validated['document_number'] ?? null);
+
+            if ($decision->hasErrors()) {
+                $approvalErrors = $decision->messages->where('type', 'error')->pluck('text')->values()->all();
+            }
         }
 
         $invoice->load(['customer', 'items.itemable', 'warehouse']);
@@ -232,6 +237,7 @@ class InvoiceController extends Controller
                 'next_action' => $invoice->status?->valueName() === 'ready_to_approve'
                     ? 'POST /api/companies/{fiscal_year}/invoices/{id}/approve'
                     : null,
+                ...($shouldApprove ? ['approval_errors' => $approvalErrors] : []),
             ],
         ], 201);
     }
@@ -240,14 +246,15 @@ class InvoiceController extends Controller
      * Run the same confirmation gate as the /approve endpoint on a newly
      * created invoice: without confirmation a 409 is returned and the invoice
      * stays unposted; with confirmation it is approved like any other status
-     * change.
+     * change. The validation decision is always returned so the caller can
+     * report why the approval did not happen.
      */
-    private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber = null): Invoice
+    private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber = null): array
     {
         $decision = app(InvoiceService::class)->getChangeStatusValidation($invoice->load('items'));
 
         if ($decision->hasErrors()) {
-            return $invoice;
+            return [$invoice, $decision];
         }
 
         if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
@@ -266,13 +273,15 @@ class InvoiceController extends Controller
 
         auth()->setUser($request->user());
 
-        return DB::transaction(function () use ($invoice, $request, $documentNumber) {
+        $invoice = DB::transaction(function () use ($invoice, $request, $documentNumber) {
             app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber);
             $invoice->approver_id = $request->user()->id;
             $invoice->save();
 
             return $invoice;
         });
+
+        return [$invoice, $decision];
     }
 
     public function approve(Request $request, int $company, int $invoice): JsonResponse

@@ -590,6 +590,56 @@ class InvoiceApiTest extends TestCase
         $this->assertSame(3001.0, (float) $document->number);
     }
 
+    public function test_store_with_approve_reports_approval_errors_in_the_response(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+
+        $sellId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'invoice_type' => 'sell',
+            'invoice_number' => 1001,
+            'document_number' => 1001,
+        ]), $headers)
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->assertDatabaseCount('documents', 0);
+
+        $return = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'invoice_type' => 'return_sell',
+            'date' => now()->addDay()->toDateString(),
+            'invoice_number' => 1002,
+            'document_number' => 1002,
+            'returned_invoice_id' => $sellId,
+            'items' => [
+                [
+                    'item_type' => 'product',
+                    'item_id' => $this->product->id,
+                    'quantity' => 1,
+                    'unit_price' => 500,
+                    'unit_discount' => 0,
+                    'vat' => 0,
+                ],
+            ],
+            'approve' => true,
+        ]), $headers)
+            ->assertCreated()
+            ->assertJsonPath('meta.approved', false);
+
+        $approvalErrors = $return->json('meta.approval_errors');
+
+        $this->assertIsArray($approvalErrors);
+        $this->assertNotEmpty($approvalErrors);
+
+        $returnId = $return->json('data.id');
+        $this->assertSame(
+            InvoiceStatus::PENDING->value,
+            (int) DB::table('invoices')->find($returnId)->status
+        );
+        $this->assertDatabaseCount('documents', 0);
+    }
+
     public function test_store_accepts_a_jalali_date_in_english_locale(): void
     {
         $this->app->setLocale('en');
