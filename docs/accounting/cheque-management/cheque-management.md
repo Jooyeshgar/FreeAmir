@@ -145,4 +145,4 @@
 
 صفحات چک از دسترسی‌های CRUD در `cheques.*` و دسترسی‌های `cheques.report` و `cheques.transition` استفاده
 می‌کنند. صفحات دسته‌چک از دسترسی‌های CRUD در `chequebooks.*` استفاده می‌کنند. جریان پرداخت فاکتور
-از دسترسی جداگانه `invoices.payments.store-cheque` استفاده می‌کند.
+از دسترسی جداگانه `payments.store-cheque` استفاده می‌کند.
