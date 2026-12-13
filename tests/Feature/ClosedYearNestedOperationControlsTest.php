@@ -119,7 +119,7 @@ class ClosedYearNestedOperationControlsTest extends TestCase
         $this->invoice->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
         $pages = [
             [route('invoices.inactive'), __('Approve All')],
-            [route('invoices.conflicts', $this->invoice), __('Delete All Documents')],
+            [route('invoices.conflicts', $this->invoice), __('Resolve conflicts')],
         ];
 
         foreach ([false, true] as $closed) {
