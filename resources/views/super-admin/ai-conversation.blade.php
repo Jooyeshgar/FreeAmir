@@ -2,7 +2,7 @@
     $n = fn ($value) => localizeNumber(number_format((int) $value));
 @endphp
 
-<x-super-admin-layout :title="__('AI Conversation')">
+<x-platform-layout :title="__('AI Conversation')">
     <x-show-message-bags />
 
     <section class="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -74,4 +74,4 @@
             </div>
         @endforeach
     </section>
-</x-super-admin-layout>
+</x-platform-layout>

@@ -41,14 +41,6 @@ Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-
 });
 
 Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-feature-enabled:email_verification'])->prefix('management')->group(function () {
-    Route::get('/', [Controllers\HomeController::class, 'managementDashboard'])->name('management.dashboard');
-    Route::get('/activity-logs', [Controllers\Management\ActivityLogController::class, 'index'])
-        ->middleware('permission:access-super-admin-panel|activity-logs.index')
-        ->name('management.activity-logs.index');
-    Route::get('/activity-logs/{activity}/details', [Controllers\Management\ActivityLogController::class, 'details'])
-        ->middleware('permission:access-super-admin-panel|activity-logs.details')
-        ->whereNumber('activity')->name('management.activity-logs.details');
-    Route::get('/settings', [Controllers\AboutController::class, 'index'])->name('management.settings');
     Route::get('/ai-settings', [Controllers\Management\AiSettingsController::class, 'index'])->name('management.ai-settings.index');
     Route::put('/ai-settings', [Controllers\Management\AiSettingsController::class, 'update'])->name('management.ai-settings.update');
     Route::get('/ai-usage', [Controllers\Management\AiUsageController::class, 'index'])->name('management.ai-usage.index');
@@ -56,14 +48,6 @@ Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-featur
     Route::post('/ai-settings/test', [Controllers\Management\AiSettingsController::class, 'testConnection'])->name('management.ai-settings.test');
     Route::post('/ai-settings/rate-limits', [Controllers\Management\AiSettingsController::class, 'storeRateLimit'])->name('management.ai-settings.rate-limits.store');
     Route::delete('/ai-settings/rate-limits/{aiRateLimit}', [Controllers\Management\AiSettingsController::class, 'destroyRateLimit'])->name('management.ai-settings.rate-limits.destroy');
-    Route::get('/users/{user}', [Controllers\Management\UserController::class, 'show'])->whereNumber('user')->name('users.show');
-    Route::post('/users/{user}/verify', [Controllers\Management\UserController::class, 'verify'])->name('users.verify');
-
-    Route::middleware('check-permission')->group(function () {
-        Route::put('/settings', [Controllers\AboutController::class, 'updateGlobalConfigs'])->name('update-global-configs');
-        Route::resource('permissions', Controllers\Management\PermissionController::class)->except(['show']);
-        Route::resource('roles', Controllers\Management\RoleController::class)->except(['show']);
-    });
 });
 
 Route::group(['middleware' => ['auth', 'ensure-employee', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'], 'prefix' => 'employee-portal', 'as' => 'employee-portal.'], function () {

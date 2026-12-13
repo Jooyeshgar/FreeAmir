@@ -24,8 +24,8 @@ class CoreNavigationTest extends TestCase
         $nodes = $this->flatten($tree);
         $coreNodes = array_values(array_filter($nodes, static fn (MenuItem $item): bool => str_starts_with($item->id, 'core.')));
 
-        self::assertCount(88, $coreNodes);
-        self::assertCount(74, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route !== null));
+        self::assertCount(89, $coreNodes);
+        self::assertCount(75, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route !== null));
         self::assertCount(14, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route === null));
         foreach ($coreNodes as $item) {
             if ($item->route !== null) {
@@ -47,6 +47,9 @@ class CoreNavigationTest extends TestCase
 
         self::assertSame('core.management.hr-organization', $this->find($nodes, 'core.management.hr-organization.payrolls')->parent);
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
+        $activityLog = $this->find($nodes, 'core.management.system.activity-logs');
+        self::assertSame('core.management.system', $activityLog->parent);
+        self::assertSame('activity-logs.index', $activityLog->route);
         $invoiceChildren = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->parent === 'core.invoices'));
         $invoiceChildIds = array_column($invoiceChildren, 'id');
         $payments = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->route === 'payments.index'));

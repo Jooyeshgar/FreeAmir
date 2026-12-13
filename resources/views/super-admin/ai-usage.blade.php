@@ -4,7 +4,7 @@
     $rangeLabels = ['today' => __('Today'), '7d' => __('Last 7 days'), '30d' => __('Last 30 days'), 'all' => __('All time')];
 @endphp
 
-<x-super-admin-layout :title="__('AI Usage & Conversations')">
+<x-platform-layout :title="__('AI Usage & Conversations')">
     <x-show-message-bags />
 
     <section class="mb-6">
@@ -122,4 +122,4 @@
             <div class="border-t border-slate-200/80 p-3 dark:border-slate-800">{{ $conversations->links() }}</div>
         @endif
     </section>
-</x-super-admin-layout>
+</x-platform-layout>

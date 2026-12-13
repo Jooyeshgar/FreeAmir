@@ -1,4 +1,4 @@
-<x-super-admin-layout :title="__('AI Settings')">
+<x-platform-layout :title="__('AI Settings')">
     <x-show-message-bags />
 
     <section class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -316,4 +316,4 @@
             };
         </script>
     @endpush
-</x-super-admin-layout>
+</x-platform-layout>
