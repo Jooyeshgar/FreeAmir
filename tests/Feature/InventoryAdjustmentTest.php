@@ -74,6 +74,24 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
     }
 
+    public function test_adjustment_index_displays_invoice_numbers_and_statuses(): void
+    {
+        $draft = $this->createDraft();
+        $approved = $this->createDraft();
+        $this->post(route('invoices.inventory-adjustments.approve', $approved))->assertSessionHasNoErrors();
+
+        $this->get(route('invoices.inventory-adjustments.index'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                route('invoices.inventory-adjustments.show', $approved),
+                formatDocumentNumber($approved->invoice->number),
+                InvoiceStatus::APPROVED->label(),
+                route('invoices.inventory-adjustments.show', $draft),
+                formatDocumentNumber($draft->invoice->number),
+                __('Draft'),
+            ]);
+    }
+
     public function test_expense_picker_limits_initial_options_and_restores_a_remote_selection(): void
     {
         for ($i = 0; $i < 15; $i++) {
