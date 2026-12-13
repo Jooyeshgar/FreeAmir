@@ -164,6 +164,8 @@ class CustomerController extends Controller
             : 0;
 
         $orders = Invoice::query()
+            ->withSum('postedPayments', 'amount')
+            ->withSum('approvedAncillaryCosts', 'amount')
             ->where('customer_id', $customer->id)
             ->orderByDesc('date')
             ->orderByDesc('id')

@@ -431,9 +431,13 @@
                                     <span class="badge badge-outline">{{ $order->invoice_type?->label() ?? '-' }}</span>
                                 </td>
                                 <td class="px-4 py-3">
-                                    <span class="badge {{ $order->status?->isApproved() ? 'badge-success' : 'badge-ghost' }}">
-                                        {{ $order->status?->label() ?? '-' }}
-                                    </span>
+                                    <x-invoice-list-status :invoice="$order">
+                                        <x-slot:lifecycleBadge>
+                                            <span class="badge {{ $order->status?->isApproved() ? 'badge-success' : 'badge-ghost' }}">
+                                                {{ $order->status?->label() ?? '-' }}
+                                            </span>
+                                        </x-slot:lifecycleBadge>
+                                    </x-invoice-list-status>
                                 </td>
                                 <td class="px-4 py-3 text-center font-semibold">
                                     {{ formatNumber(($order->amount ?? 0) - ($order->subtraction ?? 0)) }}

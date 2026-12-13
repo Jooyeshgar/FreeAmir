@@ -1,6 +1,6 @@
 @props(['invoice'])
 
-{{ $invoice->status?->label() ?? '' }}
+{{ $lifecycleBadge ?? $invoice->status?->label() ?? '' }}
 @unless ($invoice->invoice_type->isBeginningInventory())
     @php
         $payable = (float) $invoice->amount;

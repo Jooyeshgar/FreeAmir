@@ -382,6 +382,14 @@ class InvoicePaymentTest extends TestCase
             $this->get(route('invoices.show', $invoice))->assertOk()
                 ->assertSee($icon, false)
                 ->assertSee('aria-label="'.e($labels[$status]).'"', false);
+
+            $orders = $this->get(route('customers.show', $this->customer))->assertOk();
+            $invoiceLink = preg_quote('href="'.route('invoices.show', $invoice).'"', '~');
+            $this->assertMatchesRegularExpression(
+                '~'.$invoiceLink.'(?:(?!</tr>).)*badge-success(?:(?!</tr>).)*'
+                    .preg_quote('aria-label="'.e($labels[$status]).'" '.$icon, '~').'~s',
+                $orders->getContent()
+            );
         }
 
         foreach (['invoices.index', 'invoices.all'] as $route) {
@@ -555,6 +563,9 @@ class InvoicePaymentTest extends TestCase
 
         $this->recordPayment($this->findInvoice($buy->id), ['amount' => 300, 'subject_id' => $this->cashSubjectId()]);
         $this->assertSettlementStatus($this->findInvoice($buy->id), InvoicePaymentStatus::PAID);
+        $this->withoutMiddleware(CheckPermission::class)
+            ->get(route('customers.show', $this->customer))->assertOk()
+            ->assertSee('data-payment-status="'.InvoicePaymentStatus::PAID->value.'"', false);
     }
 
     public function test_approving_new_ancillary_cost_resyncs_paid_buy_invoice_status(): void
