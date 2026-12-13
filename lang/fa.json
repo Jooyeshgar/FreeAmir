@@ -3030,6 +3030,7 @@
     "Reset": "بازنشانی",
     "Reset Password": "بازنشانی رمز عبور",
     "Reset Password Notification": "اعلان بازنشانی رمز عبور",
+    "Resolve conflicts": "رفع تعارض",
     "Resolve conflicts and deactivate invoice": "رفع تعارض و غیرفعال‌سازی فاکتور",
     "Resolving these conflicts will cancel approval of the affected invoices’ approved normal payments and remove their accounting documents. Please confirm this action.": "با حل این تعارض‌ها، تأیید پرداخت‌های عادی تأییدشدهٔ فاکتورهای متأثر لغو می‌شود و سندهای حسابداری آن‌ها حذف می‌شود. این اقدام را تأیید کنید.",
     "Response Data": "داده‌های پاسخ",

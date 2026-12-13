@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Enums\SubjectType;
 use App\Http\Requests\StoreInvoiceRequest;
 use App\Models\AncillaryCost;
@@ -506,7 +507,7 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(125, (float) $this->product->fresh()->average_cost, 0.001);
     }
 
-    public function test_late_opening_and_correction_rebuild_costs_documents_ancillary_costs_and_payments(): void
+    public function test_late_opening_and_correction_rebuild_costs_and_preserve_payments(): void
     {
         [$product, $customer] = $this->costingContext();
         $buy = $this->createApprovedInvoice($product, $customer, InvoiceType::BUY, $this->mainWarehouse, 10, 100, 20, '2026-01-02');
@@ -534,9 +535,11 @@ class BeginningInventoryTest extends TestCase
             $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         }
         $opening = $this->createBeginningInventory($product, 10, $this->mainWarehouse, 300, false, 1, '2026-01-01');
-        $oldDocumentIds = [$buy->document_id, $sale->document_id, $ancillary->document_id, ...$buy->payments()->pluck('document_id'), ...$sale->payments()->pluck('document_id')];
+        $oldDocumentIds = [$buy->document_id, $sale->document_id, $ancillary->document_id];
+        $buyPayment = $buy->payments()->sole();
+        $salePayment = $sale->payments()->sole();
 
-        app(GroupActionService::class)->inactivateDependentInvoices($opening, confirmPaymentReversal: true);
+        app(GroupActionService::class)->inactivateDependentInvoices($opening);
         // The opening was a draft; group deactivation must not invent approval history.
         $this->assertSame(InvoiceStatus::PENDING, $opening->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $buy->fresh()->status);
@@ -545,6 +548,10 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(0, (float) $product->fresh()->average_cost, 0.001);
         $this->assertSame(0, Document::whereIn('id', $oldDocumentIds)->count());
+        foreach ([$buyPayment, $salePayment] as $payment) {
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+        }
         (new InvoiceService)->changeInvoiceStatus($opening->fresh(), 'approved');
         $this->assertQuantity($product, $this->mainWarehouse, 10);
         $this->assertEqualsWithDelta(0, (float) $opening->items()->firstOrFail()->quantity_at, 0.001);
@@ -554,13 +561,17 @@ class BeginningInventoryTest extends TestCase
         $this->assertRebuiltOpeningWorkflow($product, $buy, $sale, $ancillary, 215, 16);
 
         // The same workflow supports correction of an already posted opening.
-        app(GroupActionService::class)->inactivateDependentInvoices($opening->fresh(), confirmPaymentReversal: true);
+        app(GroupActionService::class)->inactivateDependentInvoices($opening->fresh());
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $opening->fresh()->status);
         InvoiceService::updateInvoice($opening->id, [
             ...$this->invoiceData($this->mainWarehouse, 1), 'date' => '2026-01-01',
         ], [$this->item($product, 10, 500)], true);
         app(GroupActionService::class)->approveInactiveInvoices();
         $this->assertRebuiltOpeningWorkflow($product, $buy, $sale, $ancillary, 315, 16);
+        foreach ([$buyPayment, $salePayment] as $payment) {
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+        }
     }
 
     private function assertRebuiltOpeningWorkflow(Product $product, Invoice $buy, Invoice $sale, AncillaryCost $ancillary, float $cost, float $quantity): void

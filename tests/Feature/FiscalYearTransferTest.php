@@ -8,6 +8,7 @@ use App\Enums\CustomerType;
 use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Enums\SubjectType;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
@@ -766,6 +767,34 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame('Bank fees', Subject::findOrFail($targetConfig->value)->name);
     }
 
+    public function test_invoice_transfer_warns_when_an_unapproved_invoice_has_a_posted_payment(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 60);
+        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'unapproved');
+        $payment = $invoice->payments()->sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertNotNull($payment->document_id);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame([__('Payment #:number was transferred without an accounting document. :reason', [
+            'number' => $payment->id,
+            'reason' => __('The invoice must be approved before recording a payment.'),
+        ])], $result['warnings']);
+        $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+        $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $copy->status);
+        $copiedPayment = $copy->payments()->sole();
+        $this->assertEquals($payment->amount, $copiedPayment->amount);
+        $this->assertSame(PaymentStatus::UNAPPROVED, $copiedPayment->status);
+        $this->assertNull($copiedPayment->document_id);
+    }
+
     public function test_invoice_transfer_rejects_a_duplicate_without_creating_more_invoices_payments_or_documents(): void
     {
         [$invoice] = $this->makeSaleForTransfer();
@@ -1409,8 +1438,12 @@ class FiscalYearTransferTest extends TestCase
             'number' => $invoice->number, 'reason' => __('insufficient_quantity_for_product'),
         ]);
         $response = $this->post(route('invoices.transfer', $invoice), ['target_fiscal_year_id' => $this->target->id]);
-        $response->assertSessionHas('success')->assertSessionHas('warning', [$warning]);
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertSeeText($warning);
+        $paymentWarning = __('Payment #:number was transferred without an accounting document. :reason', [
+            'number' => $invoice->payments()->sole()->id,
+            'reason' => __('The invoice must be approved before recording a payment.'),
+        ]);
+        $response->assertSessionHas('success')->assertSessionHas('warning', [$warning, $paymentWarning]);
+        $this->get(route('invoices.show', $invoice))->assertOk()->assertSeeText($warning)->assertSeeText($paymentWarning);
 
         $this->activate($this->target);
         $copy = Invoice::sole();

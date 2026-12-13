@@ -28,7 +28,7 @@ From an invoice's details page, you can deactivate an approved invoice and react
 3. Review any warnings. If a blocking conflict appears, investigate its cause on the conflicts page first.
 4. Check for **“Invoice activated successfully.”** The invoice document is recreated and its status becomes **Approved**. The payment icon shows the invoice’s payment status.
 
-Reactivation first restores this invoice's previously approved inactive ancillary costs in date order, then by ID, and then restores the documents for regular payments reversed by deactivation. Unapproved costs are not approved by this operation. If restoring a cost or payment fails, the entire reactivation is rolled back: the invoice remains inactive, and no partial changes to its documents, inventory, or related records are saved.
+Reactivation restores this invoice’s previously approved inactive ancillary costs in date order, then by ID. It also restores eligible documents for regular payments reversed by older versions of the app. A restoration error rolls back the entire reactivation and leaves the invoice inactive.
 
 ## Accounting and inventory effects
 
@@ -39,7 +39,7 @@ Reactivation first restores this invoice's previously approved inactive ancillar
 | Product and warehouse quantities | The invoice's stock receipt or issue is reversed | The stock receipt or issue is applied again |
 | Inventory cost | Average costs and line-item costs are recalculated using the remaining active history | Costs are recalculated in chronological order |
 | Related approved ancillary costs | Deactivated; their documents and inventory-cost effects are reversed | The related inactive costs' documents and effects are restored |
-| Payments | Records and amounts are retained; non-cheque payment documents are removed during reversal | Documents are recreated for the regular payments reversed during deactivation. Pending and previously rejected payments keep their status |
+| Payments | Payment records, approval statuses, and documents stay in place | Posted payments retain their original documents |
 
 For goods, deactivating a **purchase or sales return** subtracts the invoice quantity from inventory; deactivating a **sale or purchase return** adds it back. Reactivation applies the opposite movement. Service line items do not create stock movements.
 
@@ -47,7 +47,7 @@ For example, deactivating a purchase of 10 units without conflicts reduces the p
 
 ## Payments and operation restrictions
 
-- **Invoices with payments:** Use **Unapprove** or the permitted dependency resolution workflow for invoices with posted payments. Ordinary unapproval preserves payment records and their documents. During dependency deactivation, payment records and amounts are retained. Reactivation restores only the regular payments reversed by deactivation. Manage cheque payments in the cheque workflow. See the [invoice payments guide](../payments/payments.en.md).
+- **Invoices with payments:** Unapproval and dependency resolution preserve payment records, statuses, and accounting documents. Manage cheque payments in the cheque workflow. See the [invoice payments guide](../payments/payments.en.md).
 - **Closed fiscal year or insufficient access:** Neither direction is permitted. Check with the system administrator that the fiscal year is open and you have the required permissions. The invoice must belong to the active fiscal year and be accessible to you.
 - **Successful Moadian submission:** **Approve inactive** is hidden for an invoice with a successful submission result, and a deactivation request is also rejected. Review its [Moadian history](../sells/moadian-histories/moadian-histories.en.md).
 - **Returns, voids, and chronological dependencies:** A related return or void invoice, a later approved invoice for the same goods, or a related ancillary cost may block the operation. Reactivation also checks stock restrictions for sales and purchase returns. Retrying the request does not resolve the error; review the related invoices and the stated cause.

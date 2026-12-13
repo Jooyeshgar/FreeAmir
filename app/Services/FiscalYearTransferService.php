@@ -354,11 +354,15 @@ class FiscalYearTransferService
             }
             $newPayment->save();
 
-            if (! $targetInvoice->status->isApproved() || ! $payment->document) {
+            if (! $payment->document) {
                 continue;
             }
 
             try {
+                if (! $targetInvoice->status->isApproved()) {
+                    throw ValidationException::withMessages(['payment' => __('The invoice must be approved before recording a payment.')]);
+                }
+
                 if ($payment->cheque_id) {
                     // Deliberate: the cheque lifecycle owns this voucher. Transfer its posted entries without copying the cheque.
                     DB::transaction(function () use ($payment, $targetFiscalYearId, $user, $newPayment) {
