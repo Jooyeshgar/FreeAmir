@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
@@ -205,7 +206,14 @@ class CostOfGoodsService
         $totalIncomingQuantity = (float) $buildQuery([InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY]);
         $totalOutgoingQuantity = (float) $buildQuery([InvoiceType::SELL, InvoiceType::RETURN_BUY]);
 
-        return $totalIncomingQuantity - $totalOutgoingQuantity;
+        $lossQuantity = InventoryAdjustment::query()->approvedLosses()
+            ->where('product_id', $invoiceItem->itemable_id)
+            ->where(fn ($query) => $query->whereDate('approved_at', '<', $invoice->date->toDateString())
+                ->orWhere(fn ($sameDay) => $sameDay->whereDate('approved_at', $invoice->date->toDateString())
+                    ->whereHas('document', fn ($document) => $document->where('id', '<', $invoice->document_id))))
+            ->sum('quantity');
+
+        return $totalIncomingQuantity - $totalOutgoingQuantity - (float) $lossQuantity;
     }
 
     private static function sumApprovedAncillaryCostsForProduct($ancillaryCosts, int $productId): float

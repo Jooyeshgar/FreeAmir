@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
+use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
@@ -235,6 +236,10 @@ class ProductService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
+        if (InventoryAdjustment::query()->where('product_id', $product->id)->exists()) {
+            throw ValidationException::withMessages(['product' => __('A product with adjustments cannot be deleted.')]);
+        }
+
         $product->productWebsites()->delete();
         $product->delete();
         $this->deleteSubjects($product);
@@ -396,6 +401,12 @@ class ProductService
             }
         }
 
+        $losses = InventoryAdjustment::query()->approvedLosses()
+            ->where('product_id', $product->id)->whereIn('warehouse_id', $warehouseIds)->get();
+        foreach ($losses as $loss) {
+            $quantities[$loss->warehouse_id] -= (float) $loss->quantity;
+        }
+
         $saleItems = $sale->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
         $saleQuantity = $sale->status->isApproved() ? (float) $saleItems->sum('quantity') : 0.0;
         $voidItems = $void->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
@@ -406,7 +417,8 @@ class ProductService
             : null;
 
         $saleWarehouseCosts = null;
-        if ($previousVoid === null && $saleQuantity > 0) {
+        if ($previousVoid === null && $saleQuantity > 0
+            && ! $losses->contains(fn (InventoryAdjustment $loss) => $loss->approved_at->toDateString() >= $sale->date->toDateString())) {
             $saleWarehouseCosts = [];
             foreach (array_unique([$fallbackWarehouseId, (int) $sale->warehouse_id]) as $warehouseId) {
                 $currentQuantity = $quantities[$warehouseId]
@@ -781,7 +793,20 @@ class ProductService
             $warehouseQuantities = [];
             $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
 
+            $losses = InventoryAdjustment::withoutGlobalScopes()->approvedLosses()
+                ->where('fiscal_year_id', $product->fiscal_year_id)->where('product_id', $product->id)
+                ->with('document:id,documentable_id,documentable_type')->orderBy('approved_at')->orderBy('id')->get();
+            $lossIndex = 0;
+
             foreach ($invoices as $invoice) {
+                while (($loss = $losses->get($lossIndex)) && (
+                    $loss->approved_at->toDateString() < $invoice->date->toDateString()
+                    || ($loss->approved_at->isSameDay($invoice->date) && $loss->document?->id < $invoice->document_id)
+                )) {
+                    $quantity -= (float) $loss->quantity;
+                    $lossIndex++;
+                }
+
                 foreach ($invoice->items as $item) {
                     $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
                     $item->quantity_at = $quantity;
@@ -797,6 +822,11 @@ class ProductService
                         $warehouseQuantities[$warehouseId] = ($warehouseQuantities[$warehouseId] ?? 0.0) + ($sign * (float) $item->quantity);
                     }
                 }
+            }
+
+            $quantity -= (float) $losses->slice($lossIndex)->sum('quantity');
+            foreach ($losses as $loss) {
+                $warehouseQuantities[$loss->warehouse_id] = ($warehouseQuantities[$loss->warehouse_id] ?? 0.0) - (float) $loss->quantity;
             }
 
             $transfers = WarehouseTransfer::withoutGlobalScopes()->where('product_id', $product->id)->where('fiscal_year_id', $product->fiscal_year_id)

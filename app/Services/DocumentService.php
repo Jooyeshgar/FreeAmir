@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Document;
 use App\Models\DocumentFile;
+use App\Models\InventoryAdjustment;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
@@ -96,6 +97,7 @@ class DocumentService
     public static function updateDocument(Document $document, array $data)
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
+        self::ensureNotInventoryAdjustment($document);
 
         $validator = Validator::make($data, [
             'number' => 'nullable|decimal:0,2',
@@ -175,6 +177,7 @@ class DocumentService
     {
         $document = Document::findOrFail($documentId);
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
+        self::ensureNotInventoryAdjustment($document);
 
         DB::transaction(function () use ($documentId, $transactionsData) {
             $existingTransactionIds = [];
@@ -228,6 +231,7 @@ class DocumentService
     {
         $document = Document::findOrFail($documentId);
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
+        self::ensureNotInventoryAdjustment($document);
 
         DB::transaction(function () use ($documentId) {
             $documentFiles = DocumentFile::where('document_id', $documentId)->get();
@@ -243,6 +247,7 @@ class DocumentService
     public static function changeDocumentStatus(Document $document, User $user, string $status): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
+        self::ensureNotInventoryAdjustment($document);
 
         DB::transaction(function () use ($document, $user, $status) {
             match ($status) {
@@ -251,6 +256,13 @@ class DocumentService
                 default => throw ValidationException::withMessages(['status' => __('Invalid status')]),
             };
         });
+    }
+
+    private static function ensureNotInventoryAdjustment(Document $document): void
+    {
+        if ($document->documentable_type === (new InventoryAdjustment)->getMorphClass()) {
+            throw ValidationException::withMessages(['document' => __('This document is managed by its inventory adjustment.')]);
+        }
     }
 
     /**

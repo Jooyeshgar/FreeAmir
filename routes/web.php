@@ -146,6 +146,14 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('warehouses/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('warehouses.search-products');
     Route::post('warehouses/transfer', [Controllers\WarehouseController::class, 'transfer'])->name('warehouses.transfer.store');
     Route::get('warehouses/transfer-history', [Controllers\WarehouseController::class, 'transferHistory'])->name('warehouses.transfer-history');
+    Route::prefix('warehouses/adjustments')->name('warehouses.adjustments-')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/create', 'create')->name('create');
+        Route::post('/', 'store')->name('store');
+        Route::get('/{adjustment}', 'show')->name('show');
+        Route::post('/{adjustment}/approve', 'approve')->name('approve');
+        Route::get('/{adjustment}/attachment', 'download')->name('attachment');
+    });
     Route::resource('warehouses', Controllers\WarehouseController::class);
     Route::resource('product-groups', Controllers\ProductGroupController::class);
     Route::get('services/search-service-group', [Controllers\ServiceController::class, 'searchServiceGroup'])->name('services.search-service-group');

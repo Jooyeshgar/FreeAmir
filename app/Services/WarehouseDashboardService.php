@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\ProductGroup;
@@ -79,6 +80,16 @@ class WarehouseDashboardService
         $itemsInPeriod = $this->invoiceItemsBetween($from, $to, $filters['category_id']);
         $movementMap = $this->aggregateMovement($itemsInPeriod);
         $lastMovementByProduct = $this->lastMovementDates($fiscalStart, $to, $filters['category_id']);
+        foreach ($this->adjustmentsBetween($fiscalStart, $to, $products->modelKeys())->approvedLosses()->get() as $loss) {
+            $productId = $loss->product_id;
+            $date = $loss->approved_at->toDateString();
+            $lastMovementByProduct[$productId] = max($lastMovementByProduct[$productId] ?? $date, $date);
+
+            if ($date >= $from->toDateString()) {
+                $movementMap[$productId] ??= ['in' => 0.0, 'out' => 0.0, 'cogs' => 0.0, 'revenue' => 0.0];
+                $movementMap[$productId]['out'] += (float) $loss->quantity;
+            }
+        }
 
         $categoryBuckets = $this->bucketByCategory($periodProducts, $movementMap, $productGroups, $inventoryBalances, $stockQuantities);
 
@@ -619,8 +630,12 @@ class WarehouseDashboardService
                 'invoice_items.quantity_at',
                 'invoices.date',
                 'invoices.invoice_type',
+                'invoices.document_id',
             ]);
 
+        $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
+            ->whereDate('approved_at', '>=', $fiscalStart->toDateString())
+            ->with('document:id,documentable_id,documentable_type')->orderBy('approved_at')->orderBy('id')->get()->groupBy('product_id');
         $quantities = [];
         $productsWithHistory = [];
 
@@ -628,7 +643,13 @@ class WarehouseDashboardService
             $productId = (int) $movement->product_id;
 
             if (! isset($productsWithHistory[$productId])) {
-                $quantities[$productId] = (float) $movement->quantity_at;
+                $firstLoss = $losses->get($productId)?->first();
+                $beforeFirstInvoice = $firstLoss && (
+                    $firstLoss->approved_at->toDateString() < $movement->date
+                    || ($firstLoss->approved_at->toDateString() === $movement->date
+                        && $firstLoss->document?->id < $movement->document_id)
+                );
+                $quantities[$productId] = $beforeFirstInvoice ? (float) $firstLoss->stock_before : (float) $movement->quantity_at;
                 $productsWithHistory[$productId] = true;
             }
 
@@ -639,6 +660,12 @@ class WarehouseDashboardService
             $type = InvoiceType::fromName($movement->invoice_type);
             $sign = in_array($type, $incomingTypes, true) ? 1 : -1;
             $quantities[$productId] += $sign * (float) $movement->quantity;
+        }
+
+        foreach ($losses as $productId => $productLosses) {
+            $quantities[$productId] ??= (float) $productLosses->first()->stock_before;
+            $quantities[$productId] -= (float) $productLosses->where('approved_at', '<=', $to)->sum('quantity');
+            $productsWithHistory[$productId] = true;
         }
 
         $storedQuantities = WarehouseProductStock::query()
@@ -714,7 +741,16 @@ class WarehouseDashboardService
             ->groupBy('product_id');
 
         [$fyStart, $now] = $this->fiscalYearToDate();
-        $movement = $this->fiscalYearMovement($fyStart, $now, $products->pluck('id')->all());
+        $movement = $this->fiscalYearMovement($fyStart, $now, $products->modelKeys());
+        $adjustments = $this->adjustmentsBetween($fyStart, $now, $products->modelKeys())
+            ->with(['product:id,name', 'warehouse:id,name', 'warehouseTransfer.toWarehouse:id,name'])
+            ->orderBy('approved_at')->orderBy('id')->get();
+        foreach ($adjustments as $adjustment) {
+            if ($adjustment->warehouse_transfer_id === null) {
+                $movement[$adjustment->product_id] ??= ['in' => 0.0, 'out' => 0.0];
+                $movement[$adjustment->product_id]['out'] += (float) $adjustment->quantity;
+            }
+        }
         $subjectTotals = $this->subjectTransactionTotals($products, $fyStart, $now);
         $needsLastCost = in_array('last_item_cost', $columns, true);
 
@@ -759,6 +795,7 @@ class WarehouseDashboardService
                 ...$warehouses->mapWithKeys(fn (Warehouse $warehouse) => ['warehouse_'.$warehouse->id => $warehouse->name])->all(),
             ],
             'rows' => $rows,
+            'adjustments' => $adjustments,
             'filterSummary' => $this->reportFilterSummary($name, $groupName, $minQuantity, $needOrder, $fyStart, $now),
             'fiscalYear' => $fiscalYear,
             'company' => $fiscalYear?->company,
@@ -913,6 +950,12 @@ class WarehouseDashboardService
         return [$from, $to];
     }
 
+    private function adjustmentsBetween(Carbon $from, Carbon $to, array $productIds): Builder
+    {
+        return InventoryAdjustment::query()->whereIn('product_id', $productIds)
+            ->whereBetween('approved_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()]);
+    }
+
     private function fiscalYearMovement(Carbon $from, Carbon $to, array $productIds): array
     {
         if (empty($productIds)) {
@@ -963,7 +1006,8 @@ class WarehouseDashboardService
             ->whereIn('subject_id', $subjectIds)
             ->join('documents', 'documents.id', '=', 'transactions.document_id')
             ->where('documents.fiscal_year_id', getActiveFiscalYear())
-            ->whereBetween('documents.date', [$from->toDateString(), $to->toDateString()])
+            ->whereDate('documents.date', '>=', $from->toDateString())
+            ->whereDate('documents.date', '<=', $to->toDateString())
             ->selectRaw('subject_id, SUM(value) as total')
             ->groupBy('subject_id')->pluck('total', 'subject_id')->map(fn ($value) => (float) $value)->all();
     }

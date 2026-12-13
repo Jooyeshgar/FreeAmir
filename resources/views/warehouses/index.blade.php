@@ -13,9 +13,12 @@
         <div class="grid w-full grid-cols-2 gap-2 md:flex md:w-auto md:justify-end">
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-primary shadow-sm" href="{{ route('warehouses.create') }}">{{ __('Create warehouse') }}</x-closed-year-action-link>
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-outline" href="{{ route('warehouses.transfer') }}">{{ __('Transfer Product') }}</x-closed-year-action-link>
-            @can('warehouses.transfer-history')
+            @canany(['warehouses.adjustments-index', 'warehouses.*'])
+                <a class="btn btn-sm btn-outline" href="{{ route('warehouses.adjustments-index') }}">{{ __('Inventory Adjustment') }}</a>
+            @endcanany
+            @canany(['warehouses.transfer-history', 'warehouses.*'])
                 <a class="btn btn-sm btn-info" href="{{ route('warehouses.transfer-history') }}">{{ __('Transfer History') }}</a>
-            @endcan
+            @endcanany
         </div>
     </div>
 

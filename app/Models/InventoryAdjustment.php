@@ -1,0 +1,73 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Models\Scopes\FiscalYearScope;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
+
+class InventoryAdjustment extends Model
+{
+    protected $fillable = [
+        'product_id',
+        'warehouse_id',
+        'expense_subject_id',
+        'quantity',
+        'reason',
+        'destination',
+    ];
+
+    protected $casts = [
+        'reason' => AdjustmentOption::class,
+        'destination' => AdjustmentOption::class,
+        'stock_before' => 'decimal:2',
+        'source_stock_before' => 'decimal:2',
+        'destination_stock_before' => 'decimal:2',
+        'quantity' => 'decimal:2',
+        'unit_cost' => 'decimal:2',
+        'approved_at' => 'datetime',
+    ];
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope(new FiscalYearScope);
+    }
+
+    public function scopeApprovedLosses(Builder $query): Builder
+    {
+        return $query->where('destination', AdjustmentOption::LOSS)->whereNotNull('approved_at');
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
+    }
+
+    public function warehouse(): BelongsTo
+    {
+        return $this->belongsTo(Warehouse::class);
+    }
+
+    public function expenseSubject(): BelongsTo
+    {
+        return $this->belongsTo(Subject::class);
+    }
+
+    public function warehouseTransfer(): BelongsTo
+    {
+        return $this->belongsTo(WarehouseTransfer::class);
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function document(): MorphOne
+    {
+        return $this->morphOne(Document::class, 'documentable');
+    }
+}

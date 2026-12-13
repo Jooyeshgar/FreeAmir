@@ -1,0 +1,39 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('inventory_adjustments', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('fiscal_year_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('product_id')->constrained()->restrictOnDelete();
+            $table->foreignId('warehouse_id')->constrained()->restrictOnDelete();
+            $table->foreignId('expense_subject_id')->nullable()->constrained('subjects')->restrictOnDelete();
+            $table->foreignId('warehouse_transfer_id')->nullable()->unique()->constrained()->restrictOnDelete();
+            $table->foreignId('creator_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('approver_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->unsignedTinyInteger('reason');
+            $table->unsignedTinyInteger('destination');
+            $table->decimal('quantity', 18, 2);
+            $table->decimal('unit_cost', 18, 2)->nullable();
+            $table->decimal('stock_before', 18, 2)->nullable();
+            $table->decimal('source_stock_before', 18, 2)->nullable();
+            $table->decimal('destination_stock_before', 18, 2)->nullable();
+            $table->string('attachment_path')->nullable();
+            $table->string('attachment_name')->nullable();
+            $table->dateTime('approved_at')->nullable();
+            $table->timestamps();
+            $table->index(['fiscal_year_id', 'product_id', 'approved_at'], 'inventory_adjustments_product_approval_index');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('inventory_adjustments');
+    }
+};

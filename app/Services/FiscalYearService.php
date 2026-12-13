@@ -44,6 +44,7 @@ use App\Models\Document;
 use App\Models\DocumentFile;
 use App\Models\Employee;
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\MonthlyAttendance;
@@ -424,7 +425,7 @@ class FiscalYearService
                     }
 
                     if (isset($importData['warehouse_transfers'])) {
-                        self::_importWarehouseTransfers(
+                        $idMappings['warehouse_transfers'] = self::_importWarehouseTransfers(
                             $importData['warehouse_transfers'],
                             $idMappings['warehouses'] ?? [],
                             $idMappings['products'] ?? [],
@@ -476,6 +477,9 @@ class FiscalYearService
                             ]);
                         }
                     }
+                }
+                if (in_array('products', $sectionsToImport) && ! empty($importData['inventory_adjustments'])) {
+                    self::_importInventoryAdjustments($importData['inventory_adjustments'], $importData['documents'] ?? [], $idMappings, $targetYearId);
                 }
                 if (in_array('document_files', $sectionsToImport)) {
                     if (isset($importData['document_files'])) {
@@ -822,6 +826,9 @@ class FiscalYearService
             $sourceData['warehouse_transfers'] = ! empty($warehouseIds)
                 ? WarehouseTransfer::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $sourceYearId)->whereIn('product_id', $productIds)->get()->toArray()
                 : [];
+            $sourceData['inventory_adjustments'] = InventoryAdjustment::withoutGlobalScope(FiscalYearScope::class)
+                ->where('fiscal_year_id', $sourceYearId)->whereIn('product_id', $productIds)
+                ->get()->makeHidden(['attachment_path', 'attachment_name'])->toArray();
         }
         if (in_array('warehouses', $sections) && ! in_array('products', $sections)) {
             $sourceData['warehouses'] = Warehouse::withoutGlobalScope(FiscalYearScope::class)
@@ -2147,8 +2154,9 @@ class FiscalYearService
         }
     }
 
-    protected static function _importWarehouseTransfers(array $transfersData, array $warehouseMapping, array $productMapping, int $targetYearId): void
+    protected static function _importWarehouseTransfers(array $transfersData, array $warehouseMapping, array $productMapping, int $targetYearId): array
     {
+        $mapping = [];
         foreach ($transfersData as $transferData) {
             $oldProductId = $transferData['product_id'] ?? null;
             $oldFromWarehouseId = $transferData['from_warehouse_id'] ?? null;
@@ -2165,6 +2173,48 @@ class FiscalYearService
             $transfer->to_warehouse_id = $warehouseMapping[$oldToWarehouseId];
             $transfer->transferred_by = Auth::id();
             $transfer->save();
+            if (isset($transferData['id'])) {
+                $mapping[$transferData['id']] = $transfer->id;
+            }
+        }
+
+        return $mapping;
+    }
+
+    protected static function _importInventoryAdjustments(array $adjustmentsData, array $documentsData, array $mappings, int $targetYearId): void
+    {
+        $adjustmentMapping = [];
+        foreach ($adjustmentsData as $data) {
+            $product = $mappings['products'][$data['product_id']] ?? null;
+            $warehouse = $mappings['warehouses'][$data['warehouse_id']] ?? null;
+            $transfer = $mappings['warehouse_transfers'][$data['warehouse_transfer_id'] ?? null] ?? null;
+            if ($product === null || $warehouse === null || (! empty($data['warehouse_transfer_id']) && $transfer === null)) {
+                continue;
+            }
+
+            $adjustment = new InventoryAdjustment;
+            $adjustment->forceFill(collect($data)->only([
+                'reason', 'destination', 'quantity', 'unit_cost', 'stock_before',
+                'source_stock_before', 'destination_stock_before', 'approved_at', 'created_at', 'updated_at',
+            ])->all());
+            $adjustment->fiscal_year_id = $targetYearId;
+            $adjustment->product_id = $product;
+            $adjustment->warehouse_id = $warehouse;
+            $adjustment->expense_subject_id = $mappings['subjects'][$data['expense_subject_id'] ?? null] ?? null;
+            $adjustment->warehouse_transfer_id = $transfer;
+            $adjustment->save();
+            $adjustmentMapping[$data['id']] = $adjustment->id;
+        }
+
+        foreach ($documentsData as $data) {
+            if (($data['documentable_type'] ?? null) !== InventoryAdjustment::class
+                || ! isset($mappings['documents'][$data['id']], $adjustmentMapping[$data['documentable_id'] ?? null])) {
+                continue;
+            }
+
+            Document::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetYearId)
+                ->whereKey($mappings['documents'][$data['id']])
+                ->update(['documentable_type' => InventoryAdjustment::class, 'documentable_id' => $adjustmentMapping[$data['documentable_id']]]);
         }
     }
 
@@ -2201,6 +2251,9 @@ class FiscalYearService
         foreach ($documentsData as $docData) {
             $newDoc = new Document;
             $newDoc->fill(collect($docData)->except(['id'])->toArray());
+            if ($newDoc->documentable_type === InventoryAdjustment::class) {
+                $newDoc->documentable()->dissociate();
+            }
             $newDoc->fiscal_year_id = $targetYearId;
             $newDoc->save();
             $mapping[$docData['id']] = $newDoc->id;

@@ -138,6 +138,11 @@
                                             'name' => 'invoices.show',
                                             'params' => $document->documentable,
                                         ],
+                                        $document->documentable instanceof \App\Models\InventoryAdjustment && auth()->user()->canAny(['warehouses.adjustments-show', 'warehouses.*']) => [
+                                            'name' => 'warehouses.adjustments-show',
+                                            'label' => __('Inventory Adjustment'),
+                                            'params' => $document->documentable,
+                                        ],
                                         $document->documentable instanceof \App\Models\AncillaryCost => [
                                             'name' => 'invoices.ancillary-costs.show',
                                             'params' => [$document->documentable->invoice_id ?? $document->documentable->invoice?->id, $document->documentable],
@@ -147,7 +152,7 @@
                                 @endphp
                                 @if ($document->documentable && $documentableRoute)
                                     <a href="{{ route($documentableRoute['name'], $documentableRoute['params']) }}" class="link link-hover">
-                                        {{ __(class_basename($document->documentable_type)) }} {{ localizeNumber($document->documentable->number) }}
+                                        {{ $documentableRoute['label'] ?? __(class_basename($document->documentable_type)) }} {{ localizeNumber($document->documentable->number ?? $document->documentable->id) }}
                                     </a>
                                 @endif
                             </td>

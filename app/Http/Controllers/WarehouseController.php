@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
@@ -85,6 +86,9 @@ class WarehouseController extends Controller
         }
         if ($warehouse->transfersFrom()->exists() || $warehouse->transfersTo()->exists()) {
             return back()->with('error', __('A warehouse with transfer history cannot be deleted.'));
+        }
+        if (InventoryAdjustment::query()->where('warehouse_id', $warehouse->id)->exists()) {
+            return back()->with('error', __('A warehouse with adjustments cannot be deleted.'));
         }
         $warehouse->delete();
 

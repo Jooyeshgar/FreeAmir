@@ -99,6 +99,7 @@ class EnsureFiscalYearOpen
                 'customer-groups.create',
                 'warehouses.create',
                 'warehouses.transfer',
+                'warehouses.adjustments-create',
                 'banks.create',
                 'bank-accounts.create',
                 'chequebooks.create',
