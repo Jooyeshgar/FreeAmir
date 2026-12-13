@@ -316,9 +316,19 @@ class PaymentService
 
     public function approvePayment(User $user, Payment $payment): InvoiceStatusDecision
     {
+        return $this->postPayment($user, $payment);
+    }
+
+    public function repostTransferredPayment(User $user, Payment $payment): InvoiceStatusDecision
+    {
+        return $this->postPayment($user, $payment, allowOverpayment: true);
+    }
+
+    private function postPayment(User $user, Payment $payment, bool $allowOverpayment = false): InvoiceStatusDecision
+    {
         app(FiscalYearMutationGuard::class)->ensureOpen($payment);
 
-        return DB::transaction(function () use ($user, $payment) {
+        return DB::transaction(function () use ($user, $payment, $allowOverpayment) {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
             $payment = $invoice->payments()->lockForUpdate()->findOrFail($payment->id);
             $decision = new InvoiceStatusDecision;
@@ -348,7 +358,7 @@ class PaymentService
                 'amount' => (float) $payment->amount,
                 'subject_id' => $settlementSubjectId,
                 'bank_service_fee' => (float) $payment->bank_service_fee,
-            ], $payment, $payment->invoice_unapproved_at !== null);
+            ], $payment, allowOverpayment: $allowOverpayment || $payment->invoice_unapproved_at !== null);
             if ($decision->hasErrors()) {
                 return $decision;
             }

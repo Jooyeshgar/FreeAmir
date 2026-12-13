@@ -374,7 +374,7 @@ class FiscalYearTransferService
                     continue;
                 }
 
-                $decision = app(PaymentService::class)->createPaymentDocument($user, $newPayment);
+                $decision = app(PaymentService::class)->repostTransferredPayment($user, $newPayment);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages(['payment' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
                 }

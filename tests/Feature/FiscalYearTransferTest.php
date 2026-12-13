@@ -767,6 +767,50 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame('Bank fees', Subject::findOrFail($targetConfig->value)->name);
     }
 
+    public function test_invoice_transfer_posts_each_installment_of_an_approved_overpaid_invoice(): void
+    {
+        [$invoice] = $this->makeSaleForTransfer();
+        $this->recordTransferPayment($invoice, 60);
+        $paymentService = app(PaymentService::class);
+        $firstPayment = $invoice->payments()->sole();
+        $decision = $paymentService->createPayment($this->user, $invoice, [
+            'amount' => 40,
+            'subject_id' => $firstPayment->settlement_subject_id,
+            'date' => $firstPayment->date->toDateString(),
+        ]);
+        $this->assertFalse($decision->hasErrors(), $decision->toText());
+        $secondPayment = $invoice->payments()->latest('id')->firstOrFail();
+        $decision = $paymentService->approvePayment($this->user, $secondPayment);
+        $this->assertFalse($decision->hasErrors(), $decision->toText());
+        $sourceDocumentIds = $invoice->payments()->orderBy('id')->pluck('document_id')->all();
+
+        $invoice->update(['amount' => 50]);
+        $invoice->items()->update(['unit_price' => 25, 'amount' => 50]);
+
+        $result = FiscalYearTransferService::transferInvoice($invoice->fresh(), $this->target->id, $this->user);
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame($sourceDocumentIds, $invoice->payments()->orderBy('id')->pluck('document_id')->all());
+
+        $this->activate($this->target);
+        $copy = Invoice::sole();
+        $this->assertSame(InvoiceStatus::APPROVED, $copy->status);
+        $this->assertEquals(50, $copy->amount);
+        $this->assertSame(100.0, $paymentService->paidAmount($copy));
+        $this->assertSame(InvoicePaymentStatus::OVERPAID, $paymentService->settlementStatus($copy));
+
+        $payments = $copy->payments()->with('document')->orderBy('id')->get();
+        $this->assertSame([60.0, 40.0], $payments->map(fn (Payment $payment) => (float) $payment->amount)->all());
+        $this->assertCount(2, $payments->pluck('document_id')->unique());
+        foreach ($payments as $payment) {
+            $this->assertSame(PaymentStatus::APPROVED, $payment->status);
+            $this->assertNotContains($payment->document_id, $sourceDocumentIds);
+            $this->assertNotNull($payment->document?->approved_at);
+            $this->assertEquals(0, $payment->document->transactions()->sum('value'));
+        }
+    }
+
     public function test_invoice_transfer_warns_when_an_unapproved_invoice_has_a_posted_payment(): void
     {
         [$invoice] = $this->makeSaleForTransfer();
