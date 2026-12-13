@@ -258,6 +258,21 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame([$all['movements'][1], $all['movements'][3]], $sales['movements']);
     }
 
+    #[TestWith(['en', 'Invalid Jalali date: 1405/07/31'])]
+    #[TestWith(['fa', 'تاریخ شمسی نامعتبر است: 1405/07/31'])]
+    public function test_invalid_jalali_date_is_localized(string $locale, string $message): void
+    {
+        Config::create(['key' => 'app_locale', 'value' => $locale, 'type' => 1, 'category' => 1, 'fiscal_year_id' => $this->year->id]);
+
+        $data = $this->callTool([
+            'product_id' => $this->product->id,
+            'jalali_from' => '1405/07/31',
+            'jalali_to' => '1405/08/01',
+        ], true);
+
+        self::assertSame($message, $data['error']);
+    }
+
     public function test_approved_void_reverses_net_sales_on_its_own_date(): void
     {
         $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
