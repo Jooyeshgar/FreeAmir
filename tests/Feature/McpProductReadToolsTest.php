@@ -76,8 +76,8 @@ class McpProductReadToolsTest extends TestCase
         $p1 = Product::factory()->create([
             'fiscal_year_id' => $this->year->id,
             'group' => $groupA->id,
-            'code' => 'FN-101',
-            'name' => 'FNIRSI 1014D',
+            'code' => 'FN-SCOPE',
+            'name' => 'FNIRSI Oscilloscope',
             'selling_price' => 12500000,
             'vat' => 10,
             'quantity' => 4,
@@ -86,8 +86,8 @@ class McpProductReadToolsTest extends TestCase
         $p2 = Product::factory()->create([
             'fiscal_year_id' => $this->year->id,
             'group' => $groupB->id,
-            'code' => 'FN-202',
-            'name' => 'FNIRSI DMT-99',
+            'code' => 'FN-METER',
+            'name' => 'FNIRSI Multimeter',
             'selling_price' => 3500000,
         ]);
 
@@ -97,26 +97,26 @@ class McpProductReadToolsTest extends TestCase
         Product::factory()->create([
             'fiscal_year_id' => $otherYear->id,
             'code' => 'FN-999',
-            'name' => 'Foreign Year Product',
+            'name' => 'Foreign Year Oscilloscope',
         ]);
         config(['active-fiscal-year-id' => null]);
 
-        // Search by name/code
+        // Search by partial name
         $byName = $this->callTool('list_products', [
             'fiscal_year_id' => $this->year->id,
-            'query' => '1014D',
+            'query' => 'Oscillo',
         ]);
         $this->assertSame('Toman', $byName['currency']);
         $this->assertSame(1, $byName['pagination']['total']);
         $this->assertSame($p1->id, $byName['products'][0]['id']);
-        $this->assertSame('FN-101', $byName['products'][0]['code']);
+        $this->assertSame('FN-SCOPE', $byName['products'][0]['code']);
         $this->assertSame('Oscilloscopes', $byName['products'][0]['group_name']);
         $this->assertSame(12500000.0, (float) $byName['products'][0]['selling_price']);
         $this->assertSame(10.0, (float) $byName['products'][0]['vat']);
         $this->assertSame(4.0, (float) $byName['products'][0]['quantity']);
         $this->assertFalse($byName['products'][0]['oversell']);
 
-        // Search by exact numeric ID
+        // The in-year names and codes contain no digits, so only the ID can match.
         $byId = $this->callTool('list_products', [
             'fiscal_year_id' => $this->year->id,
             'query' => (string) $p2->id,
@@ -130,7 +130,7 @@ class McpProductReadToolsTest extends TestCase
             'group_id' => $groupB->id,
         ]);
         $this->assertSame(1, $byGroup['pagination']['total']);
-        $this->assertSame('FN-202', $byGroup['products'][0]['code']);
+        $this->assertSame('FN-METER', $byGroup['products'][0]['code']);
 
         // Pagination
         $page1 = $this->callTool('list_products', [
