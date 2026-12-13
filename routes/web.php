@@ -149,6 +149,8 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::prefix('warehouses/adjustments')->name('warehouses.adjustments-')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::get('/create', 'create')->name('create');
+        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects')
+            ->withoutMiddleware('check-permission')->middleware('check-permission:warehouses.adjustments-create');
         Route::post('/', 'store')->name('store');
         Route::get('/{adjustment}', 'show')->name('show');
         Route::post('/{adjustment}/approve', 'approve')->name('approve');

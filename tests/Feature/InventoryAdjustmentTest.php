@@ -65,6 +65,61 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(100, $this->product->average_cost);
     }
 
+    public function test_empty_adjustment_index_shows_the_centered_message_and_guide(): void
+    {
+        $this->get(route('warehouses.adjustments-index'))
+            ->assertOk()
+            ->assertSee('class="px-4 py-8 text-center text-base-content/50"', false)
+            ->assertSee(__('No inventory adjustments found.'))
+            ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
+    }
+
+    public function test_expense_picker_limits_initial_options_and_restores_a_remote_selection(): void
+    {
+        for ($i = 0; $i < 15; $i++) {
+            Subject::factory()->create(['is_permanent' => false]);
+        }
+        $remote = Subject::factory()->create(['name' => 'Remote loss account', 'is_permanent' => false]);
+
+        $this->get(route('warehouses.adjustments-create'))
+            ->assertOk()
+            ->assertViewHas('expenseSubjectTree', fn (array $tree) => ! in_array($remote->id, array_column($tree, 'id'), true))
+            ->assertSee(route('warehouses.adjustments-search-expense-subjects'))
+            ->assertSeeInOrder(['initialOptions: options', 'const inventoryAdjustmentProductFactory', 'initialTree: options'], false);
+
+        $this->withSession(['_old_input' => ['expense_subject_id' => (string) $remote->id]])
+            ->get(route('warehouses.adjustments-create'))
+            ->assertOk()
+            ->assertViewHas('selectedExpenseSubject', fn (Subject $subject) => $subject->is($remote))
+            ->assertViewHas('expenseSubjectTree', fn (array $tree) => in_array($remote->id, array_column($tree, 'id'), true));
+    }
+
+    public function test_remote_expense_search_returns_grouped_eligible_accounts_for_the_active_year(): void
+    {
+        $parent = Subject::factory()->create(['name' => 'Remote loss heading', 'is_permanent' => false]);
+        $leaf = Subject::factory()->withParent($parent)->create(['name' => 'Remote loss account']);
+        Subject::factory()->withParent($parent)->create(['name' => 'Unmatched expense']);
+        Subject::factory()->create(['name' => 'Remote loss creditor', 'type' => SubjectType::CREDITOR, 'is_permanent' => false]);
+        Subject::factory()->create(['name' => 'Remote loss permanent', 'is_permanent' => true]);
+        Subject::factory()->create([
+            'name' => 'Remote loss other year',
+            'fiscal_year_id' => FiscalYear::factory()->create()->id,
+            'is_permanent' => false,
+        ]);
+        $url = route('warehouses.adjustments-search-expense-subjects', ['q' => 'Remote loss']);
+        $this->user->revokePermissionTo('warehouses.*');
+        $this->getJson($url)->assertForbidden();
+
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.adjustments-create'));
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $parent->id)
+            ->assertJsonCount(1, '0.children')
+            ->assertJsonPath('0.children.0.id', $leaf->id)
+            ->assertJsonPath('0.children.0.code', $leaf->code);
+    }
+
     public function test_loss_posts_once_using_the_saved_cost_and_appears_in_reports(): void
     {
         Storage::fake('local');

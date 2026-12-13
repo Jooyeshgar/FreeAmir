@@ -10,8 +10,12 @@ use App\Models\Product;
 use App\Models\Subject;
 use App\Models\Warehouse;
 use App\Services\InventoryAdjustmentService;
+use App\Services\SubjectService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -29,7 +33,7 @@ class InventoryAdjustmentController extends Controller
         ]);
     }
 
-    public function create(Request $request): View
+    public function create(Request $request, SubjectService $subjectService): View
     {
         $selectedProduct = Product::with('productGroup')->find(old('product_id', $request->input('product_id')));
         $products = Product::with('productGroup')->orderBy('name')->limit(30)->get();
@@ -37,12 +41,61 @@ class InventoryAdjustmentController extends Controller
             $products->prepend($selectedProduct);
         }
 
+        $expenseSubjects = $this->expenseSubjects()->limit(15)->get();
+        $selectedExpenseId = filter_var(old('expense_subject_id'), FILTER_VALIDATE_INT);
+        $selectedExpenseSubject = $selectedExpenseId
+            ? $expenseSubjects->find($selectedExpenseId) ?? $this->expenseSubjects()->find($selectedExpenseId)
+            : null;
+        if ($selectedExpenseSubject && ! $expenseSubjects->contains($selectedExpenseSubject)) {
+            $expenseSubjects->push($selectedExpenseSubject);
+        }
+
         return view('inventory-adjustments.create', [
             'products' => $products,
             'selectedProduct' => $selectedProduct,
             'warehouses' => Warehouse::query()->orderBy('name')->get(),
-            'subjects' => Subject::query()->whereIn('type', [SubjectType::DEBTOR->value, SubjectType::BOTH->value])->where('is_permanent', false)->whereDoesntHave('children')->orderBy('code')->get(),
+            'expenseSubjectTree' => $this->expenseSubjectTree($expenseSubjects, $subjectService),
+            'selectedExpenseSubject' => $selectedExpenseSubject,
         ]);
+    }
+
+    public function searchExpenseSubjects(Request $request, SubjectService $subjectService): JsonResponse
+    {
+        $validated = $request->validate(['q' => 'required|string|min:2|max:100']);
+        $subjects = $this->expenseSubjects()
+            ->where('name', 'like', '%'.$validated['q'].'%')
+            ->limit(25)
+            ->get();
+
+        return response()->json($this->expenseSubjectTree($subjects, $subjectService));
+    }
+
+    private function expenseSubjects(): Builder
+    {
+        return Subject::query()
+            ->select(['id', 'name', 'code', 'parent_id'])
+            ->whereIn('type', [SubjectType::DEBTOR->value, SubjectType::BOTH->value])
+            ->where('is_permanent', false)
+            ->whereDoesntHave('children')
+            ->orderBy('code');
+    }
+
+    private function expenseSubjectTree(Collection $subjects, SubjectService $subjectService): array
+    {
+        $treeSubjects = $subjects->keyBy('id');
+        $parentIds = $subjects->pluck('parent_id')->filter()->unique();
+
+        while ($parentIds->isNotEmpty()) {
+            $parents = Subject::query()->whereKey($parentIds->all())->get(['id', 'name', 'code', 'parent_id']);
+            foreach ($parents as $parent) {
+                $treeSubjects->put($parent->id, $parent);
+            }
+
+            $parentIds = $parents->pluck('parent_id')->filter()
+                ->reject(fn ($id) => $treeSubjects->has($id))->unique();
+        }
+
+        return $subjectService->buildSubjectTreeFromCollection($treeSubjects->sortBy('code', SORT_STRING));
     }
 
     public function store(Request $request): RedirectResponse

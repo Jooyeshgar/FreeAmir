@@ -9,6 +9,7 @@ description: "راهنماهای کالا، خدمت، گروه‌بندی، ا�
 
 - [میزکار انبار](dashboard/dashboard.md)
 - [انبارها و انتقال کالا](warehouses/warehouses.md)
+- [سند ضایعات / تعدیل موجودی](inventory-adjustments/inventory-adjustments.md)
 - [کالاها](products/products.md)
 - [گروه‌های کالا](product-groups/product-groups.index.md)
 - [خدمات](services/services.index.md)

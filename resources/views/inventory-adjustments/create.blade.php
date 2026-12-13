@@ -3,15 +3,27 @@
         <form method="POST" action="{{ route('warehouses.adjustments-store') }}" enctype="multipart/form-data"
             class="card-body gap-5 p-4 sm:p-6" x-data="{ productId: @js((string) $selectedProduct?->id), destination: @js((int) old('destination', \App\Enums\InventoryAdjustment::LOSS->value)), lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value) }">
             @csrf
-            <h1 class="card-title">{{ __('Inventory Adjustment') }}</h1>
+            <div class="flex flex-wrap items-center">
+                <h1 class="card-title">{{ __('Inventory Adjustment') }}</h1>
+                <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
+            </div>
             <x-show-message-bags />
             <div class="grid gap-4 sm:grid-cols-2">
-                <div>
+                <div x-data="{ searchSelect: inventoryAdjustmentProductSelect }">
                     <label class="label">{{ __('Product') }}</label>
                     <x-select-box url="{{ route('warehouses.search-products') }}" :options="[['headerGroup' => 'product', 'options' => $products]]"
                         x-init="selectedValue = productId ? 'product-' + productId : ''" x-on:selected="productId = $event.detail.id" :placeholder="__('Select Product')" />
                     <input type="hidden" name="product_id" x-bind:value="productId">
                 </div>
+                {{-- Register this script at the same Blade render depth as the two picker components. --}}
+                @php($__env->incrementRender())
+                @push('scripts')
+                    <script>
+                        // Capture the product factory before the subject picker registers the same name.
+                        const inventoryAdjustmentProductFactory = window.searchSelect;
+                    </script>
+                @endpush
+                @php($__env->decrementRender())
                 <div>
                     <label class="label" for="adjustment-warehouse">{{ __('Source Warehouse') }}</label>
                     <select class="select select-bordered w-full" id="adjustment-warehouse" name="warehouse_id"
@@ -43,16 +55,17 @@
                         @endforeach
                     </select>
                 </div>
-                <div x-show="destination === lossDestination">
-                    <label class="label" for="adjustment-expense">{{ __('Expense account') }}</label>
-                    <select class="select select-bordered w-full" id="adjustment-expense" name="expense_subject_id"
-                        x-bind:required="destination === lossDestination">
-                        <option value="">{{ __('Expense account') }}</option>
-                        @foreach ($subjects as $subject)
-                            <option value="{{ $subject->id }}" @selected((string) old('expense_subject_id') === (string) $subject->id)>{{ $subject->code }} ·
-                                {{ $subject->name }}</option>
-                        @endforeach
-                    </select>
+                <div x-show="destination === lossDestination" x-cloak
+                    x-data="{
+                        searchSelect: inventoryAdjustmentExpenseSelect,
+                        selectedId: @js($selectedExpenseSubject?->id),
+                        selectedName: @js($selectedExpenseSubject?->name),
+                        selectedCode: @js($selectedExpenseSubject?->code)
+                    }">
+                    <x-subject-select :subjects="$expenseSubjectTree" :url="route('warehouses.adjustments-search-expense-subjects')"
+                        :title="__('Expense account')" placeholder="Expense account" />
+                    <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
+                        x-bind:disabled="destination !== lossDestination">
                 </div>
                 <div>
                     <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
@@ -67,4 +80,51 @@
             </div>
         </form>
     </div>
+
+    @push('scripts')
+        <script>
+            function hideInitialEmptyPickerMessage(picker, minQueryLength) {
+                const { get: isEmpty } = Object.getOwnPropertyDescriptor(picker, 'isEmpty');
+
+                return Object.defineProperty(picker, 'isEmpty', {
+                    get() {
+                        return this.search.trim().length >= minQueryLength && isEmpty.call(this);
+                    }
+                });
+            }
+
+            function inventoryAdjustmentProductSelect(options) {
+                return hideInitialEmptyPickerMessage(inventoryAdjustmentProductFactory(options), 1);
+            }
+
+            function inventoryAdjustmentExpenseSelect(options) {
+                const picker = hideInitialEmptyPickerMessage(window.searchSelect(options), 2);
+                const { handleSearch, rebuildFlatOptions, selectOption } = picker;
+                const escapeLabel = document.createElement('span');
+
+                return Object.assign(picker, {
+                    handleSearch() {
+                        this.abortController?.abort();
+                        this.isLoading = false;
+                        this.focusedIndex = -1;
+                        handleSearch.call(this);
+                    },
+
+                    rebuildFlatOptions() {
+                        rebuildFlatOptions.call(this);
+                        this.flatOptions = this.flatOptions.map(option => {
+                            escapeLabel.textContent = option.name;
+                            return { ...option, highlightedName: escapeLabel.innerHTML };
+                        });
+                    },
+
+                    selectOption(option) {
+                        if (!option.children?.length) {
+                            selectOption.call(this, option);
+                        }
+                    }
+                });
+            }
+        </script>
+    @endpush
 </x-app-layout>
