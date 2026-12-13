@@ -49,7 +49,10 @@ class CustomerTest extends TestCase
         $this->withCookies(['active-fiscal-year-id' => $this->fiscalYearId]);
 
         $this->customerGroup = CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
-        $this->customer = Customer::factory()->withGroup($this->customerGroup)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
+        $this->customer = Customer::factory()->withGroup($this->customerGroup)->withSubject()->create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'name' => 'Existing Customer',
+        ]);
     }
 
     public function test_it_displays_customer_index_page()
