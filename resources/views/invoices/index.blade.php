@@ -46,7 +46,14 @@
                 form.addEventListener('submit', function(e) {
                     if (!confirm('{{ __('Deleting this invoice also deletes its payments and accounting documents. Confirm to proceed.') }}')) {
                         e.preventDefault();
+                        return;
                     }
+
+                    const confirmation = document.createElement('input');
+                    confirmation.type = 'hidden';
+                    confirmation.name = 'confirm';
+                    confirmation.value = '1';
+                    this.appendChild(confirmation);
                 });
             });
         });

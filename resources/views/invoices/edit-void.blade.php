@@ -38,6 +38,11 @@
             <div class="card-actions mt-4 justify-start sm:justify-end">
                 <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-ghost">{{ __('Back') }}</a>
                 <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
+                @can('invoices.approve')
+                    @if (!$moadianEdit && $invoice->status->isUnapproved())
+                        <button type="submit" name="approve" value="1" class="btn btn-success">{{ __('save and approve') }}</button>
+                    @endif
+                @endcan
             </div>
         </x-card>
 

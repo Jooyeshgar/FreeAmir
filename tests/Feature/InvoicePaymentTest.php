@@ -296,9 +296,15 @@ class InvoicePaymentTest extends TestCase
         $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
         $this->assertSame($original, $payment->fresh()->getRawOriginal());
         $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::OVERPAID->value.'"', false);
+
+        $this->get(route('invoices.index', ['invoice_type' => 'sell']))
+            ->assertOk()
+            ->assertSee('action="'.route('invoices.destroy', $invoice).'"', false)
+            ->assertDontSee('action="'.route('invoices.destroy', $invoice).'?confirm=1"', false);
         $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
         $this->assertModelExists($invoice);
         $this->assertModelExists($payment);
+        $this->assertDatabaseHas('documents', ['id' => $documentId]);
 
         $this->put(route('invoices.payments.update', [$invoice, $payment]), ['amount' => 10, 'subject_id' => $subject])
             ->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect($show);
@@ -345,7 +351,45 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
         $this->assertSame($payment->document_id, $payment->fresh()->document_id);
-        $this->get(route('invoices.edit', $invoice))->assertOk();
+
+        if ($type === InvoiceType::VOID) {
+            $this->user->givePermissionTo(Permission::findOrCreate('invoices.approve'));
+        }
+
+        $editResponse = $this->get(route('invoices.edit', $invoice))->assertOk();
+        if ($type === InvoiceType::VOID) {
+            $editResponse->assertSee('name="approve"', false);
+
+            $voidAmount = (float) $invoice->amount;
+            $paymentDocumentId = $payment->document_id;
+            $voidEdit = [
+                'date' => convertToJalali($invoice->date, true),
+                'invoice_number' => (string) $invoice->number,
+                'title' => 'Edited void invoice',
+            ];
+
+            $this->put(route('invoices.update', $invoice), $voidEdit)
+                ->assertRedirect(route('invoices.show', $invoice))
+                ->assertSessionHasNoErrors();
+            $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+            $this->assertEqualsWithDelta($voidAmount, (float) $invoice->fresh()->amount, 0.001);
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
+
+            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
+                ->assertRedirect(route('invoices.show', $invoice));
+            if (! $invoice->fresh()->status->isApproved()) {
+                $approvalResponse->assertSessionHas('confirm_invoice_status_change', true);
+                $this->post(route('invoices.change-status', [$invoice, 'approved']), ['confirm' => true])
+                    ->assertSessionHas('success');
+            }
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+            $this->assertEqualsWithDelta($voidAmount, (float) $invoice->fresh()->amount, 0.001);
+            $this->assertNotNull($invoice->fresh()->document_id);
+            $this->assertSame(__('For Void').' Approved void invoice', $invoice->fresh()->document->title);
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
+        }
     }
 
     public static function otherPayableInvoiceTypes(): array

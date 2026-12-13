@@ -570,6 +570,7 @@ class InvoiceController extends Controller
             $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $number, $date, $invoice->id);
             $confirmation = $request->input('confirm_number_order');
             $confirmed = ! $request->expectsJson() && is_string($confirmation) && hash_equals($token, $confirmation);
+            $approved = $request->has('approve') && $request->user()->can('invoices.approve') && $invoice->status->isUnapproved();
 
             $warning = $this->invoiceService->updateVoidMetadata(
                 $invoice,
@@ -588,7 +589,14 @@ class InvoiceController extends Controller
                 return redirect()->route('invoices.edit', $invoice)
                     ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
                     ->with('number_order_warning', $warning)
-                    ->with('number_order_token', $token);
+                    ->with('number_order_token', $token)
+                    ->with('number_order_approve', $approved);
+            }
+
+            $invoice->refresh();
+
+            if ($approved) {
+                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', $invoice));
             }
 
             return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
@@ -902,19 +910,20 @@ class InvoiceController extends Controller
         return $this->applyInvoiceStatusChange($invoice, $status);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status): RedirectResponse
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?string $redirectTo = null): RedirectResponse
     {
+        $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
         $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
         if ($decision->hasErrors()) {
             $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            return redirect()->back()->with('error', $error?->text ?? __('Invalid invoice status.'));
+            return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
         }
 
         if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            return redirect()->back()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
@@ -927,7 +936,7 @@ class InvoiceController extends Controller
             default => __('Invoice unapproved successfully.'),
         };
 
-        return redirect()->back()->with('success', $message);
+        return $redirect()->with('success', $message);
     }
 
     public function approveInactive(Invoice $invoice): RedirectResponse
