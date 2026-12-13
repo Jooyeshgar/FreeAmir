@@ -138,8 +138,8 @@
                                             'name' => 'invoices.show',
                                             'params' => $document->documentable,
                                         ],
-                                        $document->documentable instanceof \App\Models\InventoryAdjustment && auth()->user()->canAny(['warehouses.adjustments-show', 'warehouses.*']) => [
-                                            'name' => 'warehouses.adjustments-show',
+                                        $document->documentable instanceof \App\Models\InventoryAdjustment && auth()->user()->canAny(['invoices.inventory-adjustments.show', 'invoices.inventory-adjustments.*', 'invoices.*']) => [
+                                            'name' => 'invoices.inventory-adjustments.show',
                                             'label' => __('Inventory Adjustment'),
                                             'params' => $document->documentable,
                                         ],

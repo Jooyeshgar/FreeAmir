@@ -398,7 +398,7 @@ class StoreInvoiceRequest extends FormRequest
             'description' => 'nullable|string',
             'date' => 'required|date',
 
-            'invoice_type' => ['required', Rule::in($isEditing ? [$invoiceType] : InvoiceType::valueNames())],
+            'invoice_type' => ['required', Rule::in($isEditing ? [$invoiceType] : array_diff(InvoiceType::valueNames(), [InvoiceType::INVENTORY_ADJUSTMENT->valueName()]))],
             'customer_id' => Rule::when(! $isBeginningInventory, ['required', 'exists:customers,id', 'integer'], ['nullable']),
             'invoice_id' => Rule::when($invoice !== null, ['required', 'integer', 'exists:invoices,id']),
             'external_reference_id' => ['sometimes', 'nullable', 'string', 'max:100'],

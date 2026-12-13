@@ -10,6 +10,7 @@ return new class extends Migration
     {
         Schema::create('inventory_adjustments', function (Blueprint $table) {
             $table->id();
+            $table->foreignId('invoice_id')->unique()->constrained()->restrictOnDelete();
             $table->foreignId('fiscal_year_id')->constrained()->cascadeOnDelete();
             $table->foreignId('product_id')->constrained()->restrictOnDelete();
             $table->foreignId('warehouse_id')->constrained()->restrictOnDelete();
@@ -24,6 +25,8 @@ return new class extends Migration
             $table->decimal('stock_before', 18, 2)->nullable();
             $table->decimal('source_stock_before', 18, 2)->nullable();
             $table->decimal('destination_stock_before', 18, 2)->nullable();
+            $table->decimal('source_cost_before', 18, 2)->nullable();
+            $table->decimal('destination_cost_before', 18, 2)->nullable();
             $table->string('attachment_path')->nullable();
             $table->string('attachment_name')->nullable();
             $table->dateTime('approved_at')->nullable();

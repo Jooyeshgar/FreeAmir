@@ -28,21 +28,33 @@ class InventoryAdjustmentController extends Controller
     public function index(): View
     {
         return view('inventory-adjustments.index', [
-            'adjustments' => InventoryAdjustment::query()->with(['product', 'warehouse'])->latest('id')->paginate(20),
+            'adjustments' => InventoryAdjustment::query()->with(['invoice', 'product', 'warehouse'])->latest('id')->paginate(20),
             'fiscalYearClosed' => FiscalYear::findOrFail(getActiveFiscalYear())->isClosed(),
         ]);
     }
 
     public function create(Request $request, SubjectService $subjectService): View
     {
-        $selectedProduct = Product::with('productGroup')->find(old('product_id', $request->input('product_id')));
+        return $this->form($request, $subjectService);
+    }
+
+    public function edit(Request $request, InventoryAdjustment $adjustment, SubjectService $subjectService): View
+    {
+        abort_if($adjustment->approved_at, 403);
+
+        return $this->form($request, $subjectService, $adjustment);
+    }
+
+    private function form(Request $request, SubjectService $subjectService, ?InventoryAdjustment $adjustment = null): View
+    {
+        $selectedProduct = Product::with('productGroup')->find(old('product_id', $adjustment?->product_id ?? $request->input('product_id')));
         $products = Product::with('productGroup')->orderBy('name')->limit(30)->get();
         if ($selectedProduct && ! $products->contains('id', $selectedProduct->id)) {
             $products->prepend($selectedProduct);
         }
 
         $expenseSubjects = $this->expenseSubjects()->limit(15)->get();
-        $selectedExpenseId = filter_var(old('expense_subject_id'), FILTER_VALIDATE_INT);
+        $selectedExpenseId = filter_var(old('expense_subject_id', $adjustment?->expense_subject_id), FILTER_VALIDATE_INT);
         $selectedExpenseSubject = $selectedExpenseId
             ? $expenseSubjects->find($selectedExpenseId) ?? $this->expenseSubjects()->find($selectedExpenseId)
             : null;
@@ -50,7 +62,8 @@ class InventoryAdjustmentController extends Controller
             $expenseSubjects->push($selectedExpenseSubject);
         }
 
-        return view('inventory-adjustments.create', [
+        return view('inventory-adjustments.form', [
+            'adjustment' => $adjustment,
             'products' => $products,
             'selectedProduct' => $selectedProduct,
             'warehouses' => Warehouse::query()->orderBy('name')->get(),
@@ -98,7 +111,19 @@ class InventoryAdjustmentController extends Controller
         return $subjectService->buildSubjectTreeFromCollection($treeSubjects->sortBy('code', SORT_STRING));
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, InventoryAdjustmentService $service): RedirectResponse
+    {
+        return $this->save($request, $service);
+    }
+
+    public function update(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    {
+        abort_if($adjustment->approved_at, 403);
+
+        return $this->save($request, $service, $adjustment);
+    }
+
+    private function save(Request $request, InventoryAdjustmentService $service, ?InventoryAdjustment $adjustment = null): RedirectResponse
     {
         $year = getActiveFiscalYear();
         $data = $request->validate([
@@ -122,9 +147,7 @@ class InventoryAdjustmentController extends Controller
         }
 
         unset($data['attachment']);
-        $adjustment = new InventoryAdjustment($data);
-        $adjustment->fiscal_year_id = $year;
-        $adjustment->creator_id = $request->user()->id;
+        $path = null;
 
         if ($file = $request->file('attachment')) {
             $path = $file->store('inventory-adjustment-attachments', 'local');
@@ -132,27 +155,31 @@ class InventoryAdjustmentController extends Controller
                 throw ValidationException::withMessages(['attachment' => __('The attachment could not be saved.')]);
             }
 
-            $adjustment->attachment_path = $path;
-            $adjustment->attachment_name = mb_substr($file->getClientOriginalName(), 0, 255);
+            $data['attachment_path'] = $path;
+            $data['attachment_name'] = mb_substr($file->getClientOriginalName(), 0, 255);
         }
 
         try {
-            $adjustment->save();
+            [$adjustment, $replacedPath] = $service->saveDraft($adjustment, $request->user(), $data);
         } catch (Throwable $exception) {
-            if ($adjustment->attachment_path) {
-                Storage::disk('local')->delete($adjustment->attachment_path);
+            if ($path) {
+                Storage::disk('local')->delete($path);
             }
 
             throw $exception;
         }
 
-        return redirect()->route('warehouses.adjustments-show', $adjustment);
+        if ($replacedPath) {
+            Storage::disk('local')->delete($replacedPath);
+        }
+
+        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
     }
 
     public function show(InventoryAdjustment $adjustment): View
     {
         return view('inventory-adjustments.show', [
-            'adjustment' => $adjustment->load(['product', 'warehouse', 'expenseSubject', 'document', 'warehouseTransfer.toWarehouse', 'approver']),
+            'adjustment' => $adjustment->load(['invoice', 'product', 'warehouse', 'expenseSubject', 'document', 'warehouseTransfer.toWarehouse', 'approver']),
             'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
         ]);
     }
@@ -161,7 +188,14 @@ class InventoryAdjustmentController extends Controller
     {
         $service->approve($adjustment, $request->user());
 
-        return redirect()->route('warehouses.adjustments-show', $adjustment);
+        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+    }
+
+    public function unapprove(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    {
+        $service->unapprove($adjustment);
+
+        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
     }
 
     public function download(InventoryAdjustment $adjustment): StreamedResponse

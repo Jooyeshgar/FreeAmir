@@ -2,8 +2,8 @@
     <div class="card bg-base-100 shadow">
         <div class="card-body gap-5 p-4 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <h1 class="card-title">{{ __('Inventory Adjustment') }} {{ localizeNumber($adjustment->id) }}</h1>
-                <span class="badge">{{ $adjustment->approved_at ? __('Approved') : __('Draft') }}</span>
+                <h1 class="card-title">{{ __('Inventory Adjustment') }} {{ formatDocumentNumber($adjustment->invoice->number) }}</h1>
+                <span class="badge">{{ $adjustment->invoice->status->isPending() ? __('Draft') : $adjustment->invoice->status->label() }}</span>
             </div>
             <x-show-message-bags />
             <dl class="grid gap-4 sm:grid-cols-2">
@@ -55,23 +55,33 @@
                     @endcanany
                 @endif
                 @if ($adjustment->attachment_path)
-                    @canany(['warehouses.adjustments-attachment', 'warehouses.*'])
+                    @canany(['invoices.inventory-adjustments.attachment', 'invoices.inventory-adjustments.*', 'invoices.*'])
                         <div>
                             <dt class="font-semibold">{{ __('Attachment') }}</dt>
                             <dd><a class="link"
-                                    href="{{ route('warehouses.adjustments-attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a>
+                                    href="{{ route('invoices.inventory-adjustments.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a>
                             </dd>
                         </div>
                     @endcanany
                 @endif
             </dl>
             <div class="card-actions justify-end">
-                <a class="btn btn-ghost" href="{{ route('warehouses.adjustments-index') }}">{{ __('Back') }}</a>
+                <a class="btn btn-ghost" href="{{ route('invoices.inventory-adjustments.index') }}">{{ __('Back') }}</a>
                 @if (!$adjustment->approved_at && !$fiscalYearClosed)
-                    @canany(['warehouses.adjustments-approve', 'warehouses.*'])
-                        <form method="post" action="{{ route('warehouses.adjustments-approve', $adjustment) }}">
+                    @canany(['invoices.inventory-adjustments.edit', 'invoices.inventory-adjustments.*', 'invoices.*'])
+                        <a class="btn btn-outline" href="{{ route('invoices.inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                    @endcanany
+                    @canany(['invoices.inventory-adjustments.approve', 'invoices.inventory-adjustments.*', 'invoices.*'])
+                        <form method="post" action="{{ route('invoices.inventory-adjustments.approve', $adjustment) }}">
                             @csrf
                             <button class="btn btn-primary" type="submit">{{ __('Approve') }}</button>
+                        </form>
+                    @endcanany
+                @elseif ($adjustment->approved_at && !$fiscalYearClosed)
+                    @canany(['invoices.inventory-adjustments.unapprove', 'invoices.inventory-adjustments.*', 'invoices.*'])
+                        <form method="post" action="{{ route('invoices.inventory-adjustments.unapprove', $adjustment) }}">
+                            @csrf
+                            <button class="btn btn-outline" type="submit">{{ __('Unapprove') }}</button>
                         </form>
                     @endcanany
                 @endif

@@ -233,6 +233,22 @@ class DocumentService
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
         self::ensureNotInventoryAdjustment($document);
 
+        self::deletePosting($documentId);
+    }
+
+    public static function deleteInventoryAdjustmentPosting(InventoryAdjustment $adjustment, Document $document): void
+    {
+        if ($document->documentable_type !== $adjustment->getMorphClass()
+            || (int) $document->documentable_id !== $adjustment->id || $adjustment->approved_at !== null) {
+            throw ValidationException::withMessages(['document' => __('This document is managed by its inventory adjustment.')]);
+        }
+
+        app(FiscalYearMutationGuard::class)->ensureOpen($document);
+        self::deletePosting($document->id);
+    }
+
+    private static function deletePosting(int $documentId): void
+    {
         DB::transaction(function () use ($documentId) {
             $documentFiles = DocumentFile::where('document_id', $documentId)->get();
             foreach ($documentFiles as $documentFile) {

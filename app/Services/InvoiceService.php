@@ -205,6 +205,7 @@ class InvoiceService
      */
     public static function createInvoice(User $user, array $invoiceData, array $items = [], bool $approved = false, ?Closure $extensionPersister = null): array
     {
+        self::ensureCommercialInvoiceWorkflow($invoiceData['invoice_type']);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoiceData['fiscal_year_id'] ?? getActiveFiscalYear());
 
         $date = $invoiceData['date'] ?? now()->toDateString();
@@ -366,6 +367,7 @@ class InvoiceService
         app(FiscalYearMutationGuard::class)->ensureOpen(Invoice::withoutGlobalScopes()->findOrFail($invoiceId));
 
         $invoice = Invoice::findOrFail($invoiceId);
+        self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
         $canEditSentToMoadian = $allowSentToMoadian && self::canEditSentToMoadian($invoice, auth()->user());
         if ($invoice->isSentToMoadian() && ! $canEditSentToMoadian) {
@@ -759,6 +761,7 @@ class InvoiceService
         return DB::transaction(function () use ($invoiceId, $confirmed) {
             $invoice = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
             if ($invoice->isSentToMoadian()) {
                 throw ValidationException::withMessages(['invoice' => __('Deleting is not allowed for invoices sent to Moadian.')]);
             }
@@ -784,6 +787,13 @@ class InvoiceService
 
             return true;
         });
+    }
+
+    private static function ensureCommercialInvoiceWorkflow(InvoiceType $type): void
+    {
+        if ($type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            throw ValidationException::withMessages(['invoice_type' => __('Use the inventory adjustment invoice screen.')]);
+        }
     }
 
     private static function normalizeInvoiceData(array $invoiceData): array
@@ -984,6 +994,8 @@ class InvoiceService
 
     private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null): void
     {
+        self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
+
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 

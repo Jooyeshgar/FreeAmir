@@ -4240,8 +4240,8 @@
     "Review these details before saving in the active company and fiscal year.": "Review these details before saving in the active company and fiscal year.",
     "Set up company": "Set up company",
     "Help me continue setting up my company and opening balances.": "Help me continue setting up my company and opening balances.",
-    "Inventory Adjustment": "Inventory Adjustment",
-    "Inventory Adjustment List": "Inventory Adjustment List",
+    "Inventory Adjustment": "Inventory Adjustment Invoice",
+    "Inventory Adjustment List": "Inventory Adjustment Invoices",
     "New inventory adjustment": "New inventory adjustment",
     "Adjustment reason": "Adjustment reason",
     "No inventory adjustments found.": "No inventory adjustments found.",
@@ -4264,5 +4264,8 @@
     "گمشده": "Lost",
     "کسری شمارش": "Count shortage",
     "ثبت زیان قطعی": "Recognize final loss",
-    "انبار معیوب": "Damaged warehouse"
+    "انبار معیوب": "Damaged warehouse",
+    "Use the inventory adjustment invoice screen.": "Use the inventory adjustment invoice screen.",
+    "This invoice cannot be unapproved after subsequent stock movements for this product.": "This invoice cannot be unapproved after subsequent stock movements for this product.",
+    "The original warehouse costs are unavailable for this transfer.": "The original warehouse costs are unavailable for this transfer."
 }

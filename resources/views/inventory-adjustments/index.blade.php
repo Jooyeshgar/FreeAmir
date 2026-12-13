@@ -7,9 +7,9 @@
             <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
         </div>
 
-        @canany(['warehouses.adjustments-create', 'warehouses.*'])
+        @canany(['invoices.inventory-adjustments.create', 'invoices.inventory-adjustments.*', 'invoices.*'])
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-primary shadow-sm"
-                :href="route('warehouses.adjustments-create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
+                :href="route('invoices.inventory-adjustments.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
         @endcanany
     </div>
 
@@ -37,13 +37,13 @@
                         @foreach ($adjustments as $adjustment)
                             <tr>
                                 <td><a class="link"
-                                        href="{{ route('warehouses.adjustments-show', $adjustment) }}">{{ localizeNumber($adjustment->id) }}</a>
+                                        href="{{ route('invoices.inventory-adjustments.show', $adjustment) }}">{{ formatDocumentNumber($adjustment->invoice->number) }}</a>
                                 </td>
                                 <td>{{ $adjustment->product->name }}</td>
                                 <td>{{ $adjustment->warehouse->name }}</td>
                                 <td>{{ localizeNumber($adjustment->quantity) }}</td>
                                 <td>{{ $adjustment->reason->label() }}</td>
-                                <td>{{ $adjustment->approved_at ? __('Approved') : __('Draft') }}</td>
+                                <td>{{ $adjustment->invoice->status->isPending() ? __('Draft') : $adjustment->invoice->status->label() }}</td>
                             </tr>
                         @endforeach
                     </tbody>

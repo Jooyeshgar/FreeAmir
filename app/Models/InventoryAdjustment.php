@@ -41,6 +41,11 @@ class InventoryAdjustment extends Model
         return $query->where('destination', AdjustmentOption::LOSS)->whereNotNull('approved_at');
     }
 
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class);
+    }
+
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);

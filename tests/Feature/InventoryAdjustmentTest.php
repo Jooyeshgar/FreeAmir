@@ -52,7 +52,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->year = FiscalYear::factory()->create(['year' => 1405]);
         $this->user = User::factory()->create();
         $this->user->fiscalYears()->attach($this->year);
-        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'));
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.inventory-adjustments.*', 'guard_name' => 'web']));
         $this->actingAs($this->user)->withCookie('active-fiscal-year-id', $this->year->id);
         config(['active-fiscal-year-id' => $this->year->id]);
 
@@ -67,7 +67,7 @@ class InventoryAdjustmentTest extends TestCase
 
     public function test_empty_adjustment_index_shows_the_centered_message_and_guide(): void
     {
-        $this->get(route('warehouses.adjustments-index'))
+        $this->get('/invoices/inventory-adjustments')
             ->assertOk()
             ->assertSee('class="px-4 py-8 text-center text-base-content/50"', false)
             ->assertSee(__('No inventory adjustments found.'))
@@ -81,14 +81,14 @@ class InventoryAdjustmentTest extends TestCase
         }
         $remote = Subject::factory()->create(['name' => 'Remote loss account', 'is_permanent' => false]);
 
-        $this->get(route('warehouses.adjustments-create'))
+        $this->get(route('invoices.inventory-adjustments.create'))
             ->assertOk()
             ->assertViewHas('expenseSubjectTree', fn (array $tree) => ! in_array($remote->id, array_column($tree, 'id'), true))
-            ->assertSee(route('warehouses.adjustments-search-expense-subjects'))
+            ->assertSee(route('invoices.inventory-adjustments.search-expense-subjects'))
             ->assertSeeInOrder(['initialOptions: options', 'const inventoryAdjustmentProductFactory', 'initialTree: options'], false);
 
         $this->withSession(['_old_input' => ['expense_subject_id' => (string) $remote->id]])
-            ->get(route('warehouses.adjustments-create'))
+            ->get(route('invoices.inventory-adjustments.create'))
             ->assertOk()
             ->assertViewHas('selectedExpenseSubject', fn (Subject $subject) => $subject->is($remote))
             ->assertViewHas('expenseSubjectTree', fn (array $tree) => in_array($remote->id, array_column($tree, 'id'), true));
@@ -106,11 +106,11 @@ class InventoryAdjustmentTest extends TestCase
             'fiscal_year_id' => FiscalYear::factory()->create()->id,
             'is_permanent' => false,
         ]);
-        $url = route('warehouses.adjustments-search-expense-subjects', ['q' => 'Remote loss']);
-        $this->user->revokePermissionTo('warehouses.*');
+        $url = route('invoices.inventory-adjustments.search-expense-subjects', ['q' => 'Remote loss']);
+        $this->user->revokePermissionTo('invoices.inventory-adjustments.*');
         $this->getJson($url)->assertForbidden();
 
-        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.adjustments-create'));
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.inventory-adjustments.create', 'guard_name' => 'web']));
         $this->getJson($url)
             ->assertOk()
             ->assertJsonCount(1)
@@ -123,7 +123,7 @@ class InventoryAdjustmentTest extends TestCase
     public function test_loss_posts_once_using_the_saved_cost_and_appears_in_reports(): void
     {
         Storage::fake('local');
-        $this->get(route('warehouses.adjustments-create', ['product_id' => $this->product->id]))
+        $this->get(route('invoices.inventory-adjustments.create', ['product_id' => $this->product->id]))
             ->assertOk()->assertSee(__('Inventory Adjustment'));
 
         $draft = $this->createDraft(['attachment' => UploadedFile::fake()->createWithContent('minutes.pdf', '%PDF-1.7')]);
@@ -133,10 +133,10 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(5, $this->product->refresh()->quantity);
         $this->assertEquals(5, $this->stock()->quantity);
         $this->assertEmpty(app(WarehouseDashboardService::class)->report()['adjustments']);
-        $this->get(route('warehouses.adjustments-attachment', $draft))->assertDownload('minutes.pdf');
+        $this->get(route('invoices.inventory-adjustments.attachment', $draft))->assertDownload('minutes.pdf');
 
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertRedirect(route('warehouses.adjustments-show', $draft));
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertRedirect(route('warehouses.adjustments-show', $draft));
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertRedirect(route('invoices.inventory-adjustments.show', $draft));
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertRedirect(route('invoices.inventory-adjustments.show', $draft));
         $draft->refresh();
 
         $this->assertSame(AdjustmentOption::DEFECTIVE, $draft->reason);
@@ -157,7 +157,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals([2, 3, 300], [$row['outbound'], $row['stock'], $row['inventory_account']]);
         $this->assertTrue($report['adjustments']->sole()->is($draft));
 
-        $this->get(route('warehouses.adjustments-show', $draft))->assertOk()->assertSee('minutes.pdf');
+        $this->get(route('invoices.inventory-adjustments.show', $draft))->assertOk()->assertSee('minutes.pdf');
         $movement = $this->movements($this->warehouse)->sole();
         $this->assertSame('inventory_adjustment', $movement['type_code']);
         $this->assertEquals([5, 3, 200], [$movement['stock_before'], $movement['stock_after'], $movement['amount']]);
@@ -178,7 +178,7 @@ class InventoryAdjustmentTest extends TestCase
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $draft = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
 
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
         $draft->refresh();
 
         $this->assertNull($draft->expense_subject_id);
@@ -195,12 +195,113 @@ class InventoryAdjustmentTest extends TestCase
 
     }
 
+    public function test_adjustment_invoice_has_dedicated_views_and_can_be_edited_after_unapproval(): void
+    {
+        Storage::fake('local');
+        $draft = $this->createDraft(['attachment' => UploadedFile::fake()->create('original.pdf', 5, 'application/pdf')]);
+        $invoice = $draft->invoice;
+        $this->assertSame(InvoiceType::INVENTORY_ADJUSTMENT, $invoice->invoice_type);
+        $this->assertSame(InvoiceStatus::PENDING, $invoice->status);
+        $this->assertTrue($invoice->inventoryAdjustment->is($draft));
+
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.*', 'guard_name' => 'web']));
+        $this->get(route('invoices.all', ['invoice_type' => 'inventory_adjustment']))
+            ->assertOk()->assertSee(route('invoices.show', $invoice));
+        $this->get(route('invoices.create', ['invoice_type' => 'inventory_adjustment']))
+            ->assertRedirect(route('invoices.inventory-adjustments.create'));
+        $this->get(route('invoices.show', $invoice))->assertRedirect(route('invoices.inventory-adjustments.show', $draft));
+        $this->get(route('invoices.edit', $invoice))->assertRedirect(route('invoices.inventory-adjustments.edit', $draft));
+        $this->get(route('invoices.inventory-adjustments.edit', $draft))
+            ->assertOk()->assertViewIs('inventory-adjustments.form')
+            ->assertSee(route('invoices.inventory-adjustments.update', $draft))
+            ->assertSee('value="2.00"', false);
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertNotFound();
+
+        $updateUrl = route('invoices.inventory-adjustments.update', $draft);
+        $data = [
+            'product_id' => $this->product->id,
+            'warehouse_id' => $this->warehouse->id,
+            'expense_subject_id' => $this->expense->id,
+            'reason' => AdjustmentOption::DEFECTIVE->value,
+            'destination' => AdjustmentOption::LOSS->value,
+            'quantity' => 3,
+        ];
+        $originalPath = $draft->attachment_path;
+        $this->put($updateUrl, $data)->assertSessionHasNoErrors();
+        Storage::disk('local')->assertExists($originalPath);
+
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $posted = $draft->refresh()->document;
+        $this->assertTrue($invoice->refresh()->document->is($posted));
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertEquals(300, $invoice->amount);
+        $this->assertEquals(2, $this->stock()->quantity);
+        $this->put($updateUrl, $data)->assertForbidden();
+
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'documents.*', 'guard_name' => 'web']));
+        $this->get(route('documents.edit', $posted))->assertRedirect(route('documents.index'));
+
+        $this->post(route('invoices.inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->refresh()->status);
+        $this->assertNull($invoice->document_id);
+        $this->assertModelMissing($posted);
+        $this->assertDatabaseMissing('transactions', ['document_id' => $posted->id]);
+        $this->assertEquals(5, $this->product->refresh()->quantity);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEmpty(app(WarehouseDashboardService::class)->report()['adjustments']);
+
+        $data['quantity'] = 1;
+        $this->put($updateUrl, $data + ['attachment' => UploadedFile::fake()->create('replacement.pdf', 5, 'application/pdf')])
+            ->assertSessionHasNoErrors();
+        Storage::disk('local')->assertMissing($originalPath);
+        Storage::disk('local')->assertExists($draft->refresh()->attachment_path);
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertEquals(100, $invoice->refresh()->amount);
+        $this->assertEquals(4, $this->stock()->quantity);
+    }
+
+    public function test_unapproving_a_damaged_warehouse_transfer_restores_both_warehouse_costs(): void
+    {
+        $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        $this->stock()->update(['average_cost' => 0]);
+        WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 80]);
+        $draft = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $transfer = $draft->refresh()->warehouseTransfer;
+        $this->assertEquals(93.33, $this->stock($damaged)->average_cost);
+
+        $this->post(route('invoices.inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $draft->invoice->status);
+        $this->assertModelMissing($transfer);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(0, $this->stock()->average_cost);
+        $this->assertEquals(1, $this->stock($damaged)->quantity);
+        $this->assertEquals(80, $this->stock($damaged)->average_cost);
+    }
+
+    public function test_unapproval_with_a_later_product_movement_preserves_posting_and_stock(): void
+    {
+        $draft = $this->createDraft();
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $posted = $draft->refresh()->document;
+        $this->travel(1)->hours();
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-13', 2, 200), 'approved');
+
+        $this->post(route('invoices.inventory-adjustments.unapprove', $draft))->assertSessionHasErrors('status');
+        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->status);
+        $this->assertModelExists($posted);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(140, $this->product->refresh()->average_cost);
+    }
+
     public function test_insufficient_stock_leaves_draft_and_ledger_untouched(): void
     {
         $this->product->update(['oversell' => 1]);
         $draft = $this->createDraft(['quantity' => 6]);
 
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertSessionHasErrors('quantity');
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasErrors('quantity');
 
         $this->assertNull($draft->refresh()->approved_at);
         $this->assertNull($draft->document);
@@ -211,12 +312,12 @@ class InventoryAdjustmentTest extends TestCase
     public function test_adjustment_cannot_be_approved_without_permission_or_in_a_closed_year(): void
     {
         $draft = $this->createDraft();
-        $this->user->revokePermissionTo('warehouses.*');
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertForbidden();
+        $this->user->revokePermissionTo('invoices.inventory-adjustments.*');
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertForbidden();
 
-        $this->user->givePermissionTo('warehouses.*');
+        $this->user->givePermissionTo('invoices.inventory-adjustments.*');
         $this->year->update(['closed_at' => now()]);
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertSessionHasErrors('fiscal_year');
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasErrors('fiscal_year');
         $this->assertNull($draft->refresh()->approved_at);
     }
 
@@ -225,8 +326,8 @@ class InventoryAdjustmentTest extends TestCase
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $loss = $this->createDraft(['quantity' => 1]);
         $transfer = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
-        $this->post(route('warehouses.adjustments-approve', $loss))->assertSessionHasNoErrors();
-        $this->post(route('warehouses.adjustments-approve', $transfer))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.approve', $loss))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.approve', $transfer))->assertSessionHasNoErrors();
 
         $data = FiscalYearService::exportData($this->year->id);
         $importedYear = FiscalYearService::importData($data, ['name' => 'Restored Company', 'fiscal_year' => 1405]);
@@ -237,6 +338,10 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals($importedYear->id, $importedLoss->document->fiscal_year_id);
         $this->assertEquals(0, $importedLoss->document->transactions()->sum('value'));
         $this->assertEquals(100, $importedLoss->unit_cost);
+        $this->assertSame(InvoiceType::INVENTORY_ADJUSTMENT, $importedLoss->invoice->invoice_type);
+        $this->assertSame(InvoiceStatus::APPROVED, $importedLoss->invoice->status);
+        $this->assertTrue($importedLoss->invoice->document->is($importedLoss->document));
+        $this->assertEquals($data['inventory_adjustments'][0]['invoice']['number'], $importedLoss->invoice->number);
 
         $importedTransfer = InventoryAdjustment::where('destination', AdjustmentOption::DAMAGED_WAREHOUSE)->sole();
         $this->assertNotSame($damaged->id, $importedTransfer->warehouseTransfer->to_warehouse_id);
@@ -247,7 +352,7 @@ class InventoryAdjustmentTest extends TestCase
     public function test_linked_document_cannot_be_deleted_independently(): void
     {
         $draft = $this->createDraft();
-        $this->post(route('warehouses.adjustments-approve', $draft))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
 
         $this->expectException(ValidationException::class);
         DocumentService::deleteDocument($draft->document()->sole()->id);
@@ -256,7 +361,7 @@ class InventoryAdjustmentTest extends TestCase
     private function movements(?Warehouse $warehouse = null): Collection
     {
         foreach (['api.access', 'invoices.show'] as $permission) {
-            $this->user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+            $this->user->givePermissionTo(Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']));
         }
         $token = $this->user->createToken('Movements', ['invoices.show'])->plainTextToken;
         $arguments = [
@@ -283,7 +388,7 @@ class InventoryAdjustmentTest extends TestCase
 
     private function createDraft(array $overrides = []): InventoryAdjustment
     {
-        $this->post(route('warehouses.adjustments-store'), $overrides + [
+        $this->post(route('invoices.inventory-adjustments.store'), $overrides + [
             'product_id' => $this->product->id,
             'warehouse_id' => $this->warehouse->id,
             'expense_subject_id' => $this->expense->id,

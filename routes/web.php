@@ -146,16 +146,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('warehouses/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('warehouses.search-products');
     Route::post('warehouses/transfer', [Controllers\WarehouseController::class, 'transfer'])->name('warehouses.transfer.store');
     Route::get('warehouses/transfer-history', [Controllers\WarehouseController::class, 'transferHistory'])->name('warehouses.transfer-history');
-    Route::prefix('warehouses/adjustments')->name('warehouses.adjustments-')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
-        Route::get('/', 'index')->name('index');
-        Route::get('/create', 'create')->name('create');
-        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects')
-            ->withoutMiddleware('check-permission')->middleware('check-permission:warehouses.adjustments-create');
-        Route::post('/', 'store')->name('store');
-        Route::get('/{adjustment}', 'show')->name('show');
-        Route::post('/{adjustment}/approve', 'approve')->name('approve');
-        Route::get('/{adjustment}/attachment', 'download')->name('attachment');
-    });
     Route::resource('warehouses', Controllers\WarehouseController::class);
     Route::resource('product-groups', Controllers\ProductGroupController::class);
     Route::get('services/search-service-group', [Controllers\ServiceController::class, 'searchServiceGroup'])->name('services.search-service-group');
@@ -181,6 +171,22 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
 
     Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
+
+    Route::prefix('invoices/inventory-adjustments')->name('invoices.inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/create', 'create')->name('create');
+        Route::get('/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('search-products')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.create');
+        Route::get('/edit/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('edit-search-products')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.edit');
+        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.create');
+        Route::get('/edit/search-expense-subjects', 'searchExpenseSubjects')->name('edit-search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.edit');
+        Route::post('/', 'store')->name('store');
+        Route::get('/{adjustment}', 'show')->name('show');
+        Route::get('/{adjustment}/edit', 'edit')->name('edit');
+        Route::put('/{adjustment}', 'update')->name('update');
+        Route::post('/{adjustment}/approve', 'approve')->name('approve');
+        Route::post('/{adjustment}/unapprove', 'unapprove')->name('unapprove');
+        Route::get('/{adjustment}/attachment', 'download')->name('attachment');
+    });
 
     Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');

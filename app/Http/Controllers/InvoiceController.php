@@ -58,6 +58,10 @@ class InvoiceController extends Controller
      */
     public function index(Request $request)
     {
+        if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
+            return redirect()->route('invoices.inventory-adjustments.index');
+        }
+
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
         $status = InvoiceStatus::tryFromName($request->status);
 
@@ -200,6 +204,10 @@ class InvoiceController extends Controller
      */
     public function create(Request $request)
     {
+        if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
+            return redirect()->route('invoices.inventory-adjustments.create', $request->only(['product_id', 'warehouse_id']));
+        }
+
         $isBeginningInventory = $request->invoice_type === 'beginning_inventory';
 
         if (! $isBeginningInventory && empty(config('amir.inventory'))) {
@@ -343,6 +351,10 @@ class InvoiceController extends Controller
 
     public function show(Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
     {
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            return redirect()->route('invoices.inventory-adjustments.show', $invoice->inventoryAdjustment()->firstOrFail());
+        }
+
         if ($invoice->invoice_type->isBeginningInventory()) {
             $invoice->load(['warehouse', 'items.itemable']);
             $changeStatusValidation = InvoiceService::getChangeStatusValidation($invoice);
@@ -462,6 +474,10 @@ class InvoiceController extends Controller
      */
     public function edit(Invoice $invoice)
     {
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            return redirect()->route('invoices.inventory-adjustments.edit', $invoice->inventoryAdjustment()->firstOrFail());
+        }
+
         if ($invoice->isSentToMoadian() && ! InvoiceService::canEditSentToMoadian($invoice, auth()->user())) {
             return redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'));
         }
