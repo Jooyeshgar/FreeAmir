@@ -228,6 +228,8 @@ class InvoiceGroupActionTest extends TestCase
         $this->user->givePermissionTo([
             Permission::findOrCreate('invoices.conflicts'),
             Permission::findOrCreate('invoices.group-action'),
+            Permission::findOrCreate('invoices.payments.store'),
+            Permission::findOrCreate('invoices.payments.update'),
         ]);
         $this->get(route('invoices.conflicts', $buyInv2))->assertOk()
             ->assertSeeText(__('Resolve conflicts and deactivate invoice'));
@@ -243,6 +245,25 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
         $this->assertSame($payment->document_id, $payment->fresh()->document_id);
         $this->assertDatabaseHas('documents', ['id' => $payment->document_id]);
+
+        $show = route('invoices.show', $sellInv);
+        $paymentData = ['amount' => 60, 'subject_id' => $cashSubjectId];
+        $this->from($show)->put(route('invoices.payments.update', [$sellInv, $payment]), $paymentData)
+            ->assertRedirect($show)->assertSessionHas('success')->assertSessionMissing('error');
+
+        $updatedPayment = $payment->fresh();
+        $this->assertSame('60.00', $updatedPayment->amount);
+        $this->assertSame(PaymentStatus::APPROVED, $updatedPayment->status);
+        $this->assertSame($payment->document_id, $updatedPayment->document_id);
+        $transactions = $updatedPayment->document->transactions;
+        $this->assertEquals(60, $transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
+        $this->assertEquals(-60, $transactions->where('subject_id', $cashSubjectId)->sum('value'));
+        $this->assertEquals(0, $transactions->sum('value'));
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED_INACTIVE);
+
+        $this->from($show)->post(route('invoices.payments.store', $sellInv), $paymentData)
+            ->assertRedirect($show)->assertSessionHas('error', [__('The invoice must be approved before recording a payment.')]);
+        $this->assertSame(1, $sellInv->payments()->count());
 
         app(GroupActionService::class)->approveInactiveInvoices();
 

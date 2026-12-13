@@ -57,7 +57,8 @@ class PaymentService
         $decision = new InvoiceStatusDecision;
 
         $editingExistingPayment = $editing && $except !== null;
-        if (! $invoice->status->isApproved() && ! ($editingExistingPayment && $invoice->status->isUnapproved())) {
+        $canEditExistingPayment = $editingExistingPayment && ($invoice->status->isUnapproved() || $invoice->status->isApprovedInactive());
+        if (! $invoice->status->isApproved() && ! $canEditExistingPayment) {
             $decision->addMessage('error', __('The invoice must be approved before recording a payment.'));
         }
 
