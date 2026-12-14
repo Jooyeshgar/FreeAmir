@@ -28,8 +28,9 @@
                             <option value="{{ $option->valueName() }}" @selected($status === $option)>{{ $option->isPending() ? __('Draft') : $option->label() }}</option>
                         @endforeach
                     </select>
-                    <x-date-picker name="start_date" :title="__('Start date')" :value="request('start_date')" class="sm:w-36" />
-                    <x-date-picker name="end_date" :title="__('End date')" :value="request('end_date')" class="sm:w-36" />
+                    @php($dateInputType = in_array(app()->getLocale(), ['fa', 'fa_IR'], true) ? 'text' : 'date')
+                    <x-date-picker :type="$dateInputType" name="start_date" :title="__('Start date')" :value="request('start_date')" class="sm:w-36" />
+                    <x-date-picker :type="$dateInputType" name="end_date" :title="__('End date')" :value="request('end_date')" class="sm:w-36" />
                     <button class="btn btn-sm" type="submit">{{ __('Filter') }}</button>
                 </form>
             </div>

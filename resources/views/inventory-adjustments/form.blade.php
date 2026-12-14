@@ -16,8 +16,12 @@
             </div>
             <x-show-message-bags />
             <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
-                    :input_value="old('date', formatDate($date))" required />
+                @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
+                    <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
+                        :input_value="old('date', formatDate($date))" required />
+                @else
+                    <x-date-picker type="date" name="date" :title="__('Date')" :value="old('date', $date->toDateString())" required />
+                @endif
                 <div class="self-end">
                     @include('invoices.forms.warehouse-select', [
                         'warehouseClass' => 'w-full',
@@ -80,9 +84,11 @@
     </div>
 
     @push('scripts')
-        <script type="module">
-            jalaliDatepicker.startWatch({ persianDigits: true });
-        </script>
+        @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
+            <script type="module">
+                jalaliDatepicker.startWatch({ persianDigits: true });
+            </script>
+        @endif
         <script>
             function inventoryAdjustmentForm(rows, prices, settings) {
                 let nextKey = 0;

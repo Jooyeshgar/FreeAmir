@@ -133,6 +133,19 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('warehouses.index'))->assertOk()->assertDontSee(url('/inventory_adjustment'));
     }
 
+    public function test_english_forms_use_gregorian_dates(): void
+    {
+        app()->setLocale('en');
+        $date = '2026-12-11';
+        $draft = $this->createDraft(['date' => $date]);
+
+        $this->get(route('invoices.inventory-adjustments.edit', $draft))
+            ->assertOk()->assertSee('type="date" name="date"', false)->assertSee('value="'.$date.'"', false);
+        $this->get(route('invoices.inventory-adjustments.index', ['start_date' => $date, 'end_date' => $date]))
+            ->assertOk()->assertSee('type="date" name="start_date"', false)->assertSee('type="date" name="end_date"', false)
+            ->assertSee(route('invoices.inventory-adjustments.show', $draft));
+    }
+
     public function test_adjustment_deletion_requires_unapproval_and_removes_lines_and_attachment(): void
     {
         Storage::fake('local');
