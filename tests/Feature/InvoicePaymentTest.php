@@ -306,12 +306,12 @@ class InvoicePaymentTest extends TestCase
         $this->assertModelExists($payment);
         $this->assertDatabaseHas('documents', ['id' => $documentId]);
 
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), ['amount' => 10, 'subject_id' => $subject])
+        $this->put(route('payments.update', [$invoice, $payment]), ['amount' => 10, 'subject_id' => $subject])
             ->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect($show);
         $this->assertSame($documentId, $payment->fresh()->document_id);
         $this->assertEqualsWithDelta(0, $payment->fresh()->document->transactions()->sum('value'), 0.001);
 
-        $this->delete(route('invoices.payments.destroy', [$invoice, $secondPayment]))->assertRedirect($show);
+        $this->delete(route('payments.destroy', [$invoice, $secondPayment]))->assertRedirect($show);
         $this->assertModelMissing($secondPayment);
         $this->assertDatabaseMissing('documents', ['id' => $secondPayment->document_id]);
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);

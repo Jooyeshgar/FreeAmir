@@ -228,8 +228,8 @@ class InvoiceGroupActionTest extends TestCase
         $this->user->givePermissionTo([
             Permission::findOrCreate('invoices.conflicts'),
             Permission::findOrCreate('invoices.group-action'),
-            Permission::findOrCreate('invoices.payments.store'),
-            Permission::findOrCreate('invoices.payments.update'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.update'),
         ]);
         $this->get(route('invoices.conflicts', $buyInv2))->assertOk()
             ->assertSeeText(__('Resolve conflicts and deactivate invoice'));
@@ -248,7 +248,7 @@ class InvoiceGroupActionTest extends TestCase
 
         $show = route('invoices.show', $sellInv);
         $paymentData = ['amount' => 60, 'subject_id' => $cashSubjectId];
-        $this->from($show)->put(route('invoices.payments.update', [$sellInv, $payment]), $paymentData)
+        $this->from($show)->put(route('payments.update', [$sellInv, $payment]), $paymentData)
             ->assertRedirect($show)->assertSessionHas('success')->assertSessionMissing('error');
 
         $updatedPayment = $payment->fresh();
@@ -261,7 +261,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertEquals(0, $transactions->sum('value'));
         $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED_INACTIVE);
 
-        $this->from($show)->post(route('invoices.payments.store', $sellInv), $paymentData)
+        $this->from($show)->post(route('payments.store', $sellInv), $paymentData)
             ->assertRedirect($show)->assertSessionHas('error', [__('The invoice must be approved before recording a payment.')]);
         $this->assertSame(1, $sellInv->payments()->count());
 
