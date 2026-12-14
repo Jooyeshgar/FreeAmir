@@ -148,7 +148,7 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('name="date" value="'.toEnglish(formatDate(now())).'"', false)
             ->assertSee('role="table" aria-label="'.__('Items').'"', false)
             ->assertSee('role="columnheader">'.__('Quantity').'</div>', false)
-            ->assertSee('popover="manual"', false)
+            ->assertSee('@scroll.window.capture="positionDropdown()"', false)
             ->assertSee('aria-label="'.__('Unit Cost').'" readonly', false)
             ->assertSee('aria-label="'.__('Total').'" readonly', false);
 

@@ -1,9 +1,9 @@
-<x-card class="min-w-0 max-w-full rounded-2xl w-full" class_body="p-0 pt-0 mt-4">
+<x-card class="rounded-2xl w-full" class_body="p-4">
     <div class="invoice-transactions-scroll max-w-full" x-data="{ selectBoxFactory: inventoryAdjustmentProductSelect }"
         @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
-        <div class="mx-auto min-h-96 min-w-[54rem] max-w-[59rem]">
+        <div class="min-h-96 w-full min-w-[49rem]">
             <div role="table" aria-label="{{ __('Items') }}"
-                class="[--adjustment-columns:2rem_minmax(9rem,12rem)_minmax(12rem,16rem)_repeat(3,8rem)]">
+                class="[--adjustment-columns:2rem_minmax(6rem,16rem)_minmax(12rem,1fr)_repeat(3,8rem)]">
                 <div role="row"
                     class="grid grid-cols-[var(--adjustment-columns)] items-center gap-2 px-4 pt-3 text-center text-sm text-gray-500">
                     <div role="columnheader"><span aria-hidden="true">*</span><span class="sr-only">#</span></div>
@@ -42,15 +42,18 @@
                                 </button>
                             </div>
                             <div role="cell" class="min-w-0">
-                                <x-select-box factory="inventoryAdjustmentProductSelect" :overlay="true" url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
+                                <x-select-box factory="inventoryAdjustmentProductSelect" url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
                                     :options="[['headerGroup' => 'product', 'options' => $products]]"
                                     x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
+                                    @resize.window="positionDropdown()" @scroll.window.capture="positionDropdown()"
+                                    @keydown.escape.stop="close(); trigger().focus({ preventScroll: true })"
                                     @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
                                 <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
                             </div>
                             <div role="cell">
                                 <x-text-input x-model="row.desc" maxlength="2000" :placeholder="__('description')"
                                     aria-label="{{ __('description') }}" x-bind:name="'transactions[' + index + '][desc]'"
+                                    x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     label_class="w-full" input_class="border-white" />
                             </div>
                             <div role="cell">
@@ -58,12 +61,14 @@
                                     aria-label="{{ __('Quantity') }}" required
                                     x-bind:name="'transactions[' + index + '][quantity]'"
                                     x-bind:value="$store.utils.localizeNumber(row.quantity)"
+                                    x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     @input="updateQuantity(row, $event.target)" label_class="w-full"
                                     input_class="border-white tabular-nums" />
                             </div>
                             <div role="cell">
                                 <x-text-input :aria-label="__('Unit Cost')" readonly dir="ltr"
                                     x-bind:value="row.product_id ? format(unitCost(row)) : '—'"
+                                    x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     label_class="w-full" input_class="border-white tabular-nums" />
                             </div>
                             <div role="cell">

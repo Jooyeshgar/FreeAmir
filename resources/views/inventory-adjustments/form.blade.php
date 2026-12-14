@@ -162,11 +162,20 @@
                 } = picker;
 
                 return Object.assign(picker, {
+                    trigger() {
+                        return this.$root.querySelector('button');
+                    },
+                    dropdown() {
+                        return this.$refs.optionsList.parentElement;
+                    },
                     init() {
                         init.call(this);
+                        this.trigger().setAttribute('aria-expanded', 'false');
                         this.$watch('open', open => {
-                            const dropdown = this.$refs.dropdown;
+                            const dropdown = this.dropdown();
+                            this.trigger().setAttribute('aria-expanded', String(open));
                             if (open) {
+                                dropdown.setAttribute('popover', 'manual');
                                 this.positionDropdown();
                                 dropdown.showPopover();
                                 this.$nextTick(() => this.$refs.searchInput.focus({ preventScroll: true }));
@@ -181,8 +190,7 @@
                     positionDropdown() {
                         if (!this.open) return;
 
-                        const trigger = this.$refs.trigger;
-                        const dropdown = this.$refs.dropdown;
+                        const trigger = this.trigger();
                         const rect = trigger.getBoundingClientRect();
                         const gap = 4;
                         const width = Math.min(Math.max(rect.width, 224), window.innerWidth - 2 * gap);
@@ -193,7 +201,10 @@
                         const opensAbove = roomBelow < 240 && roomAbove > roomBelow;
                         const availableHeight = Math.max(0, opensAbove ? roomAbove : roomBelow);
 
-                        Object.assign(dropdown.style, {
+                        Object.assign(this.dropdown().style, {
+                            position: 'fixed',
+                            margin: '0',
+                            right: 'auto',
                             width: width + 'px',
                             left: left + 'px',
                             top: opensAbove ? 'auto' : rect.bottom + gap + 'px',
