@@ -17,6 +17,7 @@ use App\Models\AiTokenUsage;
 use App\Models\Bank;
 use App\Models\BankAccount;
 use App\Models\Company;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -658,7 +659,10 @@ class AiAgentChatTest extends TestCase
             'fiscal_year_id' => $this->fiscalYear->id, 'code' => '068', 'parent_id' => null, 'is_permanent' => true,
             'name' => 'Partners', 'type' => 3,
         ]);
-        config(['amir.partners_current' => $partners->id]);
+        Config::upsert([[
+            'type' => 3, 'category' => 1, 'key' => 'partners_current', 'value' => (string) $partners->id,
+            'desc' => 'جاری شرکا', 'fiscal_year_id' => $this->fiscalYear->id,
+        ]], ['key', 'fiscal_year_id'], ['value']);
         $cash = Subject::findOrFail((int) config('amir.cash_book'));
 
         foreach ([
