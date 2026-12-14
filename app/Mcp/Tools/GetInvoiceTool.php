@@ -7,6 +7,7 @@ use App\Mcp\Support\ContextResolver;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Response;
 
@@ -97,7 +98,7 @@ class GetInvoiceTool extends AccountingTool
                     'external_reference_id' => $match->external_reference_id,
                     'invoice_type' => $match->invoice_type?->valueName(),
                     'date' => $match->date?->format('Y-m-d'),
-                    'amount' => ListInvoicesTool::decimalAmount($match->amount),
+                    'amount' => InvoiceService::decimalAmount($match->amount),
                 ])->values()->all(),
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         }
@@ -106,10 +107,10 @@ class GetInvoiceTool extends AccountingTool
         $invoice->load(['payments' => fn ($query) => $query->orderBy('id'), 'payments.settlementSubjectRelation', 'payments.document:id,number']);
         $invoice->payments->whereNull('settlement_subject_id')->loadMissing(['document.transactions.subject', 'payer.subject']);
 
-        $items = ListInvoicesTool::formatItems($invoice);
+        $items = InvoiceService::formatItems($invoice);
 
         $shipDate = $invoice->ship_date?->format('Y-m-d');
-        $summary = ListInvoicesTool::formatSummary($invoice, $currency, $canReadCustomers);
+        $summary = InvoiceService::formatSummary($invoice, $currency, $canReadCustomers);
 
         return $this->success([
             'fiscal_year_id' => (int) $fiscalYear->id,

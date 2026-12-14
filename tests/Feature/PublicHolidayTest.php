@@ -98,9 +98,11 @@ class PublicHolidayTest extends TestCase
         $response->assertRedirect(route('salary.public-holidays.index'));
         $response->assertSessionHas('success');
 
+        // A Gregorian input (year >= 1700) is stored as-is; only Jalali
+        // inputs are converted, regardless of the active locale.
         $this->assertDatabaseHas('public_holidays', [
             'fiscal_year_id' => $this->fiscalYearId,
-            'date' => jalali_to_gregorian_date('2026-03-21', '-', '-'),
+            'date' => '2026-03-21',
             'name' => 'Nowruz',
         ]);
     }
