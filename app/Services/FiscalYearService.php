@@ -14,6 +14,7 @@ use App\Enums\EmployeeInsuranceType;
 use App\Enums\EmployeeMaritalStatus;
 use App\Enums\EmployeeNationality;
 use App\Enums\FiscalYearSection;
+use App\Enums\InventoryAdjustment as AdjustmentOption;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\PaymentStatus;
@@ -269,6 +270,8 @@ class FiscalYearService
      */
     public static function importData(array $importData, array $newFiscalYearData): FiscalYear
     {
+        self::validateInventoryLossPostings($importData);
+
         $sectionsToImport = array_intersect(
             array_keys(self::getAvailableSections()),
             array_keys($importData)
@@ -974,7 +977,46 @@ class FiscalYearService
                 ->get()->toArray();
         }
 
+        self::validateInventoryLossPostings($sourceData);
+
         return $sourceData;
+    }
+
+    private static function validateInventoryLossPostings(array $data): void
+    {
+        $losses = collect($data['inventory-adjustments'] ?? [])
+            ->where('destination', AdjustmentOption::LOSS->value)->whereNotNull('approved_at')->keyBy('id');
+        $documents = collect($data['documents'] ?? [])->where('documentable_type', InventoryAdjustment::class);
+        if ($losses->isEmpty() && $documents->isEmpty()) {
+            return;
+        }
+
+        $error = __('Include Subjects, Products, and Documents together to preserve approved inventory loss postings.');
+        $fields = ['tables_to_copy' => $error];
+        if (! isset($data['subjects'], $data['products'], $data['documents'])
+            || $documents->contains(fn (array $document) => ! $losses->has($document['documentable_id']))) {
+            throw ValidationException::withMessages($fields);
+        }
+
+        $subjectIds = collect($data['subjects'])->keyBy('id');
+        $transactions = collect($data['transactions'] ?? [])->groupBy('document_id');
+        $lossInvoices = $losses->groupBy(fn (array $loss) => isset($loss['invoice']['id'])
+            ? 'invoice:'.$loss['invoice']['id']
+            : 'adjustment:'.$loss['id']);
+        $documentsByLoss = $documents->groupBy('documentable_id');
+
+        foreach ($lossInvoices as $lines) {
+            $postings = $lines->flatMap(fn (array $line) => $documentsByLoss->get($line['id'], []));
+            if ($postings->count() !== 1) {
+                throw ValidationException::withMessages($fields);
+            }
+
+            $entries = $transactions->get($postings->first()['id'], collect());
+            if ($entries->count() < 2 * $lines->count()
+                || $entries->contains(fn (array $entry) => ! $subjectIds->has($entry['subject_id']))) {
+                throw ValidationException::withMessages($fields);
+            }
+        }
     }
 
     /**

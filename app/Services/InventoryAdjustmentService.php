@@ -54,10 +54,8 @@ class InventoryAdjustmentService
             ]);
             $rows = array_values($data['transactions']);
             $products = Product::whereKey(array_column($rows, 'product_id'))->get()->keyBy('id');
-            $warehouseCosts = (int) $data['destination'] === AdjustmentOption::DAMAGED_WAREHOUSE->value
-                ? WarehouseProductStock::query()->where('warehouse_id', $data['warehouse_id'])
-                    ->whereIn('product_id', $products->keys())->pluck('average_cost', 'product_id')
-                : collect();
+            $warehouseCosts = WarehouseProductStock::query()->where('warehouse_id', $data['warehouse_id'])
+                ->whereIn('product_id', $products->keys())->pluck('average_cost', 'product_id');
             $invoice->fill([
                 'warehouse_id' => $data['warehouse_id'],
                 'date' => $data['date'],
@@ -83,8 +81,11 @@ class InventoryAdjustmentService
                 }
                 $line->save();
                 $primary ??= $line;
-                $warehouseCost = (float) $warehouseCosts->get($line->product_id);
-                $price = $warehouseCost > 0 ? $warehouseCost : (float) $products[$line->product_id]->average_cost;
+                $warehouseCost = $warehouseCosts->get($line->product_id);
+                $price = (float) $products[$line->product_id]->average_cost;
+                if ($warehouseCost !== null && ($line->destination === AdjustmentOption::LOSS || (float) $warehouseCost > 0)) {
+                    $price = (float) $warehouseCost;
+                }
                 self::createItem($invoice, $line, $row['desc'] ?? null, $price);
             }
             $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
@@ -266,7 +267,7 @@ class InventoryAdjustmentService
         }
 
         $line->source_stock_before = $stock->quantity;
-        $line->unit_cost = $product->average_cost ?? 0;
+        $line->unit_cost = $stock->average_cost;
         $amount = self::lineAmount($line, (float) $line->unit_cost);
         $stock->decrement('quantity', $quantity);
         $product->decrement('quantity', $quantity);

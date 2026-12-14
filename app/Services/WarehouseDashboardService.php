@@ -667,7 +667,7 @@ class WarehouseDashboardService
 
         foreach ($losses as $productId => $productLosses) {
             $quantities[$productId] ??= (float) $productLosses->first()->stock_before;
-            $quantities[$productId] -= (float) $productLosses->where('approved_at', '<=', $to)->sum('quantity');
+            $quantities[$productId] -= (float) $productLosses->where('invoice.date', '<=', $to)->sum('quantity');
             $productsWithHistory[$productId] = true;
         }
 

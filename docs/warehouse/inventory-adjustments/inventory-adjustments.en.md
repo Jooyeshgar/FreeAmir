@@ -20,7 +20,7 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 
 Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the cost available at posting and applies all rows together.
 
-- **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the selected expense account and credits the product's inventory account at the product's moving average cost at approval. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
+- **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the selected expense account and credits the product's inventory account at the source warehouse's moving average cost at approval. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
 - **Damaged warehouse** transfers the quantity and its value to the damaged warehouse. Total product stock and value stay the same, and the transfer creates no expense entry.
 
 Open the approved adjustment to see the approval details and the linked accounting document or warehouse transfer. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
