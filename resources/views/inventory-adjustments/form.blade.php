@@ -21,13 +21,9 @@
             <x-show-message-bags />
             <x-card class_body="p-4">
                 <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                    @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
-                        <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
-                            :input_value="toEnglish(old('date', formatDate($date)))"
-                            @input="$event.target.value = $store.utils.convertToEnglish($event.target.value)" required />
-                    @else
-                        <x-date-picker type="date" name="date" :title="__('Date')" :value="old('date', $date->toDateString())" required />
-                    @endif
+                    <x-text-input data-jdp title="{{ __('date') }}" input_name="date" placeholder="{{ __('date') }}" readonly
+                        input_value="{{ old('date') ?? convertToJalali($invoice->date ?? now(), true) }}"
+                        label_text_class="text-gray-500 text-nowrap" input_class="datePicker"></x-text-input>
                     <div class="min-w-0">
                         @include('invoices.forms.warehouse-select', [
                             'warehouseClass' => 'w-full',
@@ -71,7 +67,7 @@
             @include('invoices.forms.inventory_adjustment')
 
             <x-card class="w-full rounded-2xl" class_body="p-4">
-                <div class="w-1/2">
+                <div class="w-1/3">
                     <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
                     <input class="file-input file-input-bordered w-full" id="adjustment-attachment" name="attachment"
                         type="file" accept=".jpg,.jpeg,.png,.pdf" aria-describedby="adjustment-file-types">
