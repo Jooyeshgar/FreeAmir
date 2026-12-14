@@ -152,7 +152,10 @@
                 @if ($activeStep === 'banks')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Bank accounts') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Bank accounts') }}</h2>
+                            <x-user-guide-link source="management/finance/bank-accounts/bank-accounts.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Define your business bank accounts here so you can enter their opening balances in the opening document. Cash and petty cash accounts are already created by default.') }}
                         </p>
@@ -205,7 +208,10 @@
                 @elseif ($activeStep === 'customers')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Customers & suppliers') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Customers & suppliers') }}</h2>
+                            <x-user-guide-link source="customers/customers/customers.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Add customers or suppliers who have an opening debit or credit balance at the start of the fiscal year.') }}
                         </p>
@@ -258,7 +264,10 @@
                 @elseif ($activeStep === 'partners')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Partners & shareholders') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Partners & shareholders') }}</h2>
+                            <x-user-guide-link source="management/finance/subjects/subjects.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Add each partner or shareholder so a dedicated sub-account is created under Partners Current Account (:code) for tracking their opening balances and drawings.', ['code' => $partnersRoot ? formatCode($partnersRoot->code) : '—']) }}
                         </p>
@@ -332,7 +341,10 @@
                 @elseif ($activeStep === 'inventory')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ $steps[$currentIndex]['title'] }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ $steps[$currentIndex]['title'] }}</h2>
+                            <x-user-guide-link source="invoices/beginning-inventory/beginning-inventory.md" />
+                        </div>
                         @if ($permissions['invoicesView'])
                             <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                                 {{ __('If you hold physical inventory at the start of the year, define your products first and then record a Beginning Inventory invoice before issuing any regular purchase or sales invoices.') }}
