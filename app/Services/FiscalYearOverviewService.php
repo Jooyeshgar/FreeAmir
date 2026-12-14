@@ -77,7 +77,7 @@ class FiscalYearOverviewService
      */
     public function totalBuyAmount(): float
     {
-        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->whereIn('status', InvoiceStatus::approvedOrSettled())->sum('amount');
+        return (float) Invoice::query()->where('invoice_type', InvoiceType::BUY)->where('status', InvoiceStatus::APPROVED)->sum('amount');
     }
 
     public function totalWarehouseValue(): float
@@ -141,7 +141,7 @@ class FiscalYearOverviewService
     {
         $baseQuery = InvoiceItem::query()
             ->whereHas('invoice', fn ($q) => $q->where('invoice_type', $invoiceType)
-                ->whereIn('status', InvoiceStatus::approvedOrSettled()))
+                ->where('status', InvoiceStatus::APPROVED))
             ->with('itemable')
             ->selectRaw('itemable_type, itemable_id, SUM(amount) as total_amount')
             ->groupBy('itemable_type', 'itemable_id');
@@ -432,7 +432,7 @@ class FiscalYearOverviewService
     public function popularProductsAndServices()
     {
         return InvoiceItem::whereHas('invoice', fn ($q) => $q->where('invoice_type', InvoiceType::SELL)
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
         )->with('itemable')
             ->selectRaw('itemable_type, itemable_id, SUM(quantity) as total_quantity')
             ->groupBy('itemable_type', 'itemable_id')

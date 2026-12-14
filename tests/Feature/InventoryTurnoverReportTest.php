@@ -173,13 +173,13 @@ class InventoryTurnoverReportTest extends TestCase
         $this->assertEquals(120, $row['exported_balance']);
     }
 
-    public function test_report_includes_only_approved_or_settled_invoice_statuses(): void
+    public function test_report_includes_only_approved_invoice_statuses(): void
     {
-        $this->movement(InvoiceType::BEGINNING_INVENTORY, '2026-01-01', 3, -300, 1, InvoiceStatus::PARTIALLY_PAID);
-        $this->movement(InvoiceType::BEGINNING_INVENTORY, '2026-01-02', 4, -400, 2, InvoiceStatus::PAID);
+        $this->movement(InvoiceType::BEGINNING_INVENTORY, '2026-01-01', 3, -300, 1, InvoiceStatus::APPROVED);
+        $this->movement(InvoiceType::BEGINNING_INVENTORY, '2026-01-02', 4, -400, 2, InvoiceStatus::APPROVED);
         $this->movement(InvoiceType::BEGINNING_INVENTORY, '2026-01-03', 50, -5000, 3, InvoiceStatus::UNAPPROVED);
-        $this->movement(InvoiceType::BUY, '2026-02-05', 2, -220, 4, InvoiceStatus::PAID);
-        $this->movement(InvoiceType::SELL, '2026-02-10', 1, 110, 5, InvoiceStatus::PARTIALLY_PAID);
+        $this->movement(InvoiceType::BUY, '2026-02-05', 2, -220, 4, InvoiceStatus::APPROVED);
+        $this->movement(InvoiceType::SELL, '2026-02-10', 1, 110, 5, InvoiceStatus::APPROVED);
         $this->movement(InvoiceType::BUY, '2026-02-15', 60, -6000, 6, InvoiceStatus::READY_TO_APPROVE);
 
         $row = app(InventoryTurnoverService::class)->report([
@@ -393,7 +393,7 @@ class InventoryTurnoverReportTest extends TestCase
             'vat' => 0,
             'amount' => abs($balance),
         ]);
-        if ($status->isApprovedOrSettled()) {
+        if ($status->isApproved()) {
             Transaction::create([
                 'document_id' => $document->id,
                 'subject_id' => $this->product->inventory_subject_id,

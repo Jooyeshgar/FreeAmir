@@ -58,6 +58,7 @@
                             <th class="px-4 py-2">{{ __('Price') }} ({{ config('amir.currency') ?? __('Rial') }})
                             </th>
                             <th class="px-4 py-2">{{ __('Status') }}</th>
+                            <th class="px-4 py-2">{{ __('Payment') }}</th>
                             <th class="px-4 py-2">{{ __('Action') }}</th>
                         </tr>
                     </thead>
@@ -98,7 +99,8 @@
                                 <td class="px-4 py-2">
                                     {{ isset($invoice->amount) ? formatNumber($invoice->amount - $invoice->subtraction) : '' }}
                                 </td>
-                                <td class="px-4 py-2">{{ $invoice->status?->label() ?? '' }}</td>
+                                <td class="px-4 py-2"><x-invoice-list-status :invoice="$invoice" /></td>
+                                <td class="px-4 py-2"><x-invoice-list-payment-status :invoice="$invoice" /></td>
                                 <td class="px-4 py-2 whitespace-nowrap">
                                     <a href="{{ route('invoices.show', $invoice) }}" target="_blank" rel="noopener"
                                         class="btn btn-sm btn-info">{{ __('Show') }}</a>

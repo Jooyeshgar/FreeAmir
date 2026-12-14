@@ -1579,6 +1579,13 @@ class FiscalYearService
                 continue;
             }
 
+            // Older archives used payment states for approved invoices and ancillary costs.
+            if ($enumClass === InvoiceStatus::class && in_array($data[$attribute], [8, 9, '8', '9', 'partially_paid', 'paid', 'PARTIALLY_PAID', 'PAID'], true)) {
+                $data[$attribute] = InvoiceStatus::APPROVED;
+
+                continue;
+            }
+
             $data[$attribute] = $enumClass::fromName($data[$attribute]);
         }
 

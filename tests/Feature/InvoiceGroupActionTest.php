@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
@@ -218,22 +219,22 @@ class InvoiceGroupActionTest extends TestCase
 
         $this->assertFalse($paymentDecision->hasErrors());
         $this->assertFalse(app(PaymentService::class)->approvePayment($this->user, $sellInv->payments()->latest('id')->firstOrFail())->hasErrors());
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED);
+
+        $payment = $sellInv->payments()->sole();
+        $this->assertNotNull($payment->document_id);
 
         $this->withoutVite();
         $this->user->givePermissionTo([
             Permission::findOrCreate('invoices.conflicts'),
             Permission::findOrCreate('invoices.group-action'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.update'),
         ]);
-        $action = route('invoices.group-action', $buyInv2);
-        $conflicts = route('invoices.conflicts', $buyInv2);
-        $this->post($action)->assertRedirect($conflicts)
-            ->assertSessionHas('warning')->assertSessionHas('confirm_payment_reversal', true);
-        $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
-        $this->assertNotNull($sellInv->payments()->sole()->document_id);
-        $this->get($conflicts)->assertOk()->assertSee('name="confirm_payment_reversal"', false);
-        $this->post($action, ['confirm_payment_reversal' => true])->assertRedirect(route('invoices.show', $buyInv2));
+        $this->get(route('invoices.conflicts', $buyInv2))->assertOk()
+            ->assertSeeText(__('Resolve conflicts and deactivate invoice'));
+        $this->post(route('invoices.group-action', $buyInv2))
+            ->assertRedirect(route('invoices.show', $buyInv2))->assertSessionMissing('warning');
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED_INACTIVE);
@@ -241,13 +242,38 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertInvoiceStatus($returnBuyInv->id, InvoiceStatus::APPROVED_INACTIVE);
         $this->assertInvoiceStatus($returnSellInv->id, InvoiceStatus::APPROVED_INACTIVE);
 
+        $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+        $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+        $this->assertDatabaseHas('documents', ['id' => $payment->document_id]);
+
+        $show = route('invoices.show', $sellInv);
+        $paymentData = ['amount' => 60, 'subject_id' => $cashSubjectId];
+        $this->from($show)->put(route('payments.update', [$sellInv, $payment]), $paymentData)
+            ->assertRedirect($show)->assertSessionHas('success')->assertSessionMissing('error');
+
+        $updatedPayment = $payment->fresh();
+        $this->assertSame('60.00', $updatedPayment->amount);
+        $this->assertSame(PaymentStatus::APPROVED, $updatedPayment->status);
+        $this->assertSame($payment->document_id, $updatedPayment->document_id);
+        $transactions = $updatedPayment->document->transactions;
+        $this->assertEquals(60, $transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
+        $this->assertEquals(-60, $transactions->where('subject_id', $cashSubjectId)->sum('value'));
+        $this->assertEquals(0, $transactions->sum('value'));
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED_INACTIVE);
+
+        $this->from($show)->post(route('payments.store', $sellInv), $paymentData)
+            ->assertRedirect($show)->assertSessionHas('error', [__('The invoice must be approved before recording a payment.')]);
+        $this->assertSame(1, $sellInv->payments()->count());
+
         app(GroupActionService::class)->approveInactiveInvoices();
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED);
-        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::PAID);
+        $this->assertInvoiceStatus($sellInv->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($returnBuyInv->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($returnSellInv->id, InvoiceStatus::APPROVED);
+        $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+        $this->assertSame($payment->document_id, $payment->fresh()->document_id);
     }
 
     public function test_approve_inactive_invoices_uses_date_then_id_when_same_day_numbers_are_reversed(): void

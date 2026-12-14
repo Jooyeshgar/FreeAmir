@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Enums\ChequeType;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
-use App\Enums\PaymentStatus;
 use App\Extensions\InvoiceExtensionRegistry;
 use App\Http\Requests\StoreInvoiceRequest;
 use App\Models\Bank;
@@ -61,7 +61,10 @@ class InvoiceController extends Controller
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
         $status = InvoiceStatus::tryFromName($request->status);
 
-        $builder = Invoice::with(['customer', 'document', 'voidInvoice', 'payments', 'fiscalYear', 'moadianHistories'])
+        $builder = Invoice::with(['customer', 'document', 'voidInvoice', 'fiscalYear', 'moadianHistories'])
+            ->withExists('payments')
+            ->withSum('postedPayments', 'amount')
+            ->withSum('approvedAncillaryCosts', 'amount')
             ->orderByDesc('date')
             ->orderByDesc('number');
 
@@ -116,6 +119,8 @@ class InvoiceController extends Controller
 
         $direction = $request->input('direction') === 'asc' ? 'asc' : 'desc';
         $builder = Invoice::with(['customer', 'document', 'fiscalYear'])
+            ->withSum('postedPayments', 'amount')
+            ->withSum('approvedAncillaryCosts', 'amount')
             ->orderBy('date', $direction)
             ->orderBy('number', $direction)
             ->orderBy('id', $direction);
@@ -376,9 +381,9 @@ class InvoiceController extends Controller
         $settlementSubjects = $paymentService->settlementSubjects();
         $paymentModalSubject = old('subject_id') ? Subject::find(old('subject_id')) : null;
         $paidAmount = $paymentService->paidAmount($invoice);
-        $remainingAmount = $paymentService->remainingAmount($invoice);
-        $hasApprovedPayments = $invoice->payments->contains(fn ($payment) => $payment->status === PaymentStatus::APPROVED && ! $payment->cheque_id && $payment->document_id !== null
-        );
+        $payableAmount = $paymentService->payableAmount($invoice);
+        $remainingAmount = max($payableAmount - $paidAmount, 0.0);
+        $paymentStatus = InvoicePaymentStatus::fromAmounts($paidAmount, $payableAmount);
         $chequeDirection = $chequeService->directionForInvoice($invoice);
         $chequeBanks = $chequeDirection && $chequeDirection !== ChequeType::PAYABLE ? Bank::orderBy('name')->get() : collect();
         $chequeBankAccounts = $chequeDirection ? BankAccount::with('bank')->orderBy('name')->get() : collect();
@@ -416,7 +421,7 @@ class InvoiceController extends Controller
 
         $fiscalYears = auth()->user()->fiscalYears()->with('company')->where('fiscal_years.id', '!=', getActiveFiscalYear())->orderByDesc('year')->get();
 
-        return view('invoices.show', compact('invoice', 'changeStatusValidation', 'isServiceBuy', 'isReturnServiceBuy', 'isMoadianSendable', 'paymentDecision', 'settlementSubjects', 'paymentModalSubject', 'paidAmount', 'remainingAmount', 'hasApprovedPayments', 'chequeDirection', 'chequeBanks', 'chequeBankAccounts', 'chequebooks', 'chequePaymentModalState', 'fiscalYears', 'canCreateAncillaryCost'));
+        return view('invoices.show', compact('invoice', 'changeStatusValidation', 'isServiceBuy', 'isReturnServiceBuy', 'isMoadianSendable', 'paymentDecision', 'settlementSubjects', 'paymentModalSubject', 'paidAmount', 'remainingAmount', 'paymentStatus', 'chequeDirection', 'chequeBanks', 'chequeBankAccounts', 'chequebooks', 'chequePaymentModalState', 'fiscalYears', 'canCreateAncillaryCost'));
     }
 
     public function updateBookmark(Request $request, Invoice $invoice): RedirectResponse
@@ -443,7 +448,7 @@ class InvoiceController extends Controller
         $invoice->load('fiscalYear.company', 'customer', 'items.itemable');
         $autoPrint = $request->boolean('autoprint');
 
-        if ($invoice->invoice_type->isBeginningInventory() || ! $invoice->status->isApprovedOrSettled()) {
+        if ($invoice->invoice_type->isBeginningInventory() || ! $invoice->status->isApproved()) {
             return view('invoices.draft', compact('invoice', 'autoPrint'));
         }
 
@@ -565,6 +570,7 @@ class InvoiceController extends Controller
             $token = app(InvoiceNumberService::class)->confirmationToken(InvoiceType::VOID->valueName(), $number, $date, $invoice->id);
             $confirmation = $request->input('confirm_number_order');
             $confirmed = ! $request->expectsJson() && is_string($confirmation) && hash_equals($token, $confirmation);
+            $approved = $request->has('approve') && $request->user()->can('invoices.approve') && $invoice->status->isUnapproved();
 
             $warning = $this->invoiceService->updateVoidMetadata(
                 $invoice,
@@ -583,7 +589,14 @@ class InvoiceController extends Controller
                 return redirect()->route('invoices.edit', $invoice)
                     ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
                     ->with('number_order_warning', $warning)
-                    ->with('number_order_token', $token);
+                    ->with('number_order_token', $token)
+                    ->with('number_order_approve', $approved);
+            }
+
+            $invoice->refresh();
+
+            if ($approved) {
+                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', $invoice));
             }
 
             return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
@@ -601,7 +614,7 @@ class InvoiceController extends Controller
 
         $approved = $request->has('approve') && auth()->user()->can('invoices.approve');
         $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
-        $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApprovedOrSettled());
+        $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApproved());
 
         $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian);
 
@@ -666,19 +679,17 @@ class InvoiceController extends Controller
         $isBeginningInventory = $invoice->invoice_type->isBeginningInventory();
         $indexType = $invoice->invoice_type->valueName();
 
-        if ($isBeginningInventory && $invoice->status->isApprovedOrSettled()) {
+        if ($isBeginningInventory && $invoice->status->isApproved()) {
             return redirect()->route('invoices.index', ['invoice_type' => $indexType])->with('error', __('Only unapproved and unpaided invoices can be deleted.'));
-        }
-
-        if ($invoice->status->isApprovedOrSettled() && ! $request->boolean('confirm')) {
-            return redirect()->back()->with('warning', __('Deleting this paid or partially paid invoice will remove its payments and accounting documents. Please confirm this action.'));
         }
 
         if (! $isBeginningInventory && $invoice->ancillaryCosts()->exists() && $invoice->ancillaryCosts->every(fn ($ac) => $ac->status->isApproved())) {
             return redirect()->route('invoices.index', ['invoice_type' => $indexType])->with('error', __('Invoice has associated approved ancillary costs and cannot be deleted.'));
         }
 
-        InvoiceService::deleteInvoice($invoice->id);
+        if (! InvoiceService::deleteInvoice($invoice->id, $request->boolean('confirm'))) {
+            return redirect()->back()->with('warning', __('Deleting this invoice also deletes its payments and accounting documents. Confirm to proceed.'));
+        }
 
         $redirect = $isBeginningInventory
             ? redirect()->route('invoices.index', ['invoice_type' => $indexType])
@@ -899,27 +910,20 @@ class InvoiceController extends Controller
         return $this->applyInvoiceStatusChange($invoice, $status);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status): RedirectResponse
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?string $redirectTo = null): RedirectResponse
     {
-        $hasApprovedPayments = $invoice->payments()->where('status', PaymentStatus::APPROVED)
-            ->whereNull('cheque_id')->whereNotNull('document_id')->exists();
-        $requiresPaymentConfirmation = in_array($status, ['unapproved', 'approved_inactive'], true)
-            && $hasApprovedPayments;
-        if ($requiresPaymentConfirmation && ! request()->boolean('confirm')) {
-            return redirect()->back()->with('warning', __('Unapproving this invoice will set its approved normal payments to unapproved and remove their accounting documents. Payment records remain; pending payments and cheques are unchanged. Please confirm this action.'));
-        }
-
+        $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
         $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
         if ($decision->hasErrors()) {
             $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            return redirect()->back()->with('error', $error?->text ?? __('Invalid invoice status.'));
+            return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
         }
 
         if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            return redirect()->back()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
@@ -932,7 +936,7 @@ class InvoiceController extends Controller
             default => __('Invoice unapproved successfully.'),
         };
 
-        return redirect()->back()->with('success', $message);
+        return $redirect()->with('success', $message);
     }
 
     public function approveInactive(Invoice $invoice): RedirectResponse
@@ -996,18 +1000,14 @@ class InvoiceController extends Controller
         return view('invoices.conflicts.more', compact('invoice', 'conflicts', 'type'));
     }
 
-    public function groupAction(Request $request, Invoice $invoice)
+    public function groupAction(Invoice $invoice)
     {
         if ($invoice->isSentToMoadian()) {
             return redirect()->route('invoices.conflicts', $invoice)
                 ->with('error', __('The status of invoices sent to Moadian cannot be changed here.'));
         }
 
-        if (! $this->groupActionService->inactivateDependentInvoices($invoice, $request->boolean('confirm_payment_reversal'))) {
-            return redirect()->route('invoices.conflicts', $invoice)
-                ->with('warning', __('Resolving these conflicts will cancel approval of the affected invoices’ approved normal payments and remove their accounting documents. Please confirm this action.'))
-                ->with('confirm_payment_reversal', true);
-        }
+        $this->groupActionService->inactivateDependentInvoices($invoice);
 
         return redirect()->route('invoices.show', $invoice);
     }

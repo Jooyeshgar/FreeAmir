@@ -409,6 +409,7 @@
                             <th class="px-4 py-3">{{ __('Invoice Number') }}</th>
                             <th class="px-4 py-3">{{ __('Type') }}</th>
                             <th class="px-4 py-3">{{ __('Status') }}</th>
+                            <th class="px-4 py-3">{{ __('Payment') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Price') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Action') }}</th>
                         </tr>
@@ -431,9 +432,16 @@
                                     <span class="badge badge-outline">{{ $order->invoice_type?->label() ?? '-' }}</span>
                                 </td>
                                 <td class="px-4 py-3">
-                                    <span class="badge {{ $order->status?->isApprovedOrSettled() ? 'badge-success' : 'badge-ghost' }}">
-                                        {{ $order->status?->label() ?? '-' }}
-                                    </span>
+                                    <x-invoice-list-status :invoice="$order">
+                                        <x-slot:lifecycleBadge>
+                                            <span class="badge {{ $order->status?->isApproved() ? 'badge-success' : 'badge-ghost' }}">
+                                                {{ $order->status?->label() ?? '-' }}
+                                            </span>
+                                        </x-slot:lifecycleBadge>
+                                    </x-invoice-list-status>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <x-invoice-list-payment-status :invoice="$order" />
                                 </td>
                                 <td class="px-4 py-3 text-center font-semibold">
                                     {{ formatNumber(($order->amount ?? 0) - ($order->subtraction ?? 0)) }}

@@ -3,14 +3,18 @@
 namespace Tests\Feature\Api;
 
 use App\Enums\InvoiceStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\ProductGroup;
+use App\Models\Subject;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
+use App\Services\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
@@ -502,6 +506,40 @@ class InvoiceApiTest extends TestCase
 
         $this->assertSame(InvoiceStatus::UNAPPROVED->value, (int) $invoice->status);
         $this->assertNull($invoice->approver_id);
+    }
+
+    public function test_unapprove_preserves_approved_payment_and_accounting_document(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        $this->grant($this->user, $permissions);
+        $headers = $this->apiHeaders($this->user, $permissions);
+        $invoiceId = $this->createInvoice($this->user, $permissions);
+
+        $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $headers)->assertOk();
+
+        $invoice = Invoice::query()->findOrFail($invoiceId);
+        $cashSubject = Subject::factory()->withParent(Subject::findOrFail((int) config('amir.cash_book')))->create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+        $paymentService = app(PaymentService::class);
+        $this->assertFalse($paymentService->createPayment($this->user, $invoice, [
+            'amount' => 100,
+            'subject_id' => $cashSubject->id,
+        ])->hasErrors());
+
+        $payment = $invoice->payments()->latest('id')->firstOrFail();
+        $this->assertFalse($paymentService->approvePayment($this->user, $payment)->hasErrors());
+        $payment = $payment->fresh();
+        $documentId = $payment->document_id;
+
+        $this->postJson($this->apiUrl("/invoices/{$invoiceId}/unapprove"), [], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'unapproved');
+
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+        $this->assertSame($documentId, $payment->fresh()->document_id);
+        $this->assertDatabaseHas('documents', ['id' => $documentId]);
     }
 
     public function test_repeated_approval_keeps_the_original_approver(): void

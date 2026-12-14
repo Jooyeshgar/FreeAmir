@@ -78,7 +78,6 @@ class AncillaryCostService
                 CostOfGoodsService::updateProductsAverageCost($invoice);
                 ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost);
                 self::syncCOGAfterAncillarityCost($invoice);
-                self::syncInvoicePaymentStatus($invoice);
             });
         }
 
@@ -167,7 +166,6 @@ class AncillaryCostService
                 CostOfGoodsService::updateProductsAverageCost($ancillaryCost->invoice);
                 ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost);
                 self::syncCOGAfterAncillarityCost($ancillaryCost->invoice);
-                self::syncInvoicePaymentStatus($ancillaryCost->invoice);
             });
         }
 
@@ -230,7 +228,6 @@ class AncillaryCostService
             }
 
             self::syncCOGAfterAncillarityCost($invoice);
-            self::syncInvoicePaymentStatus($invoice);
         });
     }
 
@@ -341,15 +338,6 @@ class AncillaryCostService
             CostOfGoodsService::updateProductsAverageCost($ancillaryCost->invoice);
             ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost, true);
             self::syncCOGAfterAncillarityCost($ancillaryCost->invoice);
-        }
-
-        self::syncInvoicePaymentStatus($ancillaryCost->invoice);
-    }
-
-    private static function syncInvoicePaymentStatus(Invoice $invoice): void
-    {
-        if ($invoice->payments()->whereNotNull('document_id')->exists()) {
-            app(PaymentService::class)->syncInvoiceStatus($invoice->fresh());
         }
     }
 
@@ -496,7 +484,7 @@ class AncillaryCostService
                     $query->where('date', $invoice->date)->where('id', '>', $invoice->id);
                 });
         })
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereHas('items', fn ($q) => $q->whereIn('itemable_id', $productIds)->where('itemable_type', Product::class));
 
         if ($query->exists()) {
@@ -514,7 +502,7 @@ class AncillaryCostService
 
     private static function validateAncillaryCostInvoiceApproval(AncillaryCost $ancillaryCost): void
     {
-        if (! $ancillaryCost->invoice->status->isApprovedOrSettled()) {
+        if (! $ancillaryCost->invoice->status->isApproved()) {
             throw new Exception(__('Cannot change status of Ancillary Cost linked to unapproved Invoice'), 400);
         }
     }

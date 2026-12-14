@@ -259,10 +259,6 @@ class ChequeService
 
             $this->rebuildLifecycle($lockedCheque, $user, $historySnapshots, $initialPayment, $invoice, $data, $replay, $bankAccountChanged);
 
-            if ($invoice) {
-                $this->paymentService->syncInvoiceStatus($invoice->fresh());
-            }
-
             return $lockedCheque->fresh();
         });
     }
@@ -651,7 +647,6 @@ class ChequeService
         DB::transaction(function () use ($cheque) {
             $lockedCheque = Cheque::query()->lockForUpdate()->findOrFail($cheque->id);
 
-            $invoices = Invoice::whereIn('id', $lockedCheque->payments()->whereNotNull('invoice_id')->pluck('invoice_id')->unique())->get();
             $documentIds = $lockedCheque->histories()->pluck('document_id')->merge($lockedCheque->payments()->pluck('document_id'))
                 ->merge(Document::withoutGlobalScopes()->where('documentable_type', $lockedCheque->getMorphClass())->where('documentable_id', $lockedCheque->id)->pluck('id'))
                 ->filter()->unique()->values();
@@ -661,10 +656,6 @@ class ChequeService
 
             foreach ($documentIds as $documentId) {
                 DocumentService::deleteDocument((int) $documentId);
-            }
-
-            foreach ($invoices as $invoice) {
-                $this->paymentService->syncInvoiceStatus($invoice);
             }
         });
     }
@@ -959,7 +950,7 @@ class ChequeService
             'amount' => (float) $data['amount'],
             'bank_service_fee' => $data['bank_service_fee'] ?? 0,
             'date' => $data['issue_date'],
-        ], $except);
+        ], $except, editing: $except !== null);
         if ($decision->hasErrors()) {
             throw ValidationException::withMessages(['invoice_id' => $decision->messages->pluck('text')->all()]);
         }

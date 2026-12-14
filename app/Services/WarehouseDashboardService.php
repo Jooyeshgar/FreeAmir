@@ -174,7 +174,7 @@ class WarehouseDashboardService
         return InvoiceItem::query()
             ->where('itemable_type', Product::class)
             ->whereHas('invoice', function (Builder $q) use ($from, $to) {
-                $q->whereIn('status', InvoiceStatus::approvedOrSettled())
+                $q->where('status', InvoiceStatus::APPROVED)
                     ->whereIn('invoice_type', array_merge(self::STOCK_IN_TYPES, self::STOCK_OUT_TYPES))
                     ->whereDate('date', '>=', $from->toDateString())
                     ->whereDate('date', '<=', $to->toDateString());
@@ -229,7 +229,7 @@ class WarehouseDashboardService
             ->selectRaw('invoice_items.itemable_id as product_id, MAX(invoices.date) as last_date')
             ->join('invoices', 'invoices.id', '=', 'invoice_items.invoice_id')
             ->where('invoice_items.itemable_type', Product::class)
-            ->whereIn('invoices.status', array_map(fn (InvoiceStatus $s) => $s->value, InvoiceStatus::approvedOrSettled()))
+            ->where('invoices.status', InvoiceStatus::APPROVED)
             ->whereIn('invoices.invoice_type', array_map(
                 fn (InvoiceType $type) => $type->value,
                 [InvoiceType::BEGINNING_INVENTORY, ...self::STOCK_IN_TYPES, ...self::STOCK_OUT_TYPES]
@@ -605,7 +605,7 @@ class WarehouseDashboardService
             ->where('invoice_items.itemable_type', Product::class)
             ->whereIn('invoice_items.itemable_id', $productIds)
             ->where('invoices.fiscal_year_id', getActiveFiscalYear())
-            ->whereIn('invoices.status', array_map(fn (InvoiceStatus $status) => $status->value, InvoiceStatus::approvedOrSettled()))
+            ->where('invoices.status', InvoiceStatus::APPROVED)
             ->whereIn('invoices.invoice_type', array_map(fn (InvoiceType $type) => $type->value, $movementTypes))
             ->where('invoices.date', '>=', $fiscalStart->toDateString())
             ->orderBy('invoices.date')

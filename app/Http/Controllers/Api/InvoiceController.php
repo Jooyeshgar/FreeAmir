@@ -298,12 +298,6 @@ class InvoiceController extends Controller
     {
         $invoice = Invoice::query()->findOrFail($invoiceId);
 
-        if ($invoice->status->isPartiallyPaid() || $invoice->status->isPaid()) {
-            throw ValidationException::withMessages([
-                'status' => __('Remove the recorded payments before changing the invoice status.'),
-            ]);
-        }
-
         auth()->setUser($request->user());
 
         $invoiceService = app(InvoiceService::class);

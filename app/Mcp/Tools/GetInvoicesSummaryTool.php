@@ -24,7 +24,7 @@ class GetInvoicesSummaryTool extends AccountingTool
             'type' => $schema->string()->description('Invoice type filter: all, sell, or buy.')->enum(['all', 'sell', 'buy']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year.')->enum(['current_month', 'previous_month', 'fiscal_year']),
-            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription().' Defaults to approved, partially_paid, and paid invoices.'),
+            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription().' Defaults to approved invoices.'),
             'limit' => $schema->integer()->min(1)->max(50)->description('Maximum number of recent invoices to return (default: 10).'),
             'year' => $schema->integer()->description('Optional four-digit Jalali year. Uses the active fiscal year when omitted.'),
             'fiscal_year_id' => $schema->integer()->description('Optional authorized fiscal year ID.'),
@@ -57,7 +57,7 @@ class GetInvoicesSummaryTool extends AccountingTool
         $contextBlock = ContextResolver::getCurrentContext($fiscalYear);
         $currency = $contextBlock['active_fiscal_year']['currency'];
 
-        $statuses = $filteredStatuses ?? InvoiceStatus::approvedOrSettled();
+        $statuses = $filteredStatuses ?? [InvoiceStatus::APPROVED];
         $baseQuery = Invoice::query()->whereIn('status', $statuses);
 
         // If period is scoped to a specific Jalali month
@@ -199,7 +199,7 @@ class GetInvoicesSummaryTool extends AccountingTool
             ],
             'filter_applied' => [
                 'type' => $filterType,
-                'status' => $statusFilter ?? 'approved_or_settled',
+                'status' => $statusFilter ?? InvoiceStatus::APPROVED->valueName(),
                 'status_codes' => array_map(fn (InvoiceStatus $status) => $status->valueName(), $statuses),
             ],
             'monthly_breakdown' => array_values($monthlyBreakdown),
