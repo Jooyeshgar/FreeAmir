@@ -7,15 +7,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        DB::table('companies')->orderBy('id')->pluck('id')->each(function (int $companyId): void {
-            $subjectId = DB::table('subjects')->where('company_id', $companyId)->where('code', '068')->whereNull('parent_id')->value('id');
+        DB::table('fiscal_years')->orderBy('id')->pluck('id')->each(function (int $fiscalYearId): void {
+            $subjectId = DB::table('subjects')->where('fiscal_year_id', $fiscalYearId)->where('code', '068')->whereNull('parent_id')->value('id');
 
             if (! $subjectId) {
                 return;
             }
 
             DB::table('configs')->updateOrInsert(
-                ['key' => 'partners_current', 'company_id' => $companyId],
+                ['key' => 'partners_current', 'fiscal_year_id' => $fiscalYearId],
                 ['value' => (string) $subjectId, 'desc' => 'جاری شرکا', 'type' => 3, 'category' => 1],
             );
         });
