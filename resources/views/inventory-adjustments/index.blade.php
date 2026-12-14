@@ -20,7 +20,7 @@
                 <span class="badge badge-ghost">
                     {{ localizeNumber($invoices->total()) }} {{ __('records') }}
                 </span>
-                <form method="get" class="flex items-center gap-2">
+                <form method="get" action="{{ route('invoices.inventory-adjustments.index') }}" class="flex flex-wrap items-end gap-2">
                     <label class="sr-only" for="adjustment-status">{{ __('Status') }}</label>
                     <select class="select select-sm select-bordered" id="adjustment-status" name="status">
                         <option value="">{{ __('All Statuses') }}</option>
@@ -28,6 +28,8 @@
                             <option value="{{ $option->valueName() }}" @selected($status === $option)>{{ $option->isPending() ? __('Draft') : $option->label() }}</option>
                         @endforeach
                     </select>
+                    <x-date-picker name="start_date" :title="__('Start date')" :value="request('start_date')" class="sm:w-36" />
+                    <x-date-picker name="end_date" :title="__('End date')" :value="request('end_date')" class="sm:w-36" />
                     <button class="btn btn-sm" type="submit">{{ __('Filter') }}</button>
                 </form>
             </div>
@@ -35,13 +37,16 @@
                 <table class="table min-w-[52rem]">
                     <thead>
                         <tr>
-                            <th>{{ __('Number') }}</th>
+                            <th>{{ __('Invoice Number') }}</th>
                             <th>{{ __('Date') }}</th>
                             <th>{{ __('Products') }}</th>
                             <th>{{ __('Source Warehouse') }}</th>
                             <th>{{ __('Total') }}</th>
                             <th>{{ __('Adjustment reason') }}</th>
                             <th>{{ __('Status') }}</th>
+                            @unless ($fiscalYearClosed)
+                                <th>{{ __('Actions') }}</th>
+                            @endunless
                         </tr>
                     </thead>
                     <tbody>
@@ -57,6 +62,11 @@
                                 <td>{{ formatNumber($invoice->amount) }}</td>
                                 <td>{{ $invoice->inventoryAdjustment->reason->label() }}</td>
                                 <td>@include('inventory-adjustments.status')</td>
+                                @unless ($fiscalYearClosed)
+                                    <td>
+                                        @include('inventory-adjustments.index-actions', ['adjustment' => $invoice->inventoryAdjustment])
+                                    </td>
+                                @endunless
                             </tr>
                         @endforeach
                     </tbody>

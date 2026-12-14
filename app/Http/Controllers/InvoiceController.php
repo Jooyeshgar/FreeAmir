@@ -59,7 +59,7 @@ class InvoiceController extends Controller
     public function index(Request $request)
     {
         if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('invoices.inventory-adjustments.index', $request->only('status'));
+            return redirect()->route('invoices.inventory-adjustments.index', $request->only(['status', 'start_date', 'end_date']));
         }
 
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
@@ -457,6 +457,8 @@ class InvoiceController extends Controller
 
     public function print(Request $request, Invoice $invoice): View
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $invoice->load('fiscalYear.company', 'customer', 'items.itemable');
         $autoPrint = $request->boolean('autoprint');
 
@@ -560,6 +562,8 @@ class InvoiceController extends Controller
      */
     public function update(Request $request, Invoice $invoice)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         if ($invoice->invoice_type->isVoid()) {
             abort_if($invoice->isSentToMoadian() && ! InvoiceService::canEditSentToMoadian($invoice, $request->user()), 403);
             $request->mergeIfMissing(['warehouse_id' => $invoice->warehouse_id]);
@@ -688,6 +692,8 @@ class InvoiceController extends Controller
 
     public function destroy(Request $request, Invoice $invoice)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         if ($invoice->isSentToMoadian()) {
             return redirect()->back()->with('error', __('Deleting is not allowed for invoices sent to Moadian.'));
         }
@@ -787,6 +793,8 @@ class InvoiceController extends Controller
      */
     public function getItems(Invoice $invoice)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $items = $invoice->items()->with('itemable')->get()->map(function ($item) {
             return [
                 'id' => $item->id,
@@ -1061,6 +1069,8 @@ class InvoiceController extends Controller
 
     public function transfer(Request $request, Invoice $invoice): RedirectResponse
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $request->validate([
             'target_fiscal_year_id' => 'required|integer|exists:fiscal_years,id',
             'transfer_dependencies' => ['nullable', 'boolean'],
@@ -1092,6 +1102,8 @@ class InvoiceController extends Controller
 
     public function sendMoadian(Invoice $invoice, MoadianService $moadianService)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $decision = $moadianService->validateSendMoadian($invoice);
 
         if ($decision->hasErrors()) {
@@ -1109,6 +1121,8 @@ class InvoiceController extends Controller
 
     public function showVoidForm(Invoice $invoice)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $voidInvoiceDecision = $this->invoiceService->validateVoidingInvoice($invoice);
         $previousInvoiceNumber = app(InvoiceNumberService::class)->nextNumber(InvoiceType::VOID, null, now()->format('Y-m-d'), $invoice->id) - 1;
 
@@ -1123,6 +1137,8 @@ class InvoiceController extends Controller
 
     public function voidInvoice(Request $request, Invoice $invoice)
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $request->mergeIfMissing(['warehouse_id' => $invoice->warehouse_id]);
 
         $validated = $request->validate([

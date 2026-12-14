@@ -112,7 +112,7 @@
             $posted = $invoice->status->isApprovedOrSettled();
             $ability = $posted ? 'invoices.inventory-adjustments.unapprove' : 'invoices.inventory-adjustments.approve';
         @endphp
-        <div class="flex flex-wrap justify-end gap-2">
+        <div id="adjustment-actions" class="flex flex-wrap justify-end gap-2">
             <a class="btn btn-ghost" href="{{ route('invoices.inventory-adjustments.index') }}">{{ __('Back') }}</a>
             @if (!$fiscalYearClosed)
                 @if (!$posted)

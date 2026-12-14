@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers;
-use App\Http\Middleware\RejectInventoryAdjustmentInvoice;
 use Illuminate\Support\Facades\Route;
 
 // Commit SHA of a packaged release (written to REVISION by CI); used by deployment health checks.
@@ -173,7 +172,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
 
-    Route::prefix('invoices/inventory-adjustments')->name('invoices.inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
+    Route::prefix('inventory_adjustment')->name('invoices.inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::get('/create', 'create')->name('create');
         Route::get('/search-products', 'searchProducts')->name('search-products')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.create');
@@ -184,6 +183,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::get('/{adjustment}', 'show')->name('show');
         Route::get('/{adjustment}/edit', 'edit')->name('edit');
         Route::put('/{adjustment}', 'update')->name('update');
+        Route::delete('/{adjustment}', 'destroy')->name('destroy');
         Route::post('/{adjustment}/approve', 'approve')->name('approve');
         Route::post('/{adjustment}/unapprove', 'unapprove')->name('unapprove');
         Route::get('/{adjustment}/attachment', 'download')->name('attachment');
@@ -192,7 +192,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');
     Route::get('invoices/search/{invoice_type}', [Controllers\InvoiceController::class, 'search'])->name('invoices.search');
-    Route::get('invoices/get-items/{invoice}', [Controllers\InvoiceController::class, 'getItems'])->name('invoices.get-items')->middleware(RejectInventoryAdjustmentInvoice::class);
+    Route::get('invoices/get-items/{invoice}', [Controllers\InvoiceController::class, 'getItems'])->name('invoices.get-items');
     Route::get('invoices/search-customer', [Controllers\InvoiceController::class, 'searchCustomer'])->name('invoices.search-customer');
     Route::get('invoices/search-product-service', [Controllers\InvoiceController::class, 'searchProductService'])->name('invoices.search-product-service');
 
@@ -200,7 +200,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('invoices/inactive/approve', [Controllers\InvoiceController::class, 'approveInactiveInvoices'])->name('invoices.inactive.approve');
     Route::get('invoices/export', [Controllers\InvoiceController::class, 'export'])->name('invoices.export');
     Route::post('invoices/sort-numbers', [Controllers\InvoiceController::class, 'sortNumbers'])->name('invoices.sort-numbers');
-    Route::prefix('invoices')->middleware(RejectInventoryAdjustmentInvoice::class)->group(function () {
+    Route::prefix('invoices')->group(function () {
         Route::get('ancillary-costs/search-customer', [Controllers\AncillaryCostController::class, 'searchCustomer'])->name('ancillary-costs.search-customer');
         Route::get('ancillary-costs/search-invoice', [Controllers\AncillaryCostController::class, 'searchInvoice'])->name('ancillary-costs.search-invoice');
         Route::get('ancillary-costs/get-products/{invoice_id}', [Controllers\AncillaryCostController::class, 'getBuyInvoiceProducts'])->name('ancillary-costs.get-products');
@@ -214,26 +214,25 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class)
-        ->middlewareFor(['update', 'destroy'], RejectInventoryAdjustmentInvoice::class);
+    Route::resource('invoices', Controllers\InvoiceController::class);
     Route::patch('invoices/{invoice}/bookmark', [Controllers\InvoiceController::class, 'updateBookmark'])->name('invoices.bookmark');
-    Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::post('invoices/{invoice}/moadian-check-status', [Controllers\MoadianHistoryController::class, 'checkStatus'])->name('invoices.moadian-check-status')->middleware(RejectInventoryAdjustmentInvoice::class);
+    Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
+    Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
+    Route::post('invoices/{invoice}/moadian-check-status', [Controllers\MoadianHistoryController::class, 'checkStatus'])->name('invoices.moadian-check-status');
     Route::get('invoices/{invoice}/conflicts', [Controllers\InvoiceController::class, 'conflicts'])->name('invoices.conflicts');
     Route::get('invoices/{invoice}/conflicts/{type}', [Controllers\InvoiceController::class, 'showMoreConflictsByType'])->name('invoices.conflicts.more');
     Route::post('invoices/{invoice}/group-action', [Controllers\InvoiceController::class, 'groupAction'])->name('invoices.group-action');
-    Route::get('invoices/{invoice}/print', [Controllers\InvoiceController::class, 'print'])->name('invoices.print')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::get('invoices/{invoice}/void', [Controllers\InvoiceController::class, 'showVoidForm'])->name('invoices.void-form')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::post('invoices/{invoice}/void', [Controllers\InvoiceController::class, 'voidInvoice'])->name('invoices.void')->middleware(RejectInventoryAdjustmentInvoice::class);
+    Route::get('invoices/{invoice}/print', [Controllers\InvoiceController::class, 'print'])->name('invoices.print');
+    Route::get('invoices/{invoice}/void', [Controllers\InvoiceController::class, 'showVoidForm'])->name('invoices.void-form');
+    Route::post('invoices/{invoice}/void', [Controllers\InvoiceController::class, 'voidInvoice'])->name('invoices.void');
     Route::post('invoices/{invoice}/approve-inactive', [Controllers\InvoiceController::class, 'approveInactive'])->name('invoices.approve');
     Route::post('invoices/{invoice}/change-status/{status}', [Controllers\InvoiceController::class, 'changeStatus'])->name('invoices.change-status');
-    Route::post('invoices/{invoice}/payments', [Controllers\PaymentController::class, 'store'])->name('payments.store')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::get('invoices/{invoice}/payments/subjects', [Controllers\PaymentController::class, 'searchSubjects'])->name('payments.search-subjects')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::post('invoices/{invoice}/payments/cheque', [Controllers\PaymentController::class, 'storeCheque'])->name('payments.store-cheque')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::put('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'update'])->name('payments.update')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::delete('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'destroy'])->name('payments.destroy')->middleware(RejectInventoryAdjustmentInvoice::class);
-    Route::post('invoices/{invoice}/transfer', [Controllers\InvoiceController::class, 'transfer'])->name('invoices.transfer')->middleware(RejectInventoryAdjustmentInvoice::class);
+    Route::post('invoices/{invoice}/payments', [Controllers\PaymentController::class, 'store'])->name('payments.store');
+    Route::get('invoices/{invoice}/payments/subjects', [Controllers\PaymentController::class, 'searchSubjects'])->name('payments.search-subjects');
+    Route::post('invoices/{invoice}/payments/cheque', [Controllers\PaymentController::class, 'storeCheque'])->name('payments.store-cheque');
+    Route::put('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'update'])->name('payments.update');
+    Route::delete('invoices/{invoice}/payments/{payment}', [Controllers\PaymentController::class, 'destroy'])->name('payments.destroy');
+    Route::post('invoices/{invoice}/transfer', [Controllers\InvoiceController::class, 'transfer'])->name('invoices.transfer');
     Route::group(['prefix' => 'management'], function () {
         Route::post('companies/{fiscalYear}/test-moadian-connection', [Controllers\CompanyController::class, 'testMoadianConnection'])->name('companies.test-moadian-connection');
         Route::resource('fiscal-years', Controllers\FiscalYearController::class);

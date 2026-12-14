@@ -4274,5 +4274,7 @@
     "Lost": "Lost",
     "Count Shortage": "Count Shortage",
     "Recognize final loss": "Recognize final loss",
-    "Damaged Warehouse": "Damaged Warehouse"
+    "Damaged Warehouse": "Damaged Warehouse",
+    "Unapprove the invoice before deleting it.": "Unapprove the invoice before deleting it.",
+    "Inventory adjustments cannot have payments.": "Inventory adjustments cannot have payments."
 }

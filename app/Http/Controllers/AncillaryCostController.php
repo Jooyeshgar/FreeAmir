@@ -49,6 +49,7 @@ class AncillaryCostController extends Controller
 
     public function create(?Invoice $invoice = null)
     {
+        abort_if($invoice?->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
 
         $isServiceBuy = $invoice->invoice_type === InvoiceType::BUY && $invoice->items->where('itemable_type', Product::class)->isEmpty();
         if ($isServiceBuy) {
@@ -67,6 +68,7 @@ class AncillaryCostController extends Controller
 
     public function store(StoreAncillaryCostRequest $request, ?Invoice $invoice = null)
     {
+        abort_if($invoice?->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
         $validated = $request->validated();
         $validated['fiscal_year_id'] = getActiveFiscalYear();
 
@@ -100,6 +102,7 @@ class AncillaryCostController extends Controller
 
     public function edit(Invoice $invoice, AncillaryCost $ancillaryCost)
     {
+        abort_if($invoice?->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
         $isServiceBuy = $invoice->invoice_type === InvoiceType::BUY && $invoice->items->where('itemable_type', Product::class)->isEmpty();
         if ($isServiceBuy) {
             abort(403, __('Ancillary Costs cannot be added to service buy invoices.'));
@@ -256,6 +259,7 @@ class AncillaryCostController extends Controller
 
     private function ensureInvoiceMatchesAncillaryCost(?Invoice $invoice, AncillaryCost $ancillaryCost): void
     {
+        abort_if($invoice?->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
         if ($invoice && $ancillaryCost->invoice_id !== $invoice->id) {
             abort(404);
         }

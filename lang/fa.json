@@ -4268,5 +4268,7 @@
     "Recognize final loss": "ثبت زیان نهایی",
     "Damaged Warehouse": "انبار معیوب",
     "Count Shortage": "کسری شمارش",
-    "The adjustment date must follow subsequent warehouse transfers.": "تاریخ فاکتور ضایعات باید پس از انتقال‌های بعدی انبار باشد."
+    "The adjustment date must follow subsequent warehouse transfers.": "تاریخ فاکتور ضایعات باید پس از انتقال‌های بعدی انبار باشد.",
+    "Unapprove the invoice before deleting it.": "پیش از حذف فاکتور، تأیید آن را لغو کنید.",
+    "Inventory adjustments cannot have payments.": "فاکتور ضایعات نمی‌تواند پرداخت داشته باشد."
 }

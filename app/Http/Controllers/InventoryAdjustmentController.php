@@ -33,8 +33,22 @@ class InventoryAdjustmentController extends Controller
 {
     public function index(Request $request): View
     {
+        $dates = $request->validate([
+            'start_date' => ['nullable', 'string'],
+            'end_date' => ['nullable', 'string'],
+        ]);
+        $startDate = isset($dates['start_date']) ? jalaliInputToGregorian($dates['start_date'], 'start_date') : null;
+        $endDate = isset($dates['end_date']) ? jalaliInputToGregorian($dates['end_date'], 'end_date') : null;
+        if ($startDate && $endDate && $endDate < $startDate) {
+            throw ValidationException::withMessages([
+                'end_date' => __('validation.after_or_equal', ['attribute' => __('End date'), 'date' => __('Start date')]),
+            ]);
+        }
+
         $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment']);
+            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment'])
+            ->when($startDate, fn ($query) => $query->whereDate('date', '>=', $startDate))
+            ->when($endDate, fn ($query) => $query->whereDate('date', '<=', $endDate));
         $statusFilter = $request->query('status');
         $status = is_string($statusFilter) ? InvoiceStatus::tryFromName($statusFilter) : null;
         $query->when($status, fn ($query) => $query->where('status', $status));
@@ -62,6 +76,7 @@ class InventoryAdjustmentController extends Controller
     private function form(Request $request, SubjectService $subjectService, ?InventoryAdjustment $adjustment = null): View
     {
         $invoice = $adjustment?->invoice;
+        [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
         $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
             'product_id' => $item->itemable_id,
             'quantity' => $item->quantity,
@@ -87,6 +102,7 @@ class InventoryAdjustmentController extends Controller
             'adjustment' => $adjustment,
             'products' => $products,
             'invoice' => $invoice,
+            'date' => $invoice?->date ?? today()->max($start)->min($end),
             'rows' => $rows,
             'prices' => $products->mapWithKeys(fn (Product $product) => [$product->id => $this->productPrices($product)]),
             'warehouses' => Warehouse::query()->orderBy('name')->get(),
@@ -230,6 +246,7 @@ class InventoryAdjustmentController extends Controller
 
         $year = getActiveFiscalYear();
         $validator = Validator::make(array_replace($request->all(), ['transactions' => $rows]), [
+            'date' => ['required', 'string'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
             'reason' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::reasons())],
             'destination' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::destinations())],
@@ -256,7 +273,10 @@ class InventoryAdjustmentController extends Controller
             }
         });
 
-        return $validator->validate();
+        $data = $validator->validate();
+        $data['date'] = jalaliInputToGregorian($data['date']);
+
+        return $data;
     }
 
     public function show(InventoryAdjustment $adjustment): View
@@ -274,6 +294,11 @@ class InventoryAdjustmentController extends Controller
 
     public function approve(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
+        if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApprovedOrSettled()
+            && InvoiceService::getChangeStatusValidation($adjustment->invoice)->hasWarning()) {
+            return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+        }
+
         $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user());
 
         return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
@@ -284,6 +309,13 @@ class InventoryAdjustmentController extends Controller
         $service->changeStatus($adjustment->invoice, InvoiceStatus::UNAPPROVED, null);
 
         return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+    }
+
+    public function destroy(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    {
+        Storage::disk('local')->delete($service->deleteDraft($adjustment));
+
+        return redirect()->route('invoices.inventory-adjustments.index')->with('info', __('Invoice deleted successfully.'));
     }
 
     public function download(InventoryAdjustment $adjustment): StreamedResponse

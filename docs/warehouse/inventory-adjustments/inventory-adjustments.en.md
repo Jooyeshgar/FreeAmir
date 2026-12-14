@@ -11,14 +11,14 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 
 ## Create a draft
 
-1. Open **Invoices → Inventory Adjustment Invoice** and select **New inventory adjustment**.
-2. Choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The form shows the unit cost and recalculates the row total as you type.
+1. Open **Inventory Adjustment** from the **Warehouses** page or the **Invoices** menu, then select **New inventory adjustment**.
+2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The form shows the unit cost and recalculates the row total as you type.
 3. Choose a **Destination**. For **Recognize final loss**, search for the **Expense account** by name. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
 ## Approve the adjustment
 
-Open the draft from the list and select **Approve** if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the cost available at posting and applies all rows together.
+Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the cost available at posting and applies all rows together.
 
 - **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the selected expense account and credits the product's inventory account at the product's moving average cost at approval. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
 - **Damaged warehouse** transfers the quantity and its value to the damaged warehouse. Total product stock and value stay the same, and the transfer creates no expense entry.
@@ -27,4 +27,4 @@ Open the approved adjustment to see the approval details and the linked accounti
 
 ## Editing and unapproval
 
-Use **Edit** on a draft or unapproved invoice. To edit an approved invoice, select **Unapprove** first. Unapproval reverses the inventory and accounting effects. If later invoices block unapproval, open **Fix Conflict** to review them and use the invoice group action to deactivate them in reverse order. The inactive invoices page can reactivate them in invoice order. Manage the generated accounting document through the invoice.
+Use **Edit** or **Delete** in the **Actions** column for a draft or unapproved invoice. To edit or delete an approved invoice, select **Unapprove** first. Unapproval reverses the inventory and accounting effects. If later invoices block unapproval, open **Fix Conflict** to review them and use the invoice group action to deactivate them in reverse order. The inactive invoices page can reactivate them in invoice order. Manage the generated accounting document through the invoice.

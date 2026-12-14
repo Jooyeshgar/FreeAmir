@@ -15,7 +15,9 @@
                 <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
             </div>
             <x-show-message-bags />
-            <div class="grid items-end gap-4 sm:grid-cols-3">
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
+                    :input_value="old('date', formatDate($date))" required />
                 <div class="self-end">
                     @include('invoices.forms.warehouse-select', [
                         'warehouseClass' => 'w-full',
@@ -78,6 +80,9 @@
     </div>
 
     @push('scripts')
+        <script type="module">
+            jalaliDatepicker.startWatch({ persianDigits: true });
+        </script>
         <script>
             function inventoryAdjustmentForm(rows, prices, settings) {
                 let nextKey = 0;

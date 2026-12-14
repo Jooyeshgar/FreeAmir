@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\ChequeType;
+use App\Enums\InvoiceType;
 use App\Enums\PaymentStatus;
 use App\Models\Cheque;
 use App\Models\FiscalYear;
@@ -133,6 +134,12 @@ class PaymentController extends Controller
 
     public function storeCheque(Request $request, Invoice $invoice)
     {
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            $decision = $this->paymentService->validateInvoicePayment($invoice);
+
+            return back()->with('error', $decision->messages->pluck('text')->all());
+        }
+
         if ($request->has('bank_service_fee')) {
             $request->merge(['bank_service_fee' => $this->normalizeBankServiceFee($request)]);
         }

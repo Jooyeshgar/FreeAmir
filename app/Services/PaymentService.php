@@ -56,7 +56,7 @@ class PaymentService
     {
         $decision = new InvoiceStatusDecision;
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            $decision->addMessage('error', __('Use the inventory adjustment invoice screen.'));
+            $decision->addMessage('error', __('Inventory adjustments cannot have payments.'));
 
             return $decision;
         }

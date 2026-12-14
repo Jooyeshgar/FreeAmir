@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -24,12 +25,14 @@ class InventoryAdjustmentService
 {
     public function __construct(private readonly FiscalYearMutationGuard $fiscalYearGuard, private readonly WarehouseService $warehouseService) {}
 
-    /** @return array{InventoryAdjustment, ?string} */
     public function saveDraft(?InventoryAdjustment $adjustment, User $user, array $data): array
     {
         return DB::transaction(function () use ($adjustment, $user, $data): array {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail(getActiveFiscalYear());
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
+            if (! Carbon::parse($data['date'])->betweenIncluded(...$fiscalYear->range())) {
+                throw ValidationException::withMessages(['date' => __('Provide an invoice date within the selected fiscal year.')]);
+            }
 
             $invoice = $adjustment?->invoice()->lockForUpdate()->firstOrFail();
             $primary = $invoice?->inventoryAdjustment()->firstOrFail();
@@ -46,7 +49,6 @@ class InventoryAdjustmentService
                 'invoice_type' => InvoiceType::INVENTORY_ADJUSTMENT,
                 'fiscal_year_id' => $fiscalYear->id,
                 'creator_id' => $user->id,
-                'date' => now()->toDateString(),
                 'status' => InvoiceStatus::PENDING,
                 'vat' => 0,
             ]);
@@ -56,7 +58,11 @@ class InventoryAdjustmentService
                 ? WarehouseProductStock::query()->where('warehouse_id', $data['warehouse_id'])
                     ->whereIn('product_id', $products->keys())->pluck('average_cost', 'product_id')
                 : collect();
-            $invoice->fill(['warehouse_id' => $data['warehouse_id'], 'description' => $data['description'] ?? null])->save();
+            $invoice->fill([
+                'warehouse_id' => $data['warehouse_id'],
+                'date' => $data['date'],
+                'description' => $data['description'] ?? null,
+            ])->save();
 
             if ($primary) {
                 $invoice->inventoryAdjustments()->whereKeyNot($primary->id)->delete();
@@ -84,6 +90,27 @@ class InventoryAdjustmentService
             $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
 
             return [$primary, $replacedPath];
+        }, 5);
+    }
+
+    public function deleteDraft(InventoryAdjustment $adjustment): array
+    {
+        return DB::transaction(function () use ($adjustment): array {
+            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($adjustment->fiscal_year_id);
+            $this->fiscalYearGuard->ensureOpen($fiscalYear);
+            $invoice = $adjustment->invoice()->lockForUpdate()->firstOrFail();
+            $lines = $invoice->inventoryAdjustments();
+
+            if ($invoice->status->isApprovedOrSettled() || $lines->whereNotNull('approved_at')->exists()) {
+                throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice before deleting it.')]);
+            }
+
+            $attachmentPaths = $invoice->inventoryAdjustments()->whereNotNull('attachment_path')->pluck('attachment_path')->all();
+            $invoice->inventoryAdjustments()->delete();
+            app(ActivityLogService::class)->deleteModels($invoice->items()->getQuery());
+            $invoice->delete();
+
+            return $attachmentPaths;
         }, 5);
     }
 
