@@ -1,63 +1,85 @@
-<x-card class="mt-4 min-w-0 w-full rounded-2xl" class_body="gap-0 p-0">
-    <h2 id="adjustment-form-items" class="px-4 pt-4 text-sm font-semibold text-base-content/70">{{ __('Items') }}</h2>
-
-    <div class="invoice-transactions-scroll min-h-80 max-w-full" x-data="{ selectBoxFactory: inventoryAdjustmentProductSelect }"
+<x-card class="min-w-0 max-w-full rounded-2xl w-full" class_body="p-0 pt-0 mt-4">
+    <div class="invoice-transactions-scroll max-w-full" x-data="{ selectBoxFactory: inventoryAdjustmentProductSelect }"
         @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
-        <table class="table min-w-[48rem] w-full" aria-labelledby="adjustment-form-items">
-            <thead>
-                <tr>
-                    <th scope="col" class="w-12 text-center">#</th>
-                    <th scope="col" class="w-[28%]">{{ __('Product') }}</th>
-                    <th scope="col" class="w-[25%]">{{ __('description') }}</th>
-                    <th scope="col" class="w-28">{{ __('Quantity') }}</th>
-                    <th scope="col" class="w-28 text-end">{{ __('Unit Cost') }}</th>
-                    <th scope="col" class="w-28 text-end">{{ __('Total') }}</th>
-                    <th scope="col" class="w-20"><span class="sr-only">{{ __('Actions') }}</span></th>
-                </tr>
-            </thead>
-            <tbody>
-                <template x-for="(row, index) in rows" :key="row.key">
-                    <tr>
-                        <th scope="row" class="text-center font-normal tabular-nums"
-                            x-text="$store.utils.localizeNumber(index + 1)"></th>
-                        <td>
-                            <x-select-box url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
-                                :options="[['headerGroup' => 'product', 'options' => $products]]"
-                                x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
-                                @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
-                            <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
-                        </td>
-                        <td>
-                            <input class="input input-bordered h-10 w-full" x-model="row.desc" maxlength="2000"
-                                aria-label="{{ __('description') }}" :name="'transactions[' + index + '][desc]'">
-                        </td>
-                        <td>
-                            <input class="input input-bordered h-10 w-full tabular-nums" inputmode="decimal" dir="ltr"
-                                aria-label="{{ __('Quantity') }}" required
-                                :name="'transactions[' + index + '][quantity]'"
-                                :value="$store.utils.localizeNumber(row.quantity)"
-                                @input="updateQuantity(row, $event.target)">
-                        </td>
-                        <td class="text-end">
-                            <output class="tabular-nums" x-text="row.product_id ? format(unitCost(row)) : '—'"></output>
-                        </td>
-                        <td class="text-end">
-                            <output class="font-semibold tabular-nums" x-text="row.product_id ? format(amount(row)) : '—'"></output>
-                        </td>
-                        <td>
-                            <button class="btn btn-sm btn-ghost text-error" type="button" @click="rows.splice(index, 1)" :disabled="rows.length === 1">
-                                {{ __('Remove') }}
-                            </button>
-                        </td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-        <div class="min-w-[48rem] px-4 pb-3">
-            <button class="btn btn-sm w-full rounded-md border-none bg-base-200 hover:bg-base-300" type="button"
-                @click="addRow()" :disabled="rows.length >= 100">
-                <span class="text-xl" aria-hidden="true">+</span> {{ __('Add Product') }}
-            </button>
+        <div class="min-h-96 min-w-[60rem]">
+            <div role="table" aria-label="{{ __('Items') }}"
+                class="[--adjustment-columns:2rem_minmax(9rem,16rem)_minmax(20rem,1fr)_repeat(3,8rem)]">
+                <div role="row"
+                    class="grid grid-cols-[var(--adjustment-columns)] items-center gap-2 px-4 pt-3 text-center text-sm text-gray-500">
+                    <div role="columnheader"><span aria-hidden="true">*</span><span class="sr-only">#</span></div>
+                    <div role="columnheader" class="flex items-center justify-center gap-3">
+                        {{ __('Product') }}
+                        <a href="{{ route('products.create') }}" target="_blank" rel="noopener"
+                            class="flex items-center gap-1 btn btn-xs btn-ghost text-blue-500 hover:text-blue-700 dark:text-sky-300 dark:hover:text-sky-200 dark:hover:bg-sky-500/10"
+                            title="{{ __('Create Product') }}" aria-label="{{ __('Create Product') }}">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                                stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                                    d="M21 7.5l-9-4.5-9 4.5m18 0l-9 4.5m9-4.5v9l-9 4.5m0-9L3 7.5m9 4.5v9m-9-13.5v9l9 4.5" />
+                            </svg>
+                        </a>
+                    </div>
+                    <div role="columnheader">{{ __('description') }}</div>
+                    <div role="columnheader">{{ __('Quantity') }}</div>
+                    <div role="columnheader">{{ __('Unit Cost') }}</div>
+                    <div role="columnheader">{{ __('Total') }}</div>
+                </div>
+                <div role="rowgroup">
+                    <template x-for="(row, index) in rows" :key="row.key">
+                        <div role="row"
+                            class="transaction relative grid grid-cols-[var(--adjustment-columns)] items-center gap-2 px-4 pb-3 focus-within:z-[110]">
+                            <div role="cell" class="relative text-center py-2 transaction-count-container">
+                                <span class="transaction-count block"
+                                    x-text="$store.utils.localizeNumber(index + 1)"></span>
+                                <button x-cloak x-show="rows.length > 1" class="absolute left-0 top-0 removeButton"
+                                    type="button" aria-label="{{ __('Remove') }}" @click.stop="rows.splice(index, 1)">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                                        stroke-width="1.5" stroke="currentColor"
+                                        aria-hidden="true" class="px-2 size-8 rounded-md h-10 flex justify-center items-center text-center bg-red-500 hover:bg-red-700 dark:bg-red-500/80 dark:hover:bg-red-500 text-white font-bold removeTransaction">
+                                        <path stroke-linecap="round" stroke-linejoin="round"
+                                            d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <div role="cell" class="min-w-0">
+                                <x-select-box url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
+                                    :options="[['headerGroup' => 'product', 'options' => $products]]"
+                                    x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
+                                    @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
+                                <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
+                            </div>
+                            <div role="cell">
+                                <x-text-input x-model="row.desc" maxlength="2000" :placeholder="__('description')"
+                                    aria-label="{{ __('description') }}" x-bind:name="'transactions[' + index + '][desc]'"
+                                    label_class="w-full" input_class="border-white" />
+                            </div>
+                            <div role="cell">
+                                <x-text-input inputmode="decimal" dir="ltr" :placeholder="localizeNumber('0')"
+                                    aria-label="{{ __('Quantity') }}" required
+                                    x-bind:name="'transactions[' + index + '][quantity]'"
+                                    x-bind:value="$store.utils.localizeNumber(row.quantity)"
+                                    @input="updateQuantity(row, $event.target)" label_class="w-full"
+                                    input_class="border-white tabular-nums" />
+                            </div>
+                            <div role="cell">
+                                <output class="input max-h-10 w-full border-white tabular-nums"
+                                    x-text="row.product_id ? format(unitCost(row)) : '—'"></output>
+                            </div>
+                            <div role="cell">
+                                <output class="input max-h-10 w-full border-white tabular-nums"
+                                    x-text="row.product_id ? format(amount(row)) : '—'"></output>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div class="px-4 pb-3">
+                <button class="btn w-full min-h-10 max-h-10 rounded-md border-none bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600"
+                    type="button" @click="addRow()" :disabled="rows.length >= 100">
+                    <span class="text-2xl" aria-hidden="true">+</span> {{ __('Add Product') }}
+                </button>
+            </div>
         </div>
     </div>
 

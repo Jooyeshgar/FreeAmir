@@ -146,8 +146,8 @@ class InventoryAdjustmentTest extends TestCase
         $editedDate = formatDate('2026-12-12');
         $this->get(route('inventory-adjustments.create'))->assertOk()
             ->assertSee('name="date" value="'.toEnglish(formatDate(now())).'"', false)
-            ->assertSee('<table', false)
-            ->assertSee('<th scope="col" class="w-28">'.__('Quantity').'</th>', false);
+            ->assertSee('role="table" aria-label="'.__('Items').'"', false)
+            ->assertSee('role="columnheader">'.__('Quantity').'</div>', false);
 
         $draft = $this->createDraft(['date' => $date]);
         $this->assertSame('2026-12-11', $draft->invoice->date->toDateString());
