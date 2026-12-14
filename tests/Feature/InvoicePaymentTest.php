@@ -443,6 +443,14 @@ class InvoicePaymentTest extends TestCase
                     ->assertSee('aria-label="'.e($labels[$status->value]).'"', false);
             }
         }
+
+        // The payment icon lives in its own column, never inside the lifecycle status cell.
+        $html = $this->get(route('invoices.index', ['invoice_type' => 'sell', 'status' => 'approved']))->assertOk()->getContent();
+        $this->assertStringContainsString(e(__('Payment')).'</th>', $html);
+        $this->assertDoesNotMatchRegularExpression(
+            '~<td[^>]*>\s*'.preg_quote(e(InvoiceStatus::APPROVED->label()), '~').'\s*<svg~',
+            $html
+        );
     }
 
     public static function paymentLocales(): array

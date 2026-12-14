@@ -409,6 +409,7 @@
                             <th class="px-4 py-3">{{ __('Invoice Number') }}</th>
                             <th class="px-4 py-3">{{ __('Type') }}</th>
                             <th class="px-4 py-3">{{ __('Status') }}</th>
+                            <th class="px-4 py-3">{{ __('Payment') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Price') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Action') }}</th>
                         </tr>
@@ -438,6 +439,9 @@
                                             </span>
                                         </x-slot:lifecycleBadge>
                                     </x-invoice-list-status>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <x-invoice-list-payment-status :invoice="$order" />
                                 </td>
                                 <td class="px-4 py-3 text-center font-semibold">
                                     {{ formatNumber(($order->amount ?? 0) - ($order->subtraction ?? 0)) }}

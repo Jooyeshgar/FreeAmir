@@ -52,6 +52,7 @@
                 <th class="px-4 py-2">{{ __('Date') }}</th>
                 <th class="px-4 py-2">{{ __('Price') }} ({{ config('amir.currency') ?? __('Rial') }})</th>
                 <th class="px-4 py-2">{{ __('Status') }}</th>
+                <th class="px-4 py-2">{{ __('Payment') }}</th>
                 @if ($showMoadianColumn)
                     <th class="px-4 py-2">{{ __('Moadian Status') }}</th>
                 @endif
@@ -122,6 +123,7 @@
                     <td class="px-4 py-2">{{ isset($invoice->date) ? formatDate($invoice->date) : '' }}</td>
                     <td class="px-4 py-2">{{ isset($invoice->amount) ? formatNumber($invoice->amount - $invoice->subtraction) : '' }}</td>
                     <td class="px-4 py-2"><x-invoice-list-status :invoice="$invoice" /></td>
+                    <td class="px-4 py-2"><x-invoice-list-payment-status :invoice="$invoice" /></td>
                     @if ($showMoadianColumn)
                         <td class="px-4 py-2">
                             @if ($invoice->latestMoadianHistory === null)
