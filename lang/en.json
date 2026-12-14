@@ -4213,5 +4213,7 @@
     "Optional. Do not enter the value of goods in the opening document; record the opening stock of each product in a beginning inventory invoice.": "Optional. Do not enter the value of goods in the opening document; record the opening stock of each product in a beginning inventory invoice.",
     "Setup Wizard": "Setup Wizard",
     "All setup steps are complete. Use the steps list to review what you recorded; you can come back here any time from the Accounting menu.": "All setup steps are complete. Use the steps list to review what you recorded; you can come back here any time from the Accounting menu.",
-    "You can complete the remaining setup steps (:count) later from the dashboard or the Accounting menu.": "You can complete the remaining setup steps (:count) later from the dashboard or the Accounting menu."
+    "You can complete the remaining setup steps (:count) later from the dashboard or the Accounting menu.": "You can complete the remaining setup steps (:count) later from the dashboard or the Accounting menu.",
+    "Enter a valid opening balance amount.": "Enter a valid opening balance amount.",
+    "An opening document (#:number) has already been recorded for this fiscal year.": "An opening document (#:number) has already been recorded for this fiscal year."
 }

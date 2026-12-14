@@ -6,16 +6,17 @@ use App\Enums\BankAccountType;
 use App\Enums\InvoiceType;
 use App\Http\Requests\StoreBankAccountRequest;
 use App\Http\Requests\StoreInvoiceRequest;
+use App\Http\Requests\StoreTransactionRequest;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\AccountingTool;
 use App\Models\Bank;
 use App\Models\BankAccount;
 use App\Models\Customer;
-use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Subject;
 use App\Services\BankAccountService;
+use App\Services\DocumentService;
 use App\Services\FiscalYearMutationGuard;
 use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
@@ -36,7 +37,7 @@ class CompanySetupTool extends AccountingTool
         'create_setup_cash_account' => 'Propose a named cash or petty cash subject in the active fiscal year.',
         'create_setup_partner' => 'Propose a partner current account in the active fiscal year.',
         'create_beginning_inventory' => 'Propose a beginning inventory draft for one warehouse.',
-        'create_opening_document' => 'Propose one balanced opening document draft for the active fiscal year.',
+        'create_opening_document' => 'Propose the balanced opening document draft (document number 1) for the active fiscal year.',
         'set_company_setup_step' => 'Propose skipping or resuming a company setup step.',
     ];
 
@@ -147,7 +148,7 @@ class CompanySetupTool extends AccountingTool
                 'entries.*' => ['required', 'array:subject_id,side,amount,desc'],
                 'entries.*.subject_id' => $id,
                 'entries.*.side' => ['required', 'in:debit,credit'],
-                'entries.*.amount' => ['required', 'string', 'max:24'],
+                'entries.*.amount' => ['required', 'string', 'regex:/^\d{1,15}(\.\d{1,2})?$/'],
                 'entries.*.desc' => ['nullable', 'string', 'max:255'],
             ],
             'set_company_setup_step' => ['step' => ['required', $step], 'skipped' => ['required', 'boolean']],
@@ -156,8 +157,6 @@ class CompanySetupTool extends AccountingTool
 
     protected function report(array $arguments, FiscalYear $fiscalYear): Response
     {
-        $user = ContextResolver::authContext()->user;
-
         if (! $this->readOnlyHint) {
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
         }
@@ -169,9 +168,7 @@ class CompanySetupTool extends AccountingTool
             'create_setup_cash_account' => $this->createNamedSubject($fiscalYear, $arguments['name'], false),
             'create_setup_partner' => $this->createNamedSubject($fiscalYear, $arguments['name'], true),
             'create_beginning_inventory' => $this->createInventory($arguments, $fiscalYear),
-            'create_opening_document' => $this->documentResult(
-                $this->wizard->createOpeningDocument($user, $arguments['date'], $arguments['entries']),
-            ),
+            'create_opening_document' => $this->createOpeningDocument($arguments, $fiscalYear),
             'set_company_setup_step' => $this->updateStep($arguments),
         };
     }
@@ -211,17 +208,18 @@ class CompanySetupTool extends AccountingTool
             'banks' => $this->bankAccounts($query)->all(),
             'customers' => Customer::query()->where('name', 'like', $search)->orderBy('id')->limit(30)
                 ->get(['id', 'name', 'subject_id'])->all(),
-            'partners' => Subject::query()->where('code', 'like', '068%')->whereNotNull('parent_id')
-                ->where('name', 'like', $search)->orderBy('code')->limit(30)->get(['id', 'code', 'name'])->all(),
+            'partners' => ($partnersRoot = $this->wizard->findPartnersRootSubject())
+                ? Subject::query()->where('parent_id', $partnersRoot->id)
+                    ->where('name', 'like', $search)->orderBy('code')->limit(30)->get(['id', 'code', 'name'])->all()
+                : [],
             'inventory' => Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)
                 ->orderBy('id')->limit(30)->get(['id', 'number', 'warehouse_id', 'status'])->all(),
             'opening' => [
-                'document' => $this->wizard->findManualOpeningDocument()?->only(['id', 'number', 'status']),
-                'accounts' => collect($this->wizard->openingBalanceSubjectGroups())->map(fn (array $group) => [
-                    'title' => $group['title'],
-                    'subjects' => $group['subjects']->filter(fn (Subject $subject) => str_contains($subject->code, $query) || str_contains($subject->name, $query))
-                        ->take(30)->values()->map->only(['id', 'code', 'name']),
-                ])->filter(fn (array $group) => $group['subjects']->isNotEmpty())->values(),
+                'document' => $this->wizard->findOpeningDocument()?->only(['id', 'number', 'title', 'date', 'approved_at']),
+                'form_url' => route('documents.create', ['opening' => 1]),
+                'accounts' => Subject::query()->where('is_permanent', true)->whereDoesntHave('children')
+                    ->where(fn ($builder) => $builder->where('code', 'like', $search)->orWhere('name', 'like', $search))
+                    ->orderBy('code')->limit(30)->get(['id', 'code', 'name'])->all(),
             ],
         };
     }
@@ -267,7 +265,7 @@ class CompanySetupTool extends AccountingTool
                 throw ValidationException::withMessages(['name' => __('The name field is required.')]);
             }
 
-            $parent = Subject::query()->where('code', $partner ? '068' : '011')->whereNull('parent_id')->first();
+            $parent = $partner ? $this->wizard->findPartnersRootSubject() : $this->wizard->configuredSubject('cash_book');
             if (! $parent) {
                 throw ValidationException::withMessages(['name' => __('The parent account is unavailable in this fiscal year.')]);
             }
@@ -317,9 +315,73 @@ class CompanySetupTool extends AccountingTool
         return $this->success($result['invoice']->only(['id', 'number', 'warehouse_id', 'amount']) + ['approved' => false]);
     }
 
-    private function documentResult(Document $document): Response
+    /**
+     * Record the opening balances as the fiscal year's document number 1, the same document the regular form creates.
+     */
+    private function createOpeningDocument(array $arguments, FiscalYear $fiscalYear): Response
     {
-        return $this->success($document->only(['id', 'number']) + ['approved' => false]);
+        $date = $arguments['date'];
+        [$start, $end] = $fiscalYear->range();
+        if ($date < $start->toDateString() || $date > $end->toDateString()) {
+            throw ValidationException::withMessages(['date' => __('Provide a document date within the selected fiscal year.')]);
+        }
+
+        $totalDebit = 0;
+        $totalCredit = 0;
+        $rows = [];
+        foreach ($arguments['entries'] as $entry) {
+            $cents = (int) round((float) $entry['amount'] * 100);
+            if ($cents <= 0) {
+                throw ValidationException::withMessages(['entries' => [__('Enter a valid opening balance amount.')]]);
+            }
+            $entry['side'] === 'debit' ? $totalDebit += $cents : $totalCredit += $cents;
+            $rows[] = [
+                'subject_id' => $entry['subject_id'],
+                'debit' => $entry['side'] === 'debit' ? $entry['amount'] : null,
+                'credit' => $entry['side'] === 'credit' ? $entry['amount'] : null,
+                'desc' => trim((string) ($entry['desc'] ?? '')) ?: __('Opening balance'),
+                'transaction_id' => 0,
+            ];
+        }
+
+        if ($totalDebit !== $totalCredit) {
+            throw ValidationException::withMessages(['entries' => [__('Total debits and total credits must be equal.')]]);
+        }
+
+        $leafCount = Subject::query()->whereKey(collect($rows)->pluck('subject_id')->unique())->whereDoesntHave('children')->count();
+        if ($leafCount !== collect($rows)->pluck('subject_id')->unique()->count()) {
+            throw ValidationException::withMessages(['entries' => [__('One or more selected subjects are invalid for an opening document.')]]);
+        }
+
+        return DB::transaction(function () use ($fiscalYear, $date, $rows): Response {
+            // Serialize opening document submissions for the fiscal year.
+            $year = FiscalYear::query()->lockForUpdate()->findOrFail($fiscalYear->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($year);
+
+            if ($existing = $this->wizard->findOpeningDocument()) {
+                throw ValidationException::withMessages(['entries' => [__('An opening document (#:number) has already been recorded for this fiscal year.', ['number' => formatNumber($existing->number)])]]);
+            }
+
+            $request = $this->validateFormRequest(StoreTransactionRequest::class, [
+                'title' => __('Opening Document'),
+                'number' => '1',
+                'date' => convertToJalali($date, true),
+                'transactions' => $rows,
+            ]);
+
+            $document = DocumentService::createDocument(ContextResolver::authContext()->user, [
+                'title' => $request->validated('title'),
+                'number' => 1,
+                'date' => $request->validated('date'),
+                'fiscal_year_id' => $year->id,
+            ], collect($request->validated('transactions'))->map(fn (array $row): array => [
+                'subject_id' => $row['subject_id'],
+                'value' => $row['credit'] - $row['debit'],
+                'desc' => $row['desc'],
+            ])->all());
+
+            return $this->success($document->only(['id', 'number']) + ['approved' => false]);
+        });
     }
 
     private function updateStep(array $arguments): Response

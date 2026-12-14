@@ -658,7 +658,8 @@ class AiAgentChatTest extends TestCase
             'fiscal_year_id' => $this->fiscalYear->id, 'code' => '068', 'parent_id' => null, 'is_permanent' => true,
             'name' => 'Partners', 'type' => 3,
         ]);
-        $cash = Subject::where('code', '011')->firstOrFail();
+        config(['amir.partners_current' => $partners->id]);
+        $cash = Subject::findOrFail((int) config('amir.cash_book'));
 
         foreach ([
             ['create_setup_partner', 'Setup partner', $partners->id],
@@ -723,7 +724,7 @@ class AiAgentChatTest extends TestCase
         $this->assertDatabaseMissing('onboarding_skipped_steps', ['fiscal_year_id' => $this->fiscalYear->id]);
     }
 
-    public function test_setup_opening_document_uses_wizard_validation_and_creates_only_one_draft(): void
+    public function test_setup_opening_document_creates_one_balanced_document_number_one_draft(): void
     {
         $this->enableAiConfig();
         $this->grantSetupPermissions('documents.create', 'documents.approve');
@@ -749,6 +750,8 @@ class AiAgentChatTest extends TestCase
         $this->postJson(route('ai.chat.setup.review'), ['id' => $proposal['id'], 'confirm' => true])
             ->assertOk()->assertJsonPath('successful', true);
         $document = Document::query()->sole();
+        $this->assertEquals(1, $document->number);
+        $this->assertSame(__('Opening Document'), $document->title);
         $this->assertNull($document->approved_at);
         $this->assertSame([-1500.5, 1500.5], $document->transactions()->orderBy('value')->pluck('value')->map(fn ($value) => (float) $value)->all());
 

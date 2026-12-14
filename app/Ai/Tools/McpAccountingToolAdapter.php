@@ -8,7 +8,6 @@ use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\AccountingTool;
 use App\Models\User;
 use App\Services\ActivityLogService;
-use App\Services\OnboardingWizardService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Concerns\NormalizesMcpResult;
@@ -52,7 +51,7 @@ class McpAccountingToolAdapter implements Tool
     {
         if (in_array($this->name(), ['create_document', 'update_document'], true)
             && is_string($title = $request->all()['title'] ?? null)
-            && in_array(mb_strtolower(trim($title)), array_map(mb_strtolower(...), OnboardingWizardService::openingDocumentTitles()), true)) {
+            && in_array(mb_strtolower(trim($title)), array_map(mb_strtolower(...), [__('Opening Document'), __('Opening Document', [], 'en'), __('Opening Document', [], 'fa')]), true)) {
             return $this->errorMessage(__('Use the company setup wizard or opening document tool for opening balances.'));
         }
 

@@ -292,7 +292,7 @@ class OnboardingWizardService
         $subject->delete();
     }
 
-    private function findPartnersRootSubject(): ?Subject
+    public function findPartnersRootSubject(): ?Subject
     {
         return $this->configuredSubject('partners_current');
     }
@@ -300,7 +300,7 @@ class OnboardingWizardService
     /**
      * Resolve a subject selected in management configs (config('amir.<key>') holds its id).
      */
-    private function configuredSubject(string $configKey): ?Subject
+    public function configuredSubject(string $configKey): ?Subject
     {
         $subjectId = (int) config('amir.'.$configKey);
 
@@ -310,7 +310,7 @@ class OnboardingWizardService
     /**
      * By convention the opening document is the fiscal year's document number 1.
      */
-    private function findOpeningDocument(): ?Document
+    public function findOpeningDocument(): ?Document
     {
         return Document::query()->where('number', 1)->first();
     }
