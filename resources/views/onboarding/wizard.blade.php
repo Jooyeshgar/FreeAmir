@@ -153,7 +153,10 @@
                 @if ($activeStep === 'banks')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Bank accounts') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Bank accounts') }}</h2>
+                            <x-user-guide-link source="management/finance/bank-accounts/bank-accounts.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Define your business bank accounts here so you can enter their opening balances in the opening document. Cash and petty cash accounts are already created by default.') }}
                         </p>
@@ -206,7 +209,10 @@
                 @elseif ($activeStep === 'customers')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Customers & suppliers') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Customers & suppliers') }}</h2>
+                            <x-user-guide-link source="customers/customers/customers.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                             {{ __('Add customers or suppliers who have an opening debit or credit balance at the start of the fiscal year.') }}
                         </p>
@@ -259,9 +265,12 @@
                 @elseif ($activeStep === 'partners')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Partners & shareholders') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Partners & shareholders') }}</h2>
+                            <x-user-guide-link source="management/finance/subjects/subjects.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
-                            {{ __('Add each partner or shareholder so a dedicated sub-account is created under Partners Current Account (068) for tracking their opening balances and drawings.') }}
+                            {{ __('Add each partner or shareholder so a dedicated sub-account is created under Partners Current Account (:code) for tracking their opening balances and drawings.', ['code' => $partnersRoot ? formatCode($partnersRoot->code) : '—']) }}
                         </p>
                     </div>
 
@@ -301,13 +310,10 @@
                                         <tr>
                                             <td class="font-semibold">
                                                 {{ $partner->name }}
-                                                @if ($partner->code === '068001')
-                                                    <span class="badge badge-ghost badge-xs ms-1">{{ __('Default') }}</span>
-                                                @endif
                                             </td>
                                             <td class="font-mono text-xs">{{ $partner->formattedCode() }}</td>
                                             <td class="text-center">
-                                                @if ($partner->code !== '068001' && $partner->transactions_count === 0 && $permissions['subjectsDestroy'])
+                                                @if ($partner->transactions_count === 0 && $permissions['subjectsDestroy'])
                                                     <form method="POST" action="{{ route('onboarding.partners.destroy', $partner) }}" class="inline">
                                                         @csrf
                                                         @method('DELETE')
@@ -336,7 +342,10 @@
                 @elseif ($activeStep === 'inventory')
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ $steps[$currentIndex]['title'] }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ $steps[$currentIndex]['title'] }}</h2>
+                            <x-user-guide-link source="invoices/beginning-inventory/beginning-inventory.md" />
+                        </div>
                         @if ($permissions['invoicesView'])
                             <p class="mt-1.5 text-sm leading-6 text-base-content/65">
                                 {{ __('If you hold physical inventory at the start of the year, define your products first and then record a Beginning Inventory invoice before issuing any regular purchase or sales invoices.') }}
@@ -409,177 +418,91 @@
 
                 {{-- STEP 5: OPENING DOCUMENT --}}
                 @elseif ($activeStep === 'opening')
+                    @php
+                        $currency = config('amir.currency') ?? __('Rial');
+                        $openingBalanced = $openingDocument && abs($openingDocumentDifference) < 0.005;
+                        $hasBeginningInventory = $beginningInventoryTotal > 0;
+                        $checkIcons = [
+                            'done' => ['text-success', 'M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
+                            'warning' => ['text-warning', 'M12 9v3.75m0 3.75h.008M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z'],
+                            'pending' => ['text-base-content/35', 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
+                        ];
+                        $checks = [
+                            [
+                                'key' => 'recorded',
+                                'state' => $openingDocument ? 'done' : 'pending',
+                                'title' => $openingDocument
+                                    ? __('Opening document is recorded with number 1')
+                                    : __('Opening document is not recorded with number 1'),
+                                'detail' => $openingDocument
+                                    ? __('Title') . ': ' . $openingDocument->title . ' · ' . __('Date') . ': ' . formatDate($openingDocument->date)
+                                    : __('Use the first day of the fiscal year as the date and record the balances of bank, cash, customers, suppliers, partners and capital accounts.'),
+                            ],
+                            [
+                                'key' => 'balanced',
+                                'state' => ! $openingDocument ? 'pending' : ($openingBalanced ? 'done' : 'warning'),
+                                'title' => ! $openingDocument || $openingBalanced
+                                    ? __('Opening document is balanced')
+                                    : __('Opening document is not balanced'),
+                                'detail' => ! $openingDocument
+                                    ? __('Total debits and total credits must be equal.')
+                                    : ($openingBalanced
+                                        ? __('Total') . ': ' . formatNumber($openingDocumentTotal) . ' ' . $currency
+                                        : __('Difference') . ': ' . formatNumber(abs($openingDocumentDifference)) . ' ' . $currency),
+                            ],
+                            [
+                                'key' => 'inventory',
+                                'state' => $hasBeginningInventory ? 'done' : 'pending',
+                                'title' => $hasBeginningInventory
+                                    ? __('Beginning inventory invoice is recorded')
+                                    : __('Beginning inventory invoice is not recorded'),
+                                'detail' => $hasBeginningInventory
+                                    ? __('Total') . ': ' . formatNumber($beginningInventoryTotal) . ' ' . $currency
+                                    : __('Optional. Do not enter the value of goods in the opening document; record the opening stock of each product in a beginning inventory invoice.'),
+                            ],
+                        ];
+                    @endphp
+
                     <div class="border-b border-base-200 px-5 py-4 sm:px-6 sm:py-5">
                         <span class="badge badge-info badge-sm font-semibold">{{ __('Step :current of :total', ['current' => formatNumber($currentIndex + 1), 'total' => formatNumber($totalCount)]) }}</span>
-                        <h2 class="mt-2 text-xl font-bold text-base-content">{{ __('Opening document') }}</h2>
+                        <div class="mt-2 flex items-center gap-1">
+                            <h2 class="text-xl font-bold text-base-content">{{ __('Opening document') }}</h2>
+                            <x-user-guide-link source="accounting/opening-document/opening-document.md" />
+                        </div>
                         <p class="mt-1.5 text-sm leading-6 text-base-content/65">
-                            {{ __('Enter opening balances for your accounts below. Total debits and total credits must be equal to record a balanced opening accounting document.') }}
+                            {{ __('Record the opening balances of your accounts with the regular accounting document form. The opening document is the fiscal year\'s document number 1.') }}
                         </p>
                     </div>
 
                     <div class="p-5 sm:p-6">
-                        @if ($openingDocument)
-                            <div class="alert alert-success mb-5 text-sm">
-                                <div class="flex flex-wrap items-center justify-between gap-2 w-full">
-                                    <span>{{ __('An opening document (#:number) has already been recorded for this fiscal year.', ['number' => formatNumber($openingDocument->number)]) }}</span>
-                                    <a href="{{ route('documents.show', $openingDocument) }}" class="btn btn-xs btn-ghost border border-current/25">
-                                        {{ __('View document') }}
-                                    </a>
-                                </div>
-                            </div>
-                        @endif
-
-                        @if ($beginningInventoryTotal > 0)
-                            <div class="alert alert-info alert-soft mb-5 text-xs leading-5">
-                                <span>{{ __('Beginning inventory invoices totaling :amount have already been recorded. You do not need to enter inventory balances again here.', ['amount' => formatNumber($beginningInventoryTotal) . ' ' . (config('amir.currency') ?? __('Rial'))]) }}</span>
-                            </div>
-                        @endif
-
-                        @if (! $openingDocument && $permissions['documentsCreate'])
-                            @php
-                                $rowIndex = 0;
-                            @endphp
-                            <form
-                                method="POST"
-                                action="{{ route('onboarding.opening-document.store') }}"
-                                x-data="{
-                                    rows: {},
-                                    amountPattern: new RegExp(@js(\App\Services\OnboardingWizardService::OPENING_AMOUNT_PATTERN)),
-                                    amountCharacters: @js(\App\Services\OnboardingWizardService::OPENING_AMOUNT_CHARACTERS),
-                                    updateRow(idx, side, rawVal) {
-                                        const amount = rawVal.trim().replace(/[۰-۹٠-٩٬٫]/g, character => this.amountCharacters[character]);
-                                        const valid = amount === '' || this.amountPattern.test(amount);
-                                        const cents = valid ? Math.round(Number(amount.replaceAll(',', '')) * 100) : 0;
-                                        this.rows[idx] = { side, valid, cents };
-                                    },
-                                    get totalDebit() {
-                                        return Object.values(this.rows).reduce((sum, row) => sum + (row.side === 'debit' ? row.cents : 0), 0);
-                                    },
-                                    get totalCredit() {
-                                        return Object.values(this.rows).reduce((sum, row) => sum + (row.side === 'credit' ? row.cents : 0), 0);
-                                    },
-                                    get diff() {
-                                        return this.totalDebit - this.totalCredit;
-                                    },
-                                    get hasInvalidAmounts() {
-                                        return Object.values(this.rows).some(row => !row.valid);
-                                    },
-                                    get isBalanced() {
-                                        return this.totalDebit > 0 && this.diff === 0 && !this.hasInvalidAmounts;
-                                    },
-                                    formatNum(cents) {
-                                        return new Intl.NumberFormat(@js(str_replace('_', '-', app()->getLocale())), { maximumFractionDigits: 2 }).format(cents / 100);
-                                    }
-                                }"
-                                class="space-y-5"
-                            >
-                                @csrf
-
-                                <div class="max-w-xs">
-                                    <label class="label text-sm font-semibold" for="opening-date">{{ __('Opening document date') }}</label>
-                                    <x-date-picker
-                                        id="opening-date"
-                                        name="date"
-                                        :type="$usesJalaliDate ? 'text' : 'date'"
-                                        :value="old('date', formatDate($fiscalYear?->range()[0], $usesJalaliDate ? 'Y/m/d' : 'Y-m-d'))"
-                                        placeholder="{{ __('Date') }}"
-                                        class="datePicker input-sm"
-                                        required
-                                    />
-                                </div>
-
-                                <div class="space-y-4">
-                                    @foreach ($openingGroups as $group)
-                                        <div class="rounded-2xl border border-base-200">
-                                            <div class="border-b border-base-200 bg-base-200/40 px-4 py-3">
-                                                <h3 class="text-sm font-bold text-base-content">{{ $group['title'] }}</h3>
-                                            </div>
-                                            <div class="divide-y divide-base-200/70 px-4 py-2">
-                                                @foreach ($group['subjects'] as $subject)
-                                                    @php
-                                                        $idx = $rowIndex++;
-                                                        $side = old("entries.{$idx}.side");
-                                                        $side = in_array($side, ['debit', 'credit'], true) ? $side : $group['defaultSide'];
-                                                        $amount = old("entries.{$idx}.amount", '');
-                                                        $amount = is_scalar($amount) ? (string) $amount : '';
-                                                    @endphp
-                                                    <div
-                                                        class="grid grid-cols-1 items-center gap-2.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_7rem_12rem]"
-                                                        x-data="{ side: @js($side), amount: @js($amount) }"
-                                                        x-effect="updateRow({{ $idx }}, side, amount)"
-                                                    >
-                                                        <input type="hidden" name="entries[{{ $idx }}][subject_id]" value="{{ $subject->id }}">
-                                                        <div class="min-w-0">
-                                                            <p class="truncate text-sm font-semibold text-base-content">{{ $subject->name }}</p>
-                                                            <p class="font-mono text-xs text-base-content/55">{{ $subject->formattedCode() }}</p>
-                                                        </div>
-
-                                                        <div class="sm:text-center">
-                                                            <select name="entries[{{ $idx }}][side]" x-model="side" class="select select-bordered select-sm w-full" aria-label="{{ $subject->name }}">
-                                                                <option value="debit" @selected($side === 'debit')>{{ __('Debit') }}</option>
-                                                                <option value="credit" @selected($side === 'credit')>{{ __('Credit') }}</option>
-                                                            </select>
-                                                        </div>
-
-                                                        <input
-                                                            type="text"
-                                                            inputmode="decimal"
-                                                            name="entries[{{ $idx }}][amount]"
-                                                            value="{{ $amount }}"
-                                                            placeholder="0"
-                                                            dir="ltr"
-                                                            class="input input-bordered input-sm w-full font-mono text-sm"
-                                                            x-model="amount"
-                                                            x-on:blur="if (rows[{{ $idx }}]?.valid && amount.trim() !== '') amount = formatNum(rows[{{ $idx }}].cents)"
-                                                            :aria-invalid="rows[{{ $idx }}]?.valid === false"
-                                                        >
-                                                    </div>
-                                                @endforeach
-                                            </div>
-                                        </div>
-                                    @endforeach
-                                </div>
-
-                                {{-- Balance Summary Bar (inline, non-sticky) --}}
-                                <div class="rounded-2xl border border-base-300 bg-base-100 p-4 shadow-xs">
-                                    <p x-cloak x-show="hasInvalidAmounts" role="status" class="mb-3 text-sm text-error">
-                                        {{ __('Enter a valid opening balance amount.') }}
-                                    </p>
-                                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                        <div class="rounded-xl bg-base-200/60 px-3.5 py-2.5">
-                                            <span class="block text-xs text-base-content/65">{{ __('Total Debit') }}</span>
-                                            <strong class="font-mono text-base font-bold text-base-content" x-text="formatNum(totalDebit)">0</strong>
-                                        </div>
-                                        <div class="rounded-xl bg-base-200/60 px-3.5 py-2.5">
-                                            <span class="block text-xs text-base-content/65">{{ __('Total Credit') }}</span>
-                                            <strong class="font-mono text-base font-bold text-base-content" x-text="formatNum(totalCredit)">0</strong>
-                                        </div>
-                                        <div class="rounded-xl px-3.5 py-2.5" :class="isBalanced ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'">
-                                            <span class="block text-xs opacity-80">{{ __('Difference') }}</span>
-                                            <strong class="font-mono text-base font-bold" x-text="formatNum(Math.abs(diff))">0</strong>
-                                        </div>
-                                    </div>
-
-                                    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-                                        @if (auth()->user()?->can('documents.approve') || auth()->user()?->can('documents.*'))
-                                            <label class="label cursor-pointer gap-2 p-0">
-                                                <input type="checkbox" name="approve" value="1" class="checkbox checkbox-sm checkbox-primary" @checked(old('approve', false))>
-                                                <span class="text-sm text-base-content/80">{{ __('Approve opening document immediately') }}</span>
-                                            </label>
-                                        @else
-                                            <span></span>
+                        <ul class="divide-y divide-base-200 rounded-2xl border border-base-200" data-opening-checklist>
+                            @foreach ($checks as $check)
+                                <li class="flex items-start gap-3 px-4 py-3.5" data-opening-check="{{ $check['key'] }}" data-state="{{ $check['state'] }}">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 size-5 shrink-0 {{ $checkIcons[$check['state']][0] }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="{{ $checkIcons[$check['state']][1] }}" />
+                                    </svg>
+                                    <div class="min-w-0 flex-1">
+                                        <p class="text-sm font-semibold text-base-content">{{ $check['title'] }}</p>
+                                        <p class="mt-0.5 text-xs leading-5 text-base-content/60">{{ $check['detail'] }}</p>
+                                        @if ($check['key'] === 'recorded' && $openingDocument)
+                                            <p class="mt-1 text-xs leading-5 text-base-content/60">{{ __('If this document is not your opening document, change its number and register the opening document again.') }}</p>
                                         @endif
-
-                                        <button type="submit" class="btn btn-primary btn-sm sm:btn-md" data-submit-opening-document>
-                                            {{ __('Record Opening Document') }}
-                                        </button>
                                     </div>
-                                </div>
-                            </form>
-                        @else
-                            <div class="alert alert-warning text-xs">
-                                <span>{{ __('You do not have permission to create accounting documents.') }}</span>
-                            </div>
+                                    <div class="shrink-0">
+                                        @if ($check['key'] !== 'inventory' && $openingDocument)
+                                            <a href="{{ route('documents.show', $openingDocument) }}" class="btn btn-ghost btn-xs border border-base-300">{{ __('View document') }}</a>
+                                        @elseif ($check['key'] === 'recorded' && $permissions['documentsCreate'])
+                                            <a href="{{ route('documents.create', ['opening' => 1]) }}" class="btn btn-primary btn-xs" data-create-opening-document>{{ __('Record Opening Document') }}</a>
+                                        @elseif ($check['key'] === 'inventory' && $permissions['invoicesCreate'])
+                                            <a href="{{ route('invoices.create', ['invoice_type' => 'beginning_inventory', 'return_to' => $relativeWizardUrlFor('opening')]) }}" class="btn btn-ghost btn-xs border border-base-300">{{ __('Record beginning inventory invoice') }}</a>
+                                        @endif
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ul>
+
+                        @if (! $openingDocument && ! $permissions['documentsCreate'])
+                            <p class="mt-4 text-xs text-base-content/60">{{ __('You do not have permission to create accounting documents.') }}</p>
                         @endif
                     </div>
 
@@ -593,7 +516,11 @@
                         </span>
                         <h2 class="text-xl font-bold text-base-content">{{ __('You can start working now') }}</h2>
                         <p class="mx-auto mt-2 max-w-md text-sm leading-6 text-base-content/65">
-                            {{ __('You can complete the remaining setup steps (:count) later from the dashboard.', ['count' => formatNumber($totalCount - $completedCount)]) }}
+                            @if ($completedCount === $totalCount)
+                                {{ __('All setup steps are complete. Use the steps list to review what you recorded; you can come back here any time from the Accounting menu.') }}
+                            @else
+                                {{ __('You can complete the remaining setup steps (:count) later from the dashboard or the Accounting menu.', ['count' => formatNumber($totalCount - $completedCount)]) }}
+                            @endif
                         </p>
 
                         <div class="mt-6 flex flex-wrap items-center justify-center gap-2">

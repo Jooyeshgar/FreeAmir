@@ -375,6 +375,21 @@ class InvoiceActivationTest extends TestCase
         }
     }
 
+    public function test_seller_role_can_manage_invoice_payments_without_listing_or_approving_them(): void
+    {
+        app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
+        $sellerRole = Role::findByName(__('Seller'), 'web');
+        $this->user->assignRole($sellerRole);
+
+        $seller = $this->user->fresh();
+        foreach (['payments.store', 'payments.search-subjects', 'payments.store-cheque', 'payments.update', 'payments.destroy'] as $ability) {
+            $this->assertTrue($seller->can($ability), $ability);
+        }
+
+        $this->assertFalse($seller->can('payments.index'));
+        $this->assertFalse($seller->can('payments.change-status'));
+    }
+
     public function test_change_status_is_blocked_for_invoices_sent_to_moadian(): void
     {
         $product = $this->createProduct(['quantity' => 10]);

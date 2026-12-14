@@ -1,3 +1,8 @@
+---
+title: "Income and Expense Dashboard Guide"
+description: "Review period income, expenses, profit or loss, and dashboard details."
+---
+
 <div dir="ltr">
 
 # Income and Expense Dashboard Guide

@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\InvoiceType;
 use App\Models\BankAccount;
-use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -12,24 +11,11 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class OnboardingWizardService
 {
-    public const OPENING_DOCUMENT_CONFIG_KEY = 'OPENING_DOCUMENT_ID';
-
-    public const OPENING_AMOUNT_PATTERN = '^(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})(?:\.[0-9]{1,2})?$';
-
-    public const OPENING_AMOUNT_CHARACTERS = [
-        '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
-        '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
-        '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
-        '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
-        '٬' => ',', '٫' => '.',
-    ];
-
     public function __construct(
         private readonly SubjectService $subjectService,
     ) {}
@@ -63,10 +49,10 @@ class OnboardingWizardService
             $permissions,
             $permissions['bankAccountsCreate'] ? BankAccount::query()->count() : 0,
             $permissions['customersCreate'] ? Customer::query()->count() : 0,
-            $partnersRoot ? Subject::query()->where('parent_id', $partnersRoot->id)->where('code', '!=', '068001')->count() : 0,
+            $partnersRoot ? Subject::query()->where('parent_id', $partnersRoot->id)->count() : 0,
             $permissions['productsCreate'] && ! $permissions['invoicesCreate'] ? Product::query()->count() : 0,
             $permissions['invoicesCreate'] ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count() : 0,
-            $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null,
+            $permissions['documentsCreate'] ? $this->findOpeningDocument() : null,
         ));
     }
 
@@ -100,6 +86,16 @@ class OnboardingWizardService
         } else {
             DB::table('onboarding_skipped_steps')->where($key)->delete();
         }
+    }
+
+    /**
+     * Whether every setup step available to the user is done.
+     */
+    public function isComplete(User $user): bool
+    {
+        $steps = $this->stepDefinitions($user);
+
+        return $steps !== [] && ! in_array(false, array_column($steps, 'completed'), true);
     }
 
     /**
@@ -205,8 +201,6 @@ class OnboardingWizardService
                 ->get()
             : collect();
 
-        $customPartners = $partnerSubjects->where('code', '!=', '068001')->values();
-
         $productsCount = $canViewProducts ? Product::query()->count() : 0;
         $beginningInvoices = $canViewInvoices
             ? Invoice::query()
@@ -216,12 +210,12 @@ class OnboardingWizardService
                 ->get()
             : collect();
 
-        $openingDocument = $permissions['documentsCreate'] ? $this->findManualOpeningDocument() : null;
+        $openingDocument = $permissions['documentsCreate'] ? $this->findOpeningDocument() : null;
         $steps = $this->applySkips($user, $this->buildStepDefinitions(
             $permissions,
             $bankAccounts->count(),
             $customers->count(),
-            $customPartners->count(),
+            $partnerSubjects->count(),
             $productsCount,
             $beginningInvoices->count(),
             $openingDocument,
@@ -247,7 +241,8 @@ class OnboardingWizardService
             'beginningInvoices' => $beginningInvoices,
             'beginningInventoryTotal' => (float) $beginningInvoices->sum('amount'),
             'openingDocument' => $openingDocument,
-            'openingGroups' => ($activeStep === 'opening' && ! $openingDocument) ? $this->openingBalanceSubjectGroups() : [],
+            'openingDocumentDifference' => $openingDocument ? round((float) $openingDocument->transactions()->sum('value'), 2) : 0.0,
+            'openingDocumentTotal' => $openingDocument ? abs((float) $openingDocument->transactions()->where('value', '<', 0)->sum('value')) : 0,
             'permissions' => $permissions + [
                 'subjectsDestroy' => $user->can('subjects.destroy') || $user->can('subjects.*'),
                 'productsView' => $canViewProducts,
@@ -257,14 +252,14 @@ class OnboardingWizardService
     }
 
     /**
-     * Create a partner/shareholder sub-subject under root subject 068 (جاری شرکا).
+     * Create a partner/shareholder sub-subject under the configured partners current account subject (partners_current).
      */
     public function createPartner(string $name): Subject
     {
         $root = $this->findPartnersRootSubject();
         if (! $root) {
             throw ValidationException::withMessages([
-                'name' => [__('Partners parent subject (068) was not found in the active fiscal year.')],
+                'name' => [__('Partners current account subject is not configured or was not found in the active fiscal year.')],
             ]);
         }
 
@@ -275,14 +270,14 @@ class OnboardingWizardService
     }
 
     /**
-     * Delete a partner sub-subject under 068 if it has no transactions and is not the default 068001 subject.
+     * Delete a partner sub-subject under the partners root if it has no transactions.
      */
     public function deletePartner(Subject $subject): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
         $root = $this->findPartnersRootSubject();
-        if (! $root || (int) $subject->parent_id !== (int) $root->id || $subject->code === '068001') {
+        if (! $root || (int) $subject->parent_id !== (int) $root->id) {
             throw ValidationException::withMessages([
                 'partner' => [__('This subject cannot be removed from the partners list.')],
             ]);
@@ -297,263 +292,26 @@ class OnboardingWizardService
         $subject->delete();
     }
 
-    /**
-     * Create a balanced opening accounting document from wizard balance rows.
-     *
-     * @param  array<int, array{subject_id: int|string, side: string, amount: mixed, desc?: ?string}>  $entries
-     */
-    public function createOpeningDocument(User $user, string $date, array $entries, bool $approve = false): Document
-    {
-        $fiscalYearId = (int) getActiveFiscalYear();
-        $fiscalYear = app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYearId);
-        [$start, $end] = $fiscalYear->range();
-        if ($date < $start->toDateString() || $date > $end->toDateString()) {
-            throw ValidationException::withMessages([
-                'date' => [__('The :attribute must be within the selected fiscal year (:from to :to).', [
-                    'attribute' => __('Opening document date'),
-                    'from' => formatDate($start),
-                    'to' => formatDate($end),
-                ])],
-            ]);
-        }
-
-        $normalized = [];
-        $totalDebit = 0;
-        $totalCredit = 0;
-
-        foreach ($entries as $entry) {
-            $rawAmount = $entry['amount'] ?? '';
-            $amount = is_scalar($rawAmount) ? trim(strtr((string) $rawAmount, self::OPENING_AMOUNT_CHARACTERS)) : null;
-            if ($amount === '') {
-                continue;
-            }
-            if ($amount === null || ! preg_match('/'.self::OPENING_AMOUNT_PATTERN.'/D', $amount)) {
-                throw ValidationException::withMessages([
-                    'entries' => [__('Enter a valid opening balance amount.')],
-                ]);
-            }
-
-            $amountInCents = (int) round((float) str_replace(',', '', $amount) * 100);
-            if ($amountInCents === 0) {
-                continue;
-            }
-
-            $subjectId = (int) ($entry['subject_id'] ?? 0);
-            $side = ($entry['side'] ?? 'debit') === 'credit' ? 'credit' : 'debit';
-
-            if ($subjectId <= 0) {
-                continue;
-            }
-
-            $normalized[] = [
-                'subject_id' => $subjectId,
-                'side' => $side,
-                'amount' => $amountInCents / 100,
-                'desc' => trim((string) ($entry['desc'] ?? '')) ?: __('Opening balance'),
-            ];
-
-            if ($side === 'debit') {
-                $totalDebit += $amountInCents;
-            } else {
-                $totalCredit += $amountInCents;
-            }
-        }
-
-        if ($normalized === []) {
-            throw ValidationException::withMessages([
-                'entries' => [__('Please enter at least one opening balance amount.')],
-            ]);
-        }
-
-        $subjectIds = collect($normalized)->pluck('subject_id')->unique()->values();
-        $validSubjectCount = Subject::query()
-            ->whereIn('id', $subjectIds)
-            ->where('is_permanent', true)
-            ->whereNotExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('subjects as child_subjects')
-                    ->whereColumn('child_subjects.parent_id', 'subjects.id');
-            })
-            ->count();
-        if ($validSubjectCount !== $subjectIds->count()) {
-            throw ValidationException::withMessages([
-                'entries' => [__('One or more selected subjects are invalid for an opening document.')],
-            ]);
-        }
-
-        $difference = $totalDebit - $totalCredit;
-        if ($difference !== 0) {
-            throw ValidationException::withMessages([
-                'entries' => [__('Opening document must be balanced. Difference: :diff', ['diff' => formatNumber(abs($difference) / 100)])],
-            ]);
-        }
-
-        $transactions = collect($normalized)->map(fn (array $row): array => [
-            'subject_id' => $row['subject_id'],
-            'value' => $row['side'] === 'credit' ? $row['amount'] : -$row['amount'],
-            'desc' => $row['desc'],
-        ])->all();
-
-        $documentData = [
-            'title' => __('Opening Document'),
-            'date' => $date,
-            'fiscal_year_id' => $fiscalYearId,
-        ];
-
-        return DB::transaction(function () use ($user, $fiscalYearId, $documentData, $transactions, $approve): Document {
-            // Serialize submissions even when there is no opening document to lock.
-            $fiscalYear = FiscalYear::query()->whereKey($fiscalYearId)->lockForUpdate()->firstOrFail();
-            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
-
-            $existing = $this->findManualOpeningDocument();
-            if ($existing) {
-                throw ValidationException::withMessages([
-                    'entries' => [__('An opening document (#:number) has already been recorded for this fiscal year.', ['number' => formatNumber($existing->number)])],
-                ]);
-            }
-
-            $document = DocumentService::createDocument($user, $documentData, $transactions);
-
-            if ($approve && ($user->can('documents.approve') || $user->can('documents.*'))) {
-                DocumentService::changeDocumentStatus($document, $user, 'approved');
-            }
-
-            Config::query()->updateOrCreate(
-                [
-                    'key' => self::OPENING_DOCUMENT_CONFIG_KEY,
-                    'fiscal_year_id' => $fiscalYearId,
-                ],
-                [
-                    'value' => (string) $document->id,
-                    'type' => 'integer',
-                    'category' => 'accounting',
-                    'desc' => 'Opening document ID',
-                ],
-            );
-
-            return $document->refresh();
-        });
-    }
-
-    /**
-     * Group leaf permanent subjects into clear opening-balance categories.
-     *
-     * Assumes the default SubjectSeeder chart-of-accounts code prefixes (010, 011, 012, 068, 013-018, 020-023, 030).
-     *
-     * @return list<array{key: string, title: string, defaultSide: string, subjects: Collection<int, Subject>}>
-     */
-    public function openingBalanceSubjectGroups(): array
-    {
-        $leafSubjects = Subject::query()
-            ->where('is_permanent', true)
-            ->whereDoesntHave('children')
-            ->orderBy('code')
-            ->get(['id', 'code', 'name', 'parent_id', 'type']);
-
-        $matchPrefixes = fn (array $prefixes): Collection => $leafSubjects
-            ->filter(function (Subject $subject) use ($prefixes): bool {
-                foreach ($prefixes as $prefix) {
-                    if (str_starts_with($subject->code, $prefix)) {
-                        return true;
-                    }
-                }
-
-                return false;
-            })
-            ->values();
-
-        $groups = [
-            [
-                'key' => 'banks',
-                'title' => __('Bank accounts'),
-                'defaultSide' => 'debit',
-                'subjects' => $matchPrefixes(['010']),
-            ],
-            [
-                'key' => 'cash',
-                'title' => __('Cash & petty cash'),
-                'defaultSide' => 'debit',
-                'subjects' => $matchPrefixes(['011']),
-            ],
-            [
-                'key' => 'customers',
-                'title' => __('Customers & suppliers'),
-                'defaultSide' => 'debit',
-                'subjects' => $matchPrefixes(['012']),
-            ],
-            [
-                'key' => 'partners',
-                'title' => __('Partners & shareholders'),
-                'defaultSide' => 'credit',
-                'subjects' => $matchPrefixes(['068']),
-            ],
-            [
-                'key' => 'assets',
-                'title' => __('Other assets'),
-                'defaultSide' => 'debit',
-                'subjects' => $matchPrefixes(['013', '016', '017', '018']),
-            ],
-            [
-                'key' => 'liabilities',
-                'title' => __('Liabilities'),
-                'defaultSide' => 'credit',
-                'subjects' => $matchPrefixes(['020', '022', '023']),
-            ],
-            [
-                'key' => 'equity',
-                'title' => __('Equity & capital'),
-                'defaultSide' => 'credit',
-                'subjects' => $matchPrefixes(['030']),
-            ],
-        ];
-
-        $groupedSubjects = collect($groups)->flatMap(fn (array $group) => $group['subjects']);
-        $groups[] = [
-            'key' => 'other',
-            'title' => __('Other accounts'),
-            'defaultSide' => 'debit',
-            'subjects' => $leafSubjects->diff($groupedSubjects),
-        ];
-
-        return array_values(array_filter($groups, fn (array $group) => $group['subjects']->isNotEmpty()));
-    }
-
     private function findPartnersRootSubject(): ?Subject
     {
-        return Subject::query()
-            ->where('code', '068')
-            ->whereNull('parent_id')
-            ->first();
+        return $this->configuredSubject('partners_current');
     }
 
-    public static function openingDocumentTitles(): array
+    /**
+     * Resolve a subject selected in management configs (config('amir.<key>') holds its id).
+     */
+    private function configuredSubject(string $configKey): ?Subject
     {
-        return array_unique([
-            __('Opening Document'),
-            'سند افتتاحیه',
-            'Opening Document',
-            __('Fiscal year opening Document', [], 'en'),
-            __('Fiscal year opening Document', [], 'fa'),
-        ]);
+        $subjectId = (int) config('amir.'.$configKey);
+
+        return $subjectId > 0 ? Subject::query()->find($subjectId) : null;
     }
 
-    public function findManualOpeningDocument(): ?Document
+    /**
+     * By convention the opening document is the fiscal year's document number 1.
+     */
+    private function findOpeningDocument(): ?Document
     {
-        $configuredId = Config::query()
-            ->where('key', self::OPENING_DOCUMENT_CONFIG_KEY)
-            ->value('value');
-
-        if ($configuredId !== null && ctype_digit((string) $configuredId)) {
-            $configured = Document::query()->find((int) $configuredId);
-            if ($configured) {
-                return $configured;
-            }
-        }
-
-        return Document::query()
-            ->whereNull('documentable_type')
-            ->whereIn('title', self::openingDocumentTitles())
-            ->latest('id')
-            ->first();
+        return Document::query()->where('number', 1)->first();
     }
 }

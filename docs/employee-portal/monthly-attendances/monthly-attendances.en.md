@@ -1,3 +1,8 @@
+---
+title: "My Monthly Attendance"
+description: "View your own monthly attendance and work-time summary."
+---
+
 # My Monthly Attendance
 
 Open **My Portal → Monthly Attendance**, choose a month, and review work days, presence, absence, and overtime minutes. Use **Details** to open the daily calendar and associated logs for that period.

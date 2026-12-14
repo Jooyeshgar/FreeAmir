@@ -16,6 +16,14 @@ use Spatie\Permission\PermissionRegistrar;
 
 class RolesAndPermissionsSeeder extends Seeder
 {
+    private const INVOICE_PAYMENT_PERMISSIONS = [
+        'payments.store',
+        'payments.search-subjects',
+        'payments.store-cheque',
+        'payments.update',
+        'payments.destroy',
+    ];
+
     public function run(): void
     {
         $this->seedPermissionsAndRoles();
@@ -63,7 +71,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'invoices',
             'ancillary-costs',
             'invoices.ancillary-costs',
-            'invoices.payments',
+            'payments',
             'users',
             'permissions',
             'roles',
@@ -91,8 +99,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports',
             'commercial-ledgers',
             'api-tokens',
-            'payments.index',
-            'payments.change-status',
             'home',
             'employee-portal',
             'employee-portal.personnel-requests',
@@ -100,6 +106,7 @@ class RolesAndPermissionsSeeder extends Seeder
 
         return [
             ...array_map(fn (string $resource) => $resource.'.*', $resources),
+            ...self::INVOICE_PAYMENT_PERMISSIONS,
             'home',
             'access-super-admin-panel',
             'api.*',
@@ -171,6 +178,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->orWhere('name', 'LIKE', 'customers.%')
                     ->orWhere('name', 'LIKE', 'customer-groups.%')
                     ->orWhere('name', 'LIKE', 'crm.%')
+                    ->orWhereIn('name', self::INVOICE_PAYMENT_PERMISSIONS)
                     ->orWhereIn('name', ['home', 'home.*']))
                 ->where('name', '!=', 'moadian.edit-sent-invoices')
         );

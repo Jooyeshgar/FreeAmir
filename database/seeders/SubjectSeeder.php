@@ -143,7 +143,6 @@ class SubjectSeeder extends Seeder
 
             ['id' => 15, 'code' => '067001', 'name' => 'تراز افتتاحیه', 'parent_id' => 5, 'type' => 'both', 'fiscal_year_id' => 1],
 
-            ['id' => 37, 'code' => '068001', 'name' => 'جاری شرکا', 'parent_id' => 8, 'type' => 'creditor', 'fiscal_year_id' => 1],
         ];
 
         // Mark every row with the inherited `is_permanent` based on its root ancestor.

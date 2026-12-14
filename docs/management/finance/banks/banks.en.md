@@ -1,3 +1,8 @@
+---
+title: "Banks Guide"
+description: "Create and manage the banks used when setting up bank accounts."
+---
+
 <div dir="ltr" lang="en">
 
 # Banks Guide

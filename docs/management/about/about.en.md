@@ -1,3 +1,8 @@
+---
+title: "About Amir"
+description: "Find FreeAmir’s project information, software license, and contact links."
+---
+
 # About Amir
 
 Menu path: **Management → About**. This page displays the application version, runtime environment, and system status; it does not change settings.

@@ -1,3 +1,8 @@
+---
+title: "Inventory turnover"
+description: "Review product inventory movements, balances, and values for a reporting period."
+---
+
 # Inventory turnover
 
 In **Reports → Accounting → Inventory Turnover**, select a Jalali date range, warehouse, and product group. For products with an inventory account, the report shows opening, incoming, outgoing, and remaining quantities and amounts; a PDF export is also available.

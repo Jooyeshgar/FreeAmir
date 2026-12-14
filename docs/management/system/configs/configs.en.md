@@ -1,3 +1,8 @@
+---
+title: "Account configuration"
+description: "Configure default customer, bank, cash, inventory, and other accounts for a fiscal year."
+---
+
 # Account configuration
 
 Use Management → System → Configs to select the default accounts used by financial operations. Changing these codes can affect future postings; agree on the account and its effects with the accounting owner first.

@@ -1,3 +1,8 @@
+---
+title: "Human resources management guide"
+description: "Find HR guides for employees, attendance, monthly work time, requests, and payroll."
+---
+
 # Human resources management guide
 
 **[نسخه فارسی](README.md)**  

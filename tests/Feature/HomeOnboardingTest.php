@@ -97,6 +97,7 @@ class HomeOnboardingTest extends TestCase
         $this->actingAs($this->user);
         config(['active-fiscal-year-id' => $this->fiscalYear->id]);
         app(SubjectSeeder::class)->run($this->fiscalYear->id);
+        app(ConfigSeeder::class)->run($this->fiscalYear->id);
 
         $service = app(OnboardingService::class);
         $initial = $service->forUser($this->user);
