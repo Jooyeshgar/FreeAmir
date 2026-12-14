@@ -193,7 +193,7 @@
                 class="flex items-center justify-between gap-3 rounded-xl border border-base-content/10 bg-base-200 px-3 py-2 md:flex-col md:items-stretch md:justify-start md:gap-2 md:rounded-none md:border-0 md:bg-transparent md:p-0"
                 role="listitem"
                 data-onboarding-step="{{ $step['key'] }}"
-                data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['current'] ? 'current' : 'pending') }}"
+                data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['skipped'] ? 'skipped' : ($step['current'] ? 'current' : 'pending')) }}"
             >
                 <a
                     href="{{ $step['url'] }}"

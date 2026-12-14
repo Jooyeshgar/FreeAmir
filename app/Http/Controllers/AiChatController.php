@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Ai\Agents\AccountingAssistantAgent;
+use App\Ai\Support\SetupWriteProposal;
+use App\Ai\Tools\McpAccountingToolAdapter;
 use App\Models\FiscalYear;
 use App\Models\User;
 use App\Services\AiChatLogService;
@@ -91,15 +93,19 @@ class AiChatController extends Controller
         }
         $history = $this->chatLogService->history($conversationId, $user->id, $activeFiscalYear);
 
+        $proposalKey = $this->setupProposalKey($request, $user, $activeFiscalYear, $conversationId);
+        Cache::forget($proposalKey);
+        $setupProposal = new SetupWriteProposal;
         $agent = new AccountingAssistantAgent(
             user: $user,
             activeFiscalYear: $activeFiscalYear,
             history: $history,
+            setupProposal: $setupProposal,
         );
 
         $streamId = (string) Str::uuid();
 
-        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamId, $streamLock): void {
+        return response()->stream(function () use ($agent, $message, $runtime, $user, $companyId, $activeFiscalYear, $conversationId, $streamId, $streamLock, $setupProposal, $proposalKey): void {
             if (! app()->runningUnitTests()) {
                 @set_time_limit(120);
             }
@@ -196,6 +202,10 @@ class AiChatController extends Controller
                 );
 
                 if (! $streamFailed) {
+                    if ($proposal = $setupProposal->proposal) {
+                        Cache::put($proposalKey, $proposal, now()->addMinutes(15));
+                        $this->emitSseEvent(['type' => 'setup_proposal', 'proposal' => $proposal]);
+                    }
                     $this->emitSseEvent([
                         'type' => 'done',
                         'usage' => [
@@ -230,11 +240,97 @@ class AiChatController extends Controller
         ]);
     }
 
+    public function reviewSetupWrite(Request $request): JsonResponse
+    {
+        $decision = $request->validate([
+            'id' => ['required', 'uuid'],
+            'confirm' => ['required', 'boolean'],
+        ]);
+        $user = $request->user();
+        $year = $this->authorizedActiveFiscalYear($user);
+        abort_unless($year && ! $year->isClosed(), 403);
+
+        $conversation = (string) $request->session()->get($this->chatLogService->sessionKey($year->id));
+        $key = $this->setupProposalKey($request, $user, $year, $conversation);
+        $lock = Cache::lock('ai-chat-stream:'.$user->id, 130);
+        abort_unless($lock->get(), 429, __('Another AI request is still in progress. Please wait for it to finish.'));
+
+        try {
+            $proposal = Cache::get($key);
+            abort_unless(
+                $proposal && $proposal['id'] === $decision['id']
+                    && $this->chatLogService->userOwnsConversation($conversation, $user, $year),
+                409,
+                __('This setup proposal is no longer available. Ask the assistant to prepare it again.'),
+            );
+            $tool = SetupWriteProposal::tool($proposal['tool']);
+            abort_unless($tool, 409);
+
+            // Consume the reviewed payload before executing it. Retries cannot write it again.
+            Cache::forget($key);
+            $confirmed = (bool) $decision['confirm'];
+            $userMessage = $confirmed ? __('Confirm and save') : __('Cancel');
+            $answer = __('Setup action cancelled.');
+            $calls = [];
+            $success = true;
+
+            if ($confirmed) {
+                $response = (new McpAccountingToolAdapter($tool, $user, $year->id))->execute($proposal['arguments']);
+                $result = (string) $response->content();
+                $success = ! $response->isError();
+                $details = json_decode($result, true);
+                if ($success) {
+                    $answer = match (true) {
+                        $tool->name() === 'set_company_setup_step' => $details['skipped']
+                            ? __('Setup step skipped.')
+                            : __('Setup step resumed.'),
+                        ($details['created'] ?? true) === false => __('The account already exists.'),
+                        isset($details['number']) => __('Saved successfully. Number: :number', ['number' => $details['number']]),
+                        default => __('Saved successfully.'),
+                    };
+                } else {
+                    $answer = isset($details['errors'])
+                        ? collect($details['errors'])->flatten()->implode("\n")
+                        : ($details['message'] ?? $result);
+                }
+                $calls[] = [
+                    'name' => $tool->name(),
+                    'arguments' => $proposal['arguments'],
+                    'successful' => $success,
+                    'result' => $this->summarizeToolResult($result, null),
+                ];
+            }
+
+            try {
+                $this->chatLogService->logExchange(
+                    $conversation, $user, $year->company_id, $year->id,
+                    $userMessage, $answer, $calls, 0, 0,
+                );
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+
+            return response()->json(['message' => $answer, 'successful' => $success]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function setupProposalKey(Request $request, User $user, FiscalYear $year, string $conversation): string
+    {
+        return 'ai-setup-proposal:'.hash('sha256', implode(':', [$request->session()->getId(), $user->id, $year->id, $conversation]));
+    }
+
     public function reset(Request $request): JsonResponse
     {
         $fiscalYearId = (int) config('active-fiscal-year-id', 0);
         if ($fiscalYearId > 0) {
-            $request->session()->forget($this->chatLogService->sessionKey($fiscalYearId));
+            $sessionKey = $this->chatLogService->sessionKey($fiscalYearId);
+            $year = $this->authorizedActiveFiscalYear($request->user());
+            if ($year) {
+                Cache::forget($this->setupProposalKey($request, $request->user(), $year, (string) $request->session()->get($sessionKey)));
+            }
+            $request->session()->forget($sessionKey);
         }
 
         return response()->json(['ok' => true]);

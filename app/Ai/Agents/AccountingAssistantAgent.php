@@ -2,6 +2,8 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Support\SetupWriteProposal;
+use App\Ai\Tools\CompanySetupTool;
 use App\Ai\Tools\Employee\CancelPersonnelRequestTool;
 use App\Ai\Tools\Employee\CreatePersonnelRequestTool;
 use App\Ai\Tools\Employee\EmployeeTool;
@@ -19,6 +21,7 @@ use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Models\FiscalYear;
 use App\Models\User;
+use App\Services\OnboardingWizardService;
 use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
@@ -40,6 +43,7 @@ class AccountingAssistantAgent implements Agent, Conversational, HasTools
         private readonly User $user,
         private readonly ?FiscalYear $activeFiscalYear = null,
         private readonly array $history = [],
+        private readonly ?SetupWriteProposal $setupProposal = null,
     ) {}
 
     public function instructions(): string
@@ -71,7 +75,34 @@ Web Session Context:
 {$contextJson}
 - Invoices and documents you create stay as unapproved drafts. You cannot approve them; tell the user to review and approve the draft manually.
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
-TEXT.$employeeRules;
+TEXT.$employeeRules.$this->setupInstructions();
+    }
+
+    private function setupInstructions(): string
+    {
+        if (! $this->activeFiscalYear || $this->activeFiscalYear->isClosed() || ! $this->user->fiscalYears()->whereKey($this->activeFiscalYear->id)->exists()) {
+            return '';
+        }
+
+        $wizard = app(OnboardingWizardService::class);
+        if (! $wizard->canAccessWizard($this->user)) {
+            return '';
+        }
+
+        $steps = ContextResolver::withAuthContext(
+            AuthContext::forWebUser($this->user),
+            fn () => ContextResolver::withContext(
+                ['fiscal_year_id' => $this->activeFiscalYear->id],
+                fn () => $wizard->stepDefinitions($this->user),
+            ),
+        );
+        $guidance = "\n\nFor company setup or opening balances, call get_company_setup first. When a tool proposes a review, only the user's review buttons can save the action.";
+
+        if (collect($steps)->contains(fn (array $step) => ! $step['completed'] && ! $step['skipped'])) {
+            $guidance .= "\n".CompanySetupTool::instructions()."\n".json_encode($steps, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        }
+
+        return $guidance;
     }
 
     private function employeeInstructions(): string
@@ -132,6 +163,17 @@ TEXT;
             function () use ($activeFiscalYearId): array {
                 $adapters = [];
 
+                if ($activeFiscalYearId && ! $this->activeFiscalYear->isClosed()
+                    && $this->user->fiscalYears()->whereKey($activeFiscalYearId)->exists()) {
+                    $wizard = app(OnboardingWizardService::class);
+                    foreach (array_keys(CompanySetupTool::ACTIONS) as $action) {
+                        $tool = new CompanySetupTool($action, $wizard);
+                        if ($tool->shouldRegister()) {
+                            $adapters[] = new McpAccountingToolAdapter($tool, $this->user, $activeFiscalYearId);
+                        }
+                    }
+                }
+
                 foreach (AccountingServer::toolClasses() as $toolClass) {
                     // The current context is already embedded in the instructions. Approving an
                     // invoice posts documents and moves inventory; users approve manually in the UI.
@@ -150,6 +192,14 @@ TEXT;
                 return $adapters;
             },
         );
+
+        if ($this->setupProposal) {
+            foreach ($accountingTools as $tool) {
+                if ($tool instanceof McpAccountingToolAdapter) {
+                    $tool->reviewWritesWith($this->setupProposal);
+                }
+            }
+        }
 
         return [...$accountingTools, ...$this->employeeTools()];
     }

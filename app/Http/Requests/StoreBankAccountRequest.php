@@ -68,7 +68,7 @@ class StoreBankAccountRequest extends FormRequest
             ],
             'type' => ['required', new Enum(BankAccountType::class)],
             'owner' => ['nullable', 'string', 'regex:/^[\w\d\s]*$/u'],
-            'bank_id' => ['required', 'integer', 'exists:banks,id'],
+            'bank_id' => ['required', 'integer', Rule::exists('banks', 'id')->where('fiscal_year_id', getActiveFiscalYear())],
             'bank_branch' => ['nullable', 'string', 'regex:/^[\w\d\s]*$/u'],
             'bank_address' => ['nullable', 'string', 'max:150'],
             'bank_phone' => ['nullable', 'numeric'],

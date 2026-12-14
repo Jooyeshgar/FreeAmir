@@ -6,6 +6,7 @@ use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\ChangeChequeStatusTool;
+use App\Mcp\Tools\CreateBankAccountTool;
 use App\Mcp\Tools\CreateChequeTool;
 use App\Mcp\Tools\CreateCustomerTool;
 use App\Mcp\Tools\CreateDocumentTool;
@@ -13,6 +14,7 @@ use App\Mcp\Tools\CreateInvoicePaymentTool;
 use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
 use App\Mcp\Tools\CreateSubjectTool;
+use App\Mcp\Tools\GetBankAccountTool;
 use App\Mcp\Tools\GetChequeTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Mcp\Tools\GetCustomerBalanceTool;
@@ -68,6 +70,7 @@ class AccountingServer extends Server
         GetProductTool::class,
         GetProductMovementsTool::class,
         ListBankAccountsTool::class,
+        GetBankAccountTool::class,
         ListSubjectsTool::class,
         GetSubjectLedgerTool::class,
         ListDocumentsTool::class,
@@ -82,6 +85,7 @@ class AccountingServer extends Server
         CreateInvoiceTool::class,
         CreateInvoicePaymentTool::class,
         CreateSubjectTool::class,
+        CreateBankAccountTool::class,
         CreateDocumentTool::class,
         CreateChequeTool::class,
         ChangeChequeStatusTool::class,

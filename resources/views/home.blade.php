@@ -40,6 +40,7 @@
                     historyLoading: false,
                     input: '',
                     streaming: false,
+                    setupProposal: null,
                     errorMessage: '',
                     quota: config.quota,
 
@@ -105,6 +106,7 @@
                             }
                             const payload = await response.json();
                             this.messages = payload.messages || [];
+                            this.setupProposal = null;
                             this.currentConversation = id;
                             this.historyOpen = false;
                             this.scrollToBottom();
@@ -134,6 +136,7 @@
                             return;
                         }
                         this.messages = [];
+                        this.setupProposal = null;
                         this.currentConversation = '';
                         this.errorMessage = '';
                         const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
@@ -147,6 +150,53 @@
                         });
                     },
 
+                    configAction(name) {
+                        return config.setupActions[name] || name;
+                    },
+
+                    async reviewSetup(confirm) {
+                        if (!this.setupProposal || this.streaming) {
+                            return;
+                        }
+
+                        this.streaming = true;
+                        this.errorMessage = '';
+                        try {
+                            const response = await fetch(config.setupReviewUrl, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf_token"]')?.content || '',
+                                },
+                                body: JSON.stringify({ id: this.setupProposal.id, confirm }),
+                            });
+                            const result = await response.json();
+                            if (response.status !== 429) {
+                                this.setupProposal = null;
+                            }
+                            if (!response.ok) {
+                                this.errorMessage = result.message || @js(__('AI request failed.'));
+                                return;
+                            }
+
+                            this.messages.push({
+                                role: 'user',
+                                content: confirm ? @js(__('Confirm and save')) : @js(__('Cancel')),
+                                tools: [],
+                            }, {
+                                role: 'assistant',
+                                content: result.message,
+                                tools: [],
+                            });
+                        } catch {
+                            this.errorMessage = @js(__('AI request failed.'));
+                        } finally {
+                            this.streaming = false;
+                            this.scrollToBottom();
+                        }
+                    },
+
                     async submitForm() {
                         const message = this.input.trim();
                         if (!message || this.streaming) {
@@ -154,6 +204,7 @@
                         }
 
                         this.input = '';
+                        this.setupProposal = null;
                         this.errorMessage = '';
                         this.streaming = true;
 
@@ -241,6 +292,8 @@
                                             if (existing) {
                                                 existing.status = event.successful ? 'done' : 'error';
                                             }
+                                        } else if (event.type === 'setup_proposal') {
+                                            this.setupProposal = event.proposal;
                                         } else if (event.type === 'done' && event.quota) {
                                             this.quota = event.quota;
                                         } else if (event.type === 'error') {

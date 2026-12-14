@@ -24,7 +24,7 @@ class CreateInvoiceTool extends AccountingTool
 {
     protected string $name = 'create_invoice';
 
-    protected string $description = 'Create an unapproved purchase or sales draft in the selected authorized open fiscal year. Prices and discounts use its company currency.';
+    protected string $description = 'Create an unapproved purchase, sales or beginning inventory (موجودی ابتدای دوره) draft in the selected authorized open fiscal year. A beginning inventory invoice has no customer, taxes or discounts and holds products only: record the opening stock and unit cost of each product for one warehouse; never enter that value again in the opening document. Prices and discounts use its company currency.';
 
     protected array $permissionGroups = [['invoices.store']];
 
@@ -44,8 +44,8 @@ class CreateInvoiceTool extends AccountingTool
 
         $properties = [
             'fiscal_year_id' => $schema->integer()->min(1)->required(),
-            'invoice_type' => $schema->string()->enum(['buy', 'sell'])->required(),
-            'customer_id' => $schema->integer()->min(1)->required(),
+            'invoice_type' => $schema->string()->enum(['buy', 'sell', 'beginning_inventory'])->required(),
+            'customer_id' => $schema->integer()->min(1)->description('Required for buy and sell; omit for beginning_inventory.'),
             'warehouse_id' => $schema->integer()->min(1)->description('Optional warehouse ID. Defaults to the first warehouse in the selected fiscal year.'),
             'number' => $schema->integer()->min(1)->description('Optional invoice number. Defaults to the next number of the purchase or sales numbering sequence in the selected fiscal year. A number that would give a later date a lower number than another invoice in the sequence (or vice versa) is rejected.'),
             'external_reference_id' => $schema->string()->max(100)->description('Optional external reference ID to prevent duplicate invoices for external orders (recommended format: "<source>:<order_code>", e.g. "fnirsi:FN-180625").'),
@@ -75,8 +75,8 @@ class CreateInvoiceTool extends AccountingTool
     {
         $rules = [
             'fiscal_year_id' => ['required', 'integer', 'min:1'],
-            'invoice_type' => ['required', 'string', 'in:buy,sell'],
-            'customer_id' => ['required', 'integer', 'min:1'],
+            'invoice_type' => ['required', 'string', 'in:buy,sell,beginning_inventory'],
+            'customer_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'warehouse_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'number' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'external_reference_id' => ['sometimes', 'nullable', 'string', 'max:100'],
@@ -117,9 +117,17 @@ class CreateInvoiceTool extends AccountingTool
             $externalReferenceId = null;
         }
 
-        $customer = Customer::query()->find($arguments['customer_id']);
-        if (! $customer || (int) $customer->fiscal_year_id !== $yearId) {
-            throw ValidationException::withMessages(['customer_id' => __('The selected customer is invalid.')]);
+        $beginningInventory = $arguments['invoice_type'] === 'beginning_inventory';
+        if ($beginningInventory) {
+            $arguments['customer_id'] = null;
+            if (collect($arguments['items'])->contains(fn (array $item) => $item['item_type'] !== 'product')) {
+                throw ValidationException::withMessages(['items' => __('The selected item is invalid.')]);
+            }
+        } else {
+            $customer = Customer::query()->find($arguments['customer_id'] ?? null);
+            if (! $customer || (int) $customer->fiscal_year_id !== $yearId) {
+                throw ValidationException::withMessages(['customer_id' => __('The selected customer is invalid.')]);
+            }
         }
 
         $warehouseId = $arguments['warehouse_id'] ?? Warehouse::where('fiscal_year_id', $yearId)->orderBy('id')->value('id');
@@ -166,7 +174,7 @@ class CreateInvoiceTool extends AccountingTool
             'warehouse_id' => $warehouseId,
             'invoice_number' => $invoiceNumber,
             'external_reference_id' => $externalReferenceId,
-            'document_number' => floor(Document::max('number') ?? 0) + 1,
+            'document_number' => $beginningInventory ? null : floor(Document::max('number') ?? 0) + 1,
             'subtraction' => sprintf('%.18F', $arguments['subtraction'] ?? 0),
             'transactions' => $transactions,
         ]);

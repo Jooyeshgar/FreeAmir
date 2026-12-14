@@ -6,14 +6,13 @@ use App\Http\Requests\StoreBankAccountRequest;
 use App\Models;
 use App\Models\Bank;
 use App\Models\FiscalYear;
-use App\Services\FiscalYearMutationGuard;
+use App\Services\BankAccountService;
 use App\Services\OnboardingService;
-use App\Services\SubjectService;
 use Illuminate\Http\Request;
 
 class BankAccountController extends Controller
 {
-    public function __construct(private readonly SubjectService $subjectService) {}
+    public function __construct(private readonly BankAccountService $bankAccountService) {}
 
     public function index()
     {
@@ -31,21 +30,7 @@ class BankAccountController extends Controller
 
     public function store(StoreBankAccountRequest $request)
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen();
-
-        $validatedData = $request->validated();
-
-        $bankAccount = Models\BankAccount::create($validatedData);
-
-        $bankSubject = $this->subjectService->createSubject([
-            'name' => $bankAccount->name,
-            'parent_id' => config('amir.bank'),
-        ]);
-
-        $bankAccount->subject()->save($bankSubject);
-
-        $bankAccount->subject_id = $bankSubject->id;
-        $bankAccount->saveQuietly();
+        $this->bankAccountService->create($request->validated());
 
         if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
             return redirect($returnTo)->with('success', __('Bank Account created successfully.'));
@@ -70,23 +55,14 @@ class BankAccountController extends Controller
 
     public function update(StoreBankAccountRequest $request, Models\BankAccount $bankAccount)
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($bankAccount);
-
-        $validatedData = $request->validated();
-
-        $bankAccount->update($validatedData);
-
-        $bankAccount->subject->update(['name' => $validatedData['name']]);
+        $this->bankAccountService->update($bankAccount, $request->validated());
 
         return redirect()->route('bank-accounts.index')->with('success', __('Bank Account updated successfully.'));
     }
 
     public function destroy(Models\BankAccount $bankAccount)
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($bankAccount);
-
-        $bankAccount->delete();
-        $bankAccount->subject->delete();
+        $this->bankAccountService->delete($bankAccount);
 
         return redirect()->route('bank-accounts.index')->with('success', __('Bank Account deleted successfully.'));
     }

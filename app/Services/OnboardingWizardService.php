@@ -11,6 +11,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class OnboardingWizardService
@@ -44,7 +45,7 @@ class OnboardingWizardService
         $permissions = $this->setupPermissions($user);
         $partnersRoot = $permissions['subjectsCreate'] ? $this->findPartnersRootSubject() : null;
 
-        return $this->buildStepDefinitions(
+        return $this->applySkips($user, $this->buildStepDefinitions(
             $permissions,
             $permissions['bankAccountsCreate'] ? BankAccount::query()->count() : 0,
             $permissions['customersCreate'] ? Customer::query()->count() : 0,
@@ -52,7 +53,39 @@ class OnboardingWizardService
             $permissions['productsCreate'] && ! $permissions['invoicesCreate'] ? Product::query()->count() : 0,
             $permissions['invoicesCreate'] ? Invoice::query()->where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->count() : 0,
             $permissions['documentsCreate'] ? $this->findOpeningDocument() : null,
-        );
+        ));
+    }
+
+    private function applySkips(User $user, array $steps): array
+    {
+        $skipped = DB::table('onboarding_skipped_steps')
+            ->where('fiscal_year_id', getActiveFiscalYear())
+            ->where('user_id', $user->id)
+            ->pluck('step');
+
+        return array_map(function (array $step) use ($skipped): array {
+            $step['skipped'] = ! $step['completed'] && $skipped->contains($step['key']);
+
+            return $step;
+        }, $steps);
+    }
+
+    public function setStepSkipped(User $user, string $step, bool $skipped): void
+    {
+        $fiscalYearId = (int) getActiveFiscalYear();
+        abort_unless($user->fiscalYears()->whereKey($fiscalYearId)->exists(), 403);
+        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYearId);
+
+        if (! in_array($step, array_column($this->stepDefinitions($user), 'key'), true)) {
+            throw ValidationException::withMessages(['step' => __('This setup step is unavailable.')]);
+        }
+
+        $key = ['fiscal_year_id' => $fiscalYearId, 'user_id' => $user->id, 'step' => $step];
+        if ($skipped) {
+            DB::table('onboarding_skipped_steps')->insertOrIgnore($key);
+        } else {
+            DB::table('onboarding_skipped_steps')->where($key)->delete();
+        }
     }
 
     /**
@@ -178,7 +211,7 @@ class OnboardingWizardService
             : collect();
 
         $openingDocument = $permissions['documentsCreate'] ? $this->findOpeningDocument() : null;
-        $steps = $this->buildStepDefinitions(
+        $steps = $this->applySkips($user, $this->buildStepDefinitions(
             $permissions,
             $bankAccounts->count(),
             $customers->count(),
@@ -186,9 +219,9 @@ class OnboardingWizardService
             $productsCount,
             $beginningInvoices->count(),
             $openingDocument,
-        );
+        ));
         $stepKeys = [...array_column($steps, 'key'), 'done'];
-        $firstPendingStep = collect($steps)->firstWhere('completed', false);
+        $firstPendingStep = collect($steps)->first(fn (array $step) => ! $step['completed'] && ! $step['skipped']);
         $activeStep = in_array($requestedStep, $stepKeys, true) ? $requestedStep : ($firstPendingStep['key'] ?? 'done');
         $completedCount = collect($steps)->where('completed', true)->count();
         $totalCount = count($steps);
@@ -259,7 +292,7 @@ class OnboardingWizardService
         $subject->delete();
     }
 
-    private function findPartnersRootSubject(): ?Subject
+    public function findPartnersRootSubject(): ?Subject
     {
         return $this->configuredSubject('partners_current');
     }
@@ -267,7 +300,7 @@ class OnboardingWizardService
     /**
      * Resolve a subject selected in management configs (config('amir.<key>') holds its id).
      */
-    private function configuredSubject(string $configKey): ?Subject
+    public function configuredSubject(string $configKey): ?Subject
     {
         $subjectId = (int) config('amir.'.$configKey);
 
@@ -277,7 +310,7 @@ class OnboardingWizardService
     /**
      * By convention the opening document is the fiscal year's document number 1.
      */
-    private function findOpeningDocument(): ?Document
+    public function findOpeningDocument(): ?Document
     {
         return Document::query()->where('number', 1)->first();
     }

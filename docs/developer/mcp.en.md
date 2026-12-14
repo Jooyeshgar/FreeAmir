@@ -66,12 +66,14 @@ For a restricted payment token, select both `payments.store` and `invoices.show`
 | `get_product` | Full details and warehouse stock for one product by ID or code | `products.show` |
 | `get_product_movements` | Invoice movements of one product by ID or code, with stock before/after, monthly breakdown and sales per day in stock | `invoices.show` |
 | `list_bank_accounts` | Bank accounts and cash boxes with current balance | `bank-accounts.index` + `bank-accounts.show` |
+| `get_bank_account` | One bank account by ID with bank, IBAN, subject and current balance | `bank-accounts.index` + `bank-accounts.show` |
 | `list_subjects` | Chart of accounts with code and balance, searchable by name or code | `subjects.index` + `reports.trial-balance` |
 | `get_subject_ledger` | Ledger / turnover of one account for a date range with running balance | `transactions.index`, or (`reports.ledger` + `reports.result`) |
 | `create_customer` | Customer/counterparty and its accounting subject | `customers.store` |
 | `update_customer` | Edit a customer’s identity and contact details | `customers.update` |
 | `create_product` | Product, pricing, category and accounting subjects | `products.store` |
-| `create_invoice` | Unapproved sales/purchase invoice with line items (and optional registered extensions) | `invoices.store` |
+| `create_bank_account` | Bank account and its accounting subject | `bank-accounts.store` |
+| `create_invoice` | Unapproved sales, purchase or beginning inventory invoice with line items (and optional registered extensions) | `invoices.store` |
 | `approve_invoice` | Explicitly approve a draft/unapproved invoice (posts accounting document and stock) | `invoices.approve` |
 | `update_invoice` | Set, change, or clear the `external_reference_id` of an existing invoice | `invoices.edit` |
 | `update_product` | Set, change, or clear the `external_sku` of an existing product | `products.edit` |
@@ -234,7 +236,7 @@ Lists the invoice movements of one product (approved, partially paid and paid in
 
 ### 15. `list_bank_accounts`
 Read-only list of bank accounts and cash boxes with bank name, title, account number, IBAN, subject code and balance. `balance` is a positive amount; `balance_status_code` is `debtor`, `creditor` or `settled`. All required permissions must be held (the whole tool is denied otherwise, no partial data). Also lists bank-type subjects without a bank account record (`kind: bank_subject`); a bank account without a subject has a `null` balance. The fiscal year's closing document is excluded from balances.
-- **Arguments:** `type` (`all`, `bank`, `cash_box`), `query`, `page`, `limit` (max 50), `year`, `fiscal_year_id`.
+- **Arguments:** `type` (`all`, `bank`, `cash_box`), `query`, `include_banks` (also return matching banks with their IDs), `page`, `limit` (max 50), `year`, `fiscal_year_id`.
 
 ### 16. `list_subjects`
 Read-only chart of accounts (subject code, name, parent, balance including descendants; closing document excluded).

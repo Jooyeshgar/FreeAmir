@@ -2,6 +2,7 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Support\SetupWriteProposal;
 use App\Mcp\Auth\AuthContext;
 use App\Mcp\Support\ContextResolver;
 use App\Mcp\Tools\AccountingTool;
@@ -12,16 +13,24 @@ use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Concerns\NormalizesMcpResult;
 use Laravel\Ai\Tools\Request;
 use Laravel\Mcp\Request as McpRequest;
+use Laravel\Mcp\Response;
 
 class McpAccountingToolAdapter implements Tool
 {
     use NormalizesMcpResult;
+
+    private ?SetupWriteProposal $setupProposal = null;
 
     public function __construct(
         private readonly AccountingTool $mcpTool,
         private readonly User $user,
         private readonly ?int $activeFiscalYearId = null,
     ) {}
+
+    public function reviewWritesWith(SetupWriteProposal $proposal): void
+    {
+        $this->setupProposal = $proposal;
+    }
 
     public function name(): string
     {
@@ -40,25 +49,30 @@ class McpAccountingToolAdapter implements Tool
 
     public function handle(Request $request): string
     {
-        $arguments = $request->all();
+        if (SetupWriteProposal::requiresReview($this->name(), $request->all())) {
+            return $this->setupProposal?->propose($this->name(), $request->all())
+                ?? $this->errorMessage(__('Review is required before this action can be saved.'));
+        }
 
+        $response = $this->execute($request->all());
+        $text = (string) $response->content();
+
+        return $response->isError() ? $this->errorMessage($text) : $text;
+    }
+
+    public function execute(array $arguments): Response
+    {
         if ($this->activeFiscalYearId !== null) {
             unset($arguments['year']);
             $arguments['fiscal_year_id'] = $this->activeFiscalYearId;
         }
 
-        $response = app(ActivityLogService::class)->withChannel(
+        return app(ActivityLogService::class)->withChannel(
             'ai',
             fn () => ContextResolver::withAuthContext(
                 AuthContext::forWebUser($this->user),
                 fn () => $this->mcpTool->handle(new McpRequest($arguments)),
             ),
         );
-
-        $text = (string) $response->content();
-
-        return $response->isError()
-            ? $this->errorMessage($text)
-            : $text;
     }
 }

@@ -178,6 +178,23 @@ class McpBankAndLedgerToolsTest extends TestCase
         $this->assertSame([], $this->callTool('list_bank_accounts', ['query' => 'nothing-matches'])['accounts']);
     }
 
+    public function test_get_bank_account_and_bank_lookup_stay_inside_the_fiscal_year(): void
+    {
+        $this->seedLedger();
+
+        $account = $this->callTool('get_bank_account', ['id' => $this->bankAccount->id]);
+        $this->assertSame('Main account', $account['name']);
+        $this->assertSame('Melli', $account['bank_name']);
+        $this->assertSame($this->bankSubject->id, $account['subject_id']);
+        $this->assertEquals(1200, $account['balance']);
+
+        $banks = $this->callTool('list_bank_accounts', ['include_banks' => true, 'query' => 'Melli'])['banks'];
+        $this->assertSame(['Melli'], array_column($banks, 'name'));
+        $this->assertNull($this->callTool('list_bank_accounts', [])['banks']);
+
+        $this->callTool('get_bank_account', ['id' => 999999], expectError: true);
+    }
+
     public function test_list_bank_accounts_never_leaks_another_company(): void
     {
         $data = $this->callTool('list_bank_accounts', []);
