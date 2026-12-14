@@ -269,8 +269,11 @@ class InventoryAdjustmentService
         $line->source_stock_before = $stock->quantity;
         $line->unit_cost = $stock->average_cost;
         $amount = self::lineAmount($line, (float) $line->unit_cost);
+        $line->product_cost_before = $product->average_cost ?? 0;
         $stock->decrement('quantity', $quantity);
-        $product->decrement('quantity', $quantity);
+        $product->quantity = (float) $line->stock_before - $quantity;
+        $product->average_cost = $line->productAverageAfterLoss();
+        $product->save();
 
         return [
             ['subject_id' => $expense->id, 'value' => -$amount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
@@ -317,7 +320,10 @@ class InventoryAdjustmentService
             $destination->average_cost = $line->destination_cost_before;
             $destination->save();
         } else {
-            $product->increment('quantity', $quantity);
+            $product->quantity = $line->stock_before;
+            // Older postings never changed the product average.
+            $product->average_cost = $line->product_cost_before ?? $product->average_cost;
+            $product->save();
         }
         $source->save();
 
@@ -329,6 +335,7 @@ class InventoryAdjustmentService
             'stock_before' => null,
             'source_stock_before' => null,
             'destination_stock_before' => null,
+            'product_cost_before' => null,
             'source_cost_before' => null,
             'destination_cost_before' => null,
         ])->save();
@@ -348,12 +355,21 @@ class InventoryAdjustmentService
     {
         $at = $line->approved_at;
 
-        return AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
-            ->whereHas('items', fn ($items) => $items->where('product_id', $line->product_id))
-            ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
-                ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
-                    ->when($document, fn ($query) => $query->where('id', '>', $document->id))))
+        // Effective dates drive invoice conflicts. Also check actual posting order,
+        // since a later posting can carry an earlier effective date.
+        return Invoice::query()->whereKeyNot($line->invoice_id)->where('status', InvoiceStatus::APPROVED)
+            ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class)
+                ->where('itemable_id', $line->product_id))
+            ->whereHas('document', fn ($documents) => $documents->where('created_at', '>', $at)
+                ->when($document, fn ($query) => $query->orWhere(fn ($sameTime) => $sameTime
+                    ->where('created_at', $at)->where('id', '>', $document->id))))
             ->exists()
+            || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
+                ->whereHas('items', fn ($items) => $items->where('product_id', $line->product_id))
+                ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
+                    ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
+                        ->when($document, fn ($query) => $query->where('id', '>', $document->id))))
+                ->exists()
             || WarehouseTransfer::query()->where('product_id', $line->product_id)
                 ->when($line->warehouse_transfer_id, fn ($transfers, $id) => $transfers->whereKeyNot($id))
                 ->whereNotIn('id', InventoryAdjustment::query()->whereNotNull('warehouse_transfer_id')->select('warehouse_transfer_id'))

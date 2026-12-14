@@ -2245,7 +2245,7 @@ class FiscalYearService
 
             $adjustment = new InventoryAdjustment;
             $adjustment->forceFill(collect($data)->only([
-                'reason', 'destination', 'quantity', 'unit_cost', 'stock_before',
+                'reason', 'destination', 'quantity', 'unit_cost', 'stock_before', 'product_cost_before',
                 'source_stock_before', 'destination_stock_before', 'source_cost_before', 'destination_cost_before',
                 'approved_at', 'created_at', 'updated_at',
             ])->all());

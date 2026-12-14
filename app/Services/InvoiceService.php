@@ -1122,6 +1122,7 @@ class InvoiceService
     {
         self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
         $invoice->status = InvoiceStatus::UNAPPROVED;
+        $reversedDocumentId = $invoice->document_id;
 
         if ($invoice->document) {
             DocumentService::deleteDocument($invoice->document_id);
@@ -1132,7 +1133,7 @@ class InvoiceService
             self::unapproveAncillaryCostsOfInvoice($invoice);
         }
         ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
-        CostOfGoodsService::updateProductsAverageCost($invoice);
+        CostOfGoodsService::updateProductsAverageCost($invoice, $reversedDocumentId);
         ProductService::updateWarehouseAverageCosts($invoice);
         self::shiftLaterSellSnapshots($invoice, false);
     }

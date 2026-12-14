@@ -24,6 +24,7 @@ class InventoryAdjustment extends Model
         'reason' => AdjustmentOption::class,
         'destination' => AdjustmentOption::class,
         'stock_before' => 'decimal:2',
+        'product_cost_before' => 'decimal:2',
         'source_stock_before' => 'decimal:2',
         'destination_stock_before' => 'decimal:2',
         'quantity' => 'decimal:2',
@@ -39,6 +40,15 @@ class InventoryAdjustment extends Model
     public function scopeApprovedLosses(Builder $query): Builder
     {
         return $query->where('destination', AdjustmentOption::LOSS)->whereNotNull('approved_at');
+    }
+
+    public function productAverageAfterLoss(): float
+    {
+        $remainingQuantity = (float) $this->stock_before - (float) $this->quantity;
+        $valueBefore = (float) $this->stock_before * (float) $this->product_cost_before;
+        $lossValue = round((float) $this->quantity * (float) $this->unit_cost, 2);
+
+        return $remainingQuantity > 0 ? ($valueBefore - $lossValue) / $remainingQuantity : 0;
     }
 
     public function invoice(): BelongsTo

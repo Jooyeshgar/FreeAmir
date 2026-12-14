@@ -351,9 +351,29 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(100, $draft->refresh()->unit_cost);
         $this->assertEquals(200, $draft->document->transactions()->where('subject_id', $this->product->inventory_subject_id)->sole()->value);
         $this->assertWarehouseAndLedgerValue(1300, $otherWarehouse);
+        $this->assertEquals(162.50, $this->product->refresh()->average_cost);
 
         $this->post(route('inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
         $this->assertWarehouseAndLedgerValue(1500, $otherWarehouse);
+        $this->assertEquals(150, $this->product->refresh()->average_cost);
+
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $purchase = $this->purchase('2026-12-13', 2, 200, warehouse: $otherWarehouse);
+        $invoices = new InvoiceService;
+        $invoices->changeInvoiceStatus($purchase, 'approved');
+        $this->assertEquals(170, $this->product->refresh()->average_cost);
+        $this->assertEquals(170, $purchase->items()->sole()->cog_after);
+        $this->assertWarehouseAndLedgerValue(1700, $otherWarehouse);
+
+        $nextPurchase = $this->purchase('2026-12-13', 2, 200, warehouse: $otherWarehouse);
+        $invoices->changeInvoiceStatus($nextPurchase, 'approved');
+        $this->assertEquals(175, $this->product->refresh()->average_cost);
+        $invoices->changeInvoiceStatus($nextPurchase, 'unapproved');
+        $this->assertEquals(170, $this->product->refresh()->average_cost);
+
+        $invoices->changeInvoiceStatus($purchase, 'unapproved');
+        $this->assertEquals(162.50, $this->product->refresh()->average_cost);
+        $this->assertWarehouseAndLedgerValue(1300, $otherWarehouse);
     }
 
     public function test_dashboard_applies_approved_loss_on_its_invoice_date(): void
@@ -594,6 +614,35 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(140, $this->product->refresh()->average_cost);
     }
 
+    public function test_net_zero_invoice_movements_posted_after_a_loss_block_unapproval(): void
+    {
+        $draft = $this->createDraft();
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $posted = $draft->refresh()->document;
+        $invoices = new InvoiceService;
+        $purchase = $this->purchase('2026-12-13', 2, 200);
+        $invoices->changeInvoiceStatus($purchase, 'approved');
+        $sale = $this->purchase('2026-12-13', 2, 300);
+        $sale->update(['invoice_type' => InvoiceType::SELL]);
+        $invoices->changeInvoiceStatus($sale, 'approved');
+
+        // A restored history can contain postings made after the loss whose
+        // effective dates sort before it. The stock snapshots still match.
+        $purchase->updateQuietly(['date' => '2026-12-11']);
+        $sale->updateQuietly(['date' => '2026-12-12']);
+        $this->assertEquals(3, $this->stock()->quantity);
+        $this->assertEquals(3, $this->product->refresh()->quantity);
+
+        $this->post(route('inventory-adjustments.unapprove', $draft))->assertSessionHasErrors('status');
+
+        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->status);
+        $this->assertModelExists($posted);
+        $this->assertEquals(3, $this->stock()->quantity);
+        $this->assertEquals(140, $this->product->refresh()->average_cost);
+        $this->assertEquals(3, $purchase->items()->sole()->quantity_at);
+        $this->assertEquals(5, $sale->items()->sole()->quantity_at);
+    }
+
     public function test_insufficient_stock_leaves_draft_and_ledger_untouched(): void
     {
         $this->product->update(['oversell' => 1]);
@@ -651,6 +700,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals($importedYear->id, $importedLoss->document->fiscal_year_id);
         $this->assertEquals(0, $importedLoss->document->transactions()->sum('value'));
         $this->assertEquals(100, $importedLoss->unit_cost);
+        $this->assertEquals(100, $importedLoss->product_cost_before);
         $this->assertSame(InvoiceType::INVENTORY_ADJUSTMENT, $importedLoss->invoice->invoice_type);
         $this->assertSame(InvoiceStatus::APPROVED, $importedLoss->invoice->status);
         $this->assertTrue($importedLoss->invoice->document->is($importedLoss->document));
