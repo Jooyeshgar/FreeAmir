@@ -4,7 +4,10 @@ namespace App\Ai\Support;
 
 use App\Ai\Tools\CompanySetupTool;
 use App\Mcp\Tools\AccountingTool;
+use App\Mcp\Tools\CreateBankAccountTool;
 use App\Mcp\Tools\CreateCustomerTool;
+use App\Mcp\Tools\CreateDocumentTool;
+use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
 use App\Mcp\Tools\CreateSubjectTool;
 use App\Services\OnboardingWizardService;
@@ -16,25 +19,34 @@ class SetupWriteProposal
         'create_customer' => CreateCustomerTool::class,
         'create_product' => CreateProductTool::class,
         'create_subject' => CreateSubjectTool::class,
+        'create_bank_account' => CreateBankAccountTool::class,
+        'create_invoice' => CreateInvoiceTool::class,
+        'create_document' => CreateDocumentTool::class,
     ];
 
     public ?array $proposal = null;
 
-    public static function requiresReview(string $tool): bool
+    /**
+     * Setup writes are reviewed by the user before they are saved. Invoices and documents are reviewed only for
+     * the setup records they create: beginning inventory invoices and the opening document (document number 1).
+     */
+    public static function requiresReview(string $tool, array $arguments = []): bool
     {
-        return isset(self::SHARED_TOOLS[$tool])
-            || (isset(CompanySetupTool::ACTIONS[$tool]) && ! in_array($tool, ['get_company_setup', 'search_setup_banks'], true));
+        return match ($tool) {
+            'create_invoice' => ($arguments['invoice_type'] ?? null) === 'beginning_inventory',
+            'create_document' => (int) ($arguments['number'] ?? 0) === 1,
+            'set_company_setup_step' => true,
+            default => isset(self::SHARED_TOOLS[$tool]),
+        };
     }
 
     public static function tool(string $name): ?AccountingTool
     {
-        if (! self::requiresReview($name)) {
-            return null;
+        if ($name === 'set_company_setup_step') {
+            return new CompanySetupTool($name, app(OnboardingWizardService::class));
         }
 
-        return isset(self::SHARED_TOOLS[$name])
-            ? app(self::SHARED_TOOLS[$name])
-            : new CompanySetupTool($name, app(OnboardingWizardService::class));
+        return isset(self::SHARED_TOOLS[$name]) ? app(self::SHARED_TOOLS[$name]) : null;
     }
 
     public function propose(string $tool, array $arguments): string

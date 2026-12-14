@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Mcp\Support\BalanceFormatter;
+use App\Models\Bank;
 use App\Models\BankAccount;
 use App\Models\FiscalYear;
 use App\Models\Subject;
@@ -25,6 +26,7 @@ class ListBankAccountsTool extends AccountingTool
             'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
             'type' => $schema->string()->enum(['all', 'bank', 'cash_box'])->description('Which accounts to list: all (default), bank (bank accounts only) or cash_box (cash boxes only).'),
             'query' => $schema->string()->max(255)->description('Optional search text matching account title, account number, IBAN, bank name or subject code.'),
+            'include_banks' => $schema->boolean()->description('Set true to also return the banks (id and name) of the selected fiscal year matching query. Use bank ids to create a bank account.'),
             'page' => $schema->integer()->min(1)->description('Page number (default: 1).'),
             'limit' => $schema->integer()->min(1)->max(50)->description('Maximum number of accounts per page (default: 20, max: 50).'),
         ];
@@ -37,6 +39,7 @@ class ListBankAccountsTool extends AccountingTool
             'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
             'type' => ['sometimes', 'string', 'in:all,bank,cash_box'],
             'query' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'include_banks' => ['sometimes', 'boolean'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
         ];
@@ -128,6 +131,9 @@ class ListBankAccountsTool extends AccountingTool
                 'last_page' => $lastPage,
             ],
             'accounts' => $items,
+            'banks' => ($arguments['include_banks'] ?? false)
+                ? Bank::query()->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))->orderBy('id')->limit(30)->get(['id', 'name'])->all()
+                : null,
             'human_summary' => $total === 0
                 ? __('No bank accounts or cash boxes found in fiscal year :year.', ['year' => $fiscalYear->year])
                 : __('Found :total bank accounts and cash boxes (showing page :page of :last_page).', ['total' => $total, 'page' => $page, 'last_page' => $lastPage]),

@@ -18,7 +18,7 @@ class CreateDocumentTool extends AccountingTool
 
     protected string $name = 'create_document';
 
-    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency. Monetary fields are numbers; corresponding *_exact fields are decimal strings that preserve cents.';
+    protected string $description = 'Create a manual accounting document (سند حسابداری) as an UNAPPROVED draft in the selected authorized open fiscal year. Provide at least two rows; each row has a subject (subject_id or subject_code, see list_subjects), a description, and either a debit or a credit amount. Total debit must equal total credit or the document is rejected. The document number is assigned automatically within the fiscal year unless an explicit number is given. The fiscal year's opening document (سند افتتاحیه) is document number 1 dated on the first day of the fiscal year; a number already used in the fiscal year is rejected. The document is never approved by this tool. Not idempotent: if a call fails with an uncertain error, check the ledger before retrying. Amounts use the selected fiscal year company currency. Monetary fields are numbers; corresponding *_exact fields are decimal strings that preserve cents.';
 
     protected array $permissionGroups = [['documents.store', 'documents.create']];
 
@@ -38,6 +38,7 @@ class CreateDocumentTool extends AccountingTool
             'fiscal_year_id' => $schema->integer()->min(1)->required(),
             'date' => $schema->string()->description('Gregorian document date in YYYY-MM-DD format, within the selected fiscal year.')->required(),
             'title' => $schema->string()->min(3)->max(255)->description('Document title or description.'),
+            'number' => $schema->integer()->min(1)->description('Optional document number. Defaults to the next number in the fiscal year. Use 1 for the opening document.'),
             'ledger_confirmation' => $schema->boolean()->description('Set true to confirm creating a document on a date already covered by an exported commercial ledger (the app asks for the same confirmation).'),
             'rows' => $schema->array()->min(2)->max(200)->items($row)->required(),
         ];
@@ -49,6 +50,7 @@ class CreateDocumentTool extends AccountingTool
             'fiscal_year_id' => ['required', 'integer', 'min:1'],
             'date' => ['required', 'date_format:Y-m-d'],
             'title' => ['sometimes', 'nullable', 'string', 'min:3', 'max:255'],
+            'number' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'ledger_confirmation' => ['sometimes', 'boolean'],
             'rows' => ['required', 'array', 'min:2', 'max:200'],
             'rows.*' => ['required', 'array:subject_id,subject_code,description,debit,credit'],
@@ -78,7 +80,7 @@ class CreateDocumentTool extends AccountingTool
 
         $request = $this->validateFormRequest(StoreTransactionRequest::class, [
             'title' => $arguments['title'] ?? null,
-            'number' => null,
+            'number' => $arguments['number'] ?? null,
             'date' => convertToJalali($date, true),
             'transactions' => array_map(fn (array $row) => [
                 'subject_id' => $row['subject']->id,
@@ -101,6 +103,7 @@ class CreateDocumentTool extends AccountingTool
             ContextResolver::authContext()->user,
             [
                 'title' => $request->validated('title'),
+                'number' => $request->validated('number'),
                 'date' => $request->validated('date'),
                 'fiscal_year_id' => $yearId,
             ],

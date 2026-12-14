@@ -49,13 +49,7 @@ class McpAccountingToolAdapter implements Tool
 
     public function handle(Request $request): string
     {
-        if (in_array($this->name(), ['create_document', 'update_document'], true)
-            && is_string($title = $request->all()['title'] ?? null)
-            && in_array(mb_strtolower(trim($title)), array_map(mb_strtolower(...), [__('Opening Document'), __('Opening Document', [], 'en'), __('Opening Document', [], 'fa')]), true)) {
-            return $this->errorMessage(__('Use the company setup wizard or opening document tool for opening balances.'));
-        }
-
-        if (SetupWriteProposal::requiresReview($this->name())) {
+        if (SetupWriteProposal::requiresReview($this->name(), $request->all())) {
             return $this->setupProposal?->propose($this->name(), $request->all())
                 ?? $this->errorMessage(__('Review is required before this action can be saved.'));
         }
