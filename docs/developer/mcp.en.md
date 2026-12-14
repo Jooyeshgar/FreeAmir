@@ -1,3 +1,8 @@
+---
+title: "FreeAmir Accounting MCP Server (Model Context Protocol)"
+description: "Connect a client to the MCP server and review token access, permissions, and available tools."
+---
+
 # FreeAmir Accounting MCP Server (Model Context Protocol)
 
 **[نسخه فارسی](mcp.md)**  
@@ -41,7 +46,7 @@ MCP server security is built upon Laravel Sanctum personal access tokens and Spa
 3. **Operation Hints:** Reports use `readOnlyHint: true`. Creation tools use `readOnlyHint: false`, `destructiveHint: false` and require explicit access to an open fiscal year.
 4. **Fiscal-Year Scoping:** Tool calls temporarily activate the requested fiscal year and company context, safely restoring the previous state in a `finally` block. If accessible fiscal years span multiple companies, reports require an explicit `fiscal_year_id` or a `year` that identifies a single company. For a single company, omission uses its active authorized fiscal year or the latest assigned year. On a fiscal-year selection error, `get_current_context` returns `isError: true` and JSON text containing `message` and `available_fiscal_years`; no report or active fiscal year is selected. Use the returned company and fiscal-year IDs to ask the user which one they intended.
 
-For a restricted payment token, select both `invoices.payments.store` and `invoices.show` on the API Tokens creation form. The token owner needs the corresponding permissions. If a payment call times out or its outcome is uncertain, check the invoice's recorded payments with `get_invoice` before retrying. Repeating `create_invoice_payment` can record a duplicate payment.
+For a restricted payment token, select both `payments.store` and `invoices.show` on the API Tokens creation form. The token owner needs the corresponding permissions. Approving, rejecting, or cancelling payment approval in the application requires the separate `payments.change-status` permission. If a payment call times out or its outcome is uncertain, check the invoice's recorded payments with `get_invoice` before retrying. Repeating `create_invoice_payment` can record a duplicate payment.
 
 ### Required Permissions per Tool:
 
@@ -53,7 +58,7 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `list_invoices` | Search and paginate invoices by number, title, type, status, customer, or date | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `get_invoice` | Full details, line items, and payments for one invoice by ID or number | `invoices.show` (`customers.index` needed to expose customer names) |
-| `create_invoice_payment` | Record a bank or cash payment awaiting approval | `invoices.payments.store` |
+| `create_invoice_payment` | Record a bank or cash payment awaiting approval | `payments.store` |
 | `get_customer_balance` | Customer balance, debtor/creditor status, and contact details | `customers.show` |
 | `list_customers` | Search and paginate customers by name, phone, mobile, code, ID, or group | `customers.index` or `customers.show` |
 | `get_customer` | Full profile details and ledger balance for one customer by ID | `customers.show` |
@@ -74,6 +79,10 @@ For a restricted payment token, select both `invoices.payments.store` and `invoi
 ---
 
 ## 3. Available Tools
+
+### User guides
+
+Call `list_guides` with `language` set to `en` or `fa`. You can narrow the catalog by `section` or `query` and follow `next_page`. Pass the selected `path` to `read_guide` and cite its returned `title` and `url`. A missing translation falls back to the other language. These tools require ordinary MCP access and work without a fiscal year or accounting data permissions. The catalog covers user guides and product documentation.
 
 ### 1. `get_current_context`
 Provides current Jalali/Gregorian date, active month, and available fiscal years. AI models should call this first to establish context.
@@ -214,13 +223,13 @@ Call this tool only on explicit user instruction. `tools/list` announces `destru
 Lists the invoice movements of one product (approved, partially paid and paid invoices only) and optionally groups them by Jalali month. Company-wide stock uses nonzero `invoice_items.quantity_at` snapshots. A zero or missing snapshot that disagrees with the running balance from earlier invoices uses the running balance and is marked `stock_source: "reconstructed"`. Legacy records default to zero, so a stored zero alone cannot establish that a snapshot was taken. A stored zero that equals the running balance (typically a restock into empty stock) is marked `stock_source: "zero_snapshot"`: the value is reliable and does not set `stock_reconstructed`. Stock is assumed constant between invoices.
 - **Arguments:**
   - `product_id` or `code`: Product ID or exact product code (one is required).
-  - `types`: Optional list of `buy`, `sell`, `return_buy`, `return_sell` (default all four).
+  - `types`: Optional list of `buy`, `sell`, `return_buy`, `return_sell`, `void` (default all five). Stock balances account for all stock events regardless of this filter.
   - `period` (`current_month`, `previous_month`, `fiscal_year`), `month`: Optional Jalali period; default is the whole fiscal year.
   - `jalali_from`, `jalali_to`: Optional inclusive Jalali range (`YYYY/MM/DD`) that overrides `period`/`month`. The tool uses the portion within the selected fiscal year and returns an error if there is no overlap.
   - `warehouse_id`: Optional warehouse. Only that warehouse's invoices count and stock is rebuilt per warehouse including warehouse transfers. Default is total across warehouses.
   - `group_by`: `month` adds `monthly` with purchase, sales and return totals for the requested dates. `days_in_stock` and both sales rates per day in stock use the portion of each month through today, inclusive. Each rate divides net sales through that cutoff by days in stock and is `null` when there are no stock days. Net sales and both rates always use all sales and sales returns, regardless of `types`, and deduct approved voids on the void's own date rather than the original sale's date (so a month's net sales can be lower than its gross sales, and negative when a void reverses a sale from an earlier month). `days_counted` is the number of days evaluated in each month (through today), not the month's full length; `sales_voids_quantity` and `sales_voids_amount` report them.
   - `year`, `fiscal_year_id`: Optional fiscal-year selectors.
-- Each movement includes an `invoice_number` returned as a two-decimal string, for example `"1000.25"`. Sales returns have a null `cog_after` because their invoice items do not store the post-return cost.
+- Each movement includes an `invoice_number` returned as a two-decimal string, for example `"1000.25"`. Void rows also include `returned_invoice_number` in the same format, or `null` if the original invoice is unavailable. Sales returns and voids have a null `cog_after` because their invoice items can store the original sale's cost.
 - A day counts as in stock if stock was positive at any point during the day. When an invoice and a warehouse transfer share a date, the report uses their posting timestamps if they establish the order. Otherwise the affected rows have `stock_source: "ambiguous"` and null `stock_before` and `stock_after`. If the order also affects whether a day counts as in stock, the monthly `days_in_stock` and normalized rates are null.
 
 ### 15. `list_bank_accounts`

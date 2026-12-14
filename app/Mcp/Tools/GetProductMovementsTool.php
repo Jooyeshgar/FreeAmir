@@ -20,11 +20,11 @@ class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. For company-wide stock, a zero or missing invoice_items.quantity_at that disagrees with the running balance uses the running balance and is marked as reconstructed; a zero that agrees is marked zero_snapshot. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. days_counted is the number of days evaluated (through today), not the full period length. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date, so a void of a sale from an earlier month can make the net sales of the void month negative. Amounts use the selected company currency.';
+    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Void invoices appear by default and include the original invoice number as returned_invoice_number when available. Type filters select the displayed movements while stock balances still account for all stock events. For company-wide stock, a zero or missing invoice_items.quantity_at that disagrees with the running balance uses the running balance and is marked as reconstructed; a zero that agrees is marked zero_snapshot. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. days_counted is the number of days evaluated (through today), not the full period length. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date, so a void of a sale from an earlier month can make the net sales of the void month negative. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
-    private const MOVEMENT_TYPES = [InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL];
+    private const MOVEMENT_TYPES = [InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID];
 
     // Invoice stock snapshots, invoice quantities and transfer quantities store two decimal places.
     private const STOCK_QUANTITY_SCALE = 2;
@@ -34,7 +34,7 @@ class GetProductMovementsTool extends AccountingTool
         return [
             'product_id' => $schema->integer()->min(1)->description('Product ID (provide product_id or code).'),
             'code' => $schema->string()->max(50)->description('Exact product code (provide product_id or code).'),
-            'types' => $schema->array()->items($schema->string()->enum(array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES)))->description('Invoice types to include: buy, sell, return_buy, return_sell. Defaults to all four.'),
+            'types' => $schema->array()->items($schema->string()->enum(array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES)))->description('Invoice types to include: buy, sell, return_buy, return_sell, void. Defaults to all five.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year (default).')->enum(['current_month', 'previous_month', 'fiscal_year']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12 in the selected fiscal year.'),
             'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month. The range must overlap the selected fiscal year.'),
@@ -138,7 +138,7 @@ class GetProductMovementsTool extends AccountingTool
                 continue;
             }
 
-            $movements[] = [
+            $movement = [
                 'date' => $event['date'],
                 'jalali_date' => gregorian_to_jalali_date($event['date'], '/', '-') ?: null,
                 'invoice_id' => (int) $invoice->id,
@@ -151,10 +151,14 @@ class GetProductMovementsTool extends AccountingTool
                 'amount' => (float) $item->amount,
                 'stock_before' => $event['ambiguous'] ? null : $before,
                 'stock_after' => $event['ambiguous'] ? null : $after,
-                // Sales returns keep the original sale's item cost rather than a post-return snapshot.
-                'cog_after' => $invoice->invoice_type === InvoiceType::RETURN_SELL ? null : (float) $item->cog_after,
+                // Sales returns and voids can store the original sale's item cost.
+                'cog_after' => in_array($invoice->invoice_type, [InvoiceType::RETURN_SELL, InvoiceType::VOID], true) ? null : (float) $item->cog_after,
                 'stock_source' => $event['ambiguous'] ? 'ambiguous' : ($useStored ? 'recorded' : ($zeroSnapshot ? 'zero_snapshot' : 'reconstructed')),
             ];
+            if ($invoice->invoice_type === InvoiceType::VOID) {
+                $movement['returned_invoice_number'] = $invoice->voidedInvoice?->number;
+            }
+            $movements[] = $movement;
         }
 
         $data = [
@@ -241,6 +245,7 @@ class GetProductMovementsTool extends AccountingTool
             ]))
             ->when($warehouseId !== null, fn ($query) => $query->where('warehouse_id', $warehouseId))
             ->when($warehouseId !== null, fn ($query) => $query->with('document:id,created_at'))
+            ->with(['voidedInvoice' => fn ($query) => $query->select('id', 'number')->withCasts(['number' => 'decimal:2'])])
             ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
             ->with(['items' => fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id)->orderBy('id')])
             ->get();
@@ -360,7 +365,7 @@ class GetProductMovementsTool extends AccountingTool
             $sum = ['buy' => [0.0, 0.0], 'return_buy' => [0.0, 0.0], 'sell' => [0.0, 0.0], 'return_sell' => [0.0, 0.0]];
             $netQuantity = $netAmount = $elapsedNetQuantity = $elapsedNetAmount = 0.0;
             foreach ($movements as $movement) {
-                if ($movement['date'] < $from || $movement['date'] > $to) {
+                if ($movement['type_code'] === 'void' || $movement['date'] < $from || $movement['date'] > $to) {
                     continue;
                 }
 

@@ -1,3 +1,8 @@
+---
+title: "Organization Chart Guide"
+description: "Define and manage organizational positions and reporting relationships."
+---
+
 <div dir="ltr" lang="en">
 
 # Organization Chart Guide

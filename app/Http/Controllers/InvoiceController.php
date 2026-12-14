@@ -403,8 +403,8 @@ class InvoiceController extends Controller
             'description' => $chequeInput('description', $editingCheque?->desc ?? ''),
             'restore' => $restoreChequeModal,
             'closed' => $invoice->fiscalYear?->isClosed() ?? false,
-            'canCreate' => auth()->user()->can('invoices.payments.store') && auth()->user()->can('invoices.payments.store-cheque'),
-            'canEdit' => auth()->user()->can('invoices.payments.update'),
+            'canCreate' => auth()->user()->can('payments.store') && auth()->user()->can('payments.store-cheque'),
+            'canEdit' => auth()->user()->can('payments.update'),
         ];
 
         $ancillaryCostProductIds = $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')->unique()->values()->all();

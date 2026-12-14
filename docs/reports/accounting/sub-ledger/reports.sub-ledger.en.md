@@ -1,3 +1,8 @@
+---
+title: "Subsidiary ledger"
+description: "Review subsidiary account activity and balances."
+---
+
 # Subsidiary ledger
 
 In **Reports → Accounting → Sub Ledger**, select an account at any level. The report shows transactions for that account and its descendants, including document number, description, debit, credit, and running balance. For a specific bank account or customer, choose the lowest relevant account level.

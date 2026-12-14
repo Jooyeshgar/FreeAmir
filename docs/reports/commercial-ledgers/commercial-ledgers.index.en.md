@@ -1,3 +1,8 @@
+---
+title: "Commercial ledgers"
+description: "Prepare commercial ledger data and review the resulting export."
+---
+
 # Commercial ledgers
 
 Use **Reports → Commercial Ledgers** to produce a ledger export for the active company and fiscal year.

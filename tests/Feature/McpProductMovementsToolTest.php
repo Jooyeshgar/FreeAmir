@@ -243,6 +243,36 @@ class McpProductMovementsToolTest extends TestCase
         self::assertSame($message, $data['error']);
     }
 
+    public function test_void_movements_show_the_original_invoice_and_preserve_stock_when_filtered(): void
+    {
+        $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
+        $sale = $this->invoice('2026-03-26', InvoiceType::SELL, 4, 10, ['number' => '1050.25']);
+        $void = $this->invoice('2026-03-27', InvoiceType::VOID, 4, 6, ['number' => '1051.00', 'returned_invoice_id' => $sale->id]);
+        $this->invoice('2026-03-28', InvoiceType::VOID, 1, 10, ['status' => InvoiceStatus::PRE_INVOICE]);
+        $this->invoice('2026-03-29', InvoiceType::SELL, 1, null);
+
+        $all = $this->callTool(['product_id' => $this->product->id]);
+
+        self::assertSame(['buy', 'sell', 'return_buy', 'return_sell', 'void'], $all['filter_applied']['types']);
+        self::assertSame(['buy', 'sell', 'void', 'sell'], array_column($all['movements'], 'type_code'));
+        self::assertSame([10, 6, 10], array_column(array_slice($all['movements'], 1), 'stock_before'));
+        self::assertSame([10, 6, 10, 9], array_column($all['movements'], 'stock_after'));
+        $movement = $all['movements'][2];
+        self::assertSame($void->id, $movement['invoice_id']);
+        self::assertSame('1051.00', $movement['invoice_number']);
+        self::assertSame('1050.25', $movement['returned_invoice_number']);
+        self::assertSame('2026-03-27', $movement['date']);
+        self::assertEquals(4.0, $movement['quantity']);
+        self::assertEquals(4000.0, $movement['amount']);
+        self::assertNull($movement['cog_after']);
+
+        $voids = $this->callTool(['product_id' => $this->product->id, 'types' => ['void']]);
+        self::assertSame([$movement], $voids['movements']);
+
+        $sales = $this->callTool(['product_id' => $this->product->id, 'types' => ['sell']]);
+        self::assertSame([$all['movements'][1], $all['movements'][3]], $sales['movements']);
+    }
+
     public function test_approved_void_reverses_net_sales_on_its_own_date(): void
     {
         $this->invoice('2026-03-25', InvoiceType::BUY, 10, 0);
@@ -284,6 +314,9 @@ class McpProductMovementsToolTest extends TestCase
 
         $data = $this->callTool(['product_id' => $this->product->id, 'group_by' => 'month']);
 
+        self::assertSame('void', $data['movements'][2]['type_code']);
+        self::assertArrayHasKey('returned_invoice_number', $data['movements'][2]);
+        self::assertNull($data['movements'][2]['returned_invoice_number']);
         $months = collect($data['monthly'])->keyBy('month_number');
         self::assertEquals(4.0, $months[1]['net_sales_quantity']);
         self::assertEquals(4000.0, $months[1]['net_sales_amount']);
@@ -467,6 +500,8 @@ class McpProductMovementsToolTest extends TestCase
     public function test_tool_is_listed_with_invoices_show(): void
     {
         $tools = $this->withToken($this->token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
-        self::assertContains('get_product_movements', array_column($tools, 'name'));
+        $toolsByName = array_column($tools, null, 'name');
+        self::assertArrayHasKey('get_product_movements', $toolsByName);
+        self::assertContains('void', $toolsByName['get_product_movements']['inputSchema']['properties']['types']['items']['enum']);
     }
 }

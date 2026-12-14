@@ -1,3 +1,8 @@
+---
+title: "Accounting Documents Guide"
+description: "Find, view, create, edit, or approve accounting documents and check restrictions on linked documents."
+---
+
 # Accounting Documents Guide
 
 This guide is for accountants who want to find, review, approve, correct, copy, or transfer manual or automatic entries in Amir.
