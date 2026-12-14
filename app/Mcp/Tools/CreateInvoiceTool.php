@@ -124,7 +124,7 @@ class CreateInvoiceTool extends AccountingTool
                 throw ValidationException::withMessages(['items' => __('The selected item is invalid.')]);
             }
         } else {
-            $customer = Customer::query()->find($arguments['customer_id']);
+            $customer = Customer::query()->find($arguments['customer_id'] ?? null);
             if (! $customer || (int) $customer->fiscal_year_id !== $yearId) {
                 throw ValidationException::withMessages(['customer_id' => __('The selected customer is invalid.')]);
             }
