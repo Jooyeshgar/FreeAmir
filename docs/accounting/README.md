@@ -10,6 +10,7 @@ description: "مسیرهای ثبت سند، مدیریت چک و سرفصل‌�
 راهنماها به ترتیب منوی حسابداری آمده‌اند:
 
 - [ایجاد سند](create-document/documents.create.md)
+- [سند افتتاحیه](opening-document/opening-document.md)
 - [فهرست اسناد](document-list/accounting-documents.md)
 - [مدیریت چک](cheque-management/cheques.md)
 

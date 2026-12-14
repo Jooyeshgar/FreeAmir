@@ -37,7 +37,6 @@ Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-
     Route::get('/', [Controllers\OnboardingWizardController::class, 'show'])->name('wizard');
     Route::post('/partners', [Controllers\OnboardingWizardController::class, 'storePartner'])->name('partners.store');
     Route::delete('/partners/{subject}', [Controllers\OnboardingWizardController::class, 'destroyPartner'])->name('partners.destroy');
-    Route::post('/opening-document', [Controllers\OnboardingWizardController::class, 'storeOpeningDocument'])->name('opening-document.store');
 });
 
 Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-feature-enabled:email_verification'])->prefix('management')->group(function () {

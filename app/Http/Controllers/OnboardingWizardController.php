@@ -14,19 +14,12 @@ class OnboardingWizardController extends Controller
         private readonly OnboardingWizardService $wizardService,
     ) {}
 
-    public function show(Request $request): View|RedirectResponse
+    public function show(Request $request): View
     {
         $user = $request->user();
         abort_unless($this->wizardService->canAccessWizard($user), 403);
 
-        $wizard = $this->wizardService->wizardData($user, $request->query('step'));
-        if ($wizard['completedCount'] === $wizard['totalCount']) {
-            $request->session()->keep('success');
-
-            return redirect()->route('home');
-        }
-
-        return view('onboarding.wizard', $wizard);
+        return view('onboarding.wizard', $this->wizardService->wizardData($user, $request->query('step')));
     }
 
     public function storePartner(Request $request): RedirectResponse
@@ -55,33 +48,5 @@ class OnboardingWizardController extends Controller
         return redirect()
             ->route('onboarding.wizard', ['step' => 'partners'])
             ->with('success', __('Partner account removed successfully.'));
-    }
-
-    public function storeOpeningDocument(Request $request): RedirectResponse
-    {
-        $user = $request->user();
-        abort_unless($user->can('documents.create') || $user->can('documents.*'), 403);
-
-        $validated = $request->validate([
-            'date' => ['required', 'string'],
-            'entries' => ['required', 'array'],
-            'entries.*.subject_id' => ['required', 'integer'],
-            'entries.*.side' => ['required', 'in:debit,credit'],
-            'entries.*.amount' => ['nullable'],
-            'entries.*.desc' => ['nullable', 'string', 'max:255'],
-            'approve' => ['nullable', 'boolean'],
-        ]);
-
-        $gregorianDate = jalaliInputToGregorian($validated['date']);
-        $document = $this->wizardService->createOpeningDocument(
-            $user,
-            $gregorianDate,
-            $validated['entries'],
-            (bool) ($validated['approve'] ?? false),
-        );
-
-        return redirect()
-            ->route('onboarding.wizard', ['step' => 'done'])
-            ->with('success', __('Opening document #:number created successfully.', ['number' => formatNumber($document->number)]));
     }
 }

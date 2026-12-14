@@ -5,6 +5,7 @@ namespace App\Enums;
 enum ConfigTitle: string
 {
     case CUST_SUBJECT = 'CUST_SUBJECT';
+    case PARTNERS_CURRENT = 'PARTNERS_CURRENT';
     case CASH_BOOK = 'CASH_BOOK';
     case BANK = 'BANK';
     case BANK_SERVICE_FEE = 'BANK_SERVICE_FEE';
@@ -32,6 +33,7 @@ enum ConfigTitle: string
     {
         return match ($this) {
             self::CUST_SUBJECT => __('Customers'),
+            self::PARTNERS_CURRENT => __('Partner current accounts'),
             self::CASH_BOOK => __('Cash balances'),
             self::SUNDRY_COST => __('Sundry cost'),
             self::BANK => __('Banks'),

@@ -16,6 +16,7 @@ class ConfigSeeder extends Seeder
         $configs = [
             ['type' => 3, 'category' => 1, 'key' => 'payroll', 'value' => '10', 'desc' => 'حقوق و دستمزد', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'cust_subject', 'value' => '4', 'desc' => 'مشتریان', 'fiscal_year_id' => 1],
+            ['type' => 3, 'category' => 1, 'key' => 'partners_current', 'value' => '8', 'desc' => 'جاری شرکا', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'cash_book', 'value' => '3', 'desc' => 'موجودی نقدی', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'cost', 'value' => '2', 'desc' => 'هزینه ها', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'sundry_cost', 'value' => '32', 'desc' => 'هزینه های متفرقه', 'fiscal_year_id' => 1],
@@ -74,6 +75,7 @@ class ConfigSeeder extends Seeder
         return [
             'payroll' => '040001',
             'cust_subject' => '012',
+            'partners_current' => '068',
             'cash_book' => '011',
             'cost' => '040',
             'sundry_cost' => '040013',

@@ -13,7 +13,6 @@ use App\Services\OnboardingWizardService;
 use Database\Seeders\ConfigSeeder;
 use Database\Seeders\SubjectSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -117,9 +116,9 @@ class OnboardingWizardTest extends TestCase
 
         Product::factory()->create();
 
-        $this->get($inventoryUrl)->assertRedirect(route('home'));
-        $this->get(route('onboarding.wizard'))->assertRedirect(route('home'));
-        $this->get(route('onboarding.wizard', ['step' => 'done']))->assertRedirect(route('home'));
+        $this->get($inventoryUrl)->assertOk()->assertViewHas('activeStep', 'inventory');
+        $this->get(route('onboarding.wizard'))->assertOk()->assertViewHas('activeStep', 'done');
+        $this->get(route('onboarding.wizard', ['step' => 'done']))->assertOk();
         $this->assertNull(app(OnboardingService::class)->forUser($this->user));
 
         $this->get(route('home'))
@@ -164,160 +163,116 @@ class OnboardingWizardTest extends TestCase
         $this->assertDatabaseMissing('subjects', ['id' => $partner->id]);
     }
 
-    public function test_opening_document_rejects_unbalanced_entries_and_records_balanced_document(): void
+    public function test_setup_wizard_stays_in_accounting_menu_and_is_dimmed_once_complete(): void
     {
         $cookie = (string) $this->fiscalYear->id;
         config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        Permission::findOrCreate('documents.index', 'web');
+        $this->user->syncPermissions(['home', 'documents.index', 'products.create']);
+        $wizardUrl = route('onboarding.wizard');
+        $link = 'href="'.$wizardUrl.'"';
 
-        $cashSubject = Subject::query()->where('code', '011001')->firstOrFail();
-        $capitalSubject = Subject::query()->where('code', '030001')->firstOrFail();
+        $this->actingAs($this->user)->withCookie('active-fiscal-year-id', $cookie);
+        $this->postJson(route('home.onboarding.dismiss'))->assertOk();
 
-        // Unbalanced opening document must be rejected.
-        $unbalancedResponse = $this->actingAs($this->user)
-            ->withCookie('active-fiscal-year-id', $cookie)
-            ->from(route('onboarding.wizard', ['step' => 'opening']))
-            ->post(route('onboarding.opening-document.store'), [
-                'date' => '1405/01/01',
-                'entries' => [
-                    ['subject_id' => $cashSubject->id, 'side' => 'debit', 'amount' => '1000000'],
-                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '800000'],
-                ],
-            ]);
+        $pending = $this->get(route('documents.index'))->assertOk()->assertSee($link, false);
+        $this->assertDoesNotMatchRegularExpression('/<a '.preg_quote($link, '/').'[^>]*opacity-60/', $pending->getContent());
 
-        $unbalancedResponse->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
-        $unbalancedResponse->assertSessionHasErrors('entries');
-        $this->assertSame(0, Document::query()->count());
+        Product::factory()->create();
 
-        // Balanced opening document succeeds and creates balanced transactions summing to zero.
-        $this->user->syncPermissions(['home', 'documents.create', 'documents.approve', 'documents.show']);
-        $balancedResponse = $this->actingAs($this->user)
-            ->withCookie('active-fiscal-year-id', $cookie)
-            ->post(route('onboarding.opening-document.store'), [
-                'date' => '1405/01/01',
-                'approve' => '1',
-                'entries' => [
-                    ['subject_id' => $cashSubject->id, 'side' => 'debit', 'amount' => '1000000'],
-                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '1000000'],
-                ],
-            ]);
+        $done = $this->get(route('documents.index'))->assertOk()->assertSee($link, false);
+        $this->assertMatchesRegularExpression('/<a '.preg_quote($link, '/').'[^>]*opacity-60/', $done->getContent());
+        $this->get($wizardUrl)->assertOk();
 
-        $balancedResponse->assertRedirect(route('onboarding.wizard', ['step' => 'done']));
-
-        $document = Document::query()->with('transactions')->first();
-        $this->assertNotNull($document);
-        $this->assertNotNull($document->approved_at);
-        $this->assertSame($this->user->id, $document->approver_id);
-        $this->assertCount(2, $document->transactions);
-        $this->assertSame(0.0, (float) $document->transactions->sum('value'));
-
-        $this->get(route('onboarding.wizard', ['step' => 'done']))
-            ->assertRedirect(route('home'))
-            ->assertSessionHas('success', __('Opening document #:number created successfully.', ['number' => formatNumber($document->number)]));
-
-        // Renaming the opening document must not allow creating a duplicate opening document.
-        $document->update(['title' => 'Renamed Opening']);
-
-        DB::enableQueryLog();
-        $duplicateResponse = $this->actingAs($this->user)
-            ->withCookie('active-fiscal-year-id', $cookie)
-            ->from(route('onboarding.wizard', ['step' => 'opening']))
-            ->post(route('onboarding.opening-document.store'), [
-                'date' => '1405/01/01',
-                'entries' => [
-                    ['subject_id' => $cashSubject->id, 'side' => 'debit', 'amount' => '500000'],
-                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '500000'],
-                ],
-            ]);
-        $queries = collect(DB::getQueryLog());
-        DB::disableQueryLog();
-        DB::flushQueryLog();
-
-        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
-            $lockIndex = $queries->search(fn (array $query): bool => str_contains($query['query'], '`fiscal_years`')
-                && str_contains(strtolower($query['query']), 'for update')
-                && $query['bindings'] === [$this->fiscalYear->id]);
-            $lookupIndex = $queries->search(fn (array $query): bool => str_contains($query['query'], '`configs`')
-                && in_array(OnboardingWizardService::OPENING_DOCUMENT_CONFIG_KEY, $query['bindings'], true));
-
-            $this->assertIsInt($lockIndex);
-            $this->assertIsInt($lookupIndex);
-            $this->assertLessThan($lookupIndex, $lockIndex);
-        }
-
-        $duplicateResponse->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
-        $duplicateResponse->assertSessionHasErrors('entries');
-        $this->assertSame(1, Document::query()->count());
+        $limitedUser = User::factory()->create();
+        $limitedUser->givePermissionTo(['home', 'documents.index']);
+        $this->assertFalse(app(OnboardingWizardService::class)->canAccessWizard($limitedUser));
     }
 
-    public function test_opening_document_rejects_non_leaf_or_temporary_subjects(): void
+    public function test_opening_step_links_to_regular_document_form_until_document_number_one_exists(): void
     {
         $cookie = (string) $this->fiscalYear->id;
         config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        $this->user->syncPermissions(['home', 'bank-accounts.create', 'documents.create', 'documents.show']);
 
-        $parentSubject = Subject::query()->where('code', '011')->whereNull('parent_id')->firstOrFail();
-        $capitalSubject = Subject::query()->where('code', '030001')->firstOrFail();
-
-        $response = $this->actingAs($this->user)
+        $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', $cookie)
-            ->from(route('onboarding.wizard', ['step' => 'opening']))
-            ->post(route('onboarding.opening-document.store'), [
-                'date' => '1405/01/01',
-                'entries' => [
-                    ['subject_id' => $parentSubject->id, 'side' => 'debit', 'amount' => '100000'],
-                    ['subject_id' => $capitalSubject->id, 'side' => 'credit', 'amount' => '100000'],
-                ],
-            ]);
-
-        $response->assertRedirect(route('onboarding.wizard', ['step' => 'opening']));
-        $response->assertSessionHasErrors('entries');
-        $this->assertSame(0, Document::query()->count());
-    }
-
-    public function test_opening_document_accepts_localized_amounts_and_opposite_sides_as_a_draft(): void
-    {
-        $this->actingAs($this->user)->withCookie('active-fiscal-year-id', (string) $this->fiscalYear->id);
-        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
-        $openingUrl = route('onboarding.wizard', ['step' => 'opening']);
-        $otherAccount = Subject::query()->where('code', '014001')->firstOrFail();
-        $cashAccount = Subject::query()->where('code', '011001')->firstOrFail();
-        [$start, $end] = $this->fiscalYear->range();
-
-        $this->get($openingUrl)
+            ->get(route('onboarding.wizard', ['step' => 'opening']))
             ->assertOk()
-            ->assertSee(formatDate($start))
-            ->assertSee($otherAccount->name)
-            ->assertDontSee('name="approve" value="1" class="checkbox checkbox-sm checkbox-primary" checked', false);
+            ->assertViewHas('openingDocument', null)
+            ->assertSee('href="'.route('documents.create', ['opening' => 1]).'"', false);
 
-        $entries = [
-            ['subject_id' => $otherAccount->id, 'side' => 'debit', 'amount' => '۵٬۰۰۰٫۵۰'],
-            ['subject_id' => $cashAccount->id, 'side' => 'credit', 'amount' => '٥٠٠٠٫٥٠'],
-        ];
-        foreach ([$start->copy()->subDay(), $end->copy()->addDay()] as $outsideDate) {
-            $this->from($openingUrl)->post(route('onboarding.opening-document.store'), [
-                'date' => formatDate($outsideDate),
-                'entries' => $entries,
-            ])->assertRedirect($openingUrl)->assertSessionHasErrors('date');
-        }
-
-        $invalidEntries = $entries;
-        $invalidEntries[0]['amount'] = '1.2.3';
-        $this->from($openingUrl)->post(route('onboarding.opening-document.store'), [
-            'date' => formatDate($start),
-            'entries' => $invalidEntries,
-        ])->assertRedirect($openingUrl)->assertSessionHasErrors([
-            'entries' => __('Enter a valid opening balance amount.'),
+        // A document that is not number 1 does not count as the opening document.
+        Document::withoutGlobalScopes()->create([
+            'number' => 2,
+            'title' => 'Regular',
+            'date' => now(),
+            'fiscal_year_id' => $this->fiscalYear->id,
         ]);
-        $this->assertSame(0, Document::query()->count());
+        $this->get(route('onboarding.wizard', ['step' => 'opening']))
+            ->assertViewHas('openingDocument', null);
 
-        $this->post(route('onboarding.opening-document.store'), [
-            'date' => formatDate($start),
-            'entries' => $entries,
-        ])->assertRedirect(route('onboarding.wizard', ['step' => 'done']));
+        $document = Document::withoutGlobalScopes()->create([
+            'number' => 1,
+            'title' => 'Mistaken first document',
+            'date' => now(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
 
-        $document = Document::query()->firstOrFail();
-        $this->assertNull($document->approved_at);
-        $this->assertDatabaseHas('transactions', ['document_id' => $document->id, 'subject_id' => $otherAccount->id, 'value' => -5000.50]);
-        $this->assertDatabaseHas('transactions', ['document_id' => $document->id, 'subject_id' => $cashAccount->id, 'value' => 5000.50]);
+        $this->get(route('onboarding.wizard', ['step' => 'opening']))
+            ->assertOk()
+            ->assertViewHas('openingDocument', fn (Document $found) => $found->is($document))
+            ->assertSee('Mistaken first document')
+            ->assertSee(route('documents.show', $document), false)
+            ->assertDontSee('data-create-opening-document', false)
+            ->assertViewHas('openingDocumentDifference', 0.0)
+            ->assertSee('data-opening-check="recorded" data-state="done"', false)
+            ->assertSee('data-opening-check="balanced" data-state="done"', false)
+            ->assertSee('data-opening-check="inventory" data-state="pending"', false);
+
+        $cash = Subject::query()->where('code', '011001')->firstOrFail();
+        $document->transactions()->create([
+            'subject_id' => $cash->id,
+            'value' => -1500,
+            'desc' => 'x',
+        ]);
+
+        $this->get(route('onboarding.wizard', ['step' => 'opening']))
+            ->assertOk()
+            ->assertViewHas('openingDocumentDifference', -1500.0)
+            ->assertSee('data-opening-check="balanced" data-state="warning"', false)
+            ->assertSee(__('Opening document is not balanced'));
+    }
+
+    public function test_document_create_form_prefills_opening_document_values_only_when_requested(): void
+    {
+        $cookie = (string) $this->fiscalYear->id;
+        config(['active-fiscal-year-id' => $this->fiscalYear->id]);
+        $this->user->syncPermissions(['home', 'documents.create']);
+        [$start] = $this->fiscalYear->range();
+
+        $this->actingAs($this->user)
+            ->withCookie('active-fiscal-year-id', $cookie)
+            ->get(route('documents.create', ['opening' => 1]))
+            ->assertOk()
+            ->assertSee(__('Opening Document'))
+            ->assertSee(convertToJalali($start, true))
+            ->assertSee("number: '".formatDocumentNumber(1)."'", false);
+
+        $this->get(route('documents.create'))
+            ->assertOk()
+            ->assertDontSee(__('Opening Document'));
+
+        Document::withoutGlobalScopes()->create([
+            'number' => 1,
+            'title' => 'Existing',
+            'date' => now(),
+            'fiscal_year_id' => $this->fiscalYear->id,
+        ]);
+
+        $this->get(route('documents.create', ['opening' => 1]))
+            ->assertOk()
+            ->assertDontSee(__('Opening Document'));
     }
 
     public function test_wizard_enforces_permissions_for_show_and_partner_deletion(): void
