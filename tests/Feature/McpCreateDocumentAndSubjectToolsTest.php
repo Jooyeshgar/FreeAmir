@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\Tools\UpdateDocumentTool;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -12,7 +13,10 @@ use App\Models\User;
 use App\Services\ApiTokenAbilityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use ReflectionMethod;
 use RuntimeException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -384,6 +388,23 @@ class McpCreateDocumentAndSubjectToolsTest extends TestCase
         $this->assertStringContainsString('arguments.rows.1.credit', $message);
         $this->assertSame('Marketplace commission', $document->refresh()->title);
         $this->assertEquals(-1500, $document->transactions()->where('subject_id', $this->expense->id)->value('value'));
+    }
+
+    #[TestWith(['en', 'Invalid monetary value: invalid'])]
+    #[TestWith(['fa', 'مبلغ نامعتبر است: invalid'])]
+    public function test_update_document_localizes_invalid_monetary_values(string $locale, string $message): void
+    {
+        app()->setLocale($locale);
+
+        // The database decimal column prevents storing a malformed value through the tool.
+        $parseAmount = new ReflectionMethod(UpdateDocumentTool::class, 'decimalToMinorUnits');
+
+        try {
+            $parseAmount->invoke(new UpdateDocumentTool, 'invalid');
+            self::fail('Expected an invalid monetary value to be rejected.');
+        } catch (ValidationException $exception) {
+            self::assertSame(['value' => [$message]], $exception->errors());
+        }
     }
 
     public function test_update_document_requires_an_id_when_drafts_share_a_number(): void
