@@ -22,6 +22,7 @@ return new class extends Migration
             $table->unsignedTinyInteger('destination');
             $table->decimal('quantity', 18, 2);
             $table->decimal('unit_cost', 18, 2)->nullable();
+            $table->decimal('product_cost_before', 18, 2)->nullable();
             $table->decimal('stock_before', 18, 2)->nullable();
             $table->decimal('source_stock_before', 18, 2)->nullable();
             $table->decimal('destination_stock_before', 18, 2)->nullable();
