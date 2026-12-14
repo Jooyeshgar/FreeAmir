@@ -198,9 +198,11 @@ class InvoiceApiTest extends TestCase
             ->assertCreated()
             ->json('data.id');
 
-        $this->getJson($this->apiUrl("/invoices/{$invoiceId}"), $headers)
-            ->assertOk()
-            ->assertJsonPath('data.items.0.discount', 75);
+        // Decimal columns come back as strings on MySQL and as numbers on SQLite, so compare loosely.
+        $response = $this->getJson($this->apiUrl("/invoices/{$invoiceId}"), $headers)
+            ->assertOk();
+
+        $this->assertEquals(75, $response->json('data.items.0.discount'));
     }
 
     public function test_invoices_from_other_fiscal_years_are_not_accessible(): void
@@ -389,10 +391,12 @@ class InvoiceApiTest extends TestCase
 
         $this->assertNotSame($this->fiscalYear->id, $secondId);
 
-        $this->getJson($this->apiUrl("/invoices/{$secondId}"), $headers)
+        $secondShow = $this->getJson($this->apiUrl("/invoices/{$secondId}"), $headers)
             ->assertOk()
-            ->assertJsonPath('data.id', $secondId)
-            ->assertJsonPath('data.number', 1002);
+            ->assertJsonPath('data.id', $secondId);
+
+        // Decimal columns come back as strings on MySQL and as numbers on SQLite, so compare loosely.
+        $this->assertEquals(1002, $secondShow->json('data.number'));
 
         $this->postJson($this->apiUrl("/invoices/{$secondId}/approve"), ['confirm' => true], $headers)
             ->assertOk()
