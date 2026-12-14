@@ -636,7 +636,7 @@ class AiAgentChatTest extends TestCase
     public function test_setup_confirmation_checks_permissions_again_and_cancel_consumes_proposal(): void
     {
         $this->enableAiConfig();
-        $this->grantSetupPermissions('subjects.store');
+        $this->grantSetupPermissions('subjects.store', 'subjects.create');
         $this->actingAs($this->user);
 
         $proposal = $this->proposeSetupAction('create_subject', ['name' => 'Petty cash', 'parent_id' => (int) config('amir.cash_book')]);

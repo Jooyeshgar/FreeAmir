@@ -76,7 +76,7 @@ class CreateInvoiceTool extends AccountingTool
         $rules = [
             'fiscal_year_id' => ['required', 'integer', 'min:1'],
             'invoice_type' => ['required', 'string', 'in:buy,sell,beginning_inventory'],
-            'customer_id' => ['required_unless:invoice_type,beginning_inventory', 'nullable', 'integer', 'min:1'],
+            'customer_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'warehouse_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'number' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'external_reference_id' => ['sometimes', 'nullable', 'string', 'max:100'],
