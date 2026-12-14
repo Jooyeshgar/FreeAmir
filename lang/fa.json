@@ -4271,6 +4271,5 @@
     "The adjustment date must follow subsequent warehouse transfers.": "تاریخ فاکتور ضایعات باید پس از انتقال‌های بعدی انبار باشد.",
     "Unapprove the invoice before deleting it.": "پیش از حذف فاکتور، تأیید آن را لغو کنید.",
     "Inventory adjustments cannot have payments.": "فاکتور ضایعات نمی‌تواند پرداخت داشته باشد.",
-    "Printing is unavailable for inventory adjustments.": "چاپ فاکتور ضایعات در دسترس نیست.",
     "Fiscal year transfer is unavailable for inventory adjustments.": "انتقال فاکتور ضایعات به سال مالی دیگر در دسترس نیست."
 }

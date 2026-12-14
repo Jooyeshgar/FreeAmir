@@ -197,10 +197,6 @@
                         </span>
                     @endif
 
-                    <span class="tooltip" data-tip="{{ __('Printing is unavailable for inventory adjustments.') }}" tabindex="0" aria-label="{{ __('Printing is unavailable for inventory adjustments.') }}">
-                        <button type="button" class="btn btn-sm lg:btn-md btn-outline btn-disabled cursor-not-allowed" disabled>{{ __('Print') }}</button>
-                    </span>
-
                     @php
                         $posted = $invoice->status->isApprovedOrSettled();
                         $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';

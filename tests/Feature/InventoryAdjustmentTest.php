@@ -134,7 +134,6 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->get(route('inventory-adjustments.show', $draft))->assertOk()
             ->assertSee('data-tip="'.__('This fiscal year is already closed.').'"', false)
-            ->assertSee('data-tip="'.__('Printing is unavailable for inventory adjustments.').'"', false)
             ->assertSee('data-tip="'.__('Fiscal year transfer is unavailable for inventory adjustments.').'"', false)
             ->assertDontSee(route('inventory-adjustments.edit', $draft));
     }
