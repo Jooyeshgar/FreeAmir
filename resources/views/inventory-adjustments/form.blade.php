@@ -20,10 +20,11 @@
             </div>
             <x-show-message-bags />
             <x-card class_body="p-4">
-                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-5">
                     @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
                         <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
-                            :input_value="old('date', formatDate($date))" required />
+                            :input_value="toEnglish(old('date', formatDate($date)))"
+                            @input="$event.target.value = $store.utils.convertToEnglish($event.target.value)" required />
                     @else
                         <x-date-picker type="date" name="date" :title="__('Date')" :value="old('date', $date->toDateString())" required />
                     @endif
@@ -52,16 +53,9 @@
                             @endforeach
                         </select>
                     </div>
-                </div>
-            </x-card>
-
-            @include('invoices.forms.inventory_adjustment')
-
-            <x-card class="w-full rounded-2xl" class_body="p-4">
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <div x-show="destination === lossDestination" x-cloak
+                    <div x-show="destination === lossDestination"
                         x-data="{
-                            searchSelect: inventoryAdjustmentExpenseSelect,
+                            subjectSelectFactory: inventoryAdjustmentExpenseSelect,
                             selectedId: @js($selectedExpenseSubject?->id),
                             selectedName: @js($selectedExpenseSubject?->name),
                             selectedCode: @js($selectedExpenseSubject?->code)
@@ -71,15 +65,20 @@
                         <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
                             x-bind:disabled="destination !== lossDestination">
                     </div>
-                    <div>
-                        <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
-                        <input class="file-input file-input-bordered w-full" id="adjustment-attachment" name="attachment"
-                            type="file" accept=".jpg,.jpeg,.png,.pdf" aria-describedby="adjustment-file-types">
-                        @if ($adjustment?->attachment_name)
-                            <p class="mt-1 text-sm">{{ $adjustment->attachment_name }}</p>
-                        @endif
-                        <p class="mt-1 text-sm" id="adjustment-file-types">{{ __('JPG, PNG or PDF up to 10 MB') }}</p>
-                    </div>
+                </div>
+            </x-card>
+
+            @include('invoices.forms.inventory_adjustment')
+
+            <x-card class="w-full rounded-2xl" class_body="p-4">
+                <div class="w-1/2">
+                    <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
+                    <input class="file-input file-input-bordered w-full" id="adjustment-attachment" name="attachment"
+                        type="file" accept=".jpg,.jpeg,.png,.pdf" aria-describedby="adjustment-file-types">
+                    @if ($adjustment?->attachment_name)
+                        <p class="mt-1 text-sm">{{ $adjustment->attachment_name }}</p>
+                    @endif
+                    <p class="mt-1 text-sm" id="adjustment-file-types">{{ __('JPG, PNG or PDF up to 10 MB') }}</p>
                 </div>
 
                 <x-textarea name="description" id="description" title="{{ __('description') }}"
@@ -96,7 +95,7 @@
     @push('scripts')
         @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
             <script type="module">
-                jalaliDatepicker.startWatch();
+                jalaliDatepicker.startWatch({ persianDigits: false });
             </script>
         @endif
         <script>
@@ -116,6 +115,16 @@
                     prices,
                     addRow() {
                         this.rows.push(makeRow());
+                    },
+                    updateQuantity(row, input) {
+                        row.quantity = this.$store.utils.cleanupNumber(input.value.replaceAll('٫', '.'));
+                        const localized = this.$store.utils.localizeNumber(row.quantity);
+                        if (input.value !== localized) {
+                            const digitsToRight = input.value.length - input.selectionEnd;
+                            input.value = localized;
+                            const caret = Math.max(0, localized.length - digitsToRight);
+                            input.setSelectionRange(caret, caret);
+                        }
                     },
                     unitCost(row) {
                         const price = this.prices[row.product_id];
@@ -150,7 +159,7 @@
             }
 
             function inventoryAdjustmentProductSelect(options) {
-                const picker = hideInitialEmptyPickerMessage(inventoryAdjustmentProductFactory(options), 1);
+                const picker = hideInitialEmptyPickerMessage(makeSelectBox(options), 1);
                 const {
                     selectOption
                 } = picker;
@@ -169,7 +178,7 @@
             }
 
             function inventoryAdjustmentExpenseSelect(options) {
-                const picker = hideInitialEmptyPickerMessage(window.searchSelect(options), 2);
+                const picker = hideInitialEmptyPickerMessage(makeSubjectSelect(options), 2);
                 const {
                     handleSearch,
                     rebuildFlatOptions,

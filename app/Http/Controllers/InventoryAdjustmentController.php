@@ -46,17 +46,25 @@ class InventoryAdjustmentController extends Controller
         }
 
         $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment'])
+            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment', 'document'])
             ->when($startDate, fn ($query) => $query->whereDate('date', '>=', $startDate))
             ->when($endDate, fn ($query) => $query->whereDate('date', '<=', $endDate));
         $statusFilter = $request->query('status');
         $status = is_string($statusFilter) ? InvoiceStatus::tryFromName($statusFilter) : null;
         $query->when($status, fn ($query) => $query->where('status', $status));
+        $fiscalYearClosed = FiscalYear::findOrFail(getActiveFiscalYear())->isClosed();
+        $invoices = $query->orderByDesc('date')->orderByDesc('number')->paginate(20)->withQueryString();
+
+        if (! $fiscalYearClosed) {
+            foreach ($invoices as $invoice) {
+                $invoice->changeStatusValidation = InvoiceService::getChangeStatusValidation($invoice);
+            }
+        }
 
         return view('inventory-adjustments.index', [
-            'invoices' => $query->orderByDesc('date')->orderByDesc('number')->paginate(20)->withQueryString(),
+            'invoices' => $invoices,
             'status' => $status,
-            'fiscalYearClosed' => FiscalYear::findOrFail(getActiveFiscalYear())->isClosed(),
+            'fiscalYearClosed' => $fiscalYearClosed,
         ]);
     }
 
@@ -289,6 +297,8 @@ class InventoryAdjustmentController extends Controller
             'invoice' => $invoice,
             'changeStatusValidation' => InvoiceService::getChangeStatusValidation($invoice),
             'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
+            'hasOtherFiscalYears' => auth()->user()->canAny(['invoices.transfer', 'invoices.*'])
+                && auth()->user()->fiscalYears()->where('fiscal_years.id', '!=', $adjustment->fiscal_year_id)->exists(),
         ]);
     }
 

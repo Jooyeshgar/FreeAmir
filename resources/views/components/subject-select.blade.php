@@ -1,5 +1,5 @@
 <div {{ $attributes->except(['url', 'subjects', 'placeholder', 'disabled', 'class', 'title'])->merge(['class' => 'relative ' . $class]) }}
-    x-data="searchSelect({
+    x-data="(typeof subjectSelectFactory === 'undefined' ? makeSubjectSelect : subjectSelectFactory)({
         url: '{{ $url }}',
         options: @js($finalLocalOptions),
         placeholder: '{{ $placeholder }}',
@@ -59,7 +59,7 @@
 
 @pushOnce('scripts')
     <script>
-        function searchSelect({
+        function makeSubjectSelect({
             url,
             options,
             placeholder,

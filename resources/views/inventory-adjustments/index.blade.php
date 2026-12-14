@@ -1,18 +1,34 @@
 <x-app-layout :title="__('Inventory Adjustment')">
     <x-show-message-bags />
+    @php
+        $fiscalYearClosedMessage = __('This fiscal year is already closed.');
+    @endphp
 
     <x-card class_body="min-w-0 p-4 sm:p-6 lg:p-8">
-        <div class="flex flex-wrap items-center">
-            <h1 class="card-title">{{ __('Inventory Adjustment List') }}</h1>
-            <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
-        </div>
-
-        <div class="card-actions flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
-            <div class="shrink-0">
+        <div class="flex flex-wrap justify-between ">
+            <div class="flex flex-wrap items-center">
+                <h1 class="card-title">{{ __('Inventory Adjustment List') }}</h1>
+                <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
+            </div>
+            <div class="flex flex-wrap gap-2">
                 <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-primary"
                     :href="route('inventory-adjustments.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
+                @canany(['invoices.sort-numbers', 'invoices.*'])
+                    @if ($fiscalYearClosed)
+                        <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
+                            <button type="button" class="btn btn-secondary btn-disabled cursor-not-allowed" disabled>{{ __('Sort invoice numbers') }}</button>
+                        </span>
+                    @else
+                        <form method="post" action="{{ route('invoices.sort-numbers') }}"
+                            onsubmit="return confirm(@js(__('Sort all invoice numbers in the active fiscal year? Existing printed invoice numbers will change.')))">
+                            @csrf
+                            <button class="btn btn-secondary" type="submit">{{ __('Sort invoice numbers') }}</button>
+                        </form>
+                    @endif
+                @endcanany
             </div>
-
+        </div>
+        <div class="card-actions flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
             <form method="get" action="{{ route('inventory-adjustments.index') }}" class="min-w-0 flex-1">
                 @php
                     $dateInputType = in_array(app()->getLocale(), ['fa', 'fa_IR'], true) ? 'text' : 'date';
@@ -40,31 +56,104 @@
             </form>
         </div>
 
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto"
+            x-data="{
+                tooltipText: '',
+                tooltipStyle: {},
+                tooltipDirection: 'rtl',
+                activeTrigger: null,
+                hideTooltip() {
+                    this.tooltipText = '';
+                    this.activeTrigger = null;
+                },
+                showTooltip(event) {
+                    const trigger = event.target.closest('[data-tip]');
+                    if (!trigger || !trigger.dataset.tip.trim() || trigger === this.activeTrigger) return;
+                    if (!trigger.classList.contains('tooltip') &amp;&amp; !window.matchMedia('(min-width: 1024px)').matches) return;
+                    this.activeTrigger = trigger;
+                    this.tooltipText = trigger.dataset.tip;
+                    this.tooltipDirection = getComputedStyle(trigger).direction;
+                    this.positionTooltip(trigger);
+                },
+                positionTooltip(trigger) {
+                    this.$nextTick(() => {
+                        if (this.activeTrigger !== trigger) return;
+                        const rect = trigger.getBoundingClientRect();
+                        if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) {
+                            this.hideTooltip();
+                            return;
+                        }
+                        const tooltip = this.$refs.floatingTooltip;
+                        const gap = 8;
+                        const left = Math.max(gap, Math.min(rect.left + (rect.width - tooltip.offsetWidth) / 2, window.innerWidth - tooltip.offsetWidth - gap));
+                        const top = rect.top >= tooltip.offsetHeight + gap * 2 ? rect.top - tooltip.offsetHeight - gap : rect.bottom + gap;
+                        this.tooltipStyle = {
+                            left: left + 'px',
+                            top: Math.max(gap, Math.min(top, window.innerHeight - tooltip.offsetHeight - gap)) + 'px',
+                        };
+                    });
+                },
+                scrollTooltip() {
+                    if (this.activeTrigger?.contains(document.activeElement)) {
+                        this.positionTooltip(this.activeTrigger);
+                    } else {
+                        this.hideTooltip();
+                    }
+                },
+                leaveTooltip(event) {
+                    if (this.activeTrigger &amp;&amp; !this.activeTrigger.contains(event.relatedTarget)) this.hideTooltip();
+                },
+            }"
+            :class="'invoice-tooltips-ready [&_[data-tip]::before]:hidden [&_[data-tip]::after]:hidden'"
+            @pointerover="showTooltip($event)" @pointerout="leaveTooltip($event)"
+            @focusin="showTooltip($event)" @focusout="leaveTooltip($event)"
+            @keydown.escape.window="hideTooltip()" @scroll.window.capture="scrollTooltip()" @resize.window="hideTooltip()">
+            <template x-teleport="body">
+                <div x-ref="floatingTooltip" x-show="tooltipText" x-cloak role="tooltip"
+                    x-text="tooltipText" :style="tooltipStyle" :dir="tooltipDirection"
+                    class="fixed z-[100] w-max max-w-[min(20rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-center text-sm leading-tight text-neutral-content whitespace-pre-line break-words pointer-events-none"></div>
+            </template>
             <table class="table w-full">
                 <thead>
                     <tr>
+                        <th class="px-4 py-2">{{ __('Bookmark') }}</th>
                         <th class="px-4 py-2">{{ __('Invoice Number') }}</th>
                         <th class="px-4 py-2">{{ __('Date') }}</th>
-                        <th class="px-4 py-2">{{ __('Products') }}</th>
+                        <th class="px-4 py-2">{{ __('Document') }}</th>
                         <th class="px-4 py-2">{{ __('Source Warehouse') }}</th>
                         <th class="px-4 py-2">{{ __('Price') }} ({{ config('amir.currency') ?? __('Rial') }})</th>
                         <th class="px-4 py-2">{{ __('Adjustment reason') }}</th>
                         <th class="px-4 py-2">{{ __('Status') }}</th>
-                        @unless ($fiscalYearClosed)
-                            <th class="px-4 py-2">{{ __('Actions') }}</th>
-                        @endunless
+                        <th class="px-4 py-2">{{ __('Actions') }}</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($invoices as $invoice)
+                        @php
+                            $adjustment = $invoice->inventoryAdjustment;
+                            $posted = $invoice->status->isApprovedOrSettled();
+                        @endphp
                         <tr class="hover">
+                            <td class="px-4 py-2"><x-invoice-bookmark :invoice="$invoice" /></td>
                             <td class="px-4 py-2">
                                 <a class="link link-hover"
                                     href="{{ route('inventory-adjustments.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
                             </td>
                             <td class="px-4 py-2">{{ formatDate($invoice->date) }}</td>
-                            <td class="px-4 py-2">{{ $invoice->items->pluck('itemable.name')->implode(app()->getLocale() === 'fa' ? '، ' : ', ') }}</td>
+                            <td class="px-4 py-2">
+                                @if ($invoice->document_id)
+                                    @can('documents.show')
+                                        <a href="{{ route('documents.show', $invoice->document_id) }}">
+                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                            </svg>
+                                            {{ formatDocumentNumber($invoice->document->number) ?? '' }}
+                                        </a>
+                                    @else
+                                        <span class="text-gray-500">{{ formatDocumentNumber($invoice->document->number) ?? '' }}</span>
+                                    @endcan
+                                @endif
+                            </td>
                             <td class="px-4 py-2">{{ $invoice->warehouse?->name }}</td>
                             <td class="px-4 py-2">{{ formatNumber($invoice->amount) }}</td>
                             <td class="px-4 py-2">{{ $invoice->inventoryAdjustment->reason->label() }}</td>
@@ -77,44 +166,80 @@
                                 ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}
                                 </span>
                             </td>
-                            @unless ($fiscalYearClosed)
-                                <td class="px-4 py-2">
+                            <td class="px-4 py-2 whitespace-nowrap">
+                                <div class="flex items-center gap-2">
+                                    <a class="btn btn-sm btn-info" href="{{ route('inventory-adjustments.show', $adjustment) }}"
+                                        target="_blank" rel="noopener">{{ __('Show') }}</a>
+
                                     @php
-                                        $adjustment = $invoice->inventoryAdjustment;
-                                        $posted = $invoice->status->isApprovedOrSettled();
-                                        $statusRoute = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
+                                        $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
+                                        $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
+                                        $canChangeInvoice = auth()->user()->canAny(['invoices.change-status', 'invoices.*']);
+                                        $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
+                                        $statusColor = $posted ? 'btn-warning' : 'btn-success';
+                                        $statusTip = $invoice->changeStatusValidation?->toText();
+                                        $warning = $invoice->changeStatusValidation?->hasWarning();
                                     @endphp
-                                    <div class="flex items-center gap-2">
-                                        @unless ($posted)
-                                            <a class="btn btn-sm btn-info" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
-                                        @endunless
 
-                                        @can($statusRoute)
-                                            <form method="post" action="{{ route($statusRoute, $adjustment) }}">
+                                    @if ($canChangeAdjustment || $canChangeInvoice)
+                                        @if ($fiscalYearClosed)
+                                            <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
+                                                <button type="button" class="btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
+                                            </span>
+                                        @elseif ($invoice->changeStatusValidation->hasErrors())
+                                            @canany(['invoices.conflicts', 'invoices.*'])
+                                                <a href="{{ route('invoices.conflicts', $invoice) }}" data-tip="{{ $statusTip }}"
+                                                    class="btn btn-sm btn-accent tooltip">
+                                                    {{ __('Fix Conflict') }}
+                                                </a>
+                                            @else
+                                                <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
+                                                    <button type="button" class="btn btn-sm {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
+                                                </span>
+                                            @endcanany
+                                        @else
+                                            <form method="post" action="{{ $canChangeAdjustment ? route($ability, $adjustment) : route('invoices.change-status', [$invoice, $posted ? 'unapproved' : 'approved']) }}"
+                                                @if ($warning) onsubmit="return confirm(@js($statusTip))" @endif>
                                                 @csrf
-                                                <button type="submit" class="btn btn-sm {{ $posted ? 'btn-warning' : 'btn-success' }}">
-                                                    {{ $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve')) }}
-                                                </button>
+                                                @if ($warning)
+                                                    <input type="hidden" name="confirm" value="1">
+                                                @endif
+                                                <button type="submit" class="btn btn-sm {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                                    data-tip="{{ $statusTip }}">{{ $label }}</button>
                                             </form>
-                                        @elsecan('inventory-adjustments.change-status')
-                                            <a class="btn btn-sm btn-outline" href="{{ route('inventory-adjustments.show', $adjustment) }}#adjustment-actions">{{ __('Change status') }}</a>
-                                        @endcan
+                                        @endif
+                                    @endif
 
-                                        @unless ($posted)
+                                    @canany(['inventory-adjustments.edit', 'inventory-adjustments.*'])
+                                        @if ($fiscalYearClosed || $posted)
+                                            <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
+                                                <button type="button" class="btn btn-sm btn-error btn-disabled cursor-not-allowed" disabled>{{ __('Edit') }}</button>
+                                            </span>
+                                        @else
+                                            <a class="btn btn-sm btn-info" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                                        @endif
+                                    @endcanany
+
+                                    @canany(['inventory-adjustments.destroy', 'inventory-adjustments.*'])
+                                        @if ($fiscalYearClosed || $posted)
+                                            <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}">
+                                                <button type="button" class="btn btn-sm btn-error btn-disabled cursor-not-allowed" disabled>{{ __('Delete') }}</button>
+                                            </span>
+                                        @else
                                             <form method="post" action="{{ route('inventory-adjustments.destroy', $adjustment) }}"
                                                 onsubmit="return confirm(@js(__('Are you sure?')))">
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>
                                             </form>
-                                        @endunless
-                                    </div>
-                                </td>
-                            @endunless
+                                        @endif
+                                    @endcanany
+                                </div>
+                            </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="{{ $fiscalYearClosed ? 7 : 8 }}" class="px-4 py-6 text-center text-base-content/50">
+                            <td colspan="9" class="px-4 py-6 text-center text-base-content/50">
                                 {{ __('No inventory adjustments found.') }}
                             </td>
                         </tr>

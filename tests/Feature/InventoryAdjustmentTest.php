@@ -69,32 +69,74 @@ class InventoryAdjustmentTest extends TestCase
     {
         $this->get(route('inventory-adjustments.index'))
             ->assertOk()
-            ->assertSee('<td colspan="8" class="px-4 py-6 text-center text-base-content/50">', false)
+            ->assertSee('<td colspan="9" class="px-4 py-6 text-center text-base-content/50">', false)
             ->assertSee(__('No inventory adjustments found.'))
             ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
     }
 
     public function test_adjustment_index_displays_invoice_numbers_and_statuses(): void
     {
-        $draft = $this->createDraft();
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.bookmark'), Permission::findOrCreate('invoices.sort-numbers'));
         $approved = $this->createDraft();
         $this->post(route('inventory-adjustments.approve', $approved), ['confirm' => 1])->assertSessionHasNoErrors();
+        $draft = $this->createDraft();
 
         $this->get(route('inventory-adjustments.index'))
             ->assertOk()
             ->assertSee(__('Invoice Number'))
+            ->assertSee(route('invoices.bookmark', $draft->invoice))
+            ->assertSee(route('invoices.sort-numbers'))
+            ->assertSee('target="_blank" rel="noopener">'.__('Show'), false)
             ->assertSee(route('inventory-adjustments.edit', $draft))
             ->assertSee(route('inventory-adjustments.approve', $draft))
             ->assertSee(route('inventory-adjustments.unapprove', $approved))
             ->assertDontSee(route('inventory-adjustments.edit', $approved))
+            ->assertSee('data-tip="'.__('Unapprove the invoice first to edit').'"', false)
+            ->assertSee('data-tip="'.__('Unapprove the invoice first to delete').'"', false)
             ->assertSeeInOrder([
-                route('inventory-adjustments.show', $approved),
-                formatDocumentNumber($approved->invoice->number),
-                InvoiceStatus::APPROVED->label(),
                 route('inventory-adjustments.show', $draft),
                 formatDocumentNumber($draft->invoice->number),
                 __('Draft'),
+                route('inventory-adjustments.show', $approved),
+                formatDocumentNumber($approved->invoice->number),
+                InvoiceStatus::APPROVED->label(),
             ]);
+    }
+
+    public function test_adjustment_approval_warnings_are_shown_on_list_and_details(): void
+    {
+        $this->purchase('2026-12-11', 1, 100);
+        $draft = $this->createDraft();
+
+        foreach ([route('inventory-adjustments.index'), route('inventory-adjustments.show', $draft)] as $url) {
+            $this->get($url)->assertOk()
+                ->assertSee('data-tip="'.__('Warnings').':', false)
+                ->assertSee(route('inventory-adjustments.approve', $draft))
+                ->assertSee('name="confirm" value="1"', false);
+        }
+
+        $this->post(route('inventory-adjustments.approve', $draft))->assertRedirect(route('inventory-adjustments.show', $draft));
+        $this->assertSame(InvoiceStatus::PENDING, $draft->invoice->refresh()->status);
+    }
+
+    public function test_adjustment_actions_explain_closed_year_and_purchase_only_controls(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.transfer'), Permission::findOrCreate('invoices.sort-numbers'));
+        $this->user->fiscalYears()->attach(FiscalYear::factory()->create(['year' => 1404]));
+        $draft = $this->createDraft();
+        $this->year->update(['closed_at' => now()]);
+
+        $this->get(route('inventory-adjustments.index'))->assertOk()
+            ->assertSee(__('Sort invoice numbers'))
+            ->assertDontSee(route('invoices.sort-numbers'))
+            ->assertDontSee(route('inventory-adjustments.approve', $draft))
+            ->assertSee('data-tip="'.__('This fiscal year is already closed.').'"', false);
+
+        $this->get(route('inventory-adjustments.show', $draft))->assertOk()
+            ->assertSee('data-tip="'.__('This fiscal year is already closed.').'"', false)
+            ->assertSee('data-tip="'.__('Printing is unavailable for inventory adjustments.').'"', false)
+            ->assertSee('data-tip="'.__('Fiscal year transfer is unavailable for inventory adjustments.').'"', false)
+            ->assertDontSee(route('inventory-adjustments.edit', $draft));
     }
 
     public function test_jalali_invoice_dates_are_saved_and_filter_the_index_inclusively(): void
@@ -103,17 +145,24 @@ class InventoryAdjustmentTest extends TestCase
         $date = formatDate('2026-12-11');
         $editedDate = formatDate('2026-12-12');
         $this->get(route('inventory-adjustments.create'))->assertOk()
-            ->assertSee('name="date"', false)->assertSee(formatDate(now()));
+            ->assertSee('name="date" value="'.toEnglish(formatDate(now())).'"', false)
+            ->assertSee('<table', false)
+            ->assertSee('<th scope="col" class="w-28">'.__('Quantity').'</th>', false);
 
         $draft = $this->createDraft(['date' => $date]);
         $this->assertSame('2026-12-11', $draft->invoice->date->toDateString());
-        $this->get(route('inventory-adjustments.edit', $draft))->assertOk()->assertSee($date);
+        $this->get(route('inventory-adjustments.edit', $draft))->assertOk()
+            ->assertSee('name="date" value="'.toEnglish($date).'"', false);
 
         $updateUrl = route('inventory-adjustments.update', $draft);
         $this->put($updateUrl, $this->draftData(['date' => '۱۴۰۵/۱۲/۳۲']))->assertSessionHasErrors('date');
         $this->put($updateUrl, $this->draftData(['date' => formatDate('2025-12-12')]))->assertSessionHasErrors('date');
-        $this->put($updateUrl, $this->draftData(['date' => $editedDate]))->assertSessionHasNoErrors();
+        $this->put($updateUrl, $this->draftData([
+            'date' => toEnglish($editedDate),
+            'quantity' => '۱.۲۵',
+        ]))->assertSessionHasNoErrors();
         $this->assertSame('2026-12-12', $draft->invoice->fresh()->date->toDateString());
+        $this->assertEquals(1.25, $draft->refresh()->quantity);
         $earlier = $this->createDraft(['date' => $date]);
         $later = $this->createDraft();
 
@@ -198,7 +247,8 @@ class InventoryAdjustmentTest extends TestCase
             ->assertOk()
             ->assertViewHas('expenseSubjectTree', fn (array $tree) => ! in_array($remote->id, array_column($tree, 'id'), true))
             ->assertSee(route('inventory-adjustments.search-expense-subjects'))
-            ->assertSeeInOrder(['initialOptions: options', 'const inventoryAdjustmentProductFactory', 'initialTree: options'], false);
+            ->assertSee('makeSelectBox(options)', false)
+            ->assertSee('makeSubjectSelect(options)', false);
 
         $this->withSession(['_old_input' => ['expense_subject_id' => (string) $remote->id]])
             ->get(route('inventory-adjustments.create'))
@@ -451,6 +501,13 @@ class InventoryAdjustmentTest extends TestCase
         $this->post(route('inventory-adjustments.approve', $second))->assertSessionHasNoErrors();
         $purchase = $this->purchase('2026-12-13', 2, 200);
         (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+
+        foreach ([route('inventory-adjustments.index'), route('inventory-adjustments.show', $first)] as $url) {
+            $this->get($url)->assertOk()
+                ->assertSee('data-tip="'.__('Errors').':', false)
+                ->assertSee(route('invoices.conflicts', $first->invoice))
+                ->assertDontSee(route('inventory-adjustments.unapprove', $first));
+        }
 
         $this->get(route('invoices.conflicts', $first->invoice))->assertOk()
             ->assertSee(route('invoices.show', $second->invoice))->assertSee(route('invoices.show', $purchase));

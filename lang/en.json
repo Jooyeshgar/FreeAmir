@@ -4276,5 +4276,7 @@
     "Recognize final loss": "Recognize final loss",
     "Damaged Warehouse": "Damaged Warehouse",
     "Unapprove the invoice before deleting it.": "Unapprove the invoice before deleting it.",
-    "Inventory adjustments cannot have payments.": "Inventory adjustments cannot have payments."
+    "Inventory adjustments cannot have payments.": "Inventory adjustments cannot have payments.",
+    "Printing is unavailable for inventory adjustments.": "Printing is unavailable for inventory adjustments.",
+    "Fiscal year transfer is unavailable for inventory adjustments.": "Fiscal year transfer is unavailable for inventory adjustments."
 }

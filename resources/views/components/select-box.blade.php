@@ -1,5 +1,5 @@
 <div {{ $attributes->except(['url', 'options', 'placeholder', 'selectableGroups', 'disabled', 'hint', 'hint2', 'class'])->merge(['class' => 'relative w-full ' . $class]) }}
-    x-data="searchSelect({
+    x-data="(typeof selectBoxFactory === 'undefined' ? makeSelectBox : selectBoxFactory)({
         url: '{{ $url }}',
         options: @js($finalLocalOptions),
         placeholder: '{{ $placeholder }}',
@@ -91,7 +91,7 @@
 
 @pushOnce('scripts')
     <script>
-        function searchSelect({
+        function makeSelectBox({
             url,
             options,
             placeholder,
