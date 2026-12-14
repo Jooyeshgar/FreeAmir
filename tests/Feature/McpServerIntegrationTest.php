@@ -95,6 +95,30 @@ class McpServerIntegrationTest extends TestCase
         $this->withToken($this->token)->postJson('/api/mcp', $message)->assertOk();
     }
 
+    public function test_guide_tools_work_with_mcp_access_alone_and_no_fiscal_year(): void
+    {
+        $this->user->syncPermissions(['api.access']);
+        $this->user->fiscalYears()->detach();
+        $this->token = $this->user->createToken('Guides', [])->plainTextToken;
+
+        $listed = $this->withToken($this->token)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
+        ])->assertOk()->json('result.tools');
+        self::assertSame(['list_guides', 'read_guide'], array_column($listed, 'name'));
+
+        $catalog = $this->callTool('list_guides', ['language' => 'en', 'section' => 'accounting']);
+        $entry = collect($catalog['guides'])->firstWhere('path', 'accounting/create-document/documents.create.en.md');
+        $guide = $this->callTool('read_guide', ['path' => $entry['path']]);
+        self::assertSame('en', $guide['language']);
+        self::assertSame($entry['url'], $guide['url']);
+        self::assertStringContainsString('Create an accounting document', $guide['markdown']);
+
+        $this->withToken($this->token)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'read_guide', 'arguments' => ['path' => 'developer/mcp.en.md']],
+        ])->assertOk()->assertJsonPath('result.isError', true);
+    }
+
     public function test_real_http_isolates_context_and_restores_host_configuration(): void
     {
         $other = FiscalYear::factory()->create(['year' => 1404]);
@@ -225,7 +249,7 @@ class McpServerIntegrationTest extends TestCase
         self::assertSame(0, $month1['sales_count']);
     }
 
-    public function test_invoice_summary_defaults_to_approved_or_settled_statuses(): void
+    public function test_invoice_summary_defaults_to_approved_status(): void
     {
         config(['active-fiscal-year-id' => $this->year->id]);
         $customer = Customer::create(['name' => 'Status customer', 'fiscal_year_id' => $this->year->id]);
@@ -242,16 +266,16 @@ class McpServerIntegrationTest extends TestCase
         config(['active-fiscal-year-id' => null]);
 
         $data = $this->callTool('get_invoices_summary', ['fiscal_year_id' => $this->year->id]);
-        self::assertSame(3, $data['summary']['total_sales_count']);
-        self::assertSame(3000, $data['summary']['total_sales_amount']);
-        self::assertSame(3, $data['summary']['total_purchases_count']);
-        self::assertSame(3000, $data['summary']['total_purchases_amount']);
-        self::assertSame('approved_or_settled', $data['filter_applied']['status']);
-        self::assertSame(['approved', 'partially_paid', 'paid'], $data['filter_applied']['status_codes']);
-        self::assertSame([3, 8, 9], collect($data['recent_invoices'])->pluck('status_code')->unique()->sort()->values()->all());
+        self::assertSame(1, $data['summary']['total_sales_count']);
+        self::assertSame(1000, $data['summary']['total_sales_amount']);
+        self::assertSame(1, $data['summary']['total_purchases_count']);
+        self::assertSame(1000, $data['summary']['total_purchases_amount']);
+        self::assertSame('approved', $data['filter_applied']['status']);
+        self::assertSame(['approved'], $data['filter_applied']['status_codes']);
+        self::assertSame([3], collect($data['recent_invoices'])->pluck('status_code')->unique()->sort()->values()->all());
         $month = collect($data['monthly_breakdown'])->firstWhere('month_number', 8);
-        self::assertSame(3000, $month['sales_amount']);
-        self::assertSame(3000, $month['purchases_amount']);
+        self::assertSame(1000, $month['sales_amount']);
+        self::assertSame(1000, $month['purchases_amount']);
 
         $rejected = $this->callTool('get_invoices_summary', ['status' => 'rejected', 'fiscal_year_id' => $this->year->id]);
         self::assertSame(1, $rejected['summary']['total_sales_count']);
@@ -409,13 +433,13 @@ class McpServerIntegrationTest extends TestCase
         $response = $this->withToken($limited)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
         ])->assertOk();
-        self::assertSame(['get_current_context', 'get_invoices_summary', 'list_invoices'], array_column($response->json('result.tools'), 'name'));
+        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'get_invoices_summary', 'list_invoices'], array_column($response->json('result.tools'), 'name'));
         $this->user->revokePermissionTo('invoices.index');
         app('auth')->forgetGuards();
         $response = $this->withToken($limited)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list',
         ])->assertOk();
-        self::assertSame([], $response->json('result.tools'));
+        self::assertSame(['list_guides', 'read_guide'], array_column($response->json('result.tools'), 'name'));
     }
 
     public function test_company_overview_requires_documents_permission_in_both_layers(): void
@@ -554,7 +578,7 @@ class McpServerIntegrationTest extends TestCase
         self::assertCount(2, $lines);
         self::assertSame(1, json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR)['id']);
         $tools = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(['get_current_context', 'get_invoices_summary', 'list_invoices'], array_column($tools['result']['tools'], 'name'));
+        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'get_invoices_summary', 'list_invoices'], array_column($tools['result']['tools'], 'name'));
 
         $invalid = new Process([PHP_BINARY, base_path('tests/Fixtures/mcp-stdio.php'), 'invalid'], base_path());
         $invalid->setInput('');

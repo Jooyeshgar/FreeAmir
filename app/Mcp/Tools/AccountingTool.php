@@ -25,7 +25,11 @@ abstract class AccountingTool extends Tool
     public function shouldRegister(): bool
     {
         $context = ContextResolver::authContext();
-        if (! $context?->userCan('api.access')) {
+        if (! $context) {
+            return false;
+        }
+
+        if ($context->requiresApiAccess && ! $context->userCan('api.access')) {
             return false;
         }
 

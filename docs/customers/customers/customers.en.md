@@ -1,3 +1,8 @@
+---
+title: "Customers"
+description: "Register individuals and organizations as counterparties and check their identity fields and accounting links."
+---
+
 <div dir="ltr" lang="en">
 
 # Customers
@@ -10,28 +15,32 @@ This guide covers customer records and types, customer accounts, moving a custom
 
 Open **Customers → Customers → Create Customer**. Name, customer group, and customer type are required by the registration request; the other fields are optional.
 
+To convert an individual customer, open their profile and choose **Edit**. Set **Type** to **Legal entity** and enter the company’s national identifier in **National ID**. Enter **Economic code** and **Registration number** under **Identity Information**, and **Company Phone** under **Contact Information**. After saving, check the values on the customer profile.
+
 ### Identity
 
 | Field | Form and validation rule |
 |---|---|
 | Customer group | Required |
-| Name | Required text, at most 100 characters; letters, digits, and spaces only; unique within the selected group |
+| Name | Required text, at most 100 characters; letters, digits, spaces, and underscores. The name must be unique within the selected group |
 | Account code | Optional; after spaces and `/` are removed, digits only, at most 20 characters |
 | National ID | Optional text, at most 15 characters; current request does not validate digit-only format, national length, or check digit |
 | Economic code | Optional text, at most 20 characters; current request has no dedicated structure check |
+| Registration number | Optional text, at most 20 characters |
 | Type | Required; one of four defined values |
 
 ### Contact
 
 | Field | Form and validation rule |
 |---|---|
-| Mobile | Optional; 11 digits starting with `09`; uniqueness is not checked |
-| Phone | Optional; digits, at most 15 |
+| Mobile | Optional. Enter 11 digits starting with `09`. The number must be unique in the active fiscal year. |
+| Phone | Optional. Enter up to 15 digits. The number must be unique in the active fiscal year. |
+| Company Phone | Optional, at most 15 ASCII digits, stored separately from Phone |
 | Fax | Optional text; at most 15 characters according to the database |
 | Email | Optional; valid email format, at most 64 characters |
 | Website | Optional; at most 50 characters and limited to letters, digits, and spaces; URL validation is not performed, and characters such as `.` and `/` do not fit the current pattern |
 | Postal code | Optional text, at most 15 characters; digit-only format is not checked |
-| Address | Optional, at most 100 characters and limited to letters, digits, and spaces |
+| Address | Optional, at most 100 characters. Persian commas and hyphens are accepted |
 
 ### Financial and other details
 
@@ -41,7 +50,7 @@ The form accepts two bank accounts. For each, account-holder and bank names are 
 |---|---|
 | Connector | Optional text, at most 50 characters |
 | Responsible person | Optional text, at most 50 characters |
-| Description | Optional, at most 150 characters, limited to letters, digits, and spaces |
+| Description | Optional, at most 150 characters. Persian commas and hyphens are accepted |
 
 ### Customer types
 

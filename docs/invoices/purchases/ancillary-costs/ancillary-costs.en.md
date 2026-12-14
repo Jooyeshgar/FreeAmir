@@ -1,3 +1,8 @@
+---
+title: "Ancillary purchase costs"
+description: "Record and allocate ancillary purchase costs and review their effect on documents and inventory costs."
+---
+
 # Ancillary purchase costs
 
 **[Back to the invoice guide](../../README.en.md)**
@@ -10,7 +15,7 @@ Open a purchase invoice from **Invoices → Purchases → Buy List** and choose 
 
 - Check the active company and fiscal year. A closed fiscal year cannot be changed.
 - The invoice must contain products. Service-only purchases cannot receive ancillary costs, and service lines are excluded from allocation.
-- The purchase must be approved or settled before its ancillary cost can be approved.
+- The purchase must be approved before its ancillary cost can be approved.
 - Define the cost counterparty and its accounting subject. This can be a freight company, for example.
 - Creating, editing, and approving costs require the corresponding permissions. **save and approve** appears with approval permission.
 - For weight allocation, enter **Unit weight (kg)** on each product first. For example, 0.125 means 125 grams per unit. Weight must be nonnegative with at most three decimal places; blank becomes zero.
@@ -71,7 +76,7 @@ Saving without approval does not create an approved accounting document. Approva
 
 Unapprove an approved cost before editing or deleting it. Unapproving removes its accounting document and reverses its effect on cost calculations; you can then correct shares and approve again.
 
-Later approved or settled invoices for the same products, or later approved ancillary costs, can block status changes. Read the reason shown and review the order of dependent operations. If cost items no longer match purchase items, edit the ancillary cost to synchronize and review its shares.
+Later approved invoices for the same products, or later approved ancillary costs, can block status changes. Read the reason shown and review the order of dependent operations. If cost items no longer match purchase items, edit the ancillary cost to synchronize and review its shares.
 
 ## Checks after saving
 

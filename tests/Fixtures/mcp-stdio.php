@@ -7,13 +7,18 @@ use App\Models\User;
 use App\Models\Warehouse;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
+use Spatie\Health\ResultStores\EloquentHealthResultStore;
 use Spatie\Permission\Models\Permission;
 use Tests\Helpers\SeederHelper;
 
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
-config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:']);
+config([
+    'database.default' => 'sqlite',
+    'database.connections.sqlite.database' => ':memory:',
+    'health.result_stores.'.EloquentHealthResultStore::class.'.connection' => null,
+]);
 Artisan::call('migrate', ['--force' => true]);
 $user = User::factory()->create();
 FiscalYear::factory()->create(['year' => 1405]);

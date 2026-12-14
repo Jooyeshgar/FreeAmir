@@ -7,8 +7,7 @@ use App\Enums\InvoiceType;
 use App\Mcp\Support\ContextResolver;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
-use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
+use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Response;
 
@@ -16,7 +15,7 @@ class ListInvoicesTool extends AccountingTool
 {
     protected string $name = 'list_invoices';
 
-    protected string $description = 'Search and list invoices in the selected authorized fiscal year by invoice number, title, ID, type, status, customer, or date range. Monetary values use the selected fiscal year company currency.';
+    protected string $description = 'Search and list invoices in the selected authorized fiscal year by invoice number, title, ID, external reference ID, type, status, customer, or date range. Optionally include line items. Monetary values use the selected fiscal year company currency.';
 
     protected array $permissionGroups = [['invoices.index'], ['invoices.show']];
 
@@ -25,9 +24,11 @@ class ListInvoicesTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->description('Authorized fiscal year ID to query invoices from.'),
             'year' => $schema->integer()->min(1300)->max(1500)->description('Optional four-digit Jalali year.'),
-            'query' => $schema->string()->max(255)->description('Optional search text matching invoice number, title, or exact numeric ID.'),
+            'query' => $schema->string()->max(255)->description('Optional search text matching invoice number, title, external reference ID, or exact numeric ID.'),
             'type' => $schema->string()->description('Optional invoice type filter: buy, sell, return_buy, return_sell, void, or beginning_inventory.')->enum(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'beginning_inventory']),
-            'status' => $schema->string()->description('Optional invoice status filter (e.g. pending, pre_invoice, approved, rejected, partially_paid, paid; numeric status values are also accepted).'),
+            'external_reference_id' => $schema->string()->max(100)->description('Optional exact external reference ID filter (e.g. "fnirsi:FN-180625").'),
+            'include_items' => $schema->boolean()->description('Include line items for each invoice (default: false).'),
+            'status' => $schema->string()->description('Optional invoice status filter. '.InvoiceStatus::filterDescription()),
             'customer_id' => $schema->integer()->min(1)->description('Optional customer ID filter.'),
             'date_from' => $schema->string()->description('Optional Gregorian start date (YYYY-MM-DD).'),
             'date_to' => $schema->string()->description('Optional Gregorian end date (YYYY-MM-DD).'),
@@ -43,6 +44,8 @@ class ListInvoicesTool extends AccountingTool
             'year' => ['sometimes', 'integer', 'min:1300', 'max:1500'],
             'query' => ['sometimes', 'nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'string'],
+            'external_reference_id' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'include_items' => ['sometimes', 'nullable', 'boolean'],
             'status' => ['sometimes', 'string'],
             'customer_id' => ['sometimes', 'integer', 'min:1'],
             'date_from' => ['sometimes', 'date_format:Y-m-d'],
@@ -55,67 +58,50 @@ class ListInvoicesTool extends AccountingTool
     protected function report(array $arguments, FiscalYear $fiscalYear): Response
     {
         $currency = (string) ($fiscalYear->company?->currency ?: 'Rial');
-        $search = isset($arguments['query']) ? trim((string) $arguments['query']) : '';
         $limit = isset($arguments['limit']) ? max(1, min(50, (int) $arguments['limit'])) : 15;
         $page = isset($arguments['page']) ? max(1, (int) $arguments['page']) : 1;
+
+        $canReadCustomers = ContextResolver::authContext()?->can('customers.index') ?? false;
+
+        $includeItems = (bool) ($arguments['include_items'] ?? false);
 
         $invoiceType = isset($arguments['type']) ? InvoiceType::tryFromName((string) $arguments['type']) : null;
         if (isset($arguments['type']) && $invoiceType === null) {
             return $this->error(__('Invalid invoice type.'));
         }
 
-        $invoiceStatus = isset($arguments['status']) ? InvoiceStatus::tryFromName((string) $arguments['status']) : null;
-        if (isset($arguments['status']) && $invoiceStatus === null) {
-            return $this->error(__('Invalid invoice status.'));
+        $invoiceStatuses = null;
+        if (isset($arguments['status'])) {
+            $invoiceStatuses = InvoiceStatus::resolveMany((string) $arguments['status']);
+            if ($invoiceStatuses === null) {
+                return $this->error(__('Invalid invoice status.').' '.implode(', ', [...InvoiceStatus::valueNames(), InvoiceStatus::AWAITING_APPROVAL_ALIAS]));
+            }
         }
 
-        $canReadCustomers = ContextResolver::authContext()?->can('customers.index') ?? false;
-
-        $query = Invoice::query()
+        $paginator = InvoiceService::searchQuery([
+            'q' => $arguments['query'] ?? '',
+            'invoice_type' => $invoiceType,
+            'status' => $invoiceStatuses,
+            'customer_id' => $arguments['customer_id'] ?? null,
+            'date_from' => $arguments['date_from'] ?? null,
+            'date_to' => $arguments['date_to'] ?? null,
+            'external_reference_id' => $arguments['external_reference_id'] ?? null,
+            'with_customer' => $canReadCustomers,
+            'with_items' => $includeItems,
+        ])
             ->where('fiscal_year_id', $fiscalYear->id)
-            ->orderByDesc('date')
-            ->orderByDesc('id');
-
-        if ($canReadCustomers) {
-            $query->with('customer:id,name');
-        }
-
-        if ($search !== '') {
-            $escaped = addcslashes($search, '%_\\');
-            $query->where(function ($q) use ($search, $escaped) {
-                $q->where('number', 'like', "%{$escaped}%")
-                    ->orWhere('title', 'like', "%{$escaped}%");
-
-                if (ctype_digit($search) && (int) $search > 0) {
-                    $q->orWhere('id', (int) $search);
-                }
-            });
-        }
-
-        if ($invoiceType !== null) {
-            $query->where('invoice_type', $invoiceType->value);
-        }
-
-        if ($invoiceStatus !== null) {
-            $query->where('status', $invoiceStatus->value);
-        }
-
-        if (isset($arguments['customer_id'])) {
-            $query->where('customer_id', (int) $arguments['customer_id']);
-        }
-
-        if (isset($arguments['date_from'])) {
-            $query->whereDate('date', '>=', $arguments['date_from']);
-        }
-
-        if (isset($arguments['date_to'])) {
-            $query->whereDate('date', '<=', $arguments['date_to']);
-        }
-
-        $paginator = $query->paginate($limit, ['*'], 'page', $page);
+            ->paginate($limit, ['*'], 'page', $page);
 
         $invoices = collect($paginator->items())
-            ->map(fn (Invoice $invoice): array => self::formatSummary($invoice, $currency, $canReadCustomers))
+            ->map(function (Invoice $invoice) use ($currency, $canReadCustomers, $includeItems): array {
+                $row = InvoiceService::formatSummary($invoice, $currency, $canReadCustomers);
+
+                if ($includeItems) {
+                    $row['items'] = InvoiceService::formatItems($invoice);
+                }
+
+                return $row;
+            })
             ->all();
 
         $humanSummary = $paginator->total() === 0
@@ -138,44 +124,5 @@ class ListInvoicesTool extends AccountingTool
             'invoices' => $invoices,
             'human_summary' => $humanSummary,
         ]);
-    }
-
-    public static function formatSummary(Invoice $invoice, string $currency, bool $includeCustomerName): array
-    {
-        $invoiceType = InvoiceType::tryFrom((int) ($invoice->invoice_type?->value ?? $invoice->invoice_type));
-        $status = $invoice->status instanceof InvoiceStatus
-            ? $invoice->status
-            : InvoiceStatus::tryFrom((int) $invoice->status);
-
-        $rawDate = $invoice->date?->format('Y-m-d');
-        $jalaliDate = $rawDate !== null ? (gregorian_to_jalali_date($rawDate, '/', '-') ?: null) : null;
-        $amount = self::decimalAmount($invoice->amount);
-        [$whole, $fraction] = explode('.', $amount);
-        $whole = preg_replace('/\B(?=(?:[0-9]{3})+\z)/', ',', $whole);
-        $fraction = rtrim($fraction, '0');
-        $formattedAmount = $fraction === '' ? $whole : $whole.'.'.$fraction;
-
-        return [
-            'id' => (int) $invoice->id,
-            'number' => $invoice->number !== null ? (string) $invoice->number : null,
-            'title' => $invoice->title,
-            'type' => $invoiceType?->valueName(),
-            'type_label' => $invoiceType?->label(),
-            'status' => $status?->valueName(),
-            'status_label' => $status?->label(),
-            'customer_id' => $invoice->customer_id !== null ? (int) $invoice->customer_id : null,
-            'customer_name' => $includeCustomerName ? ($invoice->customer?->name ?? null) : null,
-            'date' => $rawDate,
-            'jalali_date' => $jalaliDate,
-            'amount' => $amount,
-            'formatted_amount' => $formattedAmount.' '.$currency,
-            'vat' => self::decimalAmount($invoice->vat),
-            'subtraction' => self::decimalAmount($invoice->subtraction),
-        ];
-    }
-
-    public static function decimalAmount(string|int|float|null $amount): string
-    {
-        return (string) BigDecimal::of((string) ($amount ?? 0))->toScale(2, RoundingMode::HALF_UP);
     }
 }

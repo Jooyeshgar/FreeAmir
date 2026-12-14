@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Models\AncillaryCost;
 use App\Models\AncillaryCostItem;
 use App\Models\Config;
@@ -21,6 +23,7 @@ use App\Models\ServiceGroup;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\Warehouse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -86,19 +89,79 @@ class FiscalYearTransferService
 
     public static function transferInvoice(Invoice $invoice, int $targetFiscalYearId, User $user, bool $transferDependencies = false): array
     {
-        $invoice->load([
-            'customer', 'items.itemable', 'document.transactions.subject',
-            'payments.payer', 'payments.settlementSubjectRelation', 'payments.document.transactions.subject',
-            'ancillaryCosts.customer', 'ancillaryCosts.items.product',
-            'ancillaryCosts.document.transactions.subject',
-        ]);
+        self::_loadInvoiceTransferRelations($invoice);
 
         $fiscalYearErrors = self::_validateTransferFiscalYears((int) $invoice->fiscal_year_id, $targetFiscalYearId);
         if ($fiscalYearErrors) {
             return ['success' => false, 'errors' => $fiscalYearErrors];
         }
 
-        return self::_executeInvoiceChainTransfer($invoice, $targetFiscalYearId, $user, $transferDependencies);
+        try {
+            return DB::transaction(function () use ($invoice, $targetFiscalYearId, $user, $transferDependencies) {
+                $target = FiscalYear::whereKey($targetFiscalYearId)->lockForUpdate()->firstOrFail();
+                app(FiscalYearMutationGuard::class)->ensureOpen($target);
+
+                $alreadyTransferred = Invoice::withoutGlobalScope(FiscalYearScope::class)
+                    ->where('fiscal_year_id', $targetFiscalYearId)
+                    ->where('transferred_from_invoice_id', $invoice->id)
+                    ->exists();
+
+                if ($alreadyTransferred) {
+                    return [
+                        'success' => false,
+                        'errors' => [__('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $invoice->number])],
+                    ];
+                }
+
+                $legacyTransferError = self::_legacyInvoiceTransferError($invoice, $targetFiscalYearId);
+                if ($legacyTransferError !== null) {
+                    return ['success' => false, 'errors' => [$legacyTransferError]];
+                }
+
+                return self::_executeInvoiceChainTransfer($invoice, $targetFiscalYearId, $user, $transferDependencies);
+            });
+        } catch (ValidationException $exception) {
+            return ['success' => false, 'errors' => array_merge(...array_values($exception->errors()))];
+        }
+    }
+
+    private static function _legacyInvoiceTransferError(Invoice $source, int $targetFiscalYearId): ?string
+    {
+        $untrackedInvoices = Invoice::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $targetFiscalYearId)
+            ->where('invoice_type', self::_invoiceTypeValue($source->invoice_type))
+            ->whereNull('transferred_from_invoice_id');
+
+        if ($source->isSentToMoadian() && filled($source->taxID)) {
+            if ((clone $untrackedInvoices)->where('taxID', $source->taxID)->exists()) {
+                return __('Invoice #:number has already been transferred to the target fiscal year.', ['number' => $source->number]);
+            }
+
+            $untrackedInvoices->where(fn ($query) => $query->whereNull('taxID')->orWhere('taxID', ''));
+        }
+
+        // Legacy copies could be renumbered. Compare fields copied across years without assuming they identify the same invoice.
+        $candidate = $untrackedInvoices
+            ->whereDate('date', $source->date->toDateString())
+            ->where('amount', $source->amount)
+            ->where('vat', $source->vat)
+            ->where('subtraction', $source->subtraction);
+
+        $sourceCustomerName = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => $source->customer?->name);
+        if ($sourceCustomerName === null) {
+            $candidate->whereNull('customer_id');
+        } else {
+            $candidate->whereHas('customer', fn ($query) => $query->withoutGlobalScope(FiscalYearScope::class)
+                ->where('fiscal_year_id', $targetFiscalYearId)
+                ->where('name', $sourceCustomerName));
+        }
+
+        $candidateNumber = $candidate->orderBy('id')->value('number');
+
+        return $candidateNumber === null ? null : __('Invoice #:source may already exist as invoice #:target in the target fiscal year. Compare the invoices and their payments before retrying.', [
+            'source' => $source->number,
+            'target' => $candidateNumber,
+        ]);
     }
 
     /**
@@ -132,72 +195,145 @@ class FiscalYearTransferService
         $returnedCheck = self::_checkReturnedInvoiceDeps($invoice, $targetFiscalYearId, $transferDependencies);
         $errors = array_merge($errors, $returnedCheck['errors']);
 
-        $acValidations = [];
-        foreach ($invoice->ancillaryCosts as $ac) {
-            $acVal = self::_validateAncillaryCostItemsDependencies($ac, $targetFiscalYearId, $transferDependencies);
-            $acValidations[$ac->id] = $acVal;
-            $errors = array_merge($errors, $acVal['errors']);
+        $ancillaryValidations = self::_validateInvoiceAncillaryCosts($invoice, $targetFiscalYearId, $transferDependencies);
+        $original = $returnedCheck['source'] ?? null;
+        $originalAncillaryValidations = $returnedCheck['needed'] && $original
+            ? self::_validateInvoiceAncillaryCosts($original, $targetFiscalYearId, $transferDependencies)
+            : [];
+        foreach ([...$ancillaryValidations, ...$originalAncillaryValidations] as $validation) {
+            $errors = array_merge($errors, $validation['errors']);
         }
 
-        $errors = array_values(array_unique($errors));
-        if (! empty($errors)) {
-            return ['success' => false, 'errors' => $errors];
+        if ($errors) {
+            return ['success' => false, 'errors' => array_values(array_unique($errors))];
         }
 
-        return DB::transaction(function () use ($invoice, $targetFiscalYearId, $user, $invValidation, $acValidations, $returnedCheck, $transferDependencies) {
-            $warnings = [];
-            $returnedInvoiceId = null;
+        $warnings = [];
+        $postInTarget = $invoice->status->isApproved() || $invoice->isSentToMoadian();
+        // Keep the existing atomic transfer for sent invoices that have never been posted locally.
+        $strictPosting = $invoice->isSentToMoadian() && ! $invoice->status->isApproved();
 
-            if ($transferDependencies) {
-                $invValidation = self::_materializeInvoiceDependencies($invValidation, $targetFiscalYearId);
-                foreach ($acValidations as $acId => $acValidation) {
-                    $acValidations[$acId] = self::_materializeAncillaryCostDependencies($acValidation, $targetFiscalYearId);
-                }
-            }
+        $targetOriginal = null;
+        if ($returnedCheck['exists']) {
+            $targetOriginal = $returnedCheck['target'];
+        } elseif ($returnedCheck['needed']) {
+            $targetOriginal = self::_transferInvoiceRecord(
+                $original, $targetFiscalYearId, $user, $returnedCheck['validation'], $originalAncillaryValidations,
+                $transferDependencies, $postInTarget || $original->status->isApproved() || $original->isSentToMoadian(),
+                $strictPosting, $warnings,
+            );
+            $warnings[] = __('Source invoice #:number was created in the target fiscal year.', ['number' => $original->number]);
+        }
 
-            if ($returnedCheck['exists']) {
-                $returnedInvoiceId = $returnedCheck['target_id'];
-            } elseif ($returnedCheck['needed']) {
-                $returnedValidation = $returnedCheck['validation'];
-                if ($transferDependencies) {
-                    $returnedValidation = self::_materializeInvoiceDependencies($returnedValidation, $targetFiscalYearId);
-                }
-                $newSource = self::_createInvoiceInTarget($returnedCheck['source'], $targetFiscalYearId, $user, $returnedValidation);
-                $returnedInvoiceId = $newSource->id;
-                $warnings[] = __('Source invoice #:number was created in the target fiscal year.', ['number' => $returnedCheck['source']->number]);
-            }
+        self::_transferInvoiceRecord(
+            $invoice, $targetFiscalYearId, $user, $invValidation, $ancillaryValidations,
+            $transferDependencies, $postInTarget, $strictPosting, $warnings, $targetOriginal,
+        );
 
-            $newInvoice = self::_createInvoiceInTarget($invoice, $targetFiscalYearId, $user, $invValidation, $returnedInvoiceId);
-
-            if ($invoice->document) {
-                $newDoc = self::_transferDocumentOnly($invoice->document, $targetFiscalYearId, $user, $newInvoice->id, Invoice::class);
-                $newInvoice->document_id = $newDoc->id;
-                $newInvoice->save();
-            }
-
-            foreach ($invoice->ancillaryCosts as $ac) {
-                $acVal = $acValidations[$ac->id];
-                $newAc = self::_createAncillaryCostInTarget($ac, $targetFiscalYearId, $newInvoice->id, $acVal);
-
-                if ($ac->document) {
-                    $newAcDoc = self::_transferDocumentOnly($ac->document, $targetFiscalYearId, $user, $newAc->id, AncillaryCost::class);
-                    $newAc->document_id = $newAcDoc->id;
-                    $newAc->save();
-                }
-            }
-
-            self::_transferInvoicePayments($invoice, $newInvoice, $targetFiscalYearId, $user, $invValidation['customer_id']);
-            self::_transferBankServiceFeeConfig($invoice, $targetFiscalYearId);
-
-            return ['success' => true, 'warnings' => $warnings];
-        });
+        return ['success' => true, 'warnings' => $warnings];
     }
 
-    private static function _transferInvoicePayments(Invoice $sourceInvoice, Invoice $targetInvoice, int $targetFiscalYearId, User $user, ?int $targetCustomerId): void
+    private static function _loadInvoiceTransferRelations(Invoice $invoice): void
     {
-        foreach ($sourceInvoice->payments as $payment) {
+        self::_withActiveFiscalYear($invoice->fiscal_year_id, fn () => $invoice->load([
+            'customer', 'items.itemable', 'moadianHistories', 'payments.payer', 'payments.settlementSubjectRelation',
+            'payments.document.transactions.subject', 'ancillaryCosts.customer', 'ancillaryCosts.items.product',
+        ]));
+    }
+
+    private static function _validateInvoiceAncillaryCosts(Invoice $invoice, int $targetFiscalYearId, bool $transferDependencies): array
+    {
+        return $invoice->ancillaryCosts->keyBy('id')->map(
+            fn (AncillaryCost $cost) => self::_validateAncillaryCostItemsDependencies($cost, $targetFiscalYearId, $transferDependencies)
+        )->all();
+    }
+
+    private static function _transferInvoiceRecord(
+        Invoice $source,
+        int $targetFiscalYearId,
+        User $user,
+        array $validation,
+        array $ancillaryValidations,
+        bool $transferDependencies,
+        bool $postInTarget,
+        bool $strictPosting,
+        array &$warnings,
+        ?Invoice $original = null,
+    ): Invoice {
+        if ($transferDependencies) {
+            $validation = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => self::_materializeInvoiceDependencies($validation, $targetFiscalYearId));
+        }
+
+        $warehouseId = $source->invoice_type->isVoid() ? $original?->warehouse_id : null;
+        $ambiguousWarehouse = false;
+        $warehouseId ??= self::_matchTargetWarehouse($source, $targetFiscalYearId, $transferDependencies, $ambiguousWarehouse);
+        $target = self::_createInvoiceInTarget($source, $targetFiscalYearId, $user, $validation, $original?->id, $warehouseId, $postInTarget);
+
+        if ($postInTarget) {
+            try {
+                if ($source->invoice_type->isVoid() && ! $original) {
+                    throw ValidationException::withMessages(['invoice' => __('The original invoice must be approved in the target fiscal year.')]);
+                }
+                if ($source->items->contains('itemable_type', Product::class) && $warehouseId === null) {
+                    throw ValidationException::withMessages([
+                        'warehouse_id' => $ambiguousWarehouse
+                            ? __('Warehouse for invoice :number could not be uniquely matched in the target fiscal year.', ['number' => $source->number])
+                            : __('Warehouse for invoice :number does not exist in the target fiscal year. Enable Create missing dependencies or create it first.', ['number' => $source->number]),
+                    ]);
+                }
+                self::_withPostingContext($targetFiscalYearId, fn () => self::_approveTransferredInvoice($target, $user));
+            } catch (ValidationException $exception) {
+                if ($strictPosting) {
+                    throw $exception;
+                }
+                $warnings[] = __('Invoice #:number was transferred as unapproved. :reason', [
+                    'number' => $source->number, 'reason' => self::_validationReason($exception),
+                ]);
+            }
+        }
+
+        foreach ($source->ancillaryCosts->sortBy([['date', 'asc'], ['id', 'asc']]) as $cost) {
+            $costValidation = $ancillaryValidations[$cost->id];
+            if ($transferDependencies) {
+                $costValidation = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => self::_materializeAncillaryCostDependencies($costValidation, $targetFiscalYearId));
+            }
+            $newCost = self::_createAncillaryCostInTarget($cost, $targetFiscalYearId, $target->id, $costValidation);
+            if ($target->status->isApproved() && $cost->status->isApproved()) {
+                try {
+                    self::_withPostingContext($targetFiscalYearId, function () use ($newCost, $user) {
+                        $decision = AncillaryCostService::getChangeStatusValidation($newCost);
+                        if (! $decision['allowed']) {
+                            throw ValidationException::withMessages(['ancillary_cost' => $decision['reason']]);
+                        }
+
+                        app(AncillaryCostService::class)->changeAncillaryCostStatus($newCost, 'approve', $user);
+                    });
+                } catch (ValidationException $exception) {
+                    $warnings[] = __('Ancillary cost #:number was transferred as unapproved. :reason', [
+                        'number' => $cost->number, 'reason' => self::_validationReason($exception),
+                    ]);
+                }
+            }
+        }
+
+        self::_transferBankServiceFeeConfig($source, $targetFiscalYearId);
+        self::_withPostingContext($targetFiscalYearId, function () use ($source, $target, $targetFiscalYearId, $user, $validation, &$warnings) {
+            self::_transferInvoicePayments($source, $target, $targetFiscalYearId, $user, $validation['customer_id'], $warnings);
+        });
+
+        return $target;
+    }
+
+    private static function _validationReason(ValidationException $exception): string
+    {
+        return collect($exception->errors())->flatten()->unique()->implode(' ');
+    }
+
+    private static function _transferInvoicePayments(Invoice $sourceInvoice, Invoice $targetInvoice, int $targetFiscalYearId, User $user, ?int $targetCustomerId, array &$warnings): void
+    {
+        foreach ($sourceInvoice->payments->sortBy([['date', 'asc'], ['id', 'asc']]) as $payment) {
             $targetSettlementSubjectId = null;
-            $sourceSettlementSubject = $payment->settlementSubject();
+            $sourceSettlementSubject = self::_withActiveFiscalYear($sourceInvoice->fiscal_year_id, fn () => $payment->settlementSubject());
             if ($sourceSettlementSubject) {
                 $targetSettlementSubjectId = self::_findOrCreateSubjectInTarget($sourceSettlementSubject, $targetFiscalYearId)->id;
             }
@@ -213,18 +349,53 @@ class FiscalYearTransferService
             $newPayment->creator_id = $user->id;
             $newPayment->cheque_id = null;
             $newPayment->document_id = null;
+            if ($payment->document_id) {
+                $newPayment->status = PaymentStatus::UNAPPROVED;
+            }
             $newPayment->save();
 
-            if ($payment->document) {
-                $newDocument = self::_transferDocumentOnly($payment->document, $targetFiscalYearId, $user, $newPayment->id, Payment::class);
-                $newPayment->document_id = $newDocument->id;
-                $newPayment->save();
+            if (! $payment->document) {
+                continue;
+            }
+
+            try {
+                if (! $targetInvoice->status->isApproved()) {
+                    throw ValidationException::withMessages(['payment' => __('The invoice must be approved before recording a payment.')]);
+                }
+
+                if ($payment->cheque_id) {
+                    // Deliberate: the cheque lifecycle owns this voucher. Transfer its posted entries without copying the cheque.
+                    DB::transaction(function () use ($payment, $targetFiscalYearId, $user, $newPayment) {
+                        $newDocument = self::_transferDocumentOnly($payment->document, $targetFiscalYearId, $user, $newPayment->id, Payment::class);
+                        DocumentService::changeDocumentStatus($newDocument, $user, 'approved');
+                        $newPayment->update(['document_id' => $newDocument->id, 'status' => PaymentStatus::APPROVED]);
+                    });
+
+                    continue;
+                }
+
+                $decision = app(PaymentService::class)->repostTransferredPayment($user, $newPayment);
+                if ($decision->hasErrors()) {
+                    throw ValidationException::withMessages(['payment' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
+                }
+            } catch (ValidationException $exception) {
+                $warnings[] = __('Payment #:number was transferred without an accounting document. :reason', [
+                    'number' => $payment->id, 'reason' => self::_validationReason($exception),
+                ]);
             }
         }
     }
 
     private static function _transferBankServiceFeeConfig(Invoice $sourceInvoice, int $targetFiscalYearId): void
     {
+        if (Config::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $targetFiscalYearId)
+            ->where('key', 'bank_service_fee')
+            ->whereNotNull('value')
+            ->exists()) {
+            return;
+        }
+
         $sourceConfig = Config::withoutGlobalScope(FiscalYearScope::class)
             ->where('fiscal_year_id', $sourceInvoice->fiscal_year_id)
             ->where('key', 'bank_service_fee')
@@ -258,16 +429,31 @@ class FiscalYearTransferService
         }
     }
 
-    private static function _createInvoiceInTarget(Invoice $invoice, int $targetFiscalYearId, User $user, array $validation, ?int $returnedInvoiceId = null): Invoice
+    private static function _createInvoiceInTarget(Invoice $invoice, int $targetFiscalYearId, User $user, array $validation, ?int $returnedInvoiceId, ?int $warehouseId, bool $postInTarget): Invoice
     {
+        $sentToMoadian = $invoice->isSentToMoadian();
+        $number = $sentToMoadian
+            ? $invoice->number
+            : self::_nextInvoiceNumber($targetFiscalYearId, $invoice->invoice_type, $returnedInvoiceId);
+
+        $numberService = app(InvoiceNumberService::class);
+        if ($sentToMoadian && $numberService->numberIsTaken($invoice->invoice_type, (float) $number, $targetFiscalYearId, $returnedInvoiceId)) {
+            throw ValidationException::withMessages(['number' => __('Invoice number :number is already in use in the target fiscal year.', ['number' => $number])]);
+        }
+
+        $orderError = $numberService->orderViolation($invoice->invoice_type, (float) $number, $invoice->date->toDateString(), $targetFiscalYearId, returnedInvoiceId: $returnedInvoiceId);
+        if ($orderError) {
+            throw ValidationException::withMessages(['number' => $orderError]);
+        }
+
         $newInvoice = new Invoice;
-        $newInvoice->number = self::_nextInvoiceNumber($targetFiscalYearId, $invoice->invoice_type);
+        $newInvoice->number = $number;
         $newInvoice->date = $invoice->date;
         $newInvoice->ship_date = $invoice->ship_date;
         $newInvoice->ship_via = $invoice->ship_via;
         $newInvoice->description = $invoice->description;
         $newInvoice->invoice_type = $invoice->invoice_type;
-        $newInvoice->status = $invoice->status;
+        $newInvoice->status = $postInTarget ? InvoiceStatus::UNAPPROVED : $invoice->status;
         $newInvoice->vat = $invoice->vat;
         $newInvoice->amount = $invoice->amount;
         $newInvoice->subtraction = $invoice->subtraction;
@@ -278,7 +464,23 @@ class FiscalYearTransferService
         $newInvoice->document_id = null;
         $newInvoice->returned_invoice_id = $returnedInvoiceId;
 
+        $newInvoice->warehouse_id = $warehouseId;
+        $newInvoice->transferred_from_invoice_id = $invoice->id;
+
+        if ($sentToMoadian) {
+            $newInvoice->taxID = $invoice->taxID;
+        }
+
         self::_withActiveFiscalYear($targetFiscalYearId, fn () => $newInvoice->save());
+
+        if ($sentToMoadian) {
+            foreach ($invoice->moadianHistories->sortBy('id') as $history) {
+                $copy = $history->replicate(['invoice_id']);
+                $copy->created_at = $history->created_at;
+                $copy->updated_at = $history->updated_at;
+                $newInvoice->moadianHistories()->save($copy);
+            }
+        }
 
         foreach ($invoice->items as $item) {
             $targetItemableId = null;
@@ -289,6 +491,10 @@ class FiscalYearTransferService
             }
 
             if ($targetItemableId === null) {
+                if ($postInTarget) {
+                    throw ValidationException::withMessages(['items' => __('An invoice item could not be matched in the target fiscal year.')]);
+                }
+
                 continue;
             }
 
@@ -305,9 +511,75 @@ class FiscalYearTransferService
             $newItem->quantity_at = 0;
             $newItem->cog_after = 0;
             $newItem->save();
+
+            if ($warehouseId && $item->itemable_type === Product::class) {
+                self::_withActiveFiscalYear($targetFiscalYearId, function () use ($targetItemableId, $warehouseId) {
+                    $product = Product::findOrFail($targetItemableId);
+                    if (! $product->warehouseStocks()->exists()) {
+                        app(ProductService::class)->assignWarehouse($product, $warehouseId);
+                    }
+                });
+            }
         }
 
         return $newInvoice;
+    }
+
+    private static function _matchTargetWarehouse(Invoice $invoice, int $targetFiscalYearId, bool $transferDependencies, bool &$ambiguous = false): ?int
+    {
+        if (! $invoice->warehouse_id) {
+            return null;
+        }
+
+        $source = Warehouse::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $invoice->fiscal_year_id)->find($invoice->warehouse_id);
+        if (! $source) {
+            return null;
+        }
+
+        $target = Warehouse::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId);
+        foreach (['code', 'name'] as $attribute) {
+            if (filled($source->{$attribute})) {
+                $matches = (clone $target)->where($attribute, $source->{$attribute})->limit(2)->pluck('id');
+                if ($matches->count() === 1) {
+                    return (int) $matches->sole();
+                }
+                $ambiguous = $ambiguous || $matches->isNotEmpty();
+            }
+        }
+
+        if ($transferDependencies && ! $ambiguous && $invoice->items->contains('itemable_type', Product::class)) {
+            return Warehouse::create([
+                'fiscal_year_id' => $targetFiscalYearId,
+                ...$source->only(['name', 'code', 'description']),
+            ])->id;
+        }
+
+        return null;
+    }
+
+    private static function _withPostingContext(int $fiscalYearId, callable $callback): mixed
+    {
+        return self::_withActiveFiscalYear($fiscalYearId, function () use ($callback) {
+            $previousConfig = config('amir');
+            $globals = Config::withoutGlobalScope(FiscalYearScope::class)->whereNull('fiscal_year_id')->get();
+            config(['amir' => $globals->concat(Config::query()->get())->whereNotNull('value')->pluck('value', 'key')->all()]);
+
+            try {
+                return $callback();
+            } finally {
+                config(['amir' => $previousConfig]);
+            }
+        });
+    }
+
+    private static function _approveTransferredInvoice(Invoice $invoice, User $user): void
+    {
+        $decision = InvoiceService::getChangeStatusDecision($invoice, InvoiceStatus::APPROVED);
+        if ($decision->hasErrors()) {
+            throw ValidationException::withMessages(['invoice' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
+        }
+
+        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', $user);
     }
 
     private static function _createAncillaryCostInTarget(AncillaryCost $ac, int $targetFiscalYearId, int $targetInvoiceId, array $acValidation): AncillaryCost
@@ -318,7 +590,7 @@ class FiscalYearTransferService
         $newAc->amount = $ac->amount;
         $newAc->vat = $ac->vat;
         $newAc->date = $ac->date;
-        $newAc->status = $ac->status;
+        $newAc->status = InvoiceStatus::UNAPPROVED;
         $newAc->fiscal_year_id = $targetFiscalYearId;
         $newAc->invoice_id = $targetInvoiceId;
         $newAc->customer_id = $acValidation['customer_id'];
@@ -391,11 +663,9 @@ class FiscalYearTransferService
         return ((int) floor((float) ($maxNumber ?? 0))) + 1;
     }
 
-    private static function _nextInvoiceNumber(int $targetFiscalYearId, mixed $invoiceType): int
+    private static function _nextInvoiceNumber(int $targetFiscalYearId, mixed $invoiceType, ?int $returnedInvoiceId = null, ?string $date = null): int
     {
-        $maxNumber = Invoice::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('invoice_type', self::_invoiceTypeValue($invoiceType))->max('number');
-
-        return ((int) floor((float) ($maxNumber ?? 0))) + 1;
+        return app(InvoiceNumberService::class)->nextNumber(InvoiceType::fromName($invoiceType), $targetFiscalYearId, $date, $returnedInvoiceId);
     }
 
     private static function _invoiceTypeValue(mixed $invoiceType): int
@@ -406,28 +676,57 @@ class FiscalYearTransferService
     private static function _checkReturnedInvoiceDeps(Invoice $invoice, int $targetFiscalYearId, bool $transferDependencies): array
     {
         if (! $invoice->returned_invoice_id) {
-            return ['needed' => false, 'errors' => [], 'exists' => false, 'target_id' => null, 'source' => null, 'validation' => null];
+            return ['needed' => false, 'errors' => [], 'exists' => false, 'target' => null, 'source' => null, 'validation' => null];
         }
 
-        $source = Invoice::withoutGlobalScope(FiscalYearScope::class)->with(['customer', 'items.itemable'])->find($invoice->returned_invoice_id);
+        $source = Invoice::withoutGlobalScope(FiscalYearScope::class)->find($invoice->returned_invoice_id);
 
         if (! $source) {
-            return ['needed' => false, 'errors' => [], 'exists' => false, 'target_id' => null, 'source' => null, 'validation' => null];
+            return ['needed' => false, 'errors' => [], 'exists' => false, 'target' => null, 'source' => null, 'validation' => null];
         }
 
-        $existing = Invoice::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('number', $source->number)->where('invoice_type', self::_invoiceTypeValue($source->invoice_type))->first();
+        $targetInvoices = Invoice::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId);
+        $existing = (clone $targetInvoices)->where('transferred_from_invoice_id', $source->id)->orderBy('id')->first();
+        if (! $existing) {
+            $legacy = $targetInvoices->whereNull('transferred_from_invoice_id')->where('number', $source->number)
+                ->where('invoice_type', self::_invoiceTypeValue($source->invoice_type))->first();
+            if ($legacy && $source->isSentToMoadian()) {
+                $existing = $legacy;
+            } elseif ($legacy && $legacy->date->equalTo($source->date)) {
+                $sourceCustomerName = self::_withActiveFiscalYear($source->fiscal_year_id, fn () => $source->customer?->name);
+                $targetCustomerName = self::_withActiveFiscalYear($targetFiscalYearId, fn () => $legacy->customer?->name);
+                if ($sourceCustomerName === $targetCustomerName) {
+                    $existing = $legacy;
+                }
+            }
+        }
+
+        if ($existing && $source->isSentToMoadian()) {
+            $sourceReference = $source->moadianReferenceNumber();
+            $sameSubmission = ($source->taxID && $source->taxID === $existing->taxID)
+                || ($sourceReference && $sourceReference === $existing->moadianReferenceNumber());
+            if (! $sameSubmission) {
+                return ['needed' => false, 'errors' => [__('Invoice number :number is already in use in the target fiscal year.', ['number' => $source->number])]];
+            }
+        }
 
         if ($existing) {
-            return ['needed' => false, 'errors' => [], 'exists' => true, 'target_id' => $existing->id, 'source' => $source, 'validation' => null];
+            return ['needed' => false, 'errors' => [], 'exists' => true, 'target' => $existing, 'source' => $source, 'validation' => null];
         }
 
+        $legacyTransferError = self::_legacyInvoiceTransferError($source, $targetFiscalYearId);
+        if ($legacyTransferError !== null) {
+            return ['needed' => false, 'errors' => [$legacyTransferError]];
+        }
+
+        self::_loadInvoiceTransferRelations($source);
         $validation = self::_validateInvoiceDependencies($source, $targetFiscalYearId, $transferDependencies);
 
         return [
             'needed' => true,
             'errors' => $validation['errors'],
             'exists' => false,
-            'target_id' => null,
+            'target' => null,
             'source' => $source,
             'validation' => $validation,
         ];
@@ -440,6 +739,7 @@ class FiscalYearTransferService
         $productMapping = [];
         $serviceMapping = [];
         $missingCustomer = null;
+        $customerNeedingSubject = null;
         $missingProducts = [];
         $missingServices = [];
 
@@ -448,6 +748,11 @@ class FiscalYearTransferService
 
             if ($targetCustomer) {
                 $customerId = $targetCustomer->id;
+                if ($transferDependencies
+                    && self::_customerAccountingSubject($invoice->customer)
+                    && ! self::_customerAccountingSubject($targetCustomer)) {
+                    $customerNeedingSubject = $invoice->customer;
+                }
             } elseif ($transferDependencies) {
                 $missingCustomer = $invoice->customer;
             } else {
@@ -487,6 +792,7 @@ class FiscalYearTransferService
             'valid' => empty($errors),
             'errors' => $errors,
             'customer_id' => $customerId,
+            'customer_needing_subject' => $customerNeedingSubject,
             'product_mapping' => $productMapping,
             'service_mapping' => $serviceMapping,
             'missing_customer' => $missingCustomer,
@@ -541,8 +847,9 @@ class FiscalYearTransferService
 
     private static function _materializeInvoiceDependencies(array $validation, int $targetFiscalYearId): array
     {
-        if ($validation['customer_id'] === null && $validation['missing_customer']) {
-            $validation['customer_id'] = self::_findOrCreateCustomerInTarget($validation['missing_customer'], $targetFiscalYearId)->id;
+        $customerToMaterialize = $validation['missing_customer'] ?? $validation['customer_needing_subject'];
+        if ($customerToMaterialize) {
+            $validation['customer_id'] = self::_findOrCreateCustomerInTarget($customerToMaterialize, $targetFiscalYearId)->id;
         }
 
         foreach ($validation['missing_products'] as $sourceId => $product) {
@@ -571,16 +878,15 @@ class FiscalYearTransferService
 
     private static function _findOrCreateCustomerInTarget(Customer $source, int $targetFiscalYearId): Customer
     {
+        $sourceSubject = self::_customerAccountingSubject($source);
         $existing = Customer::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('name', $source->name)->first();
 
         if ($existing) {
-            return $existing;
-        }
+            if (! self::_customerAccountingSubject($existing) && $sourceSubject) {
+                self::_attachCustomerSubjectInTarget($existing, $sourceSubject);
+            }
 
-        $source->loadMissing('subject');
-        $sourceSubject = $source->subject;
-        if (! $sourceSubject && $source->subject_id) {
-            $sourceSubject = Subject::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $source->fiscal_year_id)->find($source->subject_id);
+            return $existing;
         }
 
         $customer = new Customer;
@@ -600,20 +906,84 @@ class FiscalYearTransferService
         self::_withActiveFiscalYear($targetFiscalYearId, fn () => $customer->saveQuietly());
 
         if ($sourceSubject) {
-            $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $targetFiscalYearId);
-            $subject->subjectable()->associate($customer);
-            $subject->save();
-            $customer->updateQuietly(['subject_id' => $subject->id]);
-            $customer->setRelation('subject', $subject);
+            self::_attachCustomerSubjectInTarget($customer, $sourceSubject);
         }
 
         return $customer;
     }
 
+    private static function _attachCustomerSubjectInTarget(Customer $customer, Subject $sourceSubject): void
+    {
+        $subject = self::_findOrCreateSubjectInTarget($sourceSubject, $customer->fiscal_year_id, requireNewSubject: true);
+
+        $subject->subjectable()->associate($customer);
+        $subject->save();
+        $customer->updateQuietly(['subject_id' => $subject->id]);
+        $customer->setRelation('subject', $subject);
+    }
+
+    private static function _customerAccountingSubject(Customer $customer): ?Subject
+    {
+        $subject = Subject::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $customer->fiscal_year_id)
+            ->where('subjectable_type', $customer->getMorphClass())
+            ->where('subjectable_id', $customer->id)
+            ->first();
+
+        if ($subject || ! $customer->subject_id) {
+            return $subject;
+        }
+
+        $legacySubject = Subject::withoutGlobalScope(FiscalYearScope::class)
+            ->where('fiscal_year_id', $customer->fiscal_year_id)
+            ->find($customer->subject_id);
+
+        if (! $legacySubject || $legacySubject->subjectable_type !== null || $legacySubject->subjectable_id !== null) {
+            return null;
+        }
+
+        $linkedToAnotherCustomer = DB::table('customers')->where('subject_id', $legacySubject->id)->where('id', '<>', $customer->id)->exists();
+
+        if ($linkedToAnotherCustomer || self::_subjectIsUsedByAnotherAccountingEntity($legacySubject)) {
+            return null;
+        }
+
+        return $legacySubject;
+    }
+
+    private static function _subjectIsUsedByAnotherAccountingEntity(Subject $subject): bool
+    {
+        $subjectReferences = [
+            'products' => ['income_subject_id', 'sales_returns_subject_id', 'cogs_subject_id', 'inventory_subject_id'],
+            'product_groups' => ['income_subject_id', 'sales_returns_subject_id', 'cogs_subject_id', 'inventory_subject_id'],
+            'services' => ['subject_id', 'cogs_subject_id', 'sales_returns_subject_id'],
+            'service_groups' => ['subject_id', 'cogs_subject_id', 'sales_returns_subject_id'],
+            'customer_groups' => ['subject_id'],
+            'bank_accounts' => ['subject_id'],
+            'payments' => ['settlement_subject_id'],
+        ];
+
+        foreach ($subjectReferences as $table => $columns) {
+            $query = DB::table($table)->where($columns[0], $subject->id);
+            foreach (array_slice($columns, 1) as $column) {
+                $query->orWhere($column, $subject->id);
+            }
+
+            if ($query->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function _findOrCreateProductInTarget(Product $source, int $targetFiscalYearId): Product
     {
         $existing = Product::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('name', $source->name)->first()
-            ?? Product::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('code', $source->code)->first();
+            ?? Product::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('code', $source->code)->first()
+            ?? ($source->external_sku !== null && $source->external_sku !== ''
+                ? Product::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('external_sku', $source->external_sku)->first()
+                : null);
 
         if ($existing) {
             return $existing;
@@ -624,6 +994,8 @@ class FiscalYearTransferService
         $product = new Product;
         $product->fill(collect($source->getAttributes())->except(['id', 'fiscal_year_id', 'group', 'subject_id', ...$subjectColumns, 'created_at', 'updated_at'])->toArray());
         $product->fiscal_year_id = $targetFiscalYearId;
+        $product->quantity = 0;
+        $product->average_cost = 0;
         $productGroup = self::_findOrCreateGroupInTarget(
             $source->group,
             $source->fiscal_year_id,
@@ -764,13 +1136,20 @@ class FiscalYearTransferService
         return $targetGroup;
     }
 
-    private static function _findOrCreateSubjectInTarget(Subject $sourceSubject, int $targetFiscalYearId): Subject
+    private static function _findOrCreateSubjectInTarget(Subject $sourceSubject, int $targetFiscalYearId, bool $requireNewSubject = false): Subject
     {
         $chain = self::_buildAncestorChain($sourceSubject);
         $lastInTarget = null;
 
         foreach ($chain as $ancestor) {
             $inTarget = Subject::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetFiscalYearId)->where('code', $ancestor->code)->first();
+
+            // A subject can be used by another account even if its polymorphic owner is empty.
+            if ($inTarget && $requireNewSubject && $ancestor->is($sourceSubject)) {
+                throw ValidationException::withMessages([
+                    'subject_code' => __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', ['code' => $inTarget->formattedCode()]),
+                ]);
+            }
 
             if (! $inTarget) {
                 $inTarget = new Subject;

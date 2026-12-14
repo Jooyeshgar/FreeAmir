@@ -86,7 +86,7 @@ class ContextResolver
                 ->merge(Config::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYear->id)->get());
             config(['amir' => []]);
             foreach ($settings as $setting) {
-                if ($setting->value !== null) {
+                if ($setting->key !== 'ai_api_token' && $setting->value !== null) {
                     self::applySetting($setting->key, $setting->value);
                 }
             }
@@ -174,6 +174,7 @@ class ContextResolver
         return self::accessibleFiscalYears()->with('company')->orderByDesc('fiscal_years.year')->get()->map(fn ($fy) => [
             'id' => (int) $fy->id,
             'company_id' => (int) $fy->company_id,
+            'company_name' => $fy->company?->name,
             'currency' => (string) ($fy->company?->currency ?: 'Rial'),
             'year' => (int) $fy->year,
             'title' => (string) ($fy->title ?? $fy->year),
@@ -338,6 +339,8 @@ class ContextResolver
             'currency' => $currency,
             'active_fiscal_year' => [
                 'id' => $fiscalYearId,
+                'company_id' => (int) $fiscalYear->company_id,
+                'company_name' => $fiscalYear->company?->name,
                 'currency' => $currency,
                 'year' => $fiscalYearNumber,
                 'title' => $fiscalYearTitle,

@@ -11,7 +11,7 @@
                 label_text_class="text-gray-500" label_class="w-full"></x-text-input>
         </div>
         <div>
-            <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber($invoice?->number ?? $previousInvoiceNumber + 1) }}' }"
+            <x-text-input x-data="{ invoice_number: '{{ formatDocumentNumber(old('invoice_number', $invoice?->number ?? $previousInvoiceNumber + 1)) }}' }"
                 title="{{ __('Current Invoice Number') }}" x-model.number="invoice_number" x-bind:name="'invoice_number'"
                 placeholder="{{ __('Current Invoice Number') }}" label_text_class="text-gray-500 text-nowrap"
                 label_class="w-full"
@@ -181,7 +181,7 @@
 
 <div class="flex gap-2 justify-end">
     <a href="{{ route('invoices.index', ['invoice_type' => 'beginning_inventory']) }}" type="submit" class="btn btn-sm lg:btn-md btn-default rounded-md dark:bg-slate-700 dark:text-slate-100 dark:border-slate-600 dark:hover:bg-slate-600">{{ __('cancel') }}</a>
-    @if ($invoice->exists && ! $invoice->status->isApprovedOrSettled())
+    @if ($invoice->exists && ! $invoice->status->isApproved())
         @can('invoices.destroy')
             <button type="submit" form="delete-beginning-inventory-form"
                 class="btn btn-sm lg:btn-md btn-error rounded-md"
@@ -199,7 +199,7 @@
     <script>
         document.addEventListener('alpine:init', () => {
             Alpine.data('transactionForm', () => ({
-                transactions: {!! json_encode($transactions, JSON_UNESCAPED_UNICODE) !!},
+                transactions: @js($transactions),
                 products: {!! json_encode($products, JSON_UNESCAPED_UNICODE) !!},
                 isEditing: {{ $invoice->exists ? 'true' : 'false' }},
                 addTransaction() {
@@ -237,12 +237,14 @@
                     return id ? `product-${id}` : '';
                 },
                 selectItem(transaction, type, id) {
+                    // Re-selecting the already selected item (restoring old input) must keep the loaded values.
+                    const unchanged = String(transaction.product_id ?? '') === String(id);
                     transaction.product_id = id;
                     transaction.item_type = type;
                     transaction.item_id = `${type}-${id}`;
                     transaction.inventory_subject_id = this.getProductInventorySubjectId(id);
                     const isEditable = !this.isEditing || transaction.unit == null;
-                    if (isEditable) {
+                    if (isEditable && !unchanged) {
                         transaction.unit = this.getProductPrice(id);
                         transaction.quantity = 1;
                     }

@@ -126,6 +126,58 @@ class SubjectService
     }
 
     /**
+     * Net transaction value (credit positive, debit negative) of several subjects, each including all its descendants.
+     *
+     * Uses two queries regardless of the number of subjects: one for the active fiscal year's subject tree and one
+     * grouped sum of the transactions. The optional document (typically the fiscal year's closing document) is excluded.
+     *
+     * @param  array<int, int|string>  $subjectIds
+     * @return array<int, float> Sums keyed by subject id.
+     */
+    public static function sumSubjects(array $subjectIds, ?int $excludeDocumentId = null): array
+    {
+        $subjectIds = array_values(array_unique(array_map('intval', $subjectIds)));
+        if ($subjectIds === []) {
+            return [];
+        }
+
+        $childrenByParent = Subject::query()->get(['id', 'parent_id'])->groupBy('parent_id')->map(fn (Collection $children) => $children->pluck('id')->all());
+
+        $descendants = [];
+        $allIds = [];
+        foreach ($subjectIds as $subjectId) {
+            $visited = [];
+            $stack = [$subjectId];
+            while ($stack !== []) {
+                $current = array_pop($stack);
+                if (isset($visited[$current])) {
+                    continue;
+                }
+                $visited[$current] = true;
+                foreach ($childrenByParent->get($current, []) as $childId) {
+                    $stack[] = $childId;
+                }
+            }
+            $descendants[$subjectId] = array_keys($visited);
+            array_push($allIds, ...$descendants[$subjectId]);
+        }
+
+        $sums = Transaction::query()
+            ->whereIn('subject_id', array_unique($allIds))
+            ->when($excludeDocumentId, fn ($query) => $query->where('document_id', '!=', $excludeDocumentId))
+            ->groupBy('subject_id')
+            ->selectRaw('subject_id, SUM(value) as total')
+            ->pluck('total', 'subject_id');
+
+        $result = [];
+        foreach ($descendants as $subjectId => $ids) {
+            $result[$subjectId] = (float) collect($ids)->sum(fn (int $id) => (float) ($sums[$id] ?? 0));
+        }
+
+        return $result;
+    }
+
+    /**
      * Calculate the total sum of transactions for a subject with all its descendants recursively.
      */
     public static function sumSubject(string|int|Subject|null $code, bool $both = true, bool $debit = false, bool $approvedOnly = false): float
@@ -463,7 +515,7 @@ class SubjectService
                 $childPart = substr($lastChild->code, -3);
                 $next = (int) $childPart + 1;
                 if ($next > 999) {
-                    throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
+                    return $this->findAvailableChildCode($parentCode, $fiscalYearId);
                 }
 
                 $code = $parentCode.str_pad($next, 3, '0', STR_PAD_LEFT);
@@ -474,7 +526,7 @@ class SubjectService
                     while (Subject::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->where('code', $code)->exists()) {
                         $next++;
                         if ($next > 999) {
-                            throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
+                            return $this->findAvailableChildCode($parentCode, $fiscalYearId);
                         }
                         $code = $parentCode.str_pad($next, 3, '0', STR_PAD_LEFT);
                     }
@@ -502,6 +554,23 @@ class SubjectService
         }
 
         return str_pad($next, 3, '0', STR_PAD_LEFT);
+    }
+
+    private function findAvailableChildCode(string $parentCode, int $fiscalYearId): string
+    {
+        $usedCodes = Subject::withoutGlobalScopes()
+            ->where('fiscal_year_id', $fiscalYearId)
+            ->where('code', 'like', $parentCode.'___')
+            ->pluck('code')->flip();
+
+        for ($number = 1; $number <= 999; $number++) {
+            $code = $parentCode.str_pad($number, 3, '0', STR_PAD_LEFT);
+            if (! $usedCodes->has($code)) {
+                return $code;
+            }
+        }
+
+        throw new \Exception("Maximum of 999 children reached for parent {$parentCode}");
     }
 
     private function syncSubjectableSubjectId(Subject $subject): void

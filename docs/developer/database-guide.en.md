@@ -1,3 +1,8 @@
+---
+title: "FreeAmir Database Guide"
+description: "Review database tables, model relationships, and fiscal-year scoping in FreeAmir."
+---
+
 # FreeAmir Database Guide
 
 This guide explains FreeAmir's database structure, table relationships, and important considerations when working with its data.

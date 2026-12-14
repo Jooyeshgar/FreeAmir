@@ -49,8 +49,7 @@ class GroupActionService
                     $this->invoiceService->changeInvoiceStatus($invoice, 'approved');
                 }
 
-                // Restore costs before payments: a fully paid purchase may also
-                // include ancillary costs in its payable amount.
+                // Restore costs before any legacy payments awaiting restoration.
                 foreach ($invoice->ancillaryCosts()->where('status', InvoiceStatus::APPROVED_INACTIVE)->get() as $ancillaryCost) {
                     $validation = $this->ancillaryCostService->getChangeStatusValidation($ancillaryCost);
 
@@ -64,7 +63,7 @@ class GroupActionService
                     $this->ancillaryCostService->changeAncillaryCostStatus($ancillaryCost, 'approve');
                 }
 
-                foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->get() as $payment) {
+                foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->whereNotNull('invoice_unapproved_at')->get() as $payment) {
                     $decision = $this->paymentService->createPaymentDocument(auth()->user(), $payment->fresh('invoice'));
                     if ($decision->hasErrors()) {
                         throw ValidationException::withMessages([
@@ -76,10 +75,18 @@ class GroupActionService
                         ]);
                     }
                 }
-
-                $this->paymentService->syncInvoiceStatus($invoice->fresh());
             }
         });
+    }
+
+    /**
+     * Dependent invoices whose Moadian submissions will remain after deactivation in Amir.
+     */
+    public function sentDependentInvoices(Invoice $invoice): Collection
+    {
+        return collect($this->getConflictingInvoices($invoice))->unique('id')
+            ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApproved() && $conflict->isSentToMoadian())
+            ->values();
     }
 
     public function inactivateDependentInvoices(Invoice $invoice): void
@@ -91,13 +98,27 @@ class GroupActionService
 
         // Reverse the approval order so later inventory movements are undone first.
         $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApprovedOrSettled())->sortBy([
+            ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
                 ['date', 'desc'],
                 ['id', 'desc'],
             ])->values()->all();
 
-        DB::transaction(function () use ($sortedInvoices) {
-            foreach ($sortedInvoices as $conflictInvoice) {
+        DB::transaction(function () use ($invoice, $sortedInvoices) {
+            $lockedInvoices = collect();
+            foreach ($sortedInvoices as $candidate) {
+                // Match the status change's fiscal-year-before-invoice lock order for external references.
+                if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
+                    InvoiceService::lockExternalReferenceScope((int) $candidate->fiscal_year_id);
+                }
+
+                $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
+                if ($conflictInvoice->status->isApproved()) {
+                    $lockedInvoices->push($conflictInvoice);
+                }
+            }
+
+            $reversedInvoiceIds = [];
+            foreach ($lockedInvoices as $conflictInvoice) {
                 // First, unapprove all ancillary costs for this invoice
                 foreach ($conflictInvoice->ancillaryCosts as $ancillaryCost) {
                     if ($ancillaryCost->status->isApproved()) {
@@ -117,11 +138,16 @@ class GroupActionService
                 }
 
                 // Then unapprove the invoice itself
-                $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
+                if ($conflictInvoice->is($invoice)) {
+                    $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
+                } else {
+                    $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
+                }
                 $conflictInvoice->status = InvoiceStatus::APPROVED_INACTIVE;
                 $conflictInvoice->save();
+                $reversedInvoiceIds[] = $conflictInvoice->id;
             }
-        });
+        }, 5);
     }
 
     /**
@@ -193,15 +219,18 @@ class GroupActionService
                             ->where('id', '>', $invoice->id);
                     });
             })
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
+            // Match InvoiceService status rules: a SELL depends only on later cost-changing invoices.
+            // Later sales after one of those are still found through it recursively.
+            ->when($invoice->invoice_type === InvoiceType::SELL, fn ($q) => $q->whereIn('invoice_type', InvoiceService::averageCostChangingTypes()))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {
             $subsequentInvoices = $subsequentInvoices->merge(Invoice::normalInventoryMovements()
-                ->whereIn('status', InvoiceStatus::approvedOrSettled())->get())->unique('id');
+                ->where('status', InvoiceStatus::APPROVED)->get())->unique('id');
         }
 
         // Recursively find conflicts for each subsequent invoice

@@ -22,7 +22,7 @@
             </ul>
         </details>
     @elseif ($item->route !== null)
-        <a href="{{ route($item->route, $item->routeParameters) }}" @class(['menu-active' => $menu->isActive($item)]) @if ($menu->isActive($item)) aria-current="page" @endif>
+        <a href="{{ route($item->route, $item->routeParameters) }}" @class(['menu-active' => $menu->isActive($item), 'opacity-60' => $menu->isMuted($item)]) @if ($menu->isActive($item)) aria-current="page" @endif>
             {{ __($item->label) }}
         </a>
     @endif

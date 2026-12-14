@@ -97,6 +97,8 @@ class TrialBalanceServiceTest extends TestCase
 
     public function test_csv_has_eight_columns_matching_service_and_preserves_persian_names(): void
     {
+        app()->setLocale('fa');
+
         $service = app(TrialBalanceService::class);
         $request = new Request(['start_document_number' => 3, 'parent_id' => $this->bank->id]);
         $report = $service->getTrialBalanceData($request);

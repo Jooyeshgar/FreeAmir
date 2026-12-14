@@ -50,7 +50,7 @@ class ApprovedDocumentEditReviewTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('transactions');
         $this->assertSame($beforeHeader, $document->fresh()->getAttributes());
         $this->assertSame($beforeRows, $document->transactions()->orderBy('id')->get()->map->getAttributes()->all());
-        $this->assertSame('0.00', $document->transactions()->sum('value'));
+        $this->assertEquals(0.00, $document->transactions()->sum('value'));
     }
 
     public function test_balanced_edit_keeps_the_existing_approval_metadata(): void
@@ -59,7 +59,7 @@ class ApprovedDocumentEditReviewTest extends TestCase
         $beforeApproval = $document->fresh()->getAttributes()['approved_at'];
         $this->putJson(route('documents.update', $document), $payload)->assertRedirect(route('documents.index'));
         $this->assertSame($beforeApproval, $document->fresh()->getAttributes()['approved_at']);
-        $this->assertSame('0.00', $document->transactions()->sum('value'));
+        $this->assertEquals(0.00, $document->transactions()->sum('value'));
         $this->assertDatabaseHas('transactions', ['id' => $payload['transactions'][0]['transaction_id'], 'value' => '-200.00']);
         $this->assertDatabaseHas('transactions', ['id' => $payload['transactions'][1]['transaction_id'], 'value' => '200.00']);
     }
@@ -70,7 +70,7 @@ class ApprovedDocumentEditReviewTest extends TestCase
         $payload['transactions'][1]['credit'] = 190;
         $this->putJson(route('documents.update', $document), $payload)->assertRedirect(route('documents.index'));
         $this->assertNull($document->fresh()->approved_at);
-        $this->assertSame('-10.00', $document->transactions()->sum('value'));
+        $this->assertEquals(-10.00, $document->transactions()->sum('value'));
         $this->postJson(route('documents.change-status', $document))->assertUnprocessable()->assertJsonValidationErrors('transactions');
         $this->assertNull($document->fresh()->approved_at);
     }

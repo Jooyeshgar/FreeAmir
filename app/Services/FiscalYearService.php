@@ -16,6 +16,7 @@ use App\Enums\EmployeeNationality;
 use App\Enums\FiscalYearSection;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Enums\PayrollElementCalcType;
 use App\Enums\PayrollElementCategory;
 use App\Enums\PayrollElementSystemCode;
@@ -1635,6 +1636,13 @@ class FiscalYearService
                 continue;
             }
 
+            // Older archives used payment states for approved invoices and ancillary costs.
+            if ($enumClass === InvoiceStatus::class && in_array($data[$attribute], [8, 9, '8', '9', 'partially_paid', 'paid', 'PARTIALLY_PAID', 'PAID'], true)) {
+                $data[$attribute] = InvoiceStatus::APPROVED;
+
+                continue;
+            }
+
             $data[$attribute] = $enumClass::fromName($data[$attribute]);
         }
 
@@ -2795,6 +2803,11 @@ class FiscalYearService
             $newPayment->payer_id = $oldPayerId !== null ? ($customerMapping[$oldPayerId] ?? null) : null;
             $newPayment->document_id = $oldDocumentId !== null ? ($documentMapping[$oldDocumentId] ?? null) : null;
             $newPayment->settlement_subject_id = $oldSubjectId !== null ? ($subjectMapping[$oldSubjectId] ?? null) : null;
+            if ($newPayment->document_id !== null) {
+                $newPayment->status = PaymentStatus::APPROVED;
+            } elseif ($oldDocumentId !== null || ! isset($paymentData['status'])) {
+                $newPayment->status = PaymentStatus::UNAPPROVED;
+            }
             $newPayment->save();
 
             $mapping[$paymentData['id']] = $newPayment->id;

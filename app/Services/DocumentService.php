@@ -185,7 +185,7 @@ class DocumentService
                         'document_id' => $documentId,
                         'subject_id' => $transactionData['subject_id'],
                         'desc' => $transactionData['desc'],
-                        'value' => floatval($transactionData['value']),
+                        'value' => self::normalizeDecimal($transactionData['value']),
                     ]
                 );
                 $existingTransactionIds[] = $transaction->id;
@@ -200,6 +200,34 @@ class DocumentService
                 ]);
             }
         });
+    }
+
+    public static function rebuildInvoicePosting(User $user, Document $document, array $data, array $transactions): void
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen($document);
+
+        DB::transaction(function () use ($user, $document, $data, $transactions) {
+            $document->update(['date' => $data['date'], 'title' => $data['title']]);
+            app(ActivityLogService::class)->deleteModels(Transaction::where('document_id', $document->id));
+            foreach ($transactions as $transaction) {
+                self::createTransaction($document, $transaction);
+            }
+            self::approveDocument($user, $document);
+        });
+    }
+
+    private static function normalizeDecimal(string|int|float $value): string
+    {
+        $value = (string) $value;
+
+        if (! preg_match('/^(-?)(\d+)(?:\.(\d{1,2}))?$/', $value, $matches)) {
+            throw ValidationException::withMessages(['amount' => __('Invalid transaction amount.')]);
+        }
+
+        $whole = $matches[2];
+        $fraction = str_pad($matches[3] ?? '', 2, '0');
+
+        return ($matches[1] ?? '').$whole.'.'.$fraction;
     }
 
     public static function deleteDocument(int $documentId): void

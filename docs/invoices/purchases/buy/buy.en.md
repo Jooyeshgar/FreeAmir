@@ -1,3 +1,8 @@
+---
+title: "Goods purchase invoice guide"
+description: "Create and approve a goods purchase invoice and review its effects on inventory and the supplier account."
+---
+
 # Goods purchase invoice guide
 
 This guide covers **goods purchases** only. Service purchases are described in the [service purchase invoice guide](../buy-service/buy-service.en.md).
@@ -61,7 +66,7 @@ See the [ancillary purchase cost guide](../ancillary-costs/ancillary-costs.en.md
 
 ## Payment
 
-After approval, cash, bank, or cheque payments can be recorded. The purchase payment document normally debits the counterparty and credits cash or bank. Payment and its document are separate from the purchase document.
+After approval, cash, bank, or cheque payments can be recorded. The purchase payment document normally debits the counterparty and credits cash or bank. A regular payment starts as **Pending** and affects the paid amount once approved. See the [invoice payments guide](../../payments/payments.en.md).
 
 ## Purchase return
 

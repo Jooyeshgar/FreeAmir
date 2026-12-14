@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Company;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Document;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -163,8 +165,11 @@ class McpInvoiceAndCustomerReadToolsTest extends TestCase
         $this->assertNull($masked['invoices'][0]['customer_name']);
     }
 
-    public function test_get_invoice_returns_line_items_and_rejects_other_fiscal_year(): void
+    #[TestWith(['en', 'Invoice not found in the selected fiscal year.'])]
+    #[TestWith(['fa', 'فاکتور در سال مالی انتخاب‌شده یافت نشد.'])]
+    public function test_get_invoice_returns_line_items_and_rejects_other_fiscal_year(string $locale, string $message): void
     {
+        Config::create(['key' => 'app_locale', 'value' => $locale, 'type' => 1, 'category' => 1, 'fiscal_year_id' => $this->year->id]);
         config(['active-fiscal-year-id' => $this->year->id]);
         $customer = Customer::factory()->create(['fiscal_year_id' => $this->year->id, 'name' => 'Parsian Tech']);
         $warehouse = Warehouse::create([
@@ -183,7 +188,7 @@ class McpInvoiceAndCustomerReadToolsTest extends TestCase
             'document_id' => $document->id,
             'number' => 500,
             'invoice_type' => InvoiceType::SELL,
-            'status' => InvoiceStatus::PAID,
+            'status' => InvoiceStatus::APPROVED,
             'date' => '2026-04-12',
             'amount' => 2200000,
             'vat' => 200000,
@@ -249,11 +254,14 @@ class McpInvoiceAndCustomerReadToolsTest extends TestCase
             'fiscal_year_id' => $this->year->id,
             'invoice_id' => $foreignInvoice->id,
         ]);
-        $this->assertStringContainsString('not found', strtolower($error));
+        $this->assertSame($message, $error);
     }
 
-    public function test_list_customers_and_get_customer_return_profile_and_balance(): void
+    #[TestWith(['en', 'Customer not found in the selected fiscal year.'])]
+    #[TestWith(['fa', 'طرف‌حساب در سال مالی انتخاب‌شده یافت نشد.'])]
+    public function test_list_customers_and_get_customer_return_profile_and_balance(string $locale, string $message): void
     {
+        Config::create(['key' => 'app_locale', 'value' => $locale, 'type' => 1, 'category' => 1, 'fiscal_year_id' => $this->year->id]);
         config(['active-fiscal-year-id' => $this->year->id]);
         $group = CustomerGroup::factory()->create(['fiscal_year_id' => $this->year->id, 'name' => 'VIP']);
         $subject = Subject::factory()->create(['fiscal_year_id' => $this->year->id]);
@@ -312,7 +320,7 @@ class McpInvoiceAndCustomerReadToolsTest extends TestCase
             'fiscal_year_id' => $this->year->id,
             'customer_id' => $foreignCustomer->id,
         ]);
-        $this->assertStringContainsString('not found', strtolower($error));
+        $this->assertSame($message, $error);
     }
 
     public function test_unauthorized_token_cannot_call_invoice_or_customer_read_tools(): void

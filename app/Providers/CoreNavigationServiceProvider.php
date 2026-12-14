@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Extensions\MenuItem;
 use App\Extensions\NavigationRegistry;
+use App\Services\OnboardingWizardService;
 use Illuminate\Support\ServiceProvider;
 
 class CoreNavigationServiceProvider extends ServiceProvider
@@ -41,10 +42,11 @@ class CoreNavigationServiceProvider extends ServiceProvider
         }
 
         $group('core.invoices', 'Invoices', null, 300, [
-            'invoices.dashboard', 'invoices.index', 'invoices.inactive', 'customers.create',
-            'ancillary-costs.index', 'invoices.moadian-histories.index',
+            'invoices.dashboard', 'invoices.all', 'invoices.index', 'invoices.inactive', 'customers.create',
+            'ancillary-costs.index', 'invoices.moadian-histories.index', 'payments.index',
         ]);
         $link('core.invoices.dashboard', 'Invoice Dashboard', 'invoices.dashboard', 'core.invoices', 100, ['invoices.dashboard']);
+        $link('core.invoices.all', 'All invoices', 'invoices.all', 'core.invoices', 150, ['invoices.all']);
         $group('core.invoices.sales', 'Sales', 'core.invoices', 200, ['invoices.index', 'invoices.moadian-histories.index']);
         $link('core.invoices.sales.sell', 'Sell List', 'invoices.index', 'core.invoices.sales', 100, ['invoices.index'], ['invoice_type' => 'sell']);
         $link('core.invoices.sales.return-sell', 'Return Sell List', 'invoices.index', 'core.invoices.sales', 200, ['invoices.index'], ['invoice_type' => 'return_sell']);
@@ -58,12 +60,24 @@ class CoreNavigationServiceProvider extends ServiceProvider
         $link('core.invoices.purchases.ancillary-costs', 'Ancillary Cost List', 'ancillary-costs.index', 'core.invoices.purchases', 500, ['ancillary-costs.index']);
         $link('core.invoices.beginning-inventory', 'Beginning Inventory', 'invoices.index', 'core.invoices', 400, ['invoices.index'], ['invoice_type' => 'beginning_inventory']);
         $link('core.invoices.inactive', 'Activate Confirmed Invoices', 'invoices.inactive', 'core.invoices', 500, ['invoices.inactive']);
+        $link('core.invoices.payments', 'Payments', 'payments.index', 'core.invoices', 550, ['payments.index']);
         $link('core.invoices.add-customer', 'Add Customer', 'customers.create', 'core.invoices', 600, ['customers.create']);
 
         $group('core.accounting', 'Accounting', null, 400, ['documents.index', 'documents.create', 'cheques.index']);
         $link('core.accounting.create-document', 'Create Document', 'documents.create', 'core.accounting', 100, ['documents.create']);
         $link('core.accounting.documents', 'Document List', 'documents.index', 'core.accounting', 200, ['documents.index']);
         $link('core.accounting.cheques', 'Cheque Management', 'cheques.index', 'core.accounting', 300, ['cheques.index']);
+
+        $items[] = [
+            'id' => 'core.accounting.setup-wizard',
+            'label' => 'Setup Wizard',
+            'route' => 'onboarding.wizard',
+            'parent' => 'core.accounting',
+            'priority' => 900,
+            'visible' => static fn (array $context): bool => (bool) $context['fiscal_year_id']
+                && app(OnboardingWizardService::class)->canAccessWizard($context['user']),
+            'muted' => static fn (array $context): bool => app(OnboardingWizardService::class)->isComplete($context['user']),
+        ];
 
         $group('core.reports', 'Reports', null, 500, [
             'reports.documents', 'reports.journal', 'reports.ledger', 'reports.sub-ledger', 'reports.trial-balance',

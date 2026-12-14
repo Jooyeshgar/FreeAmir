@@ -41,7 +41,7 @@
 
                 <div class="flex flex-wrap items-center gap-2">
                     @can('invoices.moadian-check-status')
-                        @if ($referenceNumber)
+                        @if ($canCheckStatus)
                             <form method="POST" action="{{ route('invoices.moadian-check-status', $invoice) }}">
                                 @csrf
                                 <button type="submit" class="btn btn-sm btn-warning {{ $fiscalYearClosed ? 'btn-disabled' : '' }}" @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">{{ __('Check Status') }}</button>

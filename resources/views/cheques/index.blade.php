@@ -122,7 +122,7 @@
                                                 {{ __('Cheque serial') }}: {{ localizeNumber($cheque->serial ?? $cheque->chequebook?->serial_prefix ) ?: '—' }}
                                             </p>
                                             <p class="truncate text-xs text-base-content/50">
-                                                {{ __('Sayad number') }}: {{ localizeNumber($cheque->sayad_number) }}
+                                                {{ __('Sayad number') }}: {{ localizeNumber($cheque->sayad_number ?? '') }}
                                             </p>
                                         </div>
                                         <span class="badge badge-{{ $cheque->status->color() }} badge-sm shrink-0">{{ $cheque->status->label() }}</span>

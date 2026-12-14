@@ -20,10 +20,6 @@ enum InvoiceStatus: int
 
     case READY_TO_APPROVE = 7;
 
-    case PARTIALLY_PAID = 8;
-
-    case PAID = 9;
-
     public function label(): string
     {
         return match ($this) {
@@ -34,8 +30,6 @@ enum InvoiceStatus: int
             self::APPROVED_INACTIVE => __('approved inactive'),
             self::REJECTED => __('rejected'),
             self::READY_TO_APPROVE => __('ready to approve'),
-            self::PARTIALLY_PAID => __('Partially paid'),
-            self::PAID => __('Paid'),
         };
     }
 
@@ -49,8 +43,6 @@ enum InvoiceStatus: int
             self::APPROVED_INACTIVE => 'approved_inactive',
             self::REJECTED => 'rejected',
             self::READY_TO_APPROVE => 'ready_to_approve',
-            self::PARTIALLY_PAID => 'partially_paid',
-            self::PAID => 'paid',
         };
     }
 
@@ -87,24 +79,41 @@ enum InvoiceStatus: int
         return null;
     }
 
-    public static function approvedOrSettled(): array
+    public const AWAITING_APPROVAL_ALIAS = 'awaiting_approval';
+
+    public static function awaitingApproval(): array
     {
-        return [self::APPROVED, self::PARTIALLY_PAID, self::PAID];
+        return [self::PENDING, self::PRE_INVOICE, self::READY_TO_APPROVE, self::UNAPPROVED];
     }
 
-    public function isApprovedOrSettled(): bool
+    /** Parse a comma-separated status filter (names, numeric values or the awaiting_approval alias). null when empty or any part is not a valid status */
+    public static function resolveMany(string $value): ?array
     {
-        return in_array($this, self::approvedOrSettled(), true);
+        $statuses = [];
+
+        foreach (array_filter(array_map('trim', explode(',', $value)), fn (string $part) => $part !== '') as $part) {
+            if (strtolower($part) === self::AWAITING_APPROVAL_ALIAS) {
+                array_push($statuses, ...self::awaitingApproval());
+
+                continue;
+            }
+
+            $status = self::tryFromName($part);
+            if ($status === null) {
+                return null;
+            }
+
+            $statuses[] = $status;
+        }
+
+        return $statuses === [] ? null : array_values(array_unique($statuses, SORT_REGULAR));
     }
 
-    public function isPartiallyPaid(): bool
+    /** Description of the status filter shared by the invoice MCP tools. */
+    public static function filterDescription(): string
     {
-        return $this === self::PARTIALLY_PAID;
-    }
-
-    public function isPaid(): bool
-    {
-        return $this === self::PAID;
+        return 'One or several comma-separated values from: '.implode(', ', self::valueNames()).'. The alias "'.self::AWAITING_APPROVAL_ALIAS.'" means every invoice not yet approved ('
+            .implode(', ', array_map(fn (self $status) => $status->valueName(), self::awaitingApproval())).'); use it for questions about unapproved or pending invoices. Numeric status values are also accepted.';
     }
 
     public function isPending(): bool

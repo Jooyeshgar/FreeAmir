@@ -68,7 +68,7 @@ class InvoiceDashboardService
     private function recentInvoices(Carbon $from, Carbon $to): Collection
     {
         return Invoice::query()
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereIn('invoice_type', [
                 InvoiceType::SELL,
                 InvoiceType::BUY,
@@ -85,7 +85,7 @@ class InvoiceDashboardService
     {
         return InvoiceItem::query()
             ->whereHas('invoice', function (Builder $query) use ($from, $to) {
-                $query->whereIn('status', InvoiceStatus::approvedOrSettled())
+                $query->where('status', InvoiceStatus::APPROVED)
                     ->whereIn('invoice_type', [
                         InvoiceType::SELL,
                         InvoiceType::BUY,

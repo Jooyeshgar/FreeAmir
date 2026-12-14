@@ -82,7 +82,7 @@
                                 <td>
                                     <div class="flex items-center justify-center gap-2 py-2">
                                         @if($isLatest)
-                                            @if($history->invoice?->moadianReferenceNumber())
+                                            @if($history->invoice?->moadianReferenceNumber() || ($history->data['submissionPending'] ?? false))
                                                 @can('invoices.moadian-check-status')
                                                     <form method="POST" action="{{ route('invoices.moadian-check-status', $history->invoice_id) }}">
                                                         @csrf

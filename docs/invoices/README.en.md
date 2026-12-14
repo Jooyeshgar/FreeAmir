@@ -1,10 +1,15 @@
+---
+title: "Invoices guide"
+description: "Review invoice types, entry fields, and statuses for sales, purchases, returns, and beginning inventory."
+---
+
 # Invoices guide
 
 **[Documentation index](../menu/documentation.en.md)** · **[نسخه فارسی](README.md)**
 
 This page maps the invoice workflows. Each invoice type and related action has its own guide.
 
-> **Key distinction:** Saving an invoice, approving it and creating its accounting document, recording a payment, creating the payment document, and sending it to Moadian are five separate steps.
+> A regular payment starts as **Pending**. Approving the payment creates its accounting document.
 
 ## Which guide should I read?
 
@@ -15,7 +20,7 @@ This page maps the invoice workflows. Each invoice type and related action has i
 | Buy services | [Service purchase invoice](purchases/buy-service/buy-service.en.md) |
 | Return all or part of a sale or purchase | [Sales returns](sells/return-sell/return-sell.en.md) and [purchase returns](purchases/return-buy/return-buy.en.md) |
 | Fully reverse an approved sale | [Void a sales invoice](sells/void/void.en.md) |
-| Record a receipt or payment and its document | [Invoice payments](sells/sell/invoice-payments.en.md) |
+| Record a receipt or payment and its document | [Invoice payments](payments/payments.en.md) |
 | Allocate freight, insurance, or another purchase cost | [Ancillary purchase costs](purchases/ancillary-costs/ancillary-costs.en.md) |
 | Set up tax submission | [How to use Moadian](sells/moadian-histories/how-to-use-moadian.en.md) |
 | Transfer an invoice or close a year | [Fiscal-year operations](../management/system/companies/fiscal-year-operations.en.md) |
@@ -37,7 +42,8 @@ This page maps the invoice workflows. Each invoice type and related action has i
    - [Ancillary Cost List](purchases/ancillary-costs/ancillary-costs.en.md)
 4. [Beginning Inventory](beginning-inventory/beginning-inventory.en.md)
 5. [Activate Confirmed Invoices](inactive/inactive.en.md)
-6. [Add Customer](../customers/customers/customers.en.md) — the same canonical customer guide; no duplicate route guide is needed.
+6. [Payments](payments/payments.en.md)
+7. [Add Customer](../customers/customers/customers.en.md) — the same canonical customer guide; no duplicate route guide is needed.
 
 ## Before you start
 
@@ -56,11 +62,11 @@ Before entering an invoice, check that:
 | Field | Rule |
 |---|---|
 | Invoice type | Required; set by the menu path |
-| Customer | Required and belongs to the fiscal year |
-| Warehouse | Required in the form |
+| Customer | Required for ordinary invoices in the active fiscal year. Beginning inventory has no customer. |
+| Warehouse | Required except for service purchases and service purchase returns. |
 | Title | Optional; at most 255 characters |
-| Invoice number | Positive integer, unique within the fiscal year |
-| Document number | If entered, a positive unique integer; required for simultaneous approval |
+| Invoice number | Integer, unique for the invoice type within the fiscal year. |
+| Document number | Required for ordinary invoices and unique within the fiscal year, with up to two decimal places. Beginning inventory does not require it. |
 | Date | Required, Jalali, and within the fiscal year |
 | Deductions | Nonnegative and no more than the line total before deductions |
 | Description | Optional |
@@ -69,7 +75,7 @@ Before entering an invoice, check that:
 
 At least one line is required. Each line selects either one product or one service.
 
-- Quantity: integer, at least 1.
+- Quantity: numeric, at least 1 for ordinary lines. Return lines allow zero.
 - Unit price: nonnegative.
 - Discount: nonnegative and no more than the gross amount.
 - Tax: nonnegative.
@@ -96,16 +102,16 @@ When editing, stored tax appears as an amount; do not mistake it for the percent
 | Approval revoked | Earlier approval effects have been reversed |
 | Approved inactive | Not deleted, but removed from the active list |
 | Rejected | Invoice was rejected |
-| Partially settled | Part of the amount has been paid |
-| Settled | Payments total the invoice amount |
 
-A status change may depend on payments, returns, ancillary costs, later documents, or fiscal-year transfer. An `HTTP 409` response is usually a conflict warning: read it instead of blindly repeating the action.
+The payment icon is displayed beside the invoice status. See the [invoice payments guide](payments/payments.en.md).
+
+A status change may depend on returns, ancillary costs, later documents, or fiscal-year transfer. An `HTTP 409` response is usually a conflict warning: read it instead of blindly repeating the action.
 
 ## Checks after saving
 
 - [ ] Type, date, number, and counterparty are correct.
 - [ ] Lines, discounts, tax, deductions, and final total have been checked.
-- [ ] An approved invoice has a related balanced document.
+- [ ] An approved invoice has a related balanced document. For beginning inventory, verify the opening stock by warehouse against that document.
 - [ ] Inventory movement was created only for goods.
 - [ ] The customer or supplier balance agrees with the document and payments.
 - [ ] Print, CSV, and Moadian results were checked separately when used.

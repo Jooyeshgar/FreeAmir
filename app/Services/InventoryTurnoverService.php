@@ -164,7 +164,7 @@ class InventoryTurnoverService
             ->where('invoice_items.itemable_type', Product::class)
             ->whereIn('invoice_items.itemable_id', $productIds)
             ->where('invoices.fiscal_year_id', getActiveFiscalYear())
-            ->whereIn('invoices.status', $this->enumValues(InvoiceStatus::approvedOrSettled()))
+            ->where('invoices.status', InvoiceStatus::APPROVED)
             ->when($filters['warehouse_id'], fn (Builder $query, int $warehouseId) => $query->where('invoices.warehouse_id', $warehouseId))
             ->when($filters['end_date'], fn (Builder $query, string $date) => $query->whereDate('invoices.date', '<=', $date))
             ->get(['invoice_items.itemable_id as product_id', 'invoice_items.quantity', 'invoices.invoice_type', 'invoices.date']);
@@ -219,7 +219,7 @@ class InventoryTurnoverService
         $date = 'COALESCE(invoices.date, ancillary_costs.date)';
         $type = 'COALESCE(invoices.invoice_type, cost_invoice.invoice_type)';
         $warehouse = 'COALESCE(invoices.warehouse_id, cost_invoice.warehouse_id)';
-        $approved = $this->enumValues(InvoiceStatus::approvedOrSettled());
+        $approved = [InvoiceStatus::APPROVED->value];
 
         $movements = DB::table('transactions')
             ->join('documents', 'documents.id', '=', 'transactions.document_id')

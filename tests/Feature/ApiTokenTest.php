@@ -36,7 +36,7 @@ class ApiTokenTest extends TestCase
     public function test_user_can_create_token_only_from_own_permissions(): void
     {
         $user = User::factory()->create();
-        foreach (['api-tokens.*', 'api.access', 'documents.show', 'configs.index'] as $permission) {
+        foreach (['api-tokens.*', 'api.access', 'documents.show', 'users.index'] as $permission) {
             $user->givePermissionTo(Permission::firstOrCreate(['name' => $permission]));
         }
 
@@ -44,7 +44,7 @@ class ApiTokenTest extends TestCase
             ->get(route('api-tokens.create'))
             ->assertOk()
             ->assertSee('documents.show')
-            ->assertDontSee('configs.index');
+            ->assertDontSee('users.index');
 
         $this->actingAs($user)
             ->post(route('api-tokens.store'), [
@@ -62,7 +62,7 @@ class ApiTokenTest extends TestCase
         $this->actingAs($user)
             ->post(route('api-tokens.store'), [
                 'name' => 'web-only',
-                'permissions' => ['configs.index'],
+                'permissions' => ['users.index'],
             ])
             ->assertSessionHasErrors('permissions.0');
 
@@ -181,5 +181,45 @@ class ApiTokenTest extends TestCase
             ->assertSee('aria-describedby="invoice-approval-warning"', false)
             ->assertSee('role="tooltip" x-show="warningOpen" style="display: none"', false)
             ->assertSee($warning);
+    }
+
+    public function test_mcp_edit_abilities_can_be_selected_only_with_user_permission(): void
+    {
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $user = User::factory()->create();
+        foreach (['api-tokens.*', 'api.access', 'invoices.edit', 'products.edit'] as $permission) {
+            $user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+
+        $this->actingAs($user)->get(route('api-tokens.create'))->assertOk()
+            ->assertSee('invoices.edit')->assertSee('products.edit');
+        $this->post(route('api-tokens.store'), [
+            'name' => 'MCP editor', 'permissions' => ['invoices.edit', 'products.edit'],
+        ])->assertRedirect(route('api-tokens.index'));
+        self::assertSame(['invoices.edit', 'products.edit'], $user->tokens()->first()->abilities);
+
+        $user->revokePermissionTo('products.edit');
+        $this->post(route('api-tokens.store'), [
+            'name' => 'Forbidden editor', 'permissions' => ['products.edit'],
+        ])->assertSessionHasErrors('permissions.0');
+    }
+
+    public function test_full_access_option_stores_a_single_wildcard_ability(): void
+    {
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $user = User::factory()->create();
+        foreach (['api-tokens.*', 'api.access', 'documents.show'] as $permission) {
+            $user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+
+        $this->actingAs($user)->get(route('api-tokens.create'))->assertOk()
+            ->assertSee(__('Full access'))
+            ->assertSee('id="permissions-full-access"', false)
+            ->assertSee('value="*"', false);
+
+        $this->post(route('api-tokens.store'), [
+            'name' => 'Everything', 'permissions' => ['*', 'documents.show'],
+        ])->assertRedirect(route('api-tokens.index'));
+        self::assertSame(['*'], $user->tokens()->first()->abilities);
     }
 }

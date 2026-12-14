@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PaymentStatus;
 use Illuminate\Database\Eloquent\Model;
 
 class Payment extends Model
@@ -18,12 +19,16 @@ class Payment extends Model
         'creator_id',
         'invoice_id',
         'cheque_id',
+        'status',
+        'invoice_unapproved_at',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
         'bank_service_fee' => 'decimal:2',
         'date' => 'date',
+        'status' => PaymentStatus::class,
+        'invoice_unapproved_at' => 'datetime',
     ];
 
     public function payer()

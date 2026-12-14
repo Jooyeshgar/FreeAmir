@@ -1,9 +1,20 @@
 import '@majidh1/jalalidatepicker/dist/jalalidatepicker'
 
 import Alpine from 'alpinejs';
+import DOMPurify from 'dompurify';
+import { marked } from 'marked';
 import { Chart, registerables } from 'chart.js';
 
 window.Alpine = Alpine;
+
+// Render assistant (Markdown) output safely: parse, then sanitize, and force links to open in a new tab.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer');
+    }
+});
+window.renderAiMarkdown = (text) => DOMPurify.sanitize(marked.parse(String(text ?? ''), { gfm: true, breaks: true, async: false }));
 
 window.Chart = Chart;
 Chart.register(...registerables);

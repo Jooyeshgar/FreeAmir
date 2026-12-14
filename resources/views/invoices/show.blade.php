@@ -29,7 +29,7 @@
                     {{ $invoice->invoice_type->label() }}
                 </span>
                 <span
-                    class="badge badge-sm md:badge-md lg:badge-lg h-auto max-w-full whitespace-normal break-words py-1 {{ $invoice->status->isApproved() ? 'badge-primary' : ($invoice->status->isPaid() ? 'badge-success' : ($invoice->status->isPartiallyPaid() ? 'badge-info' : ($invoice->status->isRejected() ? 'badge-error' : 'badge-warning'))) }} gap-2">
+                    class="badge badge-sm md:badge-md lg:badge-lg h-auto max-w-full whitespace-normal break-words py-1 {{ $invoice->status->isApproved() ? 'badge-primary' : ($invoice->status->isRejected() ? 'badge-error' : 'badge-warning') }} gap-2">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24"
                         stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -37,6 +37,7 @@
                     </svg>
                     {{ $invoice->status->label() }}
                 </span>
+                <x-invoice-payment-status :status="$paymentStatus" />
 
                 @if ($invoice->warehouse)
                     <a href="{{ route('warehouses.show', $invoice->warehouse) }}"
@@ -50,7 +51,7 @@
                     </a>
                 @endif
 
-                @if ($isMoadianSendable && $invoice->status->isApprovedOrSettled())
+                @if ($isMoadianSendable && $invoice->status->isApproved())
                     <a class="badge badge-sm md:badge-md lg:badge-lg h-auto max-w-full whitespace-normal break-words py-1 link"
                         href="{{ route('invoices.moadian-histories.show', $invoice) }}">{{ __('Moadian Histories') }}</a>
                         @if (\App\Enums\MoadianStatus::fromData($invoice->latestMoadianHistory?->data['status'] ?? null) !== null &&
@@ -181,18 +182,23 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Customer') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
-                                    {{ $invoice->customer->name }}</p>
+                                @can('customers.show')
+                                    <a class="link link-hover text-blue-700 dark:text-sky-300 text-sm md:text-base lg:text-lg break-words font-semibold"
+                                        href="{{ route('customers.show', $invoice->customer) }}">{{ $invoice->customer->name }}</a>
+                                @else
+                                    <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
+                                        {{ $invoice->customer->name }}</p>
+                                @endcan
                             </div>
                         </div>
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Phone') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->phone ? localizeNumber($invoice->customer->phone) : '—' }}
                                 </p>
                             </div>
@@ -200,9 +206,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Mobile') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->mobile ? localizeNumber($invoice->customer->mobile) : '—' }}
                                 </p>
                             </div>
@@ -210,9 +216,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Economic code') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->ecnmcs_code ? localizeNumber($invoice->customer->ecnmcs_code) : '—' }}
                                 </p>
                             </div>
@@ -220,9 +226,9 @@
                         <div class="card bg-base-200 shadow">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Postal code') }}</h3>
-                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
+                                <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-white">
                                     {{ $invoice->customer->postal_code ? localizeNumber($invoice->customer->postal_code) : '—' }}
                                 </p>
                             </div>
@@ -230,9 +236,9 @@
                         <div class="card bg-base-200 shadow md:col-span-2 lg:col-span-5">
                             <div class="card-body p-4">
                                 <h3
-                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-300">
+                                    class="card-title text-xs uppercase tracking-wide text-gray-500 dark:text-slate-200">
                                     {{ __('Address') }}</h3>
-                                <p class="text-sm font-medium text-gray-700 dark:text-slate-200 leading-relaxed">
+                                <p class="text-sm font-medium text-gray-700 dark:text-slate-100 leading-relaxed">
                                     {{ $invoice->customer->address ?: '—' }}</p>
                             </div>
                         </div>
@@ -358,17 +364,17 @@
                             </table>
                         </div>
                         @if (!in_array($invoice->invoice_type, [App\Enums\InvoiceType::RETURN_BUY, App\Enums\InvoiceType::RETURN_SELL]))
-                            <div class="mt-2 text-right {{ $invoice->status->isApprovedOrSettled() ? '' : 'tooltip' }}"
-                                data-tip="{{ $invoice->status->isApprovedOrSettled() ? '' : __('Only approved invoices can be returned.') }}">
+                            <div class="mt-2 text-right {{ $invoice->status->isApproved() ? '' : 'tooltip' }}"
+                                data-tip="{{ $invoice->status->isApproved() ? '' : __('Only approved invoices can be returned.') }}">
                                 @if ($invoice->invoice_type === App\Enums\InvoiceType::BUY)
                                     <a href="{{ route('invoices.create', ['invoice_type' => 'return_buy', 'returned_invoice_id' => $invoice->id, 'service_buy' => $isServiceBuy ? '1' : null]) }}"
-                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
+                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApproved() && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
                                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">
                                         {{ __('Create return buy invoice') }}
                                     </a>
                                 @elseif ($invoice->invoice_type === App\Enums\InvoiceType::SELL)
                                     <a href="{{ route('invoices.create', ['invoice_type' => 'return_sell', 'returned_invoice_id' => $invoice->id]) }}"
-                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApprovedOrSettled() && !$fiscalYearClosed && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
+                                        class="btn btn-sm lg:btn-md btn-primary {{ $invoice->status->isApproved() && !$fiscalYearClosed ? '' : 'btn-disabled' }}"
                                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">
                                         {{ __('Create return sell invoice') }}
                                     </a>
@@ -700,7 +706,10 @@
             @endif
 
             <div>
-                <div class="divider text-sm md:text-base lg:text-lg whitespace-nowrap font-semibold">{{ __('Payments') }}</div>
+                <div class="divider text-sm md:text-base lg:text-lg whitespace-nowrap font-semibold">
+                    {{ __('Payments') }}
+                    <x-user-guide-link source="invoices/payments/payments.md" />
+                </div>
                 <div class="grid [&>*]:min-w-0 grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                     <div class="card bg-base-200 shadow">
                         <div class="card-body p-4">
@@ -736,6 +745,7 @@
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ __('Amount') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ __('Bank service fee') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Doc Number') }}</th>
+                                    <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Status') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Description') }}</th>
                                     <th class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ __('Action') }}</th>
                                 </tr>
@@ -757,7 +767,6 @@
                                                 <div class="text-xs opacity-60">
                                                     {{ __('Cheque serial') }}: {{ localizeNumber($payment->cheque->serial) ?: '—' }}
                                                 </div>
-                                                <span class="badge badge-outline badge-sm ms-1">{{ $payment->cheque->status->label() }}</span>
                                             @else
                                                 {{ $payment->settlementSubject()?->fullname() ?? '—' }}
                                             @endif
@@ -765,7 +774,7 @@
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ formatNumber((float) $payment->amount) }}
                                         </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 text-right">{{ formatNumber((float) $payment->bank_service_fee) }}</td>
-                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
+                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3 whitespace-nowrap">
                                             @if ($payment->document)
                                                 @can('documents.show')
                                                     <a class="link"
@@ -780,35 +789,45 @@
                                                     class="badge badge-sm badge-ghost whitespace-nowrap">{{ __('No accounting document') }}</span>
                                             @endif
                                         </td>
+                                        <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
+                                            @php
+                                                $status = $payment->cheque?->status ?? $payment->status;
+                                            @endphp
+                                            <span class="badge badge-sm badge-soft whitespace-nowrap badge-{{ $status->color() }}">{{ $status->label() }}</span>
+                                        </td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ $payment->description ?? '—' }}</td>
                                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
                                             <div class="flex flex-wrap gap-2 items-center whitespace-nowrap">
-                                                @if ($payment->document && !$payment->cheque_id)
-                                                    @can('invoices.payments.destroy-document')
-                                                        <form class="m-0" method="POST"
-                                                            action="{{ route('invoices.payments.destroy-document', [$invoice, $payment]) }}"
-                                                            onsubmit="return confirm('{{ __('Remove this payment\'s accounting document? The payment will be kept but will no longer count toward the paid amount.') }}')">
+                                                @if (!$payment->cheque_id && auth()->user()->can('payments.change-status'))
+                                                    @if ($payment->status === \App\Enums\PaymentStatus::APPROVED)
+                                                        <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'unapprove']) }}"
+                                                            onsubmit="return confirm('{{ __('Unapprove this payment? Its record will remain without an active accounting document.') }}')">
                                                             @csrf
-                                                            @method('DELETE')
                                                             <button type="submit" @disabled($fiscalYearClosed)
                                                                 class="btn btn-xs btn-warning {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
-                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Remove Document') }}</button>
+                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Unapprove') }}</button>
                                                         </form>
-                                                    @endcan
-                                                @elseif (!$payment->cheque_id && $payment->settlement_subject_id)
-                                                    @can('invoices.payments.create-document')
-                                                        <form class="m-0" method="POST"
-                                                            action="{{ route('invoices.payments.create-document', [$invoice, $payment]) }}">
+                                                    @else
+                                                        <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'approve']) }}">
                                                             @csrf
                                                             <button type="submit" @disabled($fiscalYearClosed)
                                                                 class="btn btn-xs btn-success {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
-                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Create Document') }}</button>
+                                                                title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Approve') }}</button>
                                                         </form>
-                                                    @endcan
+                                                        @if ($payment->status === \App\Enums\PaymentStatus::PENDING)
+                                                            <form class="m-0" method="POST" action="{{ route('payments.change-status', [$payment, 'reject']) }}"
+                                                                onsubmit="return confirm('{{ __('Reject this payment? Its record will remain and will not count toward the paid amount.') }}')">
+                                                                @csrf
+                                                                <button type="submit" @disabled($fiscalYearClosed)
+                                                                    class="btn btn-xs btn-outline btn-error {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
+                                                                    title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}">{{ __('Reject') }}</button>
+                                                            </form>
+                                                        @endif
+                                                    @endif
                                                 @endif
 
                                                 @if ($payment->cheque)
-                                                    @can('invoices.payments.update')
+                                                    @can('payments.update')
                                                         @php
                                                             $initialChequeHistory = $payment->cheque->histories->firstWhere('from_status', null);
                                                         @endphp
@@ -832,7 +851,7 @@
                                                         </button>
                                                     @endcan
                                                 @else
-                                                    @can('invoices.payments.update')
+                                                    @can('payments.update')
                                                         <button type="button" x-data="{}" class="btn btn-xs btn-outline" data-payment-id="{{ $payment->id }}"
                                                             @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}"
                                                             @click="$dispatch('invoice-payment-edit', {
@@ -848,8 +867,8 @@
                                                             })">{{ __('Edit') }}</button>
                                                     @endcan
                                                 @endif
-                                                @can('invoices.payments.destroy')
-                                                    <form class="m-0" method="POST" action="{{ route('invoices.payments.destroy', [$invoice, $payment]) }}"
+                                                @can('payments.destroy')
+                                                    <form class="m-0" method="POST" action="{{ route('payments.destroy', [$invoice, $payment]) }}"
                                                         onsubmit="return confirm('{{ __('Are you sure you want to remove this payment? Its accounting document will be reversed.') }}')">
                                                         @csrf
                                                         @method('DELETE')
@@ -871,8 +890,8 @@
                     </div>
                 @endif
 
-                @if (auth()->user()->can('invoices.payments.store') || auth()->user()->can('invoices.payments.update'))
-                    @can('invoices.payments.store')
+                @if (auth()->user()->can('payments.store') || auth()->user()->can('payments.update'))
+                    @can('payments.store')
                         <div class="flex flex-wrap gap-2 mt-4">
                         @if ($fiscalYearClosed || $paymentDecision->hasErrors())
                             <span class="tooltip"
@@ -891,7 +910,7 @@
                                 {{ __('Record Payment') }}
                             </button>
                             @if($chequeDirection)
-                                @can('invoices.payments.store-cheque')
+                                @can('payments.store-cheque')
                                     <button type="button" @disabled($fiscalYearClosed)
                                         class="btn btn-sm lg:btn-md btn-secondary gap-2 {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
                                         title="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : '' }}" onclick="window.dispatchEvent(new CustomEvent('invoice-cheque-create'))">
@@ -927,7 +946,7 @@
                             'closed' => $fiscalYearClosed,
                         ];
                     @endphp
-                    <dialog id="payment_modal" class="modal" x-data="invoicePaymentForm(@js($paymentModalState), @js(route('invoices.payments.store', $invoice)), @js(route('invoices.payments.update', [$invoice, '__PAYMENT__'])))" x-on:invoice-payment-edit.window="edit($event.detail)" x-on:invoice-payment-create.window="create()" x-init="restore()">
+                    <dialog id="payment_modal" class="modal" x-data="invoicePaymentForm(@js($paymentModalState), @js(route('payments.store', $invoice)), @js(route('payments.update', [$invoice, '__PAYMENT__'])))" x-on:invoice-payment-edit.window="edit($event.detail)" x-on:invoice-payment-create.window="create()" x-init="restore()">
                         <div class="modal-box">
                             <h3 class="text-sm md:text-base lg:text-lg break-words font-bold mb-4" x-text="editing ? '{{ __('Edit Payment') }}' : '{{ __('Record Payment') }}'"></h3>
                             @php
@@ -957,7 +976,7 @@
                                 <div>
                                     <label class="label"><span
                                             class="label-text">{{ __('Settlement Account') }}</span></label>
-                                    <div x-data="settlementSelect(@js($settlementGroups), @js(route('invoices.payments.search-subjects', $invoice)), @js($paymentModalState['subjectId']), @js($paymentModalState['subjectName']))" @click.outside="open = false" class="relative">
+                                    <div x-data="settlementSelect(@js($settlementGroups), @js(route('payments.search-subjects', $invoice)), @js($paymentModalState['subjectId']), @js($paymentModalState['subjectName']))" @click.outside="open = false" class="relative">
                                         <input type="hidden" name="subject_id" :value="selectedId">
                                         <button type="button" @click="toggle()"
                                             class="input input-bordered w-full flex items-center justify-between text-left">
@@ -1050,7 +1069,7 @@
                     </dialog>
                     @if($chequeDirection && ($chequePaymentModalState['canCreate'] || $chequePaymentModalState['canEdit']))
                         <dialog id="cheque_payment_modal" class="modal"
-                            x-data="invoiceChequeForm(@js($chequePaymentModalState), @js(route('invoices.payments.store-cheque', $invoice)), @js(route('invoices.payments.update', [$invoice, '__PAYMENT__'])))"
+                            x-data="invoiceChequeForm(@js($chequePaymentModalState), @js(route('payments.store-cheque', $invoice)), @js(route('payments.update', [$invoice, '__PAYMENT__'])))"
                             x-on:invoice-cheque-create.window="create()" x-on:invoice-cheque-edit.window="edit($event.detail)" x-init="restore()">
                             <div class="modal-box max-w-3xl">
                                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1254,23 +1273,27 @@
 
                     @php
                         $isSellWorkflow = $invoice->invoice_type === App\Enums\InvoiceType::SELL;
-                        $isVoided = $isSellWorkflow && (bool) $invoice->voidInvoice;
+                        $isVoided = $isSellWorkflow
+                            && $invoice->relationLoaded('voidInvoice')
+                            && $invoice->voidInvoice !== null
+                            && $invoice->voidInvoice->status->isApproved();
+                        $isSentToMoadian = $invoice->isSentToMoadian();
+                        $canEditMoadianInvoice = \App\Services\InvoiceService::canEditSentToMoadian($invoice, auth()->user());
+                        $editDisabled = $fiscalYearClosed
+                            || ($isSentToMoadian && !$canEditMoadianInvoice)
+                            || (!$invoice->invoice_type->isVoid() && $invoice->status->isApproved() && !$canEditMoadianInvoice);
+                        $editDisabledMessage = $fiscalYearClosed
+                            ? $fiscalYearClosedMessage
+                            : ($isSentToMoadian && !$canEditMoadianInvoice
+                                ? __('Editing is not allowed for invoices sent to Moadian.')
+                                : __('Editing is not allowed for approved invoices.'));
                         $canApprove =
-                            ($isSellWorkflow ? false : $invoice->status->isPending()) ||
+                            ($isSentToMoadian && !$invoice->status->isApproved()) ||
+                            (!$isSellWorkflow && $invoice->status->isPending()) ||
                             $invoice->status->isReadyToApprove() ||
                             $invoice->status->isUnapproved();
-                        // Settled invoices are shown as disabled in the list and cannot
-                        // change status until their payments are removed.
-                        $canUnapprove = $invoice->status->isApproved();
-                        $canToggleActivation = $invoice->status->isApproved() || $invoice->status->isApprovedInactive();
-                        $isSettled = $invoice->status->isPartiallyPaid() || $invoice->status->isPaid();
-
-                        $hasMoadianSuccess = $invoice->moadianHistories->contains(function ($history) {
-                            $data = $history->data;
-
-                            return strtoupper($data['status'] ?? '') === 'SUCCESS';
-                        });
-
+                        $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
+                        $canToggleActivation = !$isSentToMoadian && (($invoice->status->isApproved() && $paidAmount <= 0) || $invoice->status->isApprovedInactive());
                         $originalHasMoadianSuccess = !$invoice->invoice_type->isVoid() ||
                             ($invoice->voidedInvoice?->moadianHistories->contains(function ($history) {
                                 $data = $history->data;
@@ -1278,18 +1301,18 @@
                                 return strtoupper($data['status'] ?? '') === 'SUCCESS';
                             }) ?? false);
 
-                        $canChangeStatus = ($canApprove || $canUnapprove) && !$hasMoadianSuccess;
+                        $canChangeStatus = $canApprove || $canUnapprove;
                     @endphp
 
                     @can('invoices.send-moadian')
                         @if ($isMoadianSendable)
-                            @if ($hasMoadianSuccess)
+                            @if ($isSentToMoadian)
                                 <span class="tooltip"
-                                    data-tip="{{ __('This invoice has already been sent successfully to Moadian and cannot be sent again.') }}">
+                                    data-tip="{{ __('This invoice has already been sent to Moadian and cannot be sent again.') }}">
                                     <button class="btn btn-sm lg:btn-md btn-success btn-disabled cursor-not-allowed"
-                                        title="{{ __('This invoice has already been sent successfully to Moadian and cannot be sent again.') }}">{{ __('Send Moadian') }}</button>
+                                        title="{{ __('This invoice has already been sent to Moadian and cannot be sent again.') }}">{{ __('Send Moadian') }}</button>
                                 </span>
-                            @elseif (!$invoice->status->isApprovedOrSettled())
+                            @elseif (!$invoice->status->isApproved())
                                 <span class="tooltip"
                                     data-tip="{{ __('Approve the invoice first to send to moadian') }}">
                                     <button class="btn btn-sm lg:btn-md btn-error btn-disabled cursor-not-allowed"
@@ -1317,7 +1340,7 @@
                     @can('invoices.void')
                         @if ($invoice->invoice_type === App\Enums\InvoiceType::SELL)
                             @if (
-                                $invoice->status->isApprovedOrSettled() &&
+                                $invoice->status->isApproved() &&
                                     !$invoice->voidInvoice &&
                                     !$fiscalYearClosed &&
                                     $invoice->getReturnInvoice()->isEmpty())
@@ -1359,7 +1382,7 @@
                         :desc="__('You can replace your email address to send this pdf to someone else. The email will identify you as the requester.')"/>
 
                     @can('invoices.approve')
-                        @if (!$fiscalYearClosed && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
+                        @if (!$fiscalYearClosed && !$isSentToMoadian && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
                             <form action="{{ route('invoices.change-status', [$invoice, 'ready_to_approve']) }}"
                                 method="POST" class="inline-block">
                                 @csrf
@@ -1367,7 +1390,7 @@
                             </form>
                         @endif
 
-                        @if (!$fiscalYearClosed && $isSellWorkflow && $invoice->status->isPreInvoice())
+                        @if (!$fiscalYearClosed && !$isSentToMoadian && $isSellWorkflow && $invoice->status->isPreInvoice())
                             <form action="{{ route('invoices.change-status', [$invoice, 'rejected']) }}" method="POST"
                                 class="inline-block">
                                 @csrf
@@ -1375,7 +1398,7 @@
                             </form>
                         @endif
 
-                        @if (($canChangeStatus || $canToggleActivation) && !$hasMoadianSuccess && !$fiscalYearClosed)
+                        @if (($canChangeStatus || $canToggleActivation) && !$fiscalYearClosed)
                             @if ($changeStatusValidation->hasErrors())
                                 <a data-tip="{{ $changeStatusValidation->toText() }}"
                                     href="{{ route('invoices.conflicts', $invoice) }}"
@@ -1388,8 +1411,8 @@
                                 </span>
                             @else
                                 @if ($canToggleActivation)
-                                    <form action="{{ $canUnapprove ? route('invoices.approve', $invoice) : route('invoices.change-status', [$invoice, 'approved']) }}{{ $changeStatusValidation->hasWarning() ? '?confirm=1' : '' }}"
-                                        method="POST" class="inline-block {{ $changeStatusValidation->hasWarning() ? 'change-status-form' : '' }}"
+                                    <form action="{{ $invoice->status->isApproved() ? route('invoices.approve', $invoice) : route('invoices.change-status', [$invoice, 'approved']) }}{{ ($changeStatusValidation->hasWarning()) ? '?confirm=1' : '' }}"
+                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning()) ? 'change-status-form' : '' }}"
                                         data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}">
                                         @csrf
                                         <button type="submit" data-tip="{{ $changeStatusValidation->toText() }}"
@@ -1400,9 +1423,9 @@
                                 @endif
 
                                 @if ($canChangeStatus)
-                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($changeStatusValidation->hasWarning() || $isSettled) ? '?confirm=1' : '' }}"
-                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning() || $isSettled) ? 'change-status-form' : '' }}"
-                                        data-confirm-message="{{ $isSettled ? __('Deactivating this paid or partially paid invoice will remove its payment accounting documents while keeping the payment records. Are you sure?') : __('This invoice has warnings for change its status, are you sure to change status?') }}">
+                                    <form action="{{ route('invoices.change-status', [$invoice, $canUnapprove ? 'unapproved' : 'approved']) }}{{ ($changeStatusValidation->hasWarning()) ? '?confirm=1' : '' }}"
+                                        method="POST" class="inline-block {{ ($changeStatusValidation->hasWarning()) ? 'change-status-form' : '' }}"
+                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}">
                                         @csrf
                                         <button type="submit" x-data="{}"
                                             data-tip="{{ $changeStatusValidation->toText() }}"
@@ -1416,16 +1439,10 @@
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}">
                                 <button class="btn btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
                             </span>
-                        @elseif ($isSettled)
-                            <span class="tooltip"
-                                data-tip="{{ __('A paid or partially paid invoice cannot change its status until its payments (or their payment documents) are removed.') }}">
-                                <button
-                                    class="btn btn-warning btn-disabled cursor-not-allowed">{{ __('Unapprove') }}</button>
-                            </span>
                         @endif
                     @endcan
 
-                    @if (!$fiscalYearClosed && !$fiscalYearClosed && !$invoice->status->isApprovedOrSettled() && !$invoice->invoice_type->isVoid() && !$hasMoadianSuccess)
+                    @if (!$editDisabled)
                         <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-primary gap-2">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                 viewBox="0 0 24 24" stroke="currentColor">
@@ -1436,7 +1453,7 @@
                         </a>
                     @else
                         <span class="tooltip"
-                            data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : ($fiscalYearClosed ? $fiscalYearClosedMessage : ($invoice->invoice_type->isVoid() ? __('Editing is not allowed for void invoices.') : __('Editing is not allowed for approved invoices.'))) }}">
+                            data-tip="{{ $editDisabledMessage }}">
                             <button class="btn btn-sm lg:btn-md btn-primary gap-2 btn-disabled cursor-not-allowed">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none"
                                     viewBox="0 0 24 24" stroke="currentColor">

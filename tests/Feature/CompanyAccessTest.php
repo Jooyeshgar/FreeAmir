@@ -88,6 +88,32 @@ class CompanyAccessTest extends TestCase
         $response->assertOk()->assertSee('data-testid="create-first-company"', false);
     }
 
+    public function test_company_creation_offers_the_wizard_in_workspace_and_management(): void
+    {
+        $superAdmin = User::factory()->create();
+        $superAdmin->assignRole(Role::firstOrCreate(['name' => 'Super-Admin']));
+        $this->actingAs($superAdmin);
+
+        foreach (['workspace' => 'companies.workspace-index', 'management' => 'companies.index'] as $mode => $view) {
+            $this->withSession(['interface_mode' => $mode])
+                ->post(route('companies.store'), [
+                    'name' => ucfirst($mode).' Company',
+                    'fiscal_year' => 1405,
+                    'currency' => 'Rial',
+                ])
+                ->assertRedirect(route('companies.index'))
+                ->assertSessionHas('onboarding_wizard_fiscal_year_id');
+
+            $fiscalYearId = session('onboarding_wizard_fiscal_year_id');
+            $this->withCookie('active-fiscal-year-id', (string) $fiscalYearId)
+                ->get(route('companies.index'))
+                ->assertOk()
+                ->assertViewIs($view)
+                ->assertSee('data-company-onboarding-prompt', false)
+                ->assertSee(route('onboarding.wizard'), false);
+        }
+    }
+
     public function test_company_index_hides_first_company_button_after_super_admin_has_a_company(): void
     {
         $superAdmin = User::factory()->create();

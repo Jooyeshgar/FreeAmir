@@ -185,6 +185,24 @@ class ContextualUserGuideTest extends TestCase
         }
     }
 
+    public function test_payment_views_link_to_the_bilingual_guide_from_the_invoice_menu(): void
+    {
+        $guide = 'payments/payments';
+
+        foreach (['.md', '.en.md'] as $suffix) {
+            $this->assertFileExists(base_path('docs/invoices/'.$guide.$suffix));
+            $this->assertStringContainsString(']('.$guide.$suffix.')', file_get_contents(base_path('docs/invoices/README'.$suffix)));
+        }
+
+        foreach (['invoices/show.blade.php', 'payments/index.blade.php'] as $view) {
+            $this->assertStringContainsString(
+                'source="invoices/'.$guide.'.md"',
+                file_get_contents(resource_path('views/'.$view)),
+                $view,
+            );
+        }
+    }
+
     private function guideLink(): string
     {
         return 'href="https://guides.example.test/base/'.self::GUIDE_PATH.'"';

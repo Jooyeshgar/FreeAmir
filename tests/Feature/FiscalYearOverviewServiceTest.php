@@ -203,21 +203,21 @@ class FiscalYearOverviewServiceTest extends TestCase
         $this->assertSame(2, $result->last()['quantity']);
     }
 
-    public function test_total_buy_amount_uses_only_approved_or_settled_purchases(): void
+    public function test_total_buy_amount_uses_only_approved_purchases(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 1, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, 100);
-        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::PAID, 300);
+        $this->makeInvoice(jalali_to_gregorian(1405, 2, 2, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, 300);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 3, '-'), InvoiceType::BUY, InvoiceStatus::UNAPPROVED, 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 2, 4, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, 8000);
 
         $this->assertSame(400.0, $this->service()->totalBuyAmount());
     }
 
-    public function test_monthly_product_stat_uses_approved_and_settled_sales_totals_with_decimals(): void
+    public function test_monthly_product_stat_uses_approved_sales_totals_with_decimals(): void
     {
         $this->makeInvoice(jalali_to_gregorian(1405, 9, 5, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, 300.25);
-        $this->makeInvoice(jalali_to_gregorian(1405, 9, 6, '-'), InvoiceType::SELL, InvoiceStatus::PARTIALLY_PAID, 200.50);
-        $this->makeInvoice(jalali_to_gregorian(1405, 9, 7, '-'), InvoiceType::SELL, InvoiceStatus::PAID, 499.99);
+        $this->makeInvoice(jalali_to_gregorian(1405, 9, 6, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, 200.50);
+        $this->makeInvoice(jalali_to_gregorian(1405, 9, 7, '-'), InvoiceType::SELL, InvoiceStatus::APPROVED, 499.99);
         $this->makeInvoice(jalali_to_gregorian(1405, 9, 8, '-'), InvoiceType::SELL, InvoiceStatus::PRE_INVOICE, 9000);
         $this->makeInvoice(jalali_to_gregorian(1405, 9, 8, '-'), InvoiceType::BUY, InvoiceStatus::APPROVED, 9000);
         $subject = Subject::withoutGlobalScopes()->find($this->makeProduct()->inventory_subject_id);

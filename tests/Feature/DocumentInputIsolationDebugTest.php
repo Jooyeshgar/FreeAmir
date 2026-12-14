@@ -157,7 +157,7 @@ class DocumentInputIsolationDebugTest extends TestCase
         $this->putJson(route('documents.update', $document), $payload)
             ->assertUnprocessable()->assertJsonValidationErrors('document');
         $this->assertSame($before, $document->fresh()->getAttributes());
-        $this->assertSame('-100.00', $document->transactions()->orderBy('id')->first()->value);
+        $this->assertEquals(-100.00, $document->transactions()->orderBy('id')->first()->value);
     }
 
     public static function invalidAmounts(): array
@@ -173,7 +173,7 @@ class DocumentInputIsolationDebugTest extends TestCase
         $payload['transactions'][0]['debit'] = $amount;
         $this->putJson(route('documents.update', $document), $payload)
             ->assertUnprocessable()->assertJsonValidationErrors('transactions.0.debit');
-        $this->assertSame('-100.00', $document->transactions()->orderBy('id')->first()->value);
+        $this->assertEquals(-100.00, $document->transactions()->orderBy('id')->first()->value);
     }
 
     public static function invalidDates(): array

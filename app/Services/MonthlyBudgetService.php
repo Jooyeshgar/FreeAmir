@@ -587,7 +587,7 @@ class MonthlyBudgetService
         [$startDate, $endDate] = $this->monthDateRange($month, $dayLimit);
         $invoices = Invoice::query()->with(['voidedInvoice', 'items' => fn ($query) => $query->where('itemable_type', Product::class)->with('itemable.productGroup')])
             ->whereHas('document', fn ($query) => $query->whereNotNull('approved_at')->whereBetween('date', [$startDate, $endDate]))
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereIn('invoice_type', [InvoiceType::SELL, InvoiceType::RETURN_SELL, InvoiceType::BUY, InvoiceType::RETURN_BUY, InvoiceType::VOID])
             ->get();
         $totals = ['sales' => 0.0, 'purchases' => 0.0, 'cogs' => 0.0];

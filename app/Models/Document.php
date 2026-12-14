@@ -64,6 +64,11 @@ class Document extends Model
         return $this->morphTo();
     }
 
+    public function isChequeDocument(): bool
+    {
+        return $this->documentable instanceof Cheque || ($this->documentable instanceof Payment && $this->documentable->cheque_id !== null);
+    }
+
     public function documentFiles()
     {
         return $this->hasMany(DocumentFile::class);

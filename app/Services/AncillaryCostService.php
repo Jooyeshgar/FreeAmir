@@ -78,7 +78,6 @@ class AncillaryCostService
                 CostOfGoodsService::updateProductsAverageCost($invoice);
                 ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost);
                 self::syncCOGAfterAncillarityCost($invoice);
-                self::syncInvoicePaymentStatus($invoice);
             });
         }
 
@@ -167,7 +166,6 @@ class AncillaryCostService
                 CostOfGoodsService::updateProductsAverageCost($ancillaryCost->invoice);
                 ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost);
                 self::syncCOGAfterAncillarityCost($ancillaryCost->invoice);
-                self::syncInvoicePaymentStatus($ancillaryCost->invoice);
             });
         }
 
@@ -230,7 +228,6 @@ class AncillaryCostService
             }
 
             self::syncCOGAfterAncillarityCost($invoice);
-            self::syncInvoicePaymentStatus($invoice);
         });
     }
 
@@ -305,25 +302,25 @@ class AncillaryCostService
         }
     }
 
-    public function changeAncillaryCostStatus(AncillaryCost $ancillaryCost, string $status): void
+    public function changeAncillaryCostStatus(AncillaryCost $ancillaryCost, string $status, ?User $user = null): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost, $status) {
+        DB::transaction(function () use ($ancillaryCost, $status, $user) {
             match ($status) {
-                'approve' => $this->toggleInvoiceApproval($ancillaryCost, true),
+                'approve' => $this->toggleInvoiceApproval($ancillaryCost, true, $user ?? auth()->user()),
                 'unapprove' => $this->toggleInvoiceApproval($ancillaryCost, false),
                 default => null,
             };
         });
     }
 
-    private function toggleInvoiceApproval(AncillaryCost $ancillaryCost, bool $approve): void
+    private function toggleInvoiceApproval(AncillaryCost $ancillaryCost, bool $approve, ?User $user = null): void
     {
         if ($approve) {
             $ancillaryCost->status = InvoiceStatus::APPROVED;
 
-            $createdDocument = self::createDocumentFromAncillaryCostItems(auth()->user(), $ancillaryCost);
+            $createdDocument = self::createDocumentFromAncillaryCostItems($user, $ancillaryCost);
             $ancillaryCost->document_id = $createdDocument->id;
             $ancillaryCost->update();
             self::syncAncillaryCostItems($ancillaryCost, self::itemsFormatterForSyncingAncillaryCostItems($ancillaryCost));
@@ -341,15 +338,6 @@ class AncillaryCostService
             CostOfGoodsService::updateProductsAverageCost($ancillaryCost->invoice);
             ProductService::adjustWarehouseAverageCostForAncillaryCost($ancillaryCost, true);
             self::syncCOGAfterAncillarityCost($ancillaryCost->invoice);
-        }
-
-        self::syncInvoicePaymentStatus($ancillaryCost->invoice);
-    }
-
-    private static function syncInvoicePaymentStatus(Invoice $invoice): void
-    {
-        if ($invoice->payments()->whereNotNull('document_id')->exists()) {
-            app(PaymentService::class)->syncInvoiceStatus($invoice->fresh());
         }
     }
 
@@ -496,7 +484,7 @@ class AncillaryCostService
                     $query->where('date', $invoice->date)->where('id', '>', $invoice->id);
                 });
         })
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
+            ->where('status', InvoiceStatus::APPROVED)
             ->whereHas('items', fn ($q) => $q->whereIn('itemable_id', $productIds)->where('itemable_type', Product::class));
 
         if ($query->exists()) {
@@ -514,7 +502,7 @@ class AncillaryCostService
 
     private static function validateAncillaryCostInvoiceApproval(AncillaryCost $ancillaryCost): void
     {
-        if (! $ancillaryCost->invoice->status->isApprovedOrSettled()) {
+        if (! $ancillaryCost->invoice->status->isApproved()) {
             throw new Exception(__('Cannot change status of Ancillary Cost linked to unapproved Invoice'), 400);
         }
     }

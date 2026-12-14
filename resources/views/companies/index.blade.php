@@ -1,6 +1,8 @@
 <x-platform-layout :title="__('Companies')">
     <x-show-message-bags />
 
+    @include('companies._onboarding-prompt')
+
     <div class="mb-6 px-2 flex justify-between gap-4 mt-2">
         <div>
             <p class="text-xs font-bold uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">{{ __('Organization') }}</p>

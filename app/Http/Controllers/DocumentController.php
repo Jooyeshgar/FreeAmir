@@ -6,6 +6,7 @@ use App\Http\Requests\StoreTransactionRequest;
 use App\Models\CommercialLedgerExport;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Payment;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Services\DocumentImportExport\DocumentImportExportService;
@@ -87,6 +88,11 @@ class DocumentController extends Controller
 
         $total = count($transactions);
         $document = new Document;
+        if (request()->boolean('opening') && ! Document::where('number', 1)->exists()) {
+            $document->title = __('Opening Document');
+            $document->number = 1;
+            $document->date = FiscalYear::find(getActiveFiscalYear())?->range()[0];
+        }
         $previousDocumentNumber = Document::orderByDesc('number')->first()?->number ?? 0;
 
         return view('documents.create', compact('document', 'previousDocumentNumber', 'subjects', 'transactions', 'total'));
@@ -312,6 +318,7 @@ class DocumentController extends Controller
     {
         $this->fiscalYearMutationGuard->ensureOpen();
 
+        $this->ensureDocumentIsNotAnOrdinaryPayment(Document::findOrFail($documentId));
         DocumentService::deleteDocument($documentId);
 
         return redirect()->route('documents.index')->with('success', __('Document deleted successfully.'));
@@ -486,10 +493,33 @@ class DocumentController extends Controller
     {
         $this->fiscalYearMutationGuard->ensureOpen();
 
+        $this->ensureDocumentStatusCanBeChanged($document);
         $status = $document->approved_at ? 'unapproved' : 'approved';
         DocumentService::changeDocumentStatus($document, $request->user(), $status);
 
         return redirect()->route('documents.index')->with('success', __('Document status changed successfully.'));
+    }
+
+    private function ensureDocumentStatusCanBeChanged(Document $document): void
+    {
+        if ($document->documentable && ! $document->isChequeDocument()) {
+            abort(
+                403,
+                __('Cannot change status of this document because it is linked to').' '.
+                __(class_basename($document->documentable_type)).'.'
+            );
+        }
+
+        $this->ensureDocumentIsNotAnOrdinaryPayment($document);
+    }
+
+    private function ensureDocumentIsNotAnOrdinaryPayment(Document $document): void
+    {
+        abort_if(
+            Payment::where('document_id', $document->id)->whereNull('cheque_id')->exists(),
+            403,
+            __('Manage this accounting document through the payment status.')
+        );
     }
 
     public function approveAll(Request $request)

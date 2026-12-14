@@ -7,8 +7,11 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\WarehouseProductStock;
+use App\Services\InvoiceNumberService;
+use App\Services\InvoiceService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Validation\Rule;
 
 class StoreInvoiceRequest extends FormRequest
@@ -17,13 +20,39 @@ class StoreInvoiceRequest extends FormRequest
 
     private const DECIMAL_10_2_MAX = '99999999.99';
 
+    private ?string $numberOrderWarning = null;
+
+    private ?string $numberOrderToken = null;
+
+    /** The date exactly as submitted (Jalali in Persian locale), so a warning redirect refills the form with it instead of the converted Gregorian value. */
+    private mixed $submittedDate = null;
+
     /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
     {
-        // Adjust permission if you have a policy/ability; keep permissive for now
-        return auth()->check();
+        if (! auth()->check()) {
+            return false;
+        }
+
+        $invoice = $this->routeInvoice();
+
+        return ! $invoice?->isSentToMoadian() || InvoiceService::canEditSentToMoadian($invoice, auth()->user());
+    }
+
+    protected function failedAuthorization(): void
+    {
+        throw new HttpResponseException(
+            redirect()->back()->with('error', __('Editing is not allowed for invoices sent to Moadian.'))
+        );
+    }
+
+    private function routeInvoice(): ?Invoice
+    {
+        $invoice = $this->route('invoice');
+
+        return $invoice instanceof Invoice ? $invoice : null;
     }
 
     /**
@@ -32,6 +61,8 @@ class StoreInvoiceRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $isBeginningInventory = $this->effectiveInvoiceType() === InvoiceType::BEGINNING_INVENTORY->valueName();
+
+        $this->submittedDate = $this->input('date');
 
         // Normalize top-level scalars
         $this->merge([
@@ -102,8 +133,29 @@ class StoreInvoiceRequest extends FormRequest
             $transactions = $this->input('transactions', []);
             $invoiceType = $this->effectiveInvoiceType();
             $inputDate = $this->input('date');
-            $invoice = $this->route('invoice');
-            $isApproved = $this->has('approve');
+            $invoice = $this->routeInvoice();
+            $isApproved = $this->has('approve')
+                || ($invoice?->status->isApproved() && InvoiceService::canEditSentToMoadian($invoice, $this->user()));
+
+            if (! $validator->errors()->hasAny(['invoice_number', 'date', 'invoice_type']) && $inputDate && $this->input('invoice_number') && in_array($invoiceType, InvoiceType::valueNames(), true)) {
+                $numbers = app(InvoiceNumberService::class);
+                $conflict = $numbers->orderConflict(
+                    $invoiceType,
+                    (int) $this->input('invoice_number'),
+                    (string) $inputDate,
+                    getActiveFiscalYear(),
+                    $invoice instanceof Invoice ? $invoice->id : null,
+                );
+                if ($conflict?->type === 'warning' && $this->canConfirmNumberOrder()) {
+                    $token = $numbers->confirmationToken((string) $invoiceType, (int) $this->input('invoice_number'), (string) $inputDate, $invoice instanceof Invoice ? $invoice->id : null);
+                    if (! hash_equals($token, (string) $this->input('confirm_number_order'))) {
+                        $this->numberOrderWarning = $conflict->text;
+                        $this->numberOrderToken = $token;
+                    }
+                } elseif ($conflict !== null) {
+                    $validator->errors()->add('invoice_number', $conflict->text);
+                }
+            }
 
             foreach ($transactions as $index => $transaction) {
                 $quantity = (float) ($transaction['quantity'] ?? 0);
@@ -285,7 +337,7 @@ class StoreInvoiceRequest extends FormRequest
                         ->where('warehouse_id', $this->input('warehouse_id'))
                         ->value('quantity');
 
-                    if ($invoice && $invoice->status->isApprovedOrSettled()) {
+                    if ($invoice && $invoice->status->isApproved()) {
                         $oldItem = $invoice->items()
                             ->where('itemable_type', Product::class)
                             ->where('itemable_id', $transaction['item_id'])
@@ -310,6 +362,22 @@ class StoreInvoiceRequest extends FormRequest
         });
 
         return $validator;
+    }
+
+    protected function passedValidation(): void
+    {
+        if ($this->numberOrderWarning !== null) {
+            throw new HttpResponseException(redirect($this->getRedirectUrl())
+                ->withInput(array_replace($this->except($this->dontFlash), ['date' => $this->submittedDate]))
+                ->with('number_order_warning', $this->numberOrderWarning)
+                ->with('number_order_token', $this->numberOrderToken)
+                ->with('number_order_approve', $this->has('approve')));
+        }
+    }
+
+    private function canConfirmNumberOrder(): bool
+    {
+        return ! $this->expectsJson() && $this->routeIs('invoices.store', 'invoices.update');
     }
 
     /**
@@ -402,7 +470,13 @@ class StoreInvoiceRequest extends FormRequest
 
     public function attributes(): array
     {
-        return $this->isPurchase() ? ['customer_id' => __('Supplier')] : [];
+        $attributes = ['transactions' => __('Invoice items')];
+
+        if ($this->isPurchase()) {
+            $attributes['customer_id'] = __('Supplier');
+        }
+
+        return $attributes;
     }
 
     private function isServicePurchase(): bool

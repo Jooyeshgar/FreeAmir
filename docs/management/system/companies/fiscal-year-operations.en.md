@@ -1,3 +1,8 @@
+---
+title: "Fiscal-year operations guide"
+description: "Review base-data transfer, fiscal-year closing, and closing and opening documents."
+---
+
 # Fiscal-year operations guide
 
 This guide explains everyday fiscal-year operations, creating a fiscal year, transferring an invoice, exporting/importing data, and closing a period for an accountant.

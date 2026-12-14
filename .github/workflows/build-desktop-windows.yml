@@ -41,7 +41,13 @@ jobs:
           coverage: none
 
       - name: Install Composer dependencies
-        run: composer install --no-dev --no-progress --prefer-dist --optimize-autoloader
+        run: |
+          # NativePHP runs a production Composer install in the app it packages.
+          $lock = Get-Content composer.lock -Raw | ConvertFrom-Json
+          $nativePhp = $lock.'packages-dev' | Where-Object name -eq 'nativephp/desktop'
+          composer require "nativephp/desktop:$($nativePhp.version)" --no-install --no-interaction --no-scripts --no-audit --ignore-platform-reqs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          composer install --no-dev --no-progress --prefer-dist --optimize-autoloader
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

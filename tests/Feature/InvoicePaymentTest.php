@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ChequeType;
 use App\Enums\FiscalYearSection;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\PaymentStatus;
 use App\Http\Middleware\CheckPermission;
 use App\Models\AncillaryCost;
 use App\Models\Bank;
 use App\Models\BankAccount;
+use App\Models\Cheque;
 use App\Models\Config;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
@@ -23,12 +27,16 @@ use App\Models\User;
 use App\Services\ActivityLogService;
 use App\Services\AncillaryCostService;
 use App\Services\FiscalYearService;
+use App\Services\InvoiceService;
 use App\Services\PaymentService;
 use App\Services\ProductService;
 use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -134,16 +142,387 @@ class InvoicePaymentTest extends TestCase
         $decision = $this->paymentService->createPayment($this->user, $invoice, $data);
         $this->assertFalse($decision->hasErrors(), $decision->messages->pluck('text')->implode(' '));
 
-        return $invoice->payments()->latest('id')->firstOrFail();
+        $payment = $invoice->payments()->latest('id')->firstOrFail();
+        $this->assertFalse($this->paymentService->approvePayment($this->user, $payment)->hasErrors());
+
+        return $payment->fresh();
     }
 
     public function test_unpaid_when_no_payments(): void
     {
         $sell = $this->approvedSell(1000, 2);
 
-        $this->assertTrue($sell->status->isApproved());
+        $this->assertSettlementStatus($sell, InvoicePaymentStatus::UNPAID);
         $this->assertEqualsWithDelta(0, $this->paymentService->paidAmount($sell), 0.01);
         $this->assertEqualsWithDelta(2000, $this->paymentService->remainingAmount($sell), 0.01);
+    }
+
+    public function test_payment_review_requires_its_own_permission_and_preserves_records(): void
+    {
+        $this->withoutVite();
+        $invoice = $this->approvedSell(1000, 2);
+        foreach (['invoices.approve', 'payments.store', 'payments.index'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+
+        $this->post(route('payments.store', $invoice), [
+            'amount' => 500, 'subject_id' => $this->cashSubjectId(),
+        ])->assertSessionHasNoErrors();
+        $payment = $invoice->payments()->sole();
+        $this->assertSame(PaymentStatus::PENDING, $payment->status);
+        $this->assertNull($payment->document_id);
+        $this->assertSame(0.0, $this->paymentService->paidAmount($invoice));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-warning">'.e(PaymentStatus::PENDING->label()), false)
+            ->assertSee('badge-ghost whitespace-nowrap">'.e(__('No accounting document')), false);
+
+        $approve = route('payments.change-status', [$payment, 'approve']);
+        $this->post($approve)->assertForbidden();
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.change-status'));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('action="'.$approve.'"', false)
+            ->assertSee('action="'.route('payments.change-status', [$payment, 'reject']).'"', false);
+        $this->post($approve, ['return_to' => 'payments'])
+            ->assertRedirect(route('payments.index'))
+            ->assertSessionHas('success');
+        $payment->refresh();
+        $this->assertSame(PaymentStatus::APPROVED, $payment->status);
+        $this->assertNotNull($payment->document->approved_at);
+        $this->assertEqualsWithDelta(0, $payment->document->transactions()->sum('value'), 0.001);
+        $this->assertSame(500.0, $this->paymentService->paidAmount($invoice));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-success">'.e(PaymentStatus::APPROVED->label()), false)
+            ->assertSeeText(__('Payment approved successfully.'));
+
+        $documentId = $payment->document_id;
+        foreach (['documents.destroy', 'documents.change-status'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $this->delete(route('documents.destroy', $documentId))->assertForbidden();
+        $this->post(route('documents.change-status', $documentId))->assertForbidden();
+        $this->post(route('payments.change-status', [$payment, 'unapprove']))->assertSessionHas('success');
+        $this->assertDatabaseMissing('documents', ['id' => $documentId]);
+        $this->assertSame(PaymentStatus::UNAPPROVED, $payment->fresh()->status);
+        $this->assertSame(0.0, $this->paymentService->paidAmount($invoice));
+        $this->get(route('payments.index'))->assertOk()
+            ->assertSee('badge-error">'.e(PaymentStatus::UNAPPROVED->label()), false);
+    }
+
+    public function test_payments_wildcard_authorizes_invoice_payment_list_and_status_routes(): void
+    {
+        $this->withoutVite();
+        $invoice = $this->approvedSell(1000, 2);
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.*', 'web'));
+
+        $this->post(route('payments.store', $invoice), [
+            'amount' => 500, 'subject_id' => $this->cashSubjectId(),
+        ])->assertSessionHasNoErrors();
+
+        $payment = $invoice->payments()->sole();
+        $this->get(route('payments.index'))->assertOk();
+        $this->post(route('payments.change-status', [$payment, 'reject']))
+            ->assertSessionHas('success');
+
+        $this->assertSame(PaymentStatus::UNAPPROVED, $payment->fresh()->status);
+    }
+
+    public function test_invoice_unapproval_and_reapproval_preserve_payment_records_and_documents(): void
+    {
+        $invoice = $this->approvedSell(1000, 2);
+        foreach (['invoices.change-status', 'payments.change-status'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $data = ['amount' => 400, 'subject_id' => $this->cashSubjectId()];
+        $approved = $this->recordPayment($invoice, $data);
+        $this->paymentService->createPayment($this->user, $invoice, $data);
+        $pending = $invoice->payments()->latest('id')->firstOrFail();
+        $this->paymentService->createPayment($this->user, $invoice, $data);
+        $rejected = $invoice->payments()->latest('id')->firstOrFail();
+        $this->post(route('payments.change-status', [$rejected, 'reject']))->assertSessionHas('success');
+
+        $unapprove = route('invoices.change-status', [$invoice, 'unapproved']);
+        $documentId = $approved->document_id;
+        $paymentRows = $approved->document->transactions()->orderBy('id')->get()->toArray();
+        $this->post($unapprove)->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertNull($invoice->fresh()->document_id);
+        $this->assertSame(PaymentStatus::APPROVED, $approved->fresh()->status);
+        $this->assertSame($documentId, $approved->fresh()->document_id);
+        $this->post(route('invoices.change-status', [$invoice, 'approved']), ['confirm' => true])->assertSessionHas('success');
+        $this->assertSame(PaymentStatus::APPROVED, $approved->fresh()->status);
+        $this->assertSame($documentId, $approved->fresh()->document_id);
+        $this->assertSame($paymentRows, $approved->fresh()->document->transactions()->orderBy('id')->get()->toArray());
+        $this->assertSame(PaymentStatus::PENDING, $pending->fresh()->status);
+        $this->assertSame(PaymentStatus::UNAPPROVED, $rejected->fresh()->status);
+        $this->assertSame(400.0, $this->paymentService->paidAmount($invoice));
+    }
+
+    public function test_paid_invoice_can_be_edited_and_its_payments_managed_after_unapproval(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.approve'));
+        $invoice = $this->approvedSell(100, 1);
+        $subject = $this->cashSubjectId();
+        $payment = $this->recordPayment($invoice, ['amount' => 80, 'subject_id' => $subject]);
+        $secondPayment = $this->recordPayment($invoice, ['amount' => 20, 'subject_id' => $subject]);
+        $documentId = $payment->document_id;
+        $original = $payment->getRawOriginal();
+        $show = route('invoices.show', $invoice);
+
+        $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertSessionHas('success');
+        $this->get(route('invoices.edit', $invoice))->assertOk();
+
+        $payload = [
+            'title' => 'Edited sale',
+            'date' => toEnglish(formatDate($invoice->date)),
+            'invoice_type' => 'sell',
+            'customer_id' => $invoice->customer_id,
+            'invoice_id' => $invoice->id,
+            'document_number' => 99999,
+            'invoice_number' => $invoice->number,
+            'warehouse_id' => $invoice->warehouse_id,
+            'transactions' => [[
+                'item_id' => 'product-'.$invoice->items()->sole()->itemable_id,
+                'quantity' => 1,
+                'unit' => 15,
+                'off' => 0,
+                'vat' => 0,
+                'total' => 15,
+            ]],
+        ];
+
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
+        $this->assertSame($original, $payment->fresh()->getRawOriginal());
+        $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::OVERPAID->value.'"', false);
+
+        $this->get(route('invoices.index', ['invoice_type' => 'sell']))
+            ->assertOk()
+            ->assertSee('action="'.route('invoices.destroy', $invoice).'"', false)
+            ->assertDontSee('action="'.route('invoices.destroy', $invoice).'?confirm=1"', false);
+        $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
+        $this->assertModelExists($invoice);
+        $this->assertModelExists($payment);
+        $this->assertDatabaseHas('documents', ['id' => $documentId]);
+
+        $this->put(route('payments.update', [$invoice, $payment]), ['amount' => 10, 'subject_id' => $subject])
+            ->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect($show);
+        $this->assertSame($documentId, $payment->fresh()->document_id);
+        $this->assertEqualsWithDelta(0, $payment->fresh()->document->transactions()->sum('value'), 0.001);
+
+        $this->delete(route('payments.destroy', [$invoice, $secondPayment]))->assertRedirect($show);
+        $this->assertModelMissing($secondPayment);
+        $this->assertDatabaseMissing('documents', ['id' => $secondPayment->document_id]);
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::PARTIALLY_PAID->value.'"', false);
+
+        $this->put(route('invoices.update', $invoice), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->fresh()->status);
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
+        $this->assertSame($documentId, $payment->fresh()->document_id);
+    }
+
+    #[DataProvider('otherPayableInvoiceTypes')]
+    public function test_unapproval_preserves_posted_payments_on_other_invoice_types(InvoiceType $type): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $product = $this->createProduct();
+        $purchase = $this->buy([$this->productItem($product, 2, 100)])['invoice'];
+        $invoice = match ($type) {
+            InvoiceType::BUY => $purchase,
+            InvoiceType::RETURN_BUY => $this->returnBuy([$this->productItem($product, 1, 100)], $purchase->id)['invoice'],
+            InvoiceType::VOID => app(InvoiceService::class)->voidInvoice(
+                $this->sell([$this->productItem($product, 1, 100)])['invoice'],
+                $this->user,
+                now()->addDay()->toDateString(),
+                ++$this->nextInvoiceNumber,
+            )['invoice'],
+            InvoiceType::RETURN_SELL => $this->returnSell(
+                [$this->productItem($product, 1, 100)],
+                $this->sell([$this->productItem($product, 1, 100)])['invoice']->id,
+            )['invoice'],
+        };
+        $subject = $this->cashSubjectId();
+        $payment = $this->recordPayment($invoice, ['amount' => 80, 'subject_id' => $subject]);
+
+        $this->post(route('invoices.change-status', [$invoice, 'unapproved']), ['confirm' => true])->assertSessionHas('success');
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+        $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+
+        if ($type === InvoiceType::VOID) {
+            $this->user->givePermissionTo(Permission::findOrCreate('invoices.approve'));
+        }
+
+        $editResponse = $this->get(route('invoices.edit', $invoice))->assertOk();
+        if ($type === InvoiceType::VOID) {
+            $editResponse->assertSee('name="approve"', false);
+
+            $voidAmount = (float) $invoice->amount;
+            $paymentDocumentId = $payment->document_id;
+            $voidEdit = [
+                'date' => convertToJalali($invoice->date, true),
+                'invoice_number' => (string) $invoice->number,
+                'title' => 'Edited void invoice',
+            ];
+
+            $this->put(route('invoices.update', $invoice), $voidEdit)
+                ->assertRedirect(route('invoices.show', $invoice))
+                ->assertSessionHasNoErrors();
+            $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+            $this->assertEqualsWithDelta($voidAmount, (float) $invoice->fresh()->amount, 0.001);
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
+
+            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
+                ->assertRedirect(route('invoices.show', $invoice));
+            if (! $invoice->fresh()->status->isApproved()) {
+                $approvalResponse->assertSessionHas('confirm_invoice_status_change', true);
+                $this->post(route('invoices.change-status', [$invoice, 'approved']), ['confirm' => true])
+                    ->assertSessionHas('success');
+            }
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+            $this->assertEqualsWithDelta($voidAmount, (float) $invoice->fresh()->amount, 0.001);
+            $this->assertNotNull($invoice->fresh()->document_id);
+            $this->assertSame(__('For Void').' Approved void invoice', $invoice->fresh()->document->title);
+            $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
+            $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
+        }
+    }
+
+    public static function otherPayableInvoiceTypes(): array
+    {
+        return [
+            'purchase' => [InvoiceType::BUY],
+            'purchase return' => [InvoiceType::RETURN_BUY],
+            'sales return' => [InvoiceType::RETURN_SELL],
+            'void invoice' => [InvoiceType::VOID],
+        ];
+    }
+
+    #[DataProvider('paymentLocales')]
+    public function test_invoice_detail_and_lists_show_each_payment_status_beside_approval(string $locale, array $labels): void
+    {
+        $this->withoutMiddleware(CheckPermission::class)->withSession(['locale' => $locale]);
+        foreach (['Unpaid', 'Partially paid', 'Paid', 'Overpaid', 'Deleting this invoice also deletes its payments and accounting documents. Confirm to proceed.'] as $label) {
+            $this->assertTrue(Lang::hasForLocale($label, $locale), $label);
+        }
+
+        foreach ([
+            InvoicePaymentStatus::UNPAID->value => 0,
+            InvoicePaymentStatus::PARTIALLY_PAID->value => 40,
+            InvoicePaymentStatus::PAID->value => 100,
+            InvoicePaymentStatus::OVERPAID->value => 120,
+        ] as $status => $amount) {
+            $invoice = $this->approvedSell(100, 1);
+            if ($amount > 0) {
+                $this->recordPayment($invoice, ['amount' => $amount, 'subject_id' => $this->cashSubjectId()]);
+            }
+
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+            $icon = 'data-payment-status="'.$status.'"';
+            $this->get(route('invoices.show', $invoice))->assertOk()
+                ->assertSee($icon, false)
+                ->assertSee('aria-label="'.e($labels[$status]).'"', false);
+
+            $orders = $this->get(route('customers.show', $this->customer))->assertOk();
+            $invoiceLink = preg_quote('href="'.route('invoices.show', $invoice).'"', '~');
+            $this->assertMatchesRegularExpression(
+                '~'.$invoiceLink.'(?:(?!</tr>).)*badge-success(?:(?!</tr>).)*'
+                    .preg_quote('aria-label="'.e($labels[$status]).'" '.$icon, '~').'~s',
+                $orders->getContent()
+            );
+        }
+
+        foreach (['invoices.index', 'invoices.all'] as $route) {
+            $response = $this->get(route($route, ['invoice_type' => 'sell', 'status' => 'approved']))->assertOk();
+            foreach (InvoicePaymentStatus::cases() as $status) {
+                $response->assertSee('data-payment-status="'.$status->value.'"', false)
+                    ->assertSee('aria-label="'.e($labels[$status->value]).'"', false);
+            }
+        }
+
+        // The payment icon lives in its own column, never inside the lifecycle status cell.
+        $html = $this->get(route('invoices.index', ['invoice_type' => 'sell', 'status' => 'approved']))->assertOk()->getContent();
+        $this->assertStringContainsString(e(__('Payment')).'</th>', $html);
+        $this->assertDoesNotMatchRegularExpression(
+            '~<td[^>]*>\s*'.preg_quote(e(InvoiceStatus::APPROVED->label()), '~').'\s*<svg~',
+            $html
+        );
+    }
+
+    public static function paymentLocales(): array
+    {
+        return [
+            'English' => ['en', [
+                InvoicePaymentStatus::UNPAID->value => 'Unpaid',
+                InvoicePaymentStatus::PARTIALLY_PAID->value => 'Partially paid',
+                InvoicePaymentStatus::PAID->value => 'Paid',
+                InvoicePaymentStatus::OVERPAID->value => 'Overpaid',
+            ]],
+            'Persian' => ['fa', [
+                InvoicePaymentStatus::UNPAID->value => 'پرداخت نشده',
+                InvoicePaymentStatus::PARTIALLY_PAID->value => 'پرداخت ناقص',
+                InvoicePaymentStatus::PAID->value => 'پرداخت شده است',
+                InvoicePaymentStatus::OVERPAID->value => 'بیش‌پرداخت‌شده',
+            ]],
+        ];
+    }
+
+    public function test_migration_preserves_approval_and_ledger_documents_for_legacy_settled_invoices(): void
+    {
+        $partial = $this->approvedSell(100, 1);
+        $paid = $this->approvedSell(100, 1);
+        $payment = $this->recordPayment($paid, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
+        DB::table('invoices')->where('id', $partial->id)->update(['status' => 8]);
+        DB::table('invoices')->where('id', $paid->id)->update(['status' => 9]);
+
+        $migration = require database_path('migrations/2026_12_12_000001_normalize_settled_invoice_statuses.php');
+        $migration->up();
+
+        $this->assertSame(InvoiceStatus::APPROVED, $partial->fresh()->status);
+        $this->assertSettlementStatus($paid->fresh(), InvoicePaymentStatus::PAID);
+        $this->assertSame($paid->document_id, $paid->fresh()->document_id);
+        $this->assertSame($payment->document_id, $payment->fresh()->document_id);
+    }
+
+    public function test_payment_list_shows_invoice_cheques_once_and_excludes_other_fiscal_years(): void
+    {
+        $this->withoutVite();
+        $this->user->givePermissionTo([Permission::findOrCreate('payments.index'), Permission::findOrCreate('cheques.show')]);
+        $invoice = $this->approvedSell(1000, 2);
+        $otherYear = FiscalYear::factory()->create();
+
+        $cheques = collect([$this->fiscalYearId, $this->fiscalYearId, $otherYear->id])->map(fn ($year) => Cheque::create([
+            'fiscal_year_id' => $year,
+            'amount' => 100,
+            'write_date' => now()->toDateString(),
+            'due_date' => now()->toDateString(),
+            'direction' => ChequeType::RECEIVABLE,
+            'purpose' => ChequeType::SETTLEMENT,
+            'status' => ChequeType::REGISTERED,
+            'customer_id' => $this->customer->id,
+        ]));
+        $invoice->payments()->create([
+            'cheque_id' => $cheques[0]->id, 'amount' => 100, 'date' => now()->toDateString(),
+        ]);
+        $this->paymentService->createPayment($this->user, $invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
+
+        $customerHref = 'href="'.route('customers.show', $this->customer).'"';
+        $this->get(route('payments.index'))->assertOk()
+            ->assertViewHas('entries', fn ($entries) => $entries->total() === 3)
+            ->assertSee(route('cheques.show', $cheques[0]), false)
+            ->assertSee(route('cheques.show', $cheques[1]), false)
+            ->assertDontSee(route('cheques.show', $cheques[2]), false)
+            ->assertSeeText($this->customer->name)
+            ->assertDontSee($customerHref, false)
+            ->assertSee('badge-primary">'.e(ChequeType::REGISTERED->label()), false);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('customers.show'));
+        $response = $this->get(route('payments.index'))->assertOk();
+        $this->assertSame(3, substr_count($response->getContent(), $customerHref));
     }
 
     public function test_partial_payment_posts_balanced_document_and_updates_status(): void
@@ -166,7 +545,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertEqualsWithDelta(800, $customerTx->value, 0.01);
 
         $sell = $this->findInvoice($sell->id);
-        $this->assertTrue($sell->status->isPartiallyPaid());
+        $this->assertSettlementStatus($sell, InvoicePaymentStatus::PARTIALLY_PAID);
         $this->assertEqualsWithDelta(800, $this->paymentService->paidAmount($sell), 0.01);
         $this->assertEqualsWithDelta(1200, $this->paymentService->remainingAmount($sell), 0.01);
     }
@@ -194,7 +573,7 @@ class InvoicePaymentTest extends TestCase
         $this->recordPayment($sell, ['amount' => 800, 'subject_id' => $this->cashSubjectId()]);
 
         $sell = $this->findInvoice($sell->id);
-        $this->assertTrue($sell->status->isPaid());
+        $this->assertSettlementStatus($sell, InvoicePaymentStatus::PAID);
         $this->assertEqualsWithDelta(0, $this->paymentService->remainingAmount($sell), 0.01);
     }
 
@@ -231,11 +610,14 @@ class InvoicePaymentTest extends TestCase
         $this->assertEqualsWithDelta(2300, $this->paymentService->remainingAmount($buy), 0.01);
 
         $this->recordPayment($buy, ['amount' => 2000, 'subject_id' => $this->cashSubjectId()]);
-        $this->assertTrue($this->findInvoice($buy->id)->status->isPartiallyPaid());
+        $this->assertSettlementStatus($this->findInvoice($buy->id), InvoicePaymentStatus::PARTIALLY_PAID);
         $this->assertEqualsWithDelta(300, $this->paymentService->remainingAmount($buy), 0.01);
 
         $this->recordPayment($this->findInvoice($buy->id), ['amount' => 300, 'subject_id' => $this->cashSubjectId()]);
-        $this->assertTrue($this->findInvoice($buy->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($buy->id), InvoicePaymentStatus::PAID);
+        $this->withoutMiddleware(CheckPermission::class)
+            ->get(route('customers.show', $this->customer))->assertOk()
+            ->assertSee('data-payment-status="'.InvoicePaymentStatus::PAID->value.'"', false);
     }
 
     public function test_approving_new_ancillary_cost_resyncs_paid_buy_invoice_status(): void
@@ -244,7 +626,7 @@ class InvoicePaymentTest extends TestCase
         $buy = $this->findInvoice($this->buy([$this->productItem($product, 2, 1000)], true, ++$this->nextInvoiceNumber)['invoice']->id);
 
         $this->recordPayment($buy, ['amount' => 2000, 'subject_id' => $this->cashSubjectId()]);
-        $this->assertTrue($this->findInvoice($buy->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($buy->id), InvoicePaymentStatus::PAID);
 
         AncillaryCostService::createAncillaryCost($this->user, [
             'invoice_id' => $buy->id,
@@ -260,7 +642,7 @@ class InvoicePaymentTest extends TestCase
         ], true);
 
         $buy = $this->findInvoice($buy->id);
-        $this->assertTrue($buy->status->isPartiallyPaid());
+        $this->assertSettlementStatus($buy, InvoicePaymentStatus::PARTIALLY_PAID);
         $this->assertEqualsWithDelta(300, $this->paymentService->remainingAmount($buy), 0.01);
     }
 
@@ -270,11 +652,13 @@ class InvoicePaymentTest extends TestCase
         $sell = $this->approvedSell(1000, 2);
         $cashSubjectId = $this->cashSubjectId();
 
-        $this->post(route('invoices.payments.store', $sell), [
+        $this->post(route('payments.store', $sell), [
             'amount' => '۲,۵۰۰', 'subject_id' => $cashSubjectId,
         ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $sell));
 
         $payment = $sell->payments()->sole();
+        $this->assertFalse($this->paymentService->approvePayment($this->user, $payment)->hasErrors());
+        $payment->refresh();
         $transactions = $payment->document->transactions;
         $this->assertSame('2500.00', $payment->amount);
         $this->assertEquals(2500, $transactions->where('subject_id', $sell->customer->subject_id)->sum('value'));
@@ -282,7 +666,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertEquals(0, $transactions->sum('value'));
         $this->assertEquals(2500, $this->paymentService->paidAmount($sell));
         $this->assertEquals(0, $this->paymentService->remainingAmount($sell));
-        $this->assertTrue($sell->fresh()->status->isPaid());
+        $this->assertSettlementStatus($sell->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
     public function test_payment_rejected_for_invalid_settlement_subject(): void
@@ -307,7 +691,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame($subject->id, $payment->settlement_subject_id);
         $this->assertEqualsWithDelta(-1000, $payment->document->transactions->firstWhere('subject_id', $subject->id)->value, 0.01);
         $this->assertEqualsWithDelta(0, $payment->document->transactions->sum('value'), 0.01);
-        $this->assertTrue($sell->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($sell->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
     }
 
     public function test_payment_rejects_another_fiscal_year_subject(): void
@@ -354,13 +738,13 @@ class InvoicePaymentTest extends TestCase
     {
         $sell = $this->approvedSell(1000, 2);
         $subject = Subject::factory()->withParent(Subject::whereNull('parent_id')->firstOrFail())->create(['name' => 'Remote settlement subject']);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.search-subjects'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.search-subjects'));
 
-        $this->getJson(route('invoices.payments.search-subjects', [$sell, 'q' => 'Remote settlement']))
+        $this->getJson(route('payments.search-subjects', [$sell, 'q' => 'Remote settlement']))
             ->assertOk()->assertJsonPath('0.options.0.id', $subject->id);
 
-        $this->user->revokePermissionTo('invoices.payments.search-subjects');
-        $this->getJson(route('invoices.payments.search-subjects', [$sell, 'q' => 'Remote settlement']))->assertForbidden();
+        $this->user->revokePermissionTo('payments.search-subjects');
+        $this->getJson(route('payments.search-subjects', [$sell, 'q' => 'Remote settlement']))->assertForbidden();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
@@ -373,7 +757,7 @@ class InvoicePaymentTest extends TestCase
         $documentId = $payment->document_id;
         $transactionIds = $payment->document->transactions->pluck('id');
 
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PAID);
 
         $this->paymentService->deletePayment($payment);
 
@@ -434,7 +818,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertNotNull($bankTx);
         $this->assertLessThan(0, $bankTx->value);
 
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PAID);
     }
 
     public function test_payments_are_exported_and_imported_with_the_fiscal_year(): void
@@ -454,6 +838,11 @@ class InvoicePaymentTest extends TestCase
         $exportData = FiscalYearService::exportData($this->fiscalYearId, $sections);
         $this->assertArrayHasKey('payments', $exportData);
         $this->assertCount(1, $exportData['payments']);
+        foreach ($exportData['invoices'] as $index => $exportedInvoice) {
+            if ($exportedInvoice['id'] === $sell->id) {
+                $exportData['invoices'][$index]['status'] = 'partially_paid';
+            }
+        }
 
         $newFiscalYear = FiscalYearService::importData($exportData, [
             'company_id' => FiscalYear::findOrFail($this->fiscalYearId)->company_id,
@@ -461,6 +850,7 @@ class InvoicePaymentTest extends TestCase
         ]);
 
         $importedSell = Invoice::withoutGlobalScopes()->where('fiscal_year_id', $newFiscalYear->id)->where('invoice_type', InvoiceType::SELL)->first();
+        $this->assertSame(InvoiceStatus::APPROVED, $importedSell->status);
         $importedPayments = Payment::where('invoice_id', $importedSell->id)->get();
         $this->assertCount(1, $importedPayments);
 
@@ -490,7 +880,7 @@ class InvoicePaymentTest extends TestCase
         $customerTx = $payment->document->transactions->firstWhere('subject_id', $customerSubjectId);
         $this->assertLessThan(0, $customerTx->value);
 
-        $this->assertTrue($this->findInvoice($returnSell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($returnSell->id), InvoicePaymentStatus::PAID);
     }
 
     public function test_paid_buy_invoice_still_counts_for_cost_of_goods(): void
@@ -505,7 +895,7 @@ class InvoicePaymentTest extends TestCase
             'amount' => (float) $this->findInvoice($buy->id)->amount,
             'subject_id' => $this->cashSubjectId(),
         ]);
-        $this->assertTrue($this->findInvoice($buy->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($buy->id), InvoicePaymentStatus::PAID);
 
         $this->assertEqualsWithDelta(500, $productService->lastApprovedBuyInvoiceItemCOG($this->findProduct($product->id)), 0.01);
     }
@@ -515,13 +905,13 @@ class InvoicePaymentTest extends TestCase
         $sell = $this->approvedSell(1000, 2);
 
         $first = $this->recordPayment($sell, ['amount' => 800, 'subject_id' => $this->cashSubjectId()]);
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPartiallyPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PARTIALLY_PAID);
 
         $this->recordPayment($this->findInvoice($sell->id), ['amount' => 1200, 'subject_id' => $this->cashSubjectId()]);
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PAID);
 
         $this->paymentService->deletePayment($first);
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPartiallyPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PARTIALLY_PAID);
     }
 
     public function test_removing_payment_document_keeps_payment_and_reverts_status(): void
@@ -529,7 +919,7 @@ class InvoicePaymentTest extends TestCase
         $sell = $this->approvedSell(1000, 2);
         $payment = $this->recordPayment($sell, ['amount' => 2000, 'subject_id' => $this->cashSubjectId()]);
         $documentId = $payment->document_id;
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PAID);
 
         $this->paymentService->removePaymentDocument($payment);
 
@@ -557,7 +947,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame('2.00', $payment->bank_service_fee);
         $this->assertEquals(-2, $payment->document->transactions->where('subject_id', $expenseSubjectId)->sum('value'));
         $this->assertEqualsWithDelta(0, $payment->document->transactions->sum('value'), 0.01);
-        $this->assertTrue($this->findInvoice($sell->id)->status->isPaid());
+        $this->assertSettlementStatus($this->findInvoice($sell->id), InvoicePaymentStatus::PAID);
     }
 
     public function test_fee_is_separate_from_settlement_for_sell_invoice_with_cash(): void
@@ -616,7 +1006,7 @@ class InvoicePaymentTest extends TestCase
 
         $this->assertSame('2.00', $payment->bank_service_fee);
         $this->assertSame('100.00', $payment->amount);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $this->assertEquals(100, $this->paymentService->paidAmount($invoice));
         $transactions = $payment->document->transactions;
         $this->assertEqualsWithDelta(0, $transactions->sum('value'), 0.001);
@@ -633,7 +1023,7 @@ class InvoicePaymentTest extends TestCase
         $data = ['subject_id' => $this->cashSubjectId(), 'amount' => 40, 'bank_service_fee' => 2];
         $this->recordPayment($invoice, $data);
         $this->assertEquals(60, $this->paymentService->remainingAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
 
         $payment = $this->recordPayment($invoice->fresh(), [...$data, 'amount' => 61]);
         $transactions = $payment->document->transactions;
@@ -641,7 +1031,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertEquals(0, $transactions->sum('value'));
         $this->assertEquals(101, $this->paymentService->paidAmount($invoice));
         $this->assertEquals(0, $this->paymentService->remainingAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
     public function test_negative_fee_is_rejected_by_the_service_without_posting(): void
@@ -681,10 +1071,12 @@ class InvoicePaymentTest extends TestCase
         $this->withoutMiddleware(CheckPermission::class);
         $this->feeSubjectId();
         $invoice = $this->approvedSell(100, 1);
-        $this->post(route('invoices.payments.store', $invoice), [
+        $this->post(route('payments.store', $invoice), [
             'subject_id' => $this->cashSubjectId(), 'amount' => '۱۰۰', 'bank_service_fee' => $fee,
         ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
         $payment = $invoice->payments()->firstOrFail();
+        $this->assertFalse($this->paymentService->approvePayment($this->user, $payment)->hasErrors());
+        $payment->refresh();
         $this->assertSame($expected, $payment->bank_service_fee);
         $this->assertCount($expected === '0.00' ? 2 : 4, $payment->document->transactions);
     }
@@ -708,7 +1100,7 @@ class InvoicePaymentTest extends TestCase
     {
         $this->withoutMiddleware(CheckPermission::class);
         $invoice = $this->approvedSell(100, 1);
-        $this->post(route('invoices.payments.store', $invoice), [
+        $this->post(route('payments.store', $invoice), [
             'subject_id' => $this->cashSubjectId(), 'amount' => 100, 'bank_service_fee' => $fee,
         ])->assertSessionHasErrors('bank_service_fee');
         $this->assertSame(0, $invoice->payments()->count());
@@ -762,7 +1154,7 @@ class InvoicePaymentTest extends TestCase
     public function test_invoice_page_renders_fee_input_and_recorded_fee(): void
     {
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.show'), Permission::findOrCreate('invoices.payments.store'),
+            Permission::findOrCreate('invoices.show'), Permission::findOrCreate('payments.store'), Permission::findOrCreate('customers.show'),
         ]);
         $this->feeSubjectId();
         $invoice = $this->approvedSell(100, 1);
@@ -772,7 +1164,11 @@ class InvoicePaymentTest extends TestCase
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee(__('Bank service fee'))
             ->assertSee('name="bank_service_fee"', false)
-            ->assertSee('id="invoice_payment_fee"', false);
+            ->assertSee('id="invoice_payment_fee"', false)
+            ->assertSee('dark:text-white', false)
+            ->assertSee('dark:text-slate-200', false)
+            ->assertSee('dark:text-slate-100', false)
+            ->assertSee('href="'.route('customers.show', $invoice->customer).'"', false);
     }
 
     public function test_recreating_fee_payment_document_rejects_overpayment_after_a_new_payment(): void
@@ -801,7 +1197,7 @@ class InvoicePaymentTest extends TestCase
         $document = $payment->document;
         $bank = $this->bankAccountSubjectId();
         $before = Document::count();
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
 
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee('<button type="button" x-data="{}" class="btn btn-xs btn-outline" data-payment-id="'.$payment->id.'"', false)
@@ -809,7 +1205,7 @@ class InvoicePaymentTest extends TestCase
             ->assertSee('id="payment_modal"', false)
             ->assertSee('name="bank_service_fee"', false)
             ->assertSee('name="subject_id"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => '۶۰', 'bank_service_fee' => '۳٫۵۰', 'subject_id' => $bank,
             'date' => '1405/07/01', 'description' => 'اصلاح پرداخت', 'reference_number' => 'new-ref',
         ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
@@ -833,13 +1229,13 @@ class InvoicePaymentTest extends TestCase
         $this->assertEquals(-3.5, $transactions->where('subject_id', $expense)->sum('value'));
         $this->assertEquals(-56.5, $transactions->where('subject_id', $bank)->sum('value'));
         $this->assertCount(0, $transactions->where('subject_id', $this->cashSubjectId()));
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
 
         $this->paymentService->updatePayment($this->user, $payment, [
             'amount' => 100, 'bank_service_fee' => 0, 'subject_id' => $bank,
         ]);
         $this->assertCount(2, $document->fresh()->transactions);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_edit_adds_fee_rows_and_preserves_document_number(): void
@@ -875,7 +1271,7 @@ class InvoicePaymentTest extends TestCase
         $documentId = $payment->document_id;
         $this->recordPayment($invoice->fresh(), ['amount' => 60, 'subject_id' => $subjectId]);
 
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 41, 'subject_id' => $subjectId,
         ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $invoice));
 
@@ -885,7 +1281,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertEquals(-41, $payment->document->transactions->where('subject_id', $subjectId)->sum('value'));
         $this->assertEquals(0, $payment->document->transactions->sum('value'));
         $this->assertEquals(101, $this->paymentService->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
     public function test_edit_rejects_invalid_subject_or_fee_without_changing_records(): void
@@ -929,10 +1325,10 @@ class InvoicePaymentTest extends TestCase
         $invoice = $this->approvedSell(100, 1);
         $other = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($other, ['amount' => 40, 'subject_id' => $this->cashSubjectId()]);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 10, 'subject_id' => $this->cashSubjectId(),
         ])->assertNotFound();
         $this->assertSame('40.00', $payment->fresh()->amount);
@@ -946,11 +1342,11 @@ class InvoicePaymentTest extends TestCase
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
         $data = ['amount' => 60, 'subject_id' => $this->cashSubjectId()];
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), $data)->assertForbidden();
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->put(route('payments.update', [$invoice, $payment]), $data)->assertForbidden();
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $this->get(route('invoices.show', $invoice))->assertOk()
             ->assertSee('data-payment-id="'.$payment->id.'"', false);
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), $data)
+        $this->put(route('payments.update', [$invoice, $payment]), $data)
             ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
         $this->assertSame('60.00', $payment->fresh()->amount);
     }
@@ -967,13 +1363,13 @@ class InvoicePaymentTest extends TestCase
             $this->assertArrayHasKey('fiscal_year', $exception->errors());
         }
         $this->assertSame('100.00', $payment->fresh()->amount);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_closed_invoice_disables_payment_editing_and_displays_one_closure_banner(): void
     {
         $this->withoutMiddleware(CheckPermission::class);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $invoice = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
         FiscalYear::findOrFail($this->fiscalYearId)->update(['closed_at' => now()]);
@@ -1009,25 +1405,32 @@ class InvoicePaymentTest extends TestCase
         }
         $this->assertSame('100.00', $payment->fresh()->amount);
         $this->assertSame($transactions, $payment->fresh()->document->transactions->toArray());
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_payment_wildcard_grants_editing_through_a_role_or_direct_assignment(): void
     {
-        $wildcard = Permission::findOrCreate('invoices.payments.*', 'web');
+        Permission::query()->where('name', 'payments.update')->where('guard_name', 'web')->first()?->delete();
+        $wildcard = Permission::findOrCreate('payments.*', 'web');
         $role = Role::create(['name' => 'Payment recorder', 'guard_name' => 'web']);
         $role->givePermissionTo($wildcard);
         $this->user->assignRole($role);
 
-        $this->assertDatabaseMissing('permissions', ['name' => 'invoices.payments.update']);
-        $this->assertTrue($this->user->fresh()->can('invoices.payments.update'));
+        $this->assertDatabaseMissing('permissions', ['name' => 'payments.update']);
+        $this->assertTrue($this->user->fresh()->can('payments.update'));
         $this->assertFalse($this->user->fresh()->can('roles.update'));
 
         $unprivileged = User::factory()->create();
-        $this->assertFalse($unprivileged->can('invoices.payments.update'));
+        $this->assertFalse($unprivileged->can('payments.update'));
 
         $directUser = User::factory()->create();
         $directUser->givePermissionTo($wildcard);
-        $this->assertTrue($directUser->can('invoices.payments.update'));
+        $this->assertTrue($directUser->can('payments.update'));
+    }
+
+    private function assertSettlementStatus(Invoice $invoice, InvoicePaymentStatus $status): void
+    {
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertSame($status, $this->paymentService->settlementStatus($invoice));
     }
 }

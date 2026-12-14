@@ -1,3 +1,8 @@
+---
+title: "My Portal dashboard"
+description: "Find personal information and shortcuts on the employee portal dashboard."
+---
+
 # My Portal dashboard
 
 Open **My Portal → Dashboard** to see a summary of your employee records. This page shows the five most recent attendance logs, request counts by status, your latest monthly attendance, and your latest payroll. Open the corresponding menu item for details.

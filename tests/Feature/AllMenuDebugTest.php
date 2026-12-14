@@ -46,7 +46,11 @@ class AllMenuDebugTest extends TestCase
         $user = User::factory()->create(['name' => 'مریم احمدی']);
         $year->users()->attach($user);
         $permissions = collect(Route::getRoutes())->map(fn ($r) => $r->getName())->filter()->push('access-super-admin-panel')->unique();
-        Permission::insert($permissions->map(fn ($name) => ['name' => $name, 'guard_name' => 'web'])->all());
+        Permission::upsert(
+            $permissions->map(fn ($name) => ['name' => $name, 'guard_name' => 'web'])->all(),
+            ['name', 'guard_name'],
+            ['guard_name'],
+        );
         $user->givePermissionTo(Permission::all());
         $site = WorkSite::factory()->create(['fiscal_year_id' => $year->id]);
         $shift = WorkShift::factory()->create(['fiscal_year_id' => $year->id, 'thursday_status' => ThursdayStatus::HALF_DAY]);

@@ -4,10 +4,13 @@ namespace App\Models;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\MoadianStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Invoice extends Model
 {
@@ -38,6 +41,8 @@ class Invoice extends Model
         'warehouse_id',
         'taxID',
     ];
+
+    protected $hidden = ['transferred_from_invoice_id'];
 
     protected $casts = [
         'invoice_type' => InvoiceType::class,
@@ -104,14 +109,43 @@ class Invoice extends Model
         return null;
     }
 
+    public function hasPendingMoadianSubmission(): bool
+    {
+        return $this->pendingMoadianHistory() !== null;
+    }
+
+    public function pendingMoadianHistory(): ?MoadianHistory
+    {
+        return $this->moadianHistories()->where('data->submissionPending', true)->where('data->status', MoadianStatus::UNKNOWN->value)->latest('id')->first();
+    }
+
     public function moadianHistories()
     {
         return $this->hasMany(MoadianHistory::class, 'invoice_id');
     }
 
-    public function payments()
+    public function isSentToMoadian(): bool
+    {
+        return $this->moadianHistories->contains(function ($history) {
+            $status = MoadianStatus::fromData($history->data['status'] ?? null);
+
+            return $status === MoadianStatus::SUCCESS || $status === MoadianStatus::UNKNOWN;
+        });
+    }
+
+    public function payments(): HasMany
     {
         return $this->hasMany(Payment::class, 'invoice_id');
+    }
+
+    public function postedPayments(): HasMany
+    {
+        return $this->payments()->whereNotNull('document_id')->where(fn ($query) => $query->where('status', PaymentStatus::APPROVED)->orWhereNotNull('cheque_id'));
+    }
+
+    public function approvedAncillaryCosts(): HasMany
+    {
+        return $this->ancillaryCosts()->where('status', InvoiceStatus::APPROVED);
     }
 
     public function latestMoadianHistory()

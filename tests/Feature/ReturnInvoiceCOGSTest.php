@@ -226,26 +226,6 @@ class ReturnInvoiceCOGSTest extends TestCase
         $this->assertAncillaryApprovalBlocked(InvoiceStatus::APPROVED, '2026-06-02');
     }
 
-    public function test_same_day_partially_paid_sale_blocks_ancillary_cost_approval(): void
-    {
-        $this->assertAncillaryApprovalBlocked(InvoiceStatus::PARTIALLY_PAID, '2026-06-01');
-    }
-
-    public function test_later_partially_paid_sale_blocks_ancillary_cost_approval(): void
-    {
-        $this->assertAncillaryApprovalBlocked(InvoiceStatus::PARTIALLY_PAID, '2026-06-02');
-    }
-
-    public function test_same_day_paid_sale_blocks_ancillary_cost_approval(): void
-    {
-        $this->assertAncillaryApprovalBlocked(InvoiceStatus::PAID, '2026-06-01');
-    }
-
-    public function test_later_paid_sale_blocks_ancillary_cost_approval(): void
-    {
-        $this->assertAncillaryApprovalBlocked(InvoiceStatus::PAID, '2026-06-02');
-    }
-
     private function assertAncillaryApprovalBlocked(InvoiceStatus $status, string $saleDate): void
     {
         $product = $this->createProduct();
@@ -268,26 +248,6 @@ class ReturnInvoiceCOGSTest extends TestCase
     public function test_later_approved_sale_blocks_ancillary_cost_unapproval(): void
     {
         $this->assertAncillaryUnapprovalBlocked(InvoiceStatus::APPROVED, '2026-06-02');
-    }
-
-    public function test_same_day_partially_paid_sale_blocks_ancillary_cost_unapproval(): void
-    {
-        $this->assertAncillaryUnapprovalBlocked(InvoiceStatus::PARTIALLY_PAID, '2026-06-01');
-    }
-
-    public function test_later_partially_paid_sale_blocks_ancillary_cost_unapproval(): void
-    {
-        $this->assertAncillaryUnapprovalBlocked(InvoiceStatus::PARTIALLY_PAID, '2026-06-02');
-    }
-
-    public function test_same_day_paid_sale_blocks_ancillary_cost_unapproval(): void
-    {
-        $this->assertAncillaryUnapprovalBlocked(InvoiceStatus::PAID, '2026-06-01');
-    }
-
-    public function test_later_paid_sale_blocks_ancillary_cost_unapproval(): void
-    {
-        $this->assertAncillaryUnapprovalBlocked(InvoiceStatus::PAID, '2026-06-02');
     }
 
     private function assertAncillaryUnapprovalBlocked(InvoiceStatus $status, string $saleDate): void

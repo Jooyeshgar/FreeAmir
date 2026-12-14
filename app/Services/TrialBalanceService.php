@@ -186,7 +186,9 @@ class TrialBalanceService
             ->whereIn('transactions.subject_id', $ids)
             ->join('documents', 'documents.id', '=', 'transactions.document_id')
             ->where('documents.fiscal_year_id', $filters['fiscal_year_id'])
-            ->whereBetween('documents.date', [$filters['fiscal_start_date'], $filters['end_date']])
+            ->where('documents.date', '>=', $filters['fiscal_start_date'])
+            // A date-only upper bound would exclude last-day timestamps on SQLite.
+            ->where('documents.date', '<', Carbon::parse($filters['end_date'])->addDay()->toDateString())
             ->when($filters['end_document_number'], fn ($query, int $number) => $query->where('documents.number', '<=', $number));
 
         if ($beforeRange) {

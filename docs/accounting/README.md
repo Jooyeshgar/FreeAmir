@@ -1,3 +1,8 @@
+---
+title: "راهنمای حسابداری"
+description: "مسیرهای ثبت سند، مدیریت چک و سرفصل‌ها و مشاهده گزارش‌های حسابداری را پیدا کنید."
+---
+
 # راهنمای حسابداری
 
 **[English](README.en.md)** · [فهرست مستندات](../menu/documentation.md)
@@ -5,6 +10,7 @@
 راهنماها به ترتیب منوی حسابداری آمده‌اند:
 
 - [ایجاد سند](create-document/documents.create.md)
+- [سند افتتاحیه](opening-document/opening-document.md)
 - [فهرست اسناد](document-list/accounting-documents.md)
 - [مدیریت چک](cheque-management/cheques.md)
 

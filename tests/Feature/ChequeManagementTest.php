@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\ChequeType;
 use App\Enums\CustomerType;
+use App\Enums\InvoicePaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Middleware\CheckPermission;
@@ -22,6 +23,7 @@ use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\ChequeService;
+use App\Services\DocumentService;
 use App\Services\FiscalYearService;
 use App\Services\InvoiceService;
 use App\Services\PaymentService;
@@ -586,6 +588,27 @@ class ChequeManagementTest extends TestCase
         $this->assertArrayHasKey('A bank account is required.', $faTranslations);
     }
 
+    public function test_updating_cheque_preserves_fractional_amount_and_fee_in_rebuilt_document(): void
+    {
+        $expenseSubjectId = $this->feeSubject();
+        $data = [...$this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer), 'bank_service_fee' => 2.25];
+        $cheque = $this->service->register($this->user, $data);
+        $data['sayad_number'] = $cheque->sayad_number;
+        $data['amount'] = 1234.56;
+        $data['bank_service_fee'] = 45.67;
+
+        $updated = $this->service->update($cheque, $this->user, $data);
+        $history = $updated->histories()->with('document.transactions')->firstOrFail();
+
+        $this->assertSame('1234.56', $updated->fresh()->amount);
+        $this->assertSame('45.67', $history->bank_service_fee);
+
+        $this->assertEqualsWithDelta(-1234.56, $history->document->transactions->where('subject_id', 44)->sum('value'), 0.001);
+        $this->assertEqualsWithDelta(-45.67, $history->document->transactions->where('subject_id', $expenseSubjectId)->sum('value'), 0.001);
+
+        $this->assertBalanced($history->document);
+    }
+
     public function test_untransacted_cheque_can_be_updated_and_its_accounting_document_is_rebuilt(): void
     {
         $cheque = $this->receivedCheque();
@@ -606,6 +629,149 @@ class ChequeManagementTest extends TestCase
         $this->assertCount(1, $updated->histories);
         $this->assertEquals(-2500, $updated->histories->first()->document->transactions->where('subject_id', 44)->sum('value'));
         $this->assertBalanced($updated->histories->first()->document);
+    }
+
+    public function test_http_edit_keeps_mcp_created_draft_document_unapproved_when_replaced(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $cheque = $this->service->register(
+            $this->user,
+            $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+            approveDocuments: false,
+        );
+        $oldHistory = $cheque->histories()->firstOrFail();
+        $oldDocumentId = $oldHistory->document_id;
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'description' => 'Memo-only edit',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+        $history = $cheque->fresh()->histories()->with('document')->firstOrFail();
+        $document = $history->document;
+
+        $this->assertNotSame($oldDocumentId, $history->document_id);
+        $this->assertNull(Document::find($oldDocumentId));
+        $this->assertNotNull($document);
+        $this->assertNull($document->approved_at);
+        $this->assertNull($document->approver_id);
+    }
+
+    public function test_http_edit_keeps_mcp_created_draft_documents_unapproved_after_a_lifecycle_transition(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $cheque = $this->service->register(
+            $this->user,
+            $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+            approveDocuments: false,
+        );
+        $cheque = $this->service->transition(
+            $cheque,
+            $this->user,
+            'deposit',
+            ['bank_account_id' => $this->account->id],
+            approveDocuments: false,
+        );
+        $documentIds = $cheque->histories()->orderBy('id')->pluck('document_id')->all();
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'description' => 'Memo-only edit after deposit',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+        $histories = $cheque->fresh()->histories()->with('document')->orderBy('id')->get();
+
+        $this->assertSame($documentIds, $histories->pluck('document_id')->all());
+        foreach ($histories->pluck('document') as $document) {
+            $this->assertNotNull($document);
+            $this->assertNull($document->approved_at);
+            $this->assertNull($document->approver_id);
+        }
+    }
+
+    public function test_http_edit_preserves_approval_for_linked_documents_with_and_without_lifecycle_transitions(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+
+        foreach ([false, true] as $hasLifecycle) {
+            $cheque = $this->service->register(
+                $this->user,
+                $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer),
+                approveDocuments: ! $hasLifecycle,
+            );
+            if ($hasLifecycle) {
+                $cheque = $this->service->transition(
+                    $cheque,
+                    $this->user,
+                    'deposit',
+                    ['bank_account_id' => $this->account->id],
+                    approveDocuments: false,
+                );
+                DocumentService::changeDocumentStatus($cheque->histories()->latest('id')->firstOrFail()->document, $this->user, 'approved');
+            }
+
+            $oldDocumentIds = $cheque->histories()->orderBy('id')->pluck('document_id')->all();
+
+            $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+                'description' => $hasLifecycle ? 'Approved edit after deposit' : 'Approved memo-only edit',
+            ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+
+            $histories = $cheque->fresh()->histories()->with('document')->orderBy('id')->get();
+
+            if ($hasLifecycle) {
+                $this->assertSame($oldDocumentIds, $histories->pluck('document_id')->all());
+            } else {
+                $this->assertNotSame($oldDocumentIds[0], $histories[0]->document_id);
+                $this->assertNull(Document::find($oldDocumentIds[0]));
+            }
+            foreach ($histories as $index => $history) {
+                $document = $history->document;
+                $this->assertNotNull($document);
+                $shouldBeApproved = ! $hasLifecycle || $index === 1;
+                if ($shouldBeApproved) {
+                    $this->assertNotNull($document->approved_at);
+                    $this->assertNotNull($document->approver_id);
+                } else {
+                    $this->assertNull($document->approved_at);
+                    $this->assertNull($document->approver_id);
+                }
+            }
+        }
+    }
+
+    public function test_http_edit_can_keep_an_empty_sayad_number_and_still_validates_supplied_numbers(): void
+    {
+        $this->allowChequeEditWithoutDocumentApproval();
+        $data = $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer);
+        $data['sayad_number'] = null;
+        $cheque = $this->service->register($this->user, $data, approveDocuments: false);
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => '',
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => '123456789012345',
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $duplicateData = $this->data(ChequeType::RECEIVABLE, ChequeType::SETTLEMENT, $this->customer);
+        $duplicate = $this->service->register($this->user, $duplicateData, approveDocuments: false);
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => $duplicate->sayad_number,
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertNull($cheque->fresh()->sayad_number);
+
+        $validSayadNumber = (string) $this->sayadSequence++;
+        $this->put(route('cheques.update', $cheque), $this->chequeEditPayload($cheque, [
+            'sayad_number' => $validSayadNumber,
+        ]))->assertSessionHasNoErrors()->assertRedirect(route('cheques.show', $cheque));
+        $this->assertSame($validSayadNumber, $cheque->fresh()->sayad_number);
+
+        $numberedCheque = $this->receivedCheque();
+        $this->put(route('cheques.update', $numberedCheque), $this->chequeEditPayload($numberedCheque, [
+            'sayad_number' => '',
+        ]))->assertSessionHasErrors('sayad_number');
+        $this->assertSame($numberedCheque->sayad_number, $numberedCheque->fresh()->sayad_number);
     }
 
     public function test_editing_a_cheque_after_deposit_and_clear_rewrites_every_lifecycle_document(): void
@@ -672,6 +838,44 @@ class ChequeManagementTest extends TestCase
         $this->assertBalanced($history->document);
     }
 
+    public function test_only_cheque_documents_can_change_status_when_linked(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+
+        $cheque = $this->receivedCheque();
+        $chequeDocument = $cheque->histories()->firstOrFail()->document;
+        $changeStatusRoute = route('documents.change-status', $chequeDocument);
+
+        $this->get(route('documents.index'))->assertOk()->assertSee($changeStatusRoute, false);
+        $this->get(route('documents.show', $chequeDocument))->assertOk()->assertSee($changeStatusRoute, false)->assertDontSee(route('documents.edit', $chequeDocument), false);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNull($chequeDocument->fresh()->approved_at);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNotNull($chequeDocument->fresh()->approved_at);
+
+        $payment = app(PaymentService::class)->saveChequePayment($this->user, null, $cheque, $chequeDocument, $this->account->subject_id);
+        $chequeDocument->refresh();
+        $this->assertSame($payment->id, $chequeDocument->documentable_id);
+        $this->get(route('documents.index'))->assertOk()->assertSee($changeStatusRoute, false);
+        $this->get(route('documents.show', $chequeDocument))->assertOk()->assertSee($changeStatusRoute, false);
+
+        $this->post($changeStatusRoute)->assertRedirect(route('documents.index'));
+        $this->assertNull($chequeDocument->fresh()->approved_at);
+
+        $otherLinkedDocument = DocumentService::createDocument($this->user, [
+            'date' => now()->toDateString(),
+            'title' => 'Other linked document',
+            'documentable' => $this->customer,
+        ], [
+            ['subject_id' => 44, 'value' => 100, 'desc' => ''],
+            ['subject_id' => 44, 'value' => -100, 'desc' => ''],
+        ]);
+
+        $this->post(route('documents.change-status', $otherLinkedDocument))->assertForbidden();
+    }
+
     public function test_editing_an_executed_guarantee_preserves_its_initial_purpose_and_rebuilds_execution(): void
     {
         $cheque = $this->service->register($this->user, $this->data(ChequeType::RECEIVABLE, ChequeType::GUARANTEE, $this->customer));
@@ -727,7 +931,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame($history->document_id, $payment->document_id);
         $this->assertSame($history->payment_id, $payment->id);
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_deleting_invoice_cheque_payment_removes_cheque_and_accounting_document(): void
@@ -738,7 +942,7 @@ class ChequeManagementTest extends TestCase
         $payment = $invoice->payments()->firstOrFail();
         $documentId = $payment->document_id;
 
-        $this->delete(route('invoices.payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice));
+        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice));
 
         $this->assertNull(Payment::find($payment->id));
         $this->assertNull(Cheque::withoutGlobalScopes()->find($cheque->id));
@@ -757,7 +961,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame(ChequeType::PAYABLE, $payment->cheque->direction);
         $this->assertSame($invoice->customer_id, $payment->cheque->customer_id);
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_received_cheque_can_exceed_invoice_total(): void
@@ -767,7 +971,7 @@ class ChequeManagementTest extends TestCase
         $data = $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 1001);
         $data['issue_date'] = toEnglish(formatDate($invoice->date));
         $data['due_date'] = toEnglish(formatDate($invoice->date->copy()->addMonth()));
-        $this->post(route('invoices.payments.store-cheque', $invoice), $data)
+        $this->post(route('payments.store-cheque', $invoice), $data)
             ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
 
         $payment = $invoice->payments()->sole();
@@ -778,15 +982,20 @@ class ChequeManagementTest extends TestCase
         $this->assertEquals(1001, $payment->document->transactions->where('subject_id', $invoice->customer->subject_id)->sum('value'));
         $this->assertBalanced($payment->document);
         $this->assertEquals(0, app(PaymentService::class)->remainingAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
-    public function test_updating_invoice_cheque_rebuilds_payment_document_and_invoice_balance(): void
+    public function test_updating_cheque_on_unapproved_invoice_rebuilds_payment_document_and_invoice_balance(): void
     {
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
         $cheque = $this->service->register($this->user, $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 1000));
         $payment = $invoice->payments()->firstOrFail();
         $oldDocumentId = $payment->document_id;
+
+        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'unapproved');
+        $this->assertSame($oldDocumentId, $payment->fresh()->document_id);
+        $this->assertModelExists($payment->document);
+
         $data = $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 600);
         $data['sayad_number'] = $cheque->sayad_number;
 
@@ -798,14 +1007,15 @@ class ChequeManagementTest extends TestCase
         $this->assertNotSame($oldDocumentId, $payment->document_id);
         $this->assertNull(Document::find($oldDocumentId));
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
+        $this->assertSame(InvoicePaymentStatus::PARTIALLY_PAID, app(PaymentService::class)->settlementStatus($invoice));
         $this->assertEqualsWithDelta(400, app(PaymentService::class)->remainingAmount($invoice), 0.01);
     }
 
     public function test_invoice_show_can_edit_a_cheque_after_lifecycle_actions_and_rebuild_the_flow(): void
     {
         $this->withoutMiddleware(CheckPermission::class);
-        $this->user->givePermissionTo(Permission::findOrCreate('invoices.payments.update'));
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
         $cheque = $this->service->register($this->user, $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 1000));
         $payment = $invoice->payments()->firstOrFail();
@@ -816,7 +1026,7 @@ class ChequeManagementTest extends TestCase
 
         $this->get(route('invoices.show', $invoice))->assertOk()->assertSee('data-cheque-payment-id="'.$payment->id.'"', false);
         $this->get(route('cheques.edit', $cheque))->assertOk();
-        $this->put(route('invoices.payments.update', [$invoice, $payment]), [
+        $this->put(route('payments.update', [$invoice, $payment]), [
             'title' => 'Corrected cheque title',
             'amount' => '۶۰۰',
             'bank_service_fee' => '۰',
@@ -844,7 +1054,7 @@ class ChequeManagementTest extends TestCase
         foreach ($histories->pluck('document') as $document) {
             $this->assertBalanced($document);
         }
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
     }
 
     public function test_deleting_invoice_cheque_payment_removes_all_cheque_records_and_restores_invoice_status(): void
@@ -857,7 +1067,7 @@ class ChequeManagementTest extends TestCase
         $transactionIds = $payment->document->transactions()->pluck('id');
         $historyIds = $cheque->histories()->pluck('id');
 
-        $this->delete(route('invoices.payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice));
+        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice));
 
         $this->assertNull(Payment::find($payment->id));
         $this->assertNull(Cheque::withoutGlobalScopes()->find($cheque->id));
@@ -871,8 +1081,8 @@ class ChequeManagementTest extends TestCase
     {
         $this->withoutMiddleware(CheckPermission::class);
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.payments.store'),
-            Permission::findOrCreate('invoices.payments.store-cheque'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.store-cheque'),
         ]);
         $chequebook = Chequebook::create([
             'bank_account_id' => $this->account->id,
@@ -885,7 +1095,7 @@ class ChequeManagementTest extends TestCase
 
         $this->get(route('invoices.show', $invoice))->assertOk()->assertSee(__('Pay by cheque'));
 
-        $response = $this->post(route('invoices.payments.store-cheque', $invoice), [
+        $response = $this->post(route('payments.store-cheque', $invoice), [
             'amount' => 1000,
             'title' => 'HTTP invoice cheque title',
             'issue_date' => toEnglish(formatDate($invoice->date)),
@@ -905,15 +1115,15 @@ class ChequeManagementTest extends TestCase
         $this->assertNull($cheque->chequebook_id);
         $this->assertSame($invoice->date->toDateString(), $cheque->write_date->toDateString());
         $this->assertSame($invoice->date->copy()->addMonth()->toDateString(), $cheque->due_date->toDateString());
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_invoice_cheque_modal_has_stable_date_fields_and_cheque_number(): void
     {
         $this->withoutMiddleware(CheckPermission::class);
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.payments.store'),
-            Permission::findOrCreate('invoices.payments.store-cheque'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.store-cheque'),
         ]);
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
 
@@ -943,9 +1153,9 @@ class ChequeManagementTest extends TestCase
     {
         $this->withoutMiddleware(CheckPermission::class);
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.payments.store'),
-            Permission::findOrCreate('invoices.payments.store-cheque'),
-            Permission::findOrCreate('invoices.payments.update'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.store-cheque'),
+            Permission::findOrCreate('payments.update'),
         ]);
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
         $this->service->register($this->user, $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 500));
@@ -989,8 +1199,8 @@ class ChequeManagementTest extends TestCase
     {
         $this->withoutMiddleware(CheckPermission::class);
         $this->user->givePermissionTo([
-            Permission::findOrCreate('invoices.payments.store'),
-            Permission::findOrCreate('invoices.payments.store-cheque'),
+            Permission::findOrCreate('payments.store'),
+            Permission::findOrCreate('payments.store-cheque'),
         ]);
         $chequebook = Chequebook::create([
             'bank_account_id' => $this->account->id,
@@ -1005,7 +1215,7 @@ class ChequeManagementTest extends TestCase
             ->assertSee('name="chequebook_id"', false)->assertDontSee('name="bank_id"', false)
             ->assertSee(__('If you select a chequebook, it must belong to the selected bank account.'));
 
-        $response = $this->post(route('invoices.payments.store-cheque', $invoice), [
+        $response = $this->post(route('payments.store-cheque', $invoice), [
             'amount' => 1000,
             'issue_date' => toEnglish(formatDate($invoice->date)),
             'due_date' => toEnglish(formatDate($invoice->date->copy()->addMonth())),
@@ -1018,7 +1228,7 @@ class ChequeManagementTest extends TestCase
 
         $response->assertRedirect(route('invoices.show', $invoice));
         $this->assertTrue($invoice->payments()->firstOrFail()->cheque->chequebook->is($chequebook));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
 
     public function test_deleting_invoice_removes_its_cheque_payment_histories_and_accounting_documents(): void
@@ -1235,6 +1445,34 @@ class ChequeManagementTest extends TestCase
         ];
     }
 
+    private function allowChequeEditWithoutDocumentApproval(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $this->user->givePermissionTo(Permission::findOrCreate('cheques.edit'));
+
+        $this->assertFalse($this->user->can('documents.change-status'));
+    }
+
+    private function chequeEditPayload(Cheque $cheque, array $overrides = []): array
+    {
+        return array_replace([
+            'title' => $cheque->title,
+            'direction' => $cheque->direction->value,
+            'purpose' => $cheque->purpose->value,
+            'amount' => $cheque->amount,
+            'issue_date' => toEnglish(formatDate($cheque->write_date)),
+            'due_date' => toEnglish(formatDate($cheque->due_date)),
+            'sayad_number' => $cheque->sayad_number,
+            'serial' => $cheque->serial,
+            'cheque_number' => $cheque->cheque_number,
+            'customer_id' => $cheque->customer_id,
+            'bank_account_id' => $cheque->bank_account_id,
+            'chequebook_id' => $cheque->chequebook_id,
+            'bank_service_fee' => '0',
+            'description' => 'Updated through cheque edit form',
+        ], $overrides);
+    }
+
     private function feeSubject(): int
     {
         $subjectId = DB::table('subjects')->insertGetId([
@@ -1292,7 +1530,7 @@ class ChequeManagementTest extends TestCase
         $expectedCustomer = ($direction === ChequeType::RECEIVABLE ? 100 : -100) + 2;
         $this->assertEquals($expectedCustomer, $transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
         $this->assertEquals($direction === ChequeType::RECEIVABLE ? -100 : 100, $transactions->where('subject_id', $payment->settlement_subject_id)->sum('value'));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $this->assertSame(1, $cheque->histories()->count());
     }
 
@@ -1309,7 +1547,7 @@ class ChequeManagementTest extends TestCase
         $this->assertSame('2.00', $payment->bank_service_fee);
         $this->assertEquals(-2, $cheque->histories()->firstOrFail()->document->transactions->where('subject_id', $expenseId)->sum('value'));
         $this->assertBalanced($payment->document);
-        $this->assertTrue($invoice->fresh()->status->isPartiallyPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
         $this->assertEquals(40, app(PaymentService::class)->remainingAmount($invoice));
     }
 
@@ -1365,7 +1603,7 @@ class ChequeManagementTest extends TestCase
         $this->assertEquals(-2, $transactions->where('subject_id', $expenseSubjectId)->sum('value'));
         $this->assertBalanced($payment->document);
         $this->assertEquals(101, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::OVERPAID);
     }
 
     public function test_invoice_cheque_http_accepts_optional_fee_blank(): void
@@ -1386,7 +1624,7 @@ class ChequeManagementTest extends TestCase
         $data = $this->invoiceChequeData($invoice, ChequeType::RECEIVABLE, 100);
         $data['issue_date'] = toEnglish(formatDate($invoice->date));
         $data['due_date'] = toEnglish(formatDate($invoice->date->copy()->addMonth()));
-        $this->post(route('invoices.payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => $fee])
+        $this->post(route('payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => $fee])
             ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
         $this->assertSame($expected, $invoice->payments()->firstOrFail()->bank_service_fee);
     }
@@ -1670,7 +1908,7 @@ class ChequeManagementTest extends TestCase
         ]);
         $this->assertEquals(10, $cheque->histories()->sum('bank_service_fee'));
         $this->assertEquals(100, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $documentIds = $cheque->histories()->pluck('document_id')->filter();
         $this->assertEquals(-10, Transaction::whereIn('document_id', $documentIds)->where('subject_id', $expenseId)->sum('value'));
         app(PaymentService::class)->deletePayment($invoice->payments()->firstOrFail());
@@ -1774,14 +2012,14 @@ class ChequeManagementTest extends TestCase
         $data['issue_date'] = toEnglish(formatDate($data['issue_date']));
         $data['due_date'] = toEnglish(formatDate($data['due_date']));
 
-        $this->post(route('invoices.payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => '۲'])
+        $this->post(route('payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => '۲'])
             ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
 
         $payment = $invoice->payments()->firstOrFail();
         $this->assertNull($payment->cheque->bank_account_id);
         $this->assertEquals(100, $payment->amount);
         $this->assertEquals(100, app(PaymentService::class)->paidAmount($invoice));
-        $this->assertTrue($invoice->fresh()->status->isPaid());
+        $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
         $this->assertBalanced($payment->document);
         $this->assertEquals(-2, $payment->document->transactions->where('subject_id', $expenseId)->sum('value'));
         $this->assertEquals(102, $payment->document->transactions->where('subject_id', $this->customer->subject_id)->sum('value'));
@@ -1958,5 +2196,11 @@ class ChequeManagementTest extends TestCase
         $this->assertNotNull($document);
         $this->assertNotNull($document->approved_at);
         $this->assertEqualsWithDelta(0, $document->transactions()->sum('value'), 0.001);
+    }
+
+    private function assertSettlementStatus(Invoice $invoice, InvoicePaymentStatus $status): void
+    {
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertSame($status, app(PaymentService::class)->settlementStatus($invoice));
     }
 }

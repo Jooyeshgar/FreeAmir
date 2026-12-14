@@ -1,3 +1,8 @@
+---
+title: "Managing Personnel Requests"
+description: "Review personnel requests and decide whether to approve or reject them."
+---
+
 <div dir="ltr" lang="en">
 
 # Managing Personnel Requests

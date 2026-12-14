@@ -24,6 +24,7 @@ final readonly class MenuItem
         public string $permissionMode = 'any',
         public ?Closure $visible = null,
         public array $routeParameters = [],
+        public ?Closure $muted = null,
     ) {
         if ($this->id === '' || trim($this->id) !== $this->id) {
             throw new InvalidArgumentException('Navigation item IDs must be non-empty and have no surrounding whitespace.');
@@ -83,6 +84,7 @@ final readonly class MenuItem
             'permission_mode' => $this->permissionMode,
             'visible' => $this->visible,
             'route_parameters' => $this->routeParameters,
+            'muted' => $this->muted,
         ];
     }
 }
