@@ -7,10 +7,8 @@
             <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
         </div>
 
-        @canany(['invoices.inventory-adjustments.create', 'invoices.inventory-adjustments.*', 'invoices.*'])
-            <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-primary shadow-sm"
-                :href="route('invoices.inventory-adjustments.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
-        @endcanany
+        <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-primary shadow-sm"
+            :href="route('inventory-adjustments.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
     </div>
 
     <div class="card bg-base-100 shadow-sm border border-base-200 mx-1 mb-6">
@@ -20,7 +18,7 @@
                 <span class="badge badge-ghost">
                     {{ localizeNumber($invoices->total()) }} {{ __('records') }}
                 </span>
-                <form method="get" action="{{ route('invoices.inventory-adjustments.index') }}" class="flex flex-wrap items-end gap-2">
+                <form method="get" action="{{ route('inventory-adjustments.index') }}" class="flex flex-wrap items-end gap-2">
                     <label class="sr-only" for="adjustment-status">{{ __('Status') }}</label>
                     <select class="select select-sm select-bordered" id="adjustment-status" name="status">
                         <option value="">{{ __('All Statuses') }}</option>
@@ -28,7 +26,9 @@
                             <option value="{{ $option->valueName() }}" @selected($status === $option)>{{ $option->isPending() ? __('Draft') : $option->label() }}</option>
                         @endforeach
                     </select>
-                    @php($dateInputType = in_array(app()->getLocale(), ['fa', 'fa_IR'], true) ? 'text' : 'date')
+                    @php
+                        $dateInputType = in_array(app()->getLocale(), ['fa', 'fa_IR'], true) ? 'text' : 'date';
+                    @endphp
                     <x-date-picker :type="$dateInputType" name="start_date" :title="__('Start date')" :value="request('start_date')" class="sm:w-36" />
                     <x-date-picker :type="$dateInputType" name="end_date" :title="__('End date')" :value="request('end_date')" class="sm:w-36" />
                     <button class="btn btn-sm" type="submit">{{ __('Filter') }}</button>
@@ -55,17 +55,54 @@
                             <tr class="hover">
                                 <td>
                                     <a class="link link-primary font-semibold"
-                                        href="{{ route('invoices.inventory-adjustments.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
+                                        href="{{ route('inventory-adjustments.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
                                 </td>
                                 <td>{{ formatDate($invoice->date) }}</td>
                                 <td>{{ $invoice->items->pluck('itemable.name')->implode(app()->getLocale() === 'fa' ? '، ' : ', ') }}</td>
                                 <td>{{ $invoice->warehouse?->name }}</td>
                                 <td>{{ formatNumber($invoice->amount) }}</td>
                                 <td>{{ $invoice->inventoryAdjustment->reason->label() }}</td>
-                                <td>@include('inventory-adjustments.status')</td>
+                                <td>
+                                    <span @class([
+                                        'badge badge-outline',
+                                        'badge-success' => $invoice->status->isApprovedOrSettled(),
+                                        'badge-warning' => $invoice->status->isApprovedInactive(),
+                                        'badge-info' => $invoice->status->isPending(),
+                                    ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}
+                                    </span>
+                                </td>
                                 @unless ($fiscalYearClosed)
                                     <td>
-                                        @include('inventory-adjustments.index-actions', ['adjustment' => $invoice->inventoryAdjustment])
+                                        @php
+                                            $adjustment = $invoice->inventoryAdjustment;
+                                            $posted = $invoice->status->isApprovedOrSettled();
+                                            $statusRoute = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
+                                        @endphp
+                                        <div class="flex items-center gap-2">
+                                            @unless ($posted)
+                                                <a class="btn btn-sm btn-outline" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                                            @endunless
+
+                                            @can($statusRoute)
+                                                <form method="post" action="{{ route($statusRoute, $adjustment) }}">
+                                                    @csrf
+                                                    <button type="submit" class="btn btn-sm {{ $posted ? 'btn-warning' : 'btn-success' }}">
+                                                        {{ $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve')) }}
+                                                    </button>
+                                                </form>
+                                            @elsecan('inventory-adjustments.change-status')
+                                                <a class="btn btn-sm btn-outline" href="{{ route('inventory-adjustments.show', $adjustment) }}#adjustment-actions">{{ __('Change status') }}</a>
+                                            @endcan
+
+                                            @unless ($posted)
+                                                <form method="post" action="{{ route('inventory-adjustments.destroy', $adjustment) }}"
+                                                    onsubmit="return confirm(@js(__('Are you sure?')))">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>
+                                                </form>
+                                            @endunless
+                                        </div>
                                     </td>
                                 @endunless
                             </tr>

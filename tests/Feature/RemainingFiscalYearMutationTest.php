@@ -245,7 +245,7 @@ class RemainingFiscalYearMutationTest extends TestCase
 
             return Str::is(['*.create', '*.edit', '*.bulk-create', '*.import'], $name)
                 || in_array($name, [
-                    'documents.duplicate', 'warehouses.transfer', 'invoices.inventory-adjustments.create', 'invoices.inventory-adjustments.edit', 'invoices.void-form',
+                    'documents.duplicate', 'warehouses.transfer', 'inventory-adjustments.create', 'inventory-adjustments.edit', 'invoices.void-form',
                     'employee-portal.change-employee-information',
                 ], true);
         }

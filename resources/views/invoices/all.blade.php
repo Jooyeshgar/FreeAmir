@@ -45,10 +45,10 @@
                 </form>
             </div>
 
-            @canany(['invoices.inventory-adjustments.create', 'invoices.inventory-adjustments.*', 'invoices.*'])
+            @canany(['inventory-adjustments.*', 'invoices.*'])
                 @if (request('invoice_type') === \App\Enums\InvoiceType::INVENTORY_ADJUSTMENT->valueName())
                     <x-closed-year-action-link :fiscal-year-closed="\App\Models\FiscalYear::findOrFail(getActiveFiscalYear())->isClosed()"
-                        :href="route('invoices.inventory-adjustments.create')" class="btn btn-sm btn-primary self-start">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
+                        :href="route('inventory-adjustments.create')" class="btn btninventory-adjustments __('New inventory adjustment') }}</x-closed-year-action-link>
                 @endif
             @endcanany
             <div class="overflow-x-auto lg:overflow-x-hidden">

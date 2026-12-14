@@ -479,8 +479,8 @@ class FiscalYearService
                         }
                     }
                 }
-                if (in_array('products', $sectionsToImport) && ! empty($importData['inventory_adjustments'])) {
-                    self::_importInventoryAdjustments($importData['inventory_adjustments'], $importData['documents'] ?? [], $idMappings, $targetYearId);
+                if (in_array('products', $sectionsToImport) && ! empty($importData['inventory-adjustments'])) {
+                    self::_importInventoryAdjustments($importData['inventory-adjustments'], $importData['documents'] ?? [], $idMappings, $targetYearId);
                 }
                 if (in_array('document_files', $sectionsToImport)) {
                     if (isset($importData['document_files'])) {
@@ -827,7 +827,7 @@ class FiscalYearService
             $sourceData['warehouse_transfers'] = ! empty($warehouseIds)
                 ? WarehouseTransfer::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $sourceYearId)->whereIn('product_id', $productIds)->get()->toArray()
                 : [];
-            $sourceData['inventory_adjustments'] = InventoryAdjustment::withoutGlobalScope(FiscalYearScope::class)
+            $sourceData['inventory-adjustments'] = InventoryAdjustment::withoutGlobalScope(FiscalYearScope::class)
                 ->where('fiscal_year_id', $sourceYearId)->whereIn('product_id', $productIds)
                 ->with(['invoice' => fn ($query) => $query->withoutGlobalScope(FiscalYearScope::class)
                     ->select('id', 'number', 'status', 'date', 'description')

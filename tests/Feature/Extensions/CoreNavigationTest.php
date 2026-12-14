@@ -47,9 +47,9 @@ class CoreNavigationTest extends TestCase
 
         self::assertSame('core.management.hr-organization', $this->find($nodes, 'core.management.hr-organization.payrolls')->parent);
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
-        $adjustments = $this->find($nodes, 'core.invoices.inventory-adjustment');
+        $adjustments = $this->find($nodes, 'core.inventory-adjustments');
         self::assertSame('core.invoices', $adjustments->parent);
-        self::assertSame('invoices.inventory-adjustments.index', $adjustments->route);
+        self::assertSame('inventory-adjustments.index', $adjustments->route);
 
         $invoiceChildren = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->parent === 'core.invoices'));
         $invoiceChildIds = array_column($invoiceChildren, 'id');

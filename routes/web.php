@@ -172,13 +172,13 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
 
-    Route::prefix('inventory_adjustment')->name('invoices.inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
+    Route::prefix('inventory-adjustments')->name('inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::get('/create', 'create')->name('create');
-        Route::get('/search-products', 'searchProducts')->name('search-products')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.create');
-        Route::get('/edit/search-products', 'searchProducts')->name('edit-search-products')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.edit');
-        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.create');
-        Route::get('/edit/search-expense-subjects', 'searchExpenseSubjects')->name('edit-search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:invoices.inventory-adjustments.edit');
+        Route::get('/search-products', 'searchProducts')->name('search-products');
+        Route::get('/edit/search-products', 'searchProducts')->name('edit-search-products');
+        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects');
+        Route::get('/edit/search-expense-subjects', 'searchExpenseSubjects')->name('edit-search-expense-subjects');
         Route::post('/', 'store')->name('store');
         Route::get('/{adjustment}', 'show')->name('show');
         Route::get('/{adjustment}/edit', 'edit')->name('edit');

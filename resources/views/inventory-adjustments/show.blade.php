@@ -1,4 +1,4 @@
-<x-app-layout :title="__('Inventory Adjustment')">
+<x-app-layout :title="__('Inventory Adjustment'). ' #' . formatDocumentNumber($invoice->number)">
     <div class="space-y-4">
         <x-card class_body="gap-5 p-4 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -6,7 +6,13 @@
                     <h1 class="card-title">{{ __('Inventory Adjustment') }} {{ formatDocumentNumber($invoice->number) }}</h1>
                     <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
                 </div>
-                @include('inventory-adjustments.status')
+                <span @class([
+                    'badge badge-outline',
+                    'badge-success' => $invoice->status->isApprovedOrSettled(),
+                    'badge-warning' => $invoice->status->isApprovedInactive(),
+                    'badge-info' => $invoice->status->isPending(),
+                ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}
+                </span>
             </div>
             <x-show-message-bags />
             @if ($changeStatusValidation->hasErrors() || $changeStatusValidation->hasWarning())
@@ -50,11 +56,11 @@
                         </div>
                     @endif
                 @endcanany
-                @canany(['invoices.inventory-adjustments.attachment', 'invoices.inventory-adjustments.*', 'invoices.*'])
+                @canany(['inventory-adjustments.*', 'invoices.*'])
                     @if ($adjustment->attachment_path)
                         <div>
                             <dt>{{ __('Attachment') }}</dt>
-                            <dd><a class="link link-primary break-all" href="{{ route('invoices.inventory-adjustments.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a></dd>
+                            <dd><a class="link link-primary break-all" href="{{ route('inventory-adjustments.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a></dd>
                         </div>
                     @endif
                 @endcanany
@@ -110,22 +116,22 @@
 
         @php
             $posted = $invoice->status->isApprovedOrSettled();
-            $ability = $posted ? 'invoices.inventory-adjustments.unapprove' : 'invoices.inventory-adjustments.approve';
+            $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
         @endphp
         <div id="adjustment-actions" class="flex flex-wrap justify-end gap-2">
-            <a class="btn btn-ghost" href="{{ route('invoices.inventory-adjustments.index') }}">{{ __('Back') }}</a>
+            <a class="btn btn-ghost" href="{{ route('inventory-adjustments.index') }}">{{ __('Back') }}</a>
             @if (!$fiscalYearClosed)
                 @if (!$posted)
-                    @canany(['invoices.inventory-adjustments.edit', 'invoices.inventory-adjustments.*', 'invoices.*'])
-                        <a class="btn btn-outline" href="{{ route('invoices.inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                    @canany(['inventory-adjustments.edit', 'inventory-adjustments.*', 'invoices.*'])
+                        <a class="btn btn-outline" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
                     @endcanany
                 @endif
-                @canany([$ability, 'invoices.inventory-adjustments.*', 'invoices.*', 'invoices.change-status'])
+                @canany([$ability, 'inventory-adjustments.*', 'invoices.*', 'invoices.change-status'])
                     @if ($changeStatusValidation->hasErrors())
                         @canany(['invoices.conflicts', 'invoices.*'])
                             <a class="btn btn-accent" href="{{ route('invoices.conflicts', $invoice) }}">{{ __('Fix Conflict') }}</a>
                         @endcanany
-                    @elseif (auth()->user()->canAny([$ability, 'invoices.inventory-adjustments.*', 'invoices.*']))
+                    @elseif (auth()->user()->canAny([$ability, 'inventory-adjustments.*', 'invoices.*']))
                         <form method="post" action="{{ route($ability, $adjustment) }}"
                             @if ($changeStatusValidation->hasWarning() && !$posted)
                                 onsubmit="return confirm(@js($changeStatusValidation->toText()))"

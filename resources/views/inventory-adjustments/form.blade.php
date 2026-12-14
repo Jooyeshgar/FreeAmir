@@ -1,6 +1,6 @@
 <x-app-layout :title="__('Inventory Adjustment')">
     <div class="card bg-base-100 shadow">
-        <form method="POST" action="{{ $adjustment ? route('invoices.inventory-adjustments.update', $adjustment) : route('invoices.inventory-adjustments.store') }}" enctype="multipart/form-data"
+        <form method="POST" action="{{ $adjustment ? route('inventory-adjustments.update', $adjustment) : route('inventory-adjustments.store') }}" enctype="multipart/form-data"
             class="card-body gap-5 p-4 sm:p-6" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
                 warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
                 destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)),
@@ -58,7 +58,7 @@
                         selectedName: @js($selectedExpenseSubject?->name),
                         selectedCode: @js($selectedExpenseSubject?->code)
                     }">
-                    <x-subject-select :subjects="$expenseSubjectTree" :url="route($adjustment ? 'invoices.inventory-adjustments.edit-search-expense-subjects' : 'invoices.inventory-adjustments.search-expense-subjects')"
+                    <x-subject-select :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
                         :title="__('Expense account')" placeholder="Expense account" />
                     <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
                         x-bind:disabled="destination !== lossDestination">
@@ -77,7 +77,7 @@
             <x-textarea name="description" id="description" title="{{ __('description') }}"
                 :value="old('description', $invoice?->description)" />
             <div class="card-actions justify-end">
-                <a class="btn btn-ghost" href="{{ $adjustment ? route('invoices.inventory-adjustments.show', $adjustment) : route('invoices.inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
+                <a class="btn btn-ghost" href="{{ $adjustment ? route('inventory-adjustments.show', $adjustment) : route('inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
                 <button class="btn btn-primary" type="submit">{{ __('Save draft') }}</button>
             </div>
         </form>
@@ -86,13 +86,19 @@
     @push('scripts')
         @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
             <script type="module">
-                jalaliDatepicker.startWatch({ persianDigits: true });
+                jalaliDatepicker.startWatch();
             </script>
         @endif
         <script>
             function inventoryAdjustmentForm(rows, prices, settings) {
                 let nextKey = 0;
-                const makeRow = (row = {}) => ({ product_id: '', quantity: '1', desc: '', ...row, key: nextKey++ });
+                const makeRow = (row = {}) => ({
+                    product_id: '',
+                    quantity: '1',
+                    desc: '',
+                    ...row,
+                    key: nextKey++
+                });
 
                 return {
                     ...settings,
@@ -106,21 +112,25 @@
                         if (!price) return 0;
 
                         const warehouseCost = price.warehouses[this.warehouse] || 0;
-                        return this.destination !== this.lossDestination && warehouseCost > 0
-                            ? warehouseCost : price.average;
+                        return this.destination !== this.lossDestination && warehouseCost > 0 ?
+                            warehouseCost : price.average;
                     },
                     amount(row) {
                         const quantity = Number(this.$store.utils.convertToEnglish(String(row.quantity ?? ''))) || 0;
                         return Math.round(quantity * this.unitCost(row) * 100) / 100;
                     },
                     format(value) {
-                        return this.$store.utils.localizeNumber(value.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+                        return this.$store.utils.localizeNumber(value.toLocaleString('en-US', {
+                            maximumFractionDigits: 2
+                        }));
                     },
                 };
             }
 
             function hideInitialEmptyPickerMessage(picker, minQueryLength) {
-                const { get: isEmpty } = Object.getOwnPropertyDescriptor(picker, 'isEmpty');
+                const {
+                    get: isEmpty
+                } = Object.getOwnPropertyDescriptor(picker, 'isEmpty');
 
                 return Object.defineProperty(picker, 'isEmpty', {
                     get() {
@@ -131,12 +141,17 @@
 
             function inventoryAdjustmentProductSelect(options) {
                 const picker = hideInitialEmptyPickerMessage(inventoryAdjustmentProductFactory(options), 1);
-                const { selectOption } = picker;
+                const {
+                    selectOption
+                } = picker;
 
                 return Object.assign(picker, {
                     selectOption(option) {
                         if (option.prices) {
-                            this.$dispatch('product-prices-selected', { id: option.id, prices: option.prices });
+                            this.$dispatch('product-prices-selected', {
+                                id: option.id,
+                                prices: option.prices
+                            });
                         }
                         selectOption.call(this, option);
                     }
@@ -145,7 +160,11 @@
 
             function inventoryAdjustmentExpenseSelect(options) {
                 const picker = hideInitialEmptyPickerMessage(window.searchSelect(options), 2);
-                const { handleSearch, rebuildFlatOptions, selectOption } = picker;
+                const {
+                    handleSearch,
+                    rebuildFlatOptions,
+                    selectOption
+                } = picker;
                 const escapeLabel = document.createElement('span');
 
                 return Object.assign(picker, {
@@ -160,7 +179,10 @@
                         rebuildFlatOptions.call(this);
                         this.flatOptions = this.flatOptions.map(option => {
                             escapeLabel.textContent = option.name;
-                            return { ...option, highlightedName: escapeLabel.innerHTML };
+                            return {
+                                ...option,
+                                highlightedName: escapeLabel.innerHTML
+                            };
                         });
                     },
 

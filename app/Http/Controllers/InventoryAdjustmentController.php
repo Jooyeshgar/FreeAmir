@@ -227,7 +227,7 @@ class InventoryAdjustmentController extends Controller
             Storage::disk('local')->delete($replacedPath);
         }
 
-        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory-adjustments.show', $adjustment);
     }
 
     private function validateDraft(Request $request): array
@@ -296,26 +296,26 @@ class InventoryAdjustmentController extends Controller
     {
         if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApprovedOrSettled()
             && InvoiceService::getChangeStatusValidation($adjustment->invoice)->hasWarning()) {
-            return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+            return redirect()->route('inventory-adjustments.show', $adjustment);
         }
 
         $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user());
 
-        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory-adjustments.show', $adjustment);
     }
 
     public function unapprove(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         $service->changeStatus($adjustment->invoice, InvoiceStatus::UNAPPROVED, null);
 
-        return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory-adjustments.show', $adjustment);
     }
 
     public function destroy(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         Storage::disk('local')->delete($service->deleteDraft($adjustment));
 
-        return redirect()->route('invoices.inventory-adjustments.index')->with('info', __('Invoice deleted successfully.'));
+        return redirect()->route('inventory-adjustments.index')->with('info', __('Invoice deleted successfully.'));
     }
 
     public function download(InventoryAdjustment $adjustment): StreamedResponse

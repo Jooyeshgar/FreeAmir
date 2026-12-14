@@ -9,7 +9,7 @@
             <div class="grid items-end gap-3 p-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,2fr)_minmax(10rem,2fr)_1fr_1fr_1fr_auto]">
                 <div class="min-w-0">
                     <label class="label text-sm">{{ __('Product') }}</label>
-                    <x-select-box url="{{ route($adjustment ? 'invoices.inventory-adjustments.edit-search-products' : 'invoices.inventory-adjustments.search-products') }}"
+                    <x-select-box url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'invoices.inventory-adjustments.search-products') }}"
                         :options="[['headerGroup' => 'product', 'options' => $products]]"
                         x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
                         @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />

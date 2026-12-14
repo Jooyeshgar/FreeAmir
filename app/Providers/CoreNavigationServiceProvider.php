@@ -43,7 +43,7 @@ class CoreNavigationServiceProvider extends ServiceProvider
 
         $group('core.invoices', 'Invoices', null, 300, [
             'invoices.dashboard', 'invoices.all', 'invoices.index', 'invoices.inactive', 'customers.create',
-            'ancillary-costs.index', 'invoices.moadian-histories.index', 'payments.index', 'invoices.inventory-adjustments.index',
+            'ancillary-costs.index', 'invoices.moadian-histories.index', 'payments.index', 'inventory-adjustments.index',
         ]);
         $link('core.invoices.dashboard', 'Invoice Dashboard', 'invoices.dashboard', 'core.invoices', 100, ['invoices.dashboard']);
         $link('core.invoices.all', 'All invoices', 'invoices.all', 'core.invoices', 150, ['invoices.all']);
@@ -59,7 +59,7 @@ class CoreNavigationServiceProvider extends ServiceProvider
         $link('core.invoices.purchases.service-buy-return', 'Service Buy Return', 'invoices.index', 'core.invoices.purchases', 400, ['invoices.index'], ['invoice_type' => 'return_buy', 'service_buy' => '1']);
         $link('core.invoices.purchases.ancillary-costs', 'Ancillary Cost List', 'ancillary-costs.index', 'core.invoices.purchases', 500, ['ancillary-costs.index']);
         $link('core.invoices.beginning-inventory', 'Beginning Inventory', 'invoices.index', 'core.invoices', 400, ['invoices.index'], ['invoice_type' => 'beginning_inventory']);
-        $link('core.invoices.inventory-adjustment', 'Inventory Adjustment', 'invoices.inventory-adjustments.index', 'core.invoices', 450, ['invoices.inventory-adjustments.index', 'invoices.inventory-adjustments.*', 'invoices.*']);
+        $link('core.inventory-adjustments', 'Inventory Adjustment', 'inventory-adjustments.index', 'core.invoices', 450, ['inventory-adjustments.index', 'inventory-adjustments.*', 'invoices.*']);
         $link('core.invoices.inactive', 'Activate Confirmed Invoices', 'invoices.inactive', 'core.invoices', 500, ['invoices.inactive']);
         $link('core.invoices.payments', 'Payments', 'payments.index', 'core.invoices', 550, ['payments.index']);
         $link('core.invoices.add-customer', 'Add Customer', 'customers.create', 'core.invoices', 600, ['customers.create']);
