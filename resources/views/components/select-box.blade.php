@@ -1,3 +1,4 @@
+@props(['factory' => 'searchSelect', 'overlay' => false])
 <div {{ $attributes->except(['url', 'options', 'placeholder', 'selectableGroups', 'disabled', 'hint', 'hint2', 'class'])->merge(['class' => 'relative w-full ' . $class]) }}
     x-data="(typeof selectBoxFactory === 'undefined' ? makeSelectBox : selectBoxFactory)({
         url: '{{ $url }}',
@@ -7,7 +8,7 @@
         disabled: @js($disabled)
     })" @click.outside="close()">
     {{-- Trigger Button --}}
-    <button type="button" @click="toggle()" :disabled="disabled" :class="{ 'opacity-60 cursor-not-allowed': disabled }"
+    <button type="button" x-ref="trigger" @click="toggle()" :aria-expanded="open" :disabled="disabled" :class="{ 'opacity-60 cursor-not-allowed': disabled }"
         class="input rounded-md border-slate-400 h-10 min-h-10 w-full text-left flex items-center justify-between px-4 bg-base-100 focus:outline-none focus:border-primary">
 
         <span x-text="selectedLabel ? selectedLabel : placeholder"
@@ -21,8 +22,12 @@
     </button>
 
     {{-- Dropdown Menu --}}
-    <div x-show="open" x-transition.opacity.duration.200ms
-        class="absolute z-[100] w-full mt-1 bg-base-100 border border-base-300 rounded-box shadow-xl max-h-60 flex flex-col overflow-hidden">
+    <div x-ref="dropdown" x-show="open" x-transition.opacity.duration.200ms
+        @if ($overlay)
+            popover="manual" @resize.window="positionDropdown()" @scroll.window.capture="positionDropdown()"
+            @keydown.escape.stop="close(); $refs.trigger.focus()"
+        @endif
+        class="{{ $overlay ? 'fixed inset-auto m-0' : 'absolute z-[100] w-full mt-1' }} bg-base-100 border border-base-300 rounded-box shadow-xl max-h-60 flex flex-col overflow-hidden">
 
         {{-- Search Input --}}
         <div class="p-2 bg-base-100 border-b border-base-200 sticky top-0 z-10">

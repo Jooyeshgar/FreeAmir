@@ -157,10 +157,50 @@
             function inventoryAdjustmentProductSelect(options) {
                 const picker = hideInitialEmptyPickerMessage(makeSelectBox(options), 1);
                 const {
+                    init,
                     selectOption
                 } = picker;
 
                 return Object.assign(picker, {
+                    init() {
+                        init.call(this);
+                        this.$watch('open', open => {
+                            const dropdown = this.$refs.dropdown;
+                            if (open) {
+                                this.positionDropdown();
+                                dropdown.showPopover();
+                                this.$nextTick(() => this.$refs.searchInput.focus({ preventScroll: true }));
+                            } else {
+                                dropdown.hidePopover();
+                            }
+                        });
+                    },
+                    toggle() {
+                        this.open = !this.open;
+                    },
+                    positionDropdown() {
+                        if (!this.open) return;
+
+                        const trigger = this.$refs.trigger;
+                        const dropdown = this.$refs.dropdown;
+                        const rect = trigger.getBoundingClientRect();
+                        const gap = 4;
+                        const width = Math.min(Math.max(rect.width, 224), window.innerWidth - 2 * gap);
+                        const rtl = getComputedStyle(trigger).direction === 'rtl';
+                        const left = Math.max(gap, Math.min(rtl ? rect.right - width : rect.left, window.innerWidth - width - gap));
+                        const roomBelow = window.innerHeight - rect.bottom - 2 * gap;
+                        const roomAbove = rect.top - 2 * gap;
+                        const opensAbove = roomBelow < 240 && roomAbove > roomBelow;
+                        const availableHeight = Math.max(0, opensAbove ? roomAbove : roomBelow);
+
+                        Object.assign(dropdown.style, {
+                            width: width + 'px',
+                            left: left + 'px',
+                            top: opensAbove ? 'auto' : rect.bottom + gap + 'px',
+                            bottom: opensAbove ? window.innerHeight - rect.top + gap + 'px' : 'auto',
+                            maxHeight: Math.min(240, availableHeight) + 'px',
+                        });
+                    },
                     selectOption(option) {
                         if (option.prices) {
                             this.$dispatch('product-prices-selected', {
