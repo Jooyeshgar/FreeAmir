@@ -1,9 +1,9 @@
 <x-card class="min-w-0 max-w-full rounded-2xl w-full" class_body="p-0 pt-0 mt-4">
     <div class="invoice-transactions-scroll max-w-full" x-data="{ selectBoxFactory: inventoryAdjustmentProductSelect }"
         @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
-        <div class="min-h-96 min-w-[60rem]">
+        <div class="min-h-96 min-w-[54rem]">
             <div role="table" aria-label="{{ __('Items') }}"
-                class="[--adjustment-columns:2rem_minmax(9rem,16rem)_minmax(20rem,1fr)_repeat(3,8rem)]">
+                class="[--adjustment-columns:2rem_minmax(9rem,1fr)_minmax(12rem,16rem)_repeat(3,8rem)]">
                 <div role="row"
                     class="grid grid-cols-[var(--adjustment-columns)] items-center gap-2 px-4 pt-3 text-center text-sm text-gray-500">
                     <div role="columnheader"><span aria-hidden="true">*</span><span class="sr-only">#</span></div>
