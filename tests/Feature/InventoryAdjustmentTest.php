@@ -178,10 +178,10 @@ class InventoryAdjustmentTest extends TestCase
     public function test_warehouses_index_links_to_adjustments_when_permitted(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('warehouses.index'));
-        $this->get(route('warehouses.index'))->assertOk()->assertSee(url('/inventory_adjustment'));
+        $this->get(route('warehouses.index'))->assertOk()->assertSee(route('inventory-adjustments.index'));
 
         $this->user->revokePermissionTo('inventory-adjustments.*');
-        $this->get(route('warehouses.index'))->assertOk()->assertDontSee(url('/inventory_adjustment'));
+        $this->get(route('warehouses.index'))->assertOk()->assertDontSee(route('inventory-adjustments.index'));
     }
 
     public function test_english_forms_use_gregorian_dates(): void
@@ -190,9 +190,9 @@ class InventoryAdjustmentTest extends TestCase
         $date = '2026-12-11';
         $draft = $this->createDraft(['date' => $date]);
 
-        $this->get(route('inventory-adjustments.edit', $draft))
-            ->assertOk()->assertSee('type="date" name="date"', false)->assertSee('value="'.$date.'"', false);
-        $this->get(route('inventory-adjustments.index', ['start_date' => $date, 'end_date' => $date]))
+        $this->withSession(['locale' => 'en'])->get(route('inventory-adjustments.edit', $draft))
+            ->assertOk()->assertSee('name="date" value="'.$date.'"', false);
+        $this->withSession(['locale' => 'en'])->get(route('inventory-adjustments.index', ['start_date' => $date, 'end_date' => $date]))
             ->assertOk()->assertSee('type="date" name="start_date"', false)->assertSee('type="date" name="end_date"', false)
             ->assertSee(route('inventory-adjustments.show', $draft));
     }
@@ -551,7 +551,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $purchase->refresh()->status);
         $this->assertEquals(5, $this->stock()->quantity);
 
-        $this->post(route('invoices.inactive.approve'))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inactive.approve'))->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::APPROVED, $first->invoice->refresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $second->invoice->refresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $purchase->refresh()->status);

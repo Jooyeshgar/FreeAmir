@@ -36,7 +36,7 @@ class InventoryAdjustmentService
 
             $invoice = $adjustment?->invoice()->lockForUpdate()->firstOrFail();
             $primary = $invoice?->inventoryAdjustment()->firstOrFail();
-            if ($invoice?->status->isApprovedOrSettled()) {
+            if ($invoice?->status->isApproved()) {
                 throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice first to edit')]);
             }
 
@@ -102,7 +102,7 @@ class InventoryAdjustmentService
             $invoice = $adjustment->invoice()->lockForUpdate()->firstOrFail();
             $lines = $invoice->inventoryAdjustments();
 
-            if ($invoice->status->isApprovedOrSettled() || $lines->whereNotNull('approved_at')->exists()) {
+            if ($invoice->status->isApproved() || $lines->whereNotNull('approved_at')->exists()) {
                 throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice before deleting it.')]);
             }
 
@@ -151,7 +151,7 @@ class InventoryAdjustmentService
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
-            $currentlyPosted = $invoice->status->isApprovedOrSettled();
+            $currentlyPosted = $invoice->status->isApproved();
 
             if ($invoice->status === $status || ($status->isUnapproved() && ! $currentlyPosted)) {
                 return;

@@ -76,7 +76,7 @@ class InventoryAdjustmentController extends Controller
     public function edit(Request $request, InventoryAdjustment $adjustment, SubjectService $subjectService): View
     {
         $adjustment = $adjustment->invoice->inventoryAdjustment;
-        abort_if($adjustment->invoice->status->isApprovedOrSettled(), 403);
+        abort_if($adjustment->invoice->status->isApproved(), 403);
 
         return $this->form($request, $subjectService, $adjustment);
     }
@@ -304,7 +304,7 @@ class InventoryAdjustmentController extends Controller
 
     public function approve(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
-        if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApprovedOrSettled()
+        if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApproved()
             && InvoiceService::getChangeStatusValidation($adjustment->invoice)->hasWarning()) {
             return redirect()->route('inventory-adjustments.show', $adjustment);
         }

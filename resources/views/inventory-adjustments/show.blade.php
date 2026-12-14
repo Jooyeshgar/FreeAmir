@@ -14,8 +14,8 @@
             <div class="mt-2 flex flex-wrap items-center gap-2">
                 <span @class([
                     'badge badge-sm md:badge-md lg:badge-lg h-auto max-w-full whitespace-normal break-words py-1',
-                    'badge-primary' => $invoice->status->isApprovedOrSettled(),
-                    'badge-warning' => !$invoice->status->isApprovedOrSettled(),
+                    'badge-primary' => $invoice->status->isApproved(),
+                    'badge-warning' => !$invoice->status->isApproved(),
                 ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}</span>
                 <span class="badge min-w-0 px-4 py-3 lg:px-6 lg:py-4">
                     {{ __('Grand total') }} ({{ config('amir.currency') ?? __('Rial') }}): {{ formatNumber($invoice->amount) }}
@@ -198,7 +198,7 @@
                     @endif
 
                     @php
-                        $posted = $invoice->status->isApprovedOrSettled();
+                        $posted = $invoice->status->isApproved();
                         $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
                         $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
                         $canChangeInvoice = auth()->user()->canAny(['invoices.change-status', 'invoices.*']);
@@ -252,7 +252,7 @@
                     @endif
 
                     @canany(['inventory-adjustments.edit', 'inventory-adjustments.*'])
-                        @if ($fiscalYearClosed || $invoice->status->isApprovedOrSettled())
+                        @if ($fiscalYearClosed || $invoice->status->isApproved())
                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
                                 <button type="button" class="btn btn-sm lg:btn-md btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit invoice') }}</button>
                             </span>

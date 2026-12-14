@@ -75,9 +75,6 @@ class GroupActionService
                         ]);
                     }
                 }
-                if ($invoice->invoice_type !== InvoiceType::INVENTORY_ADJUSTMENT) {
-                    $this->paymentService->syncInvoiceStatus($invoice->fresh());
-                }
             }
         });
     }

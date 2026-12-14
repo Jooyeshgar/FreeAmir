@@ -131,7 +131,7 @@
                     @forelse ($invoices as $invoice)
                         @php
                             $adjustment = $invoice->inventoryAdjustment;
-                            $posted = $invoice->status->isApprovedOrSettled();
+                            $posted = $invoice->status->isApproved();
                         @endphp
                         <tr class="hover">
                             <td class="px-4 py-2"><x-invoice-bookmark :invoice="$invoice" /></td>
@@ -160,7 +160,7 @@
                             <td class="px-4 py-2">
                                 <span @class([
                                     'badge badge-outline',
-                                    'badge-success' => $invoice->status->isApprovedOrSettled(),
+                                    'badge-success' => $invoice->status->isApproved(),
                                     'badge-warning' => $invoice->status->isApprovedInactive(),
                                     'badge-info' => $invoice->status->isPending(),
                                 ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}

@@ -175,10 +175,10 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::prefix('inventory-adjustments')->name('inventory-adjustments.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::get('/create', 'create')->name('create');
-        Route::get('/search-products', 'searchProducts')->name('search-products');
-        Route::get('/edit/search-products', 'searchProducts')->name('edit-search-products');
-        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects');
-        Route::get('/edit/search-expense-subjects', 'searchExpenseSubjects')->name('edit-search-expense-subjects');
+        Route::get('/search-products', 'searchProducts')->name('search-products')->withoutMiddleware('check-permission')->middleware('check-permission:inventory-adjustments.create');
+        Route::get('/edit/search-products', 'searchProducts')->name('edit-search-products')->withoutMiddleware('check-permission')->middleware('check-permission:inventory-adjustments.edit');
+        Route::get('/search-expense-subjects', 'searchExpenseSubjects')->name('search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:inventory-adjustments.create');
+        Route::get('/edit/search-expense-subjects', 'searchExpenseSubjects')->name('edit-search-expense-subjects')->withoutMiddleware('check-permission')->middleware('check-permission:inventory-adjustments.edit');
         Route::post('/', 'store')->name('store');
         Route::get('/{adjustment}', 'show')->name('show');
         Route::get('/{adjustment}/edit', 'edit')->name('edit');

@@ -31,11 +31,16 @@ class CheckPermission
             ? preg_replace('/\.[^.]+$/', '.*', $routeName)
             : "{$routeName}.*";
         $user = $request->user();
+        $invoiceWildcard = str_starts_with($routeName, 'invoices.')
+            || str_starts_with($routeName, 'inventory-adjustments.')
+                ? $user->can('invoices.*')
+                : false;
         $canEditSentInvoice = in_array($routeName, ['invoices.edit', 'invoices.update'], true) && InvoiceService::canEditSentToMoadian($request->route('invoice'), $user);
 
         if (
             ! $user->can($routeName) &&
             ! $user->can($wildcardPermission) &&
+            ! $invoiceWildcard &&
             ! $canEditSentInvoice
         ) {
             throw UnauthorizedException::forPermissions([$wildcardPermission]);
