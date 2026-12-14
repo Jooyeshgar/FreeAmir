@@ -51,12 +51,11 @@
                     </div>
                     <div x-show="destination === lossDestination"
                         x-data="{
-                            subjectSelectFactory: inventoryAdjustmentExpenseSelect,
                             selectedId: @js($selectedExpenseSubject?->id),
                             selectedName: @js($selectedExpenseSubject?->name),
                             selectedCode: @js($selectedExpenseSubject?->code)
                         }">
-                        <x-subject-select :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
+                        <x-subject-select factory="inventoryAdjustmentExpenseSelect" :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
                             :title="__('Expense account')" placeholder="Expense account" />
                         <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
                             x-bind:disabled="destination !== lossDestination">

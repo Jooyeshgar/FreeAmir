@@ -1,5 +1,6 @@
-<div {{ $attributes->except(['url', 'subjects', 'placeholder', 'disabled', 'class', 'title'])->merge(['class' => 'relative ' . $class]) }}
-    x-data="(typeof subjectSelectFactory === 'undefined' ? makeSubjectSelect : subjectSelectFactory)({
+@props(['factory' => 'makeSubjectSelect'])
+<div {{ $attributes->except(['url', 'subjects', 'placeholder', 'disabled', 'class', 'title', 'factory'])->merge(['class' => 'relative ' . $class]) }}
+    x-data="{{ $factory }}({
         url: '{{ $url }}',
         options: @js($finalLocalOptions),
         placeholder: '{{ $placeholder }}',

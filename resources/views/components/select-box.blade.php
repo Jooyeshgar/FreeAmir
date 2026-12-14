@@ -1,6 +1,6 @@
-@props(['factory' => 'searchSelect'])
+@props(['factory' => 'makeSelectBox'])
 <div {{ $attributes->except(['url', 'options', 'placeholder', 'selectableGroups', 'disabled', 'hint', 'hint2', 'class'])->merge(['class' => 'relative w-full ' . $class]) }}
-    x-data="(typeof selectBoxFactory === 'undefined' ? makeSelectBox : selectBoxFactory)({
+    x-data="{{ $factory }}({
         url: '{{ $url }}',
         options: @js($finalLocalOptions),
         placeholder: '{{ $placeholder }}',

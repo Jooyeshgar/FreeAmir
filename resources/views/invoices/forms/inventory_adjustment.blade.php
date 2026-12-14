@@ -1,5 +1,5 @@
 <x-card class="rounded-2xl w-full" class_body="p-4">
-    <div class="invoice-transactions-scroll max-w-full" x-data="{ selectBoxFactory: inventoryAdjustmentProductSelect }"
+    <div class="invoice-transactions-scroll max-w-full"
         @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
         <div class="min-h-96 w-full min-w-[49rem]">
             <div role="table" aria-label="{{ __('Items') }}"
