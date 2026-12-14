@@ -8,8 +8,10 @@ use App\Services\AiChatLogService;
 use App\Services\AiConfigService;
 use App\Services\AiRateLimitService;
 use App\Services\HomeService;
+use App\Services\OnboardingService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -32,6 +34,7 @@ class HomeController extends Controller
 
     public function __construct(
         private readonly HomeService $service,
+        private readonly OnboardingService $onboardingService,
         private readonly AiConfigService $aiConfigService,
         private readonly AiRateLimitService $aiRateLimitService,
         private readonly AiChatLogService $aiChatLogService,
@@ -77,6 +80,8 @@ class HomeController extends Controller
             abort(403);
         }
 
+        $pendingOnboarding = $hasBusinessPerms ? $this->onboardingService->forUser($user, includeDismissed: true) : null;
+
         $activeFiscalYear = config('active-fiscal-year-id')
             ? FiscalYear::with('company')->find(config('active-fiscal-year-id'))
             : null;
@@ -90,6 +95,7 @@ class HomeController extends Controller
             'canSales' => $canSales,
             'canInventory' => $canInventory,
             'homeVariant' => $homeVariant,
+            'hasPendingOnboarding' => $pendingOnboarding !== null,
             'operationalSummary' => $this->service->operationalSummary($user),
             'aiConfigured' => $canUseAi && $this->aiConfigService->isConfigured(),
             'aiQuota' => $canUseAi && $companyId > 0 ? $this->aiRateLimitService->checkQuota($user, $companyId) : null,
@@ -99,6 +105,7 @@ class HomeController extends Controller
                 : [],
             'employeeRecentRequests' => $this->service->employeeRecentRequests($user),
             'activeFiscalYear' => $activeFiscalYear,
+            'onboarding' => $user->hasDismissedOnboarding() ? null : $pendingOnboarding,
         ];
 
         if ($canUseAi && ($canFinancial || $canSales)) {
@@ -167,5 +174,21 @@ class HomeController extends Controller
             'formattedValue' => formatNumber($value),
             'unit' => config('amir.currency') ?? __('Rial'),
         ]);
+    }
+
+    /**
+     * Permanently dismiss the dashboard onboarding checklist for the authenticated user.
+     */
+    public function dismissOnboarding(Request $request): JsonResponse|RedirectResponse
+    {
+        $request->user()->forceFill([
+            'onboarding_dismissed_at' => now(),
+        ])->save();
+
+        if ($request->expectsJson()) {
+            return response()->json(['dismissed' => true]);
+        }
+
+        return redirect()->route('home');
     }
 }

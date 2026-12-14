@@ -10,6 +10,7 @@ description: "Find guides for recording documents, managing cheques and accounts
 Guides follow the Accounting menu order:
 
 - [Create document](create-document/documents.create.en.md)
+- [Opening document](opening-document/opening-document.en.md)
 - [Document list](document-list/accounting-documents.en.md)
 - [Cheque management](cheque-management/cheques.en.md)
 

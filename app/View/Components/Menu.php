@@ -16,6 +16,8 @@ class Menu extends Component
     /** @var array<int, array{item: MenuItem, children: array}> */
     public array $items = [];
 
+    private array $context = [];
+
     public function __construct(NavigationRegistry $registry, HostContext $hostContext)
     {
         $user = $hostContext->user();
@@ -24,6 +26,7 @@ class Menu extends Component
         }
 
         $context = ['user' => $user, 'fiscal_year_id' => $hostContext->activeFiscalYearId()];
+        $this->context = $context;
         $this->items = $this->filterTree($registry->tree(), $user, $context);
     }
 
@@ -69,6 +72,12 @@ class Menu extends Component
         }
 
         return $item->visible === null || ($item->visible instanceof Closure && ($item->visible)($context));
+    }
+
+    /** Muted items stay visible and clickable but are rendered dimmed. */
+    public function isMuted(MenuItem $item): bool
+    {
+        return $item->muted instanceof Closure && (bool) ($item->muted)($this->context);
     }
 
     public function isActive(MenuItem $item): bool

@@ -160,7 +160,7 @@ class CustomerTest extends TestCase
     {
         $this->customer->update(['type' => CustomerType::INDIVIDUAL, 'phone' => '02112345678']);
         $data = [
-            'name' => $this->customer->name,
+            'name' => 'Converted Customer',
             'group_id' => $this->customerGroup->id,
             'type' => 'legal_entity',
             'personal_code' => '00123456789',

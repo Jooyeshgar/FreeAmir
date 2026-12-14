@@ -87,6 +87,11 @@ class DocumentController extends Controller
 
         $total = count($transactions);
         $document = new Document;
+        if (request()->boolean('opening') && ! Document::where('number', 1)->exists()) {
+            $document->title = __('Opening Document');
+            $document->number = 1;
+            $document->date = FiscalYear::find(getActiveFiscalYear())?->range()[0];
+        }
         $previousDocumentNumber = Document::orderByDesc('number')->first()?->number ?? 0;
 
         return view('documents.create', compact('document', 'previousDocumentNumber', 'subjects', 'transactions', 'total'));

@@ -28,8 +28,15 @@ Route::get('/verify/{id}/{hash}', [Controllers\Auth\RegisterController::class, '
 
 Route::middleware(['auth', 'ensure-feature-enabled:email_verification'])->group(function () {
     Route::get('/about', [Controllers\AboutController::class, 'index'])->name('about');
+    Route::post('/home/onboarding/dismiss', [Controllers\HomeController::class, 'dismissOnboarding'])->name('home.onboarding.dismiss');
     Route::get('/registered-user/company', [Controllers\CompanyController::class, 'createCompanyForRegisteredUser'])->name('registered-user.company.create');
     Route::post('/registered-user/company', [Controllers\CompanyController::class, 'storeCompanyForRegisteredUser'])->name('registered-user.company.store');
+});
+
+Route::middleware(['auth', 'ensure-feature-enabled:email_verification', 'fiscal-year-open'])->prefix('onboarding')->name('onboarding.')->group(function () {
+    Route::get('/', [Controllers\OnboardingWizardController::class, 'show'])->name('wizard');
+    Route::post('/partners', [Controllers\OnboardingWizardController::class, 'storePartner'])->name('partners.store');
+    Route::delete('/partners/{subject}', [Controllers\OnboardingWizardController::class, 'destroyPartner'])->name('partners.destroy');
 });
 
 Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-feature-enabled:email_verification'])->prefix('management')->group(function () {

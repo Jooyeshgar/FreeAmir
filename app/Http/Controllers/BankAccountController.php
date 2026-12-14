@@ -7,6 +7,7 @@ use App\Models;
 use App\Models\Bank;
 use App\Models\FiscalYear;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\OnboardingService;
 use App\Services\SubjectService;
 use Illuminate\Http\Request;
 
@@ -45,6 +46,10 @@ class BankAccountController extends Controller
 
         $bankAccount->subject_id = $bankSubject->id;
         $bankAccount->saveQuietly();
+
+        if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
+            return redirect($returnTo)->with('success', __('Bank Account created successfully.'));
+        }
 
         return redirect()->route('bank-accounts.index')->with('success', __('Bank Account created successfully.'));
     }

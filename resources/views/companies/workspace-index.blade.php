@@ -1,5 +1,6 @@
 <x-app-layout :title="__('Companies')">
     <x-show-message-bags />
+    @include('companies._onboarding-prompt')
     <div class="card bg-base-100 shadow-xl">
         <div class="card-body">
             <div class="flex flex-wrap items-center justify-between gap-3">
