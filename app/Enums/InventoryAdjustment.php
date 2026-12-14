@@ -24,12 +24,12 @@ enum InventoryAdjustment: int
     public function label(): string
     {
         return match ($this) {
-            self::DEFECTIVE => __('معیوب'),
-            self::BROKEN => __('شکسته'),
-            self::LOST => __('گمشده'),
-            self::COUNT_SHORTAGE => __('کسری شمارش'),
-            self::LOSS => __('ثبت زیان قطعی'),
-            self::DAMAGED_WAREHOUSE => __('انبار معیوب'),
+            self::DEFECTIVE => __('Defective'),
+            self::BROKEN => __('Broken'),
+            self::LOST => __('Lost'),
+            self::COUNT_SHORTAGE => __('Count Shortage'),
+            self::LOSS => __('Recognize final loss'),
+            self::DAMAGED_WAREHOUSE => __('Damaged Warehouse'),
         };
     }
 }

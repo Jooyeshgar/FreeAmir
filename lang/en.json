@@ -4267,5 +4267,12 @@
     "انبار معیوب": "Damaged warehouse",
     "Use the inventory adjustment invoice screen.": "Use the inventory adjustment invoice screen.",
     "This invoice cannot be unapproved after subsequent stock movements for this product.": "This invoice cannot be unapproved after subsequent stock movements for this product.",
-    "The original warehouse costs are unavailable for this transfer.": "The original warehouse costs are unavailable for this transfer."
+    "The original warehouse costs are unavailable for this transfer.": "The original warehouse costs are unavailable for this transfer.",
+    "The adjustment date must follow subsequent warehouse transfers.": "The adjustment date must follow subsequent warehouse transfers.",
+    "Defective": "Defective",
+    "Broken": "Broken",
+    "Lost": "Lost",
+    "Count Shortage": "Count Shortage",
+    "Recognize final loss": "Recognize final loss",
+    "Damaged Warehouse": "Damaged Warehouse"
 }

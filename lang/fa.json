@@ -4247,8 +4247,8 @@
     "The approval date must be within the selected fiscal year.": "تاریخ تأیید باید در محدوده سال مالی انتخاب‌شده باشد.",
     "The damaged warehouse is missing in this fiscal year.": "انبار معیوب در این سال مالی تعریف نشده است.",
     "The inventory adjustment amount is outside the supported range.": "مبلغ فاکتور ضایعات خارج از محدوده مجاز است.",
-    "A warehouse with adjustments cannot be deleted.": "انبار دارای سند ضایعات \/ تعدیل موجودی را نمی‌توان حذف کرد.",
-    "A product with adjustments cannot be deleted.": "کالای دارای سند ضایعات \/ تعدیل موجودی را نمی‌توان حذف کرد.",
+    "A warehouse with adjustments cannot be deleted.": "انبار دارای فاکتور ضایعات را نمی‌توان حذف کرد.",
+    "A product with adjustments cannot be deleted.": "کالای دارای فاکتور ضایعات را نمی‌توان حذف کرد.",
     "The attachment could not be saved.": "ذخیره پیوست انجام نشد.",
     "JPG, PNG or PDF up to 10 MB": "تصویر JPG یا PNG یا فایل PDF تا ۱۰ مگابایت",
     "Save draft": "ذخیره پیش‌نویس",
@@ -4261,5 +4261,12 @@
     "Inventory Adjustment List": "فهرست فاکتورهای ضایعات",
     "Use the inventory adjustment invoice screen.": "از صفحه فاکتور ضایعات استفاده کنید.",
     "This invoice cannot be unapproved after subsequent stock movements for this product.": "به دلیل گردش بعدی این کالا در انبار، لغو تأیید این فاکتور ممکن نیست.",
-    "The original warehouse costs are unavailable for this transfer.": "بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست."
+    "The original warehouse costs are unavailable for this transfer.": "بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست.",
+    "Broken": "خراب",
+    "Defective": "معیوب",
+    "Lost": "گمشده",
+    "Recognize final loss": "ثبت زیان نهایی",
+    "Damaged Warehouse": "انبار معیوب",
+    "Count Shortage": "کسری شمارش",
+    "The adjustment date must follow subsequent warehouse transfers.": "تاریخ فاکتور ضایعات باید پس از انتقال‌های بعدی انبار باشد."
 }
