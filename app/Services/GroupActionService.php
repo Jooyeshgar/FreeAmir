@@ -75,6 +75,9 @@ class GroupActionService
                         ]);
                     }
                 }
+                if ($invoice->invoice_type !== InvoiceType::INVENTORY_ADJUSTMENT) {
+                    $this->paymentService->syncInvoiceStatus($invoice->fresh());
+                }
             }
         });
     }
@@ -104,6 +107,9 @@ class GroupActionService
             ])->values()->all();
 
         DB::transaction(function () use ($invoice, $sortedInvoices) {
+            if (collect($sortedInvoices)->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+            }
             $lockedInvoices = collect();
             foreach ($sortedInvoices as $candidate) {
                 // Match the status change's fiscal-year-before-invoice lock order for external references.
@@ -223,9 +229,7 @@ class GroupActionService
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
-            // Match InvoiceService status rules: a SELL depends only on later cost-changing invoices.
-            // Later sales after one of those are still found through it recursively.
-            ->when($invoice->invoice_type === InvoiceType::SELL, fn ($q) => $q->whereIn('invoice_type', InvoiceService::averageCostChangingTypes()))
+            ->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {

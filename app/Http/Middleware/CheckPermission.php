@@ -62,7 +62,8 @@ class CheckPermission
 
         $invoice = $request->route('invoice');
         if ($invoice instanceof Invoice && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            abort_unless($request->routeIs('invoices.show', 'invoices.edit', 'invoices.bookmark'), 404);
+            abort_unless($request->routeIs('invoices.show', 'invoices.edit', 'invoices.bookmark',
+                'invoices.conflicts', 'invoices.conflicts.more', 'invoices.group-action', 'invoices.change-status', 'invoices.approve'), 404);
         }
 
         return $next($request);

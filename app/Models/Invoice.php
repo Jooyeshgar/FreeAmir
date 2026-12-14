@@ -69,7 +69,7 @@ class Invoice extends Model
 
     public function inventoryAdjustment(): HasOne
     {
-        return $this->hasOne(InventoryAdjustment::class);
+        return $this->hasOne(InventoryAdjustment::class)->oldestOfMany();
     }
 
     public function customer()
@@ -85,6 +85,11 @@ class Invoice extends Model
     public function warehouse()
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function inventoryAdjustments(): HasMany
+    {
+        return $this->hasMany(InventoryAdjustment::class)->orderBy('id');
     }
 
     public function items()

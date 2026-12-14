@@ -59,7 +59,7 @@ class InvoiceController extends Controller
     public function index(Request $request)
     {
         if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('invoices.inventory-adjustments.index');
+            return redirect()->route('invoices.inventory-adjustments.index', $request->only('status'));
         }
 
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);

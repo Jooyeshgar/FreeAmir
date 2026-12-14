@@ -402,7 +402,7 @@ class ProductService
         }
 
         $losses = InventoryAdjustment::query()->approvedLosses()
-            ->where('product_id', $product->id)->whereIn('warehouse_id', $warehouseIds)->get();
+            ->where('product_id', $product->id)->whereIn('warehouse_id', $warehouseIds)->with('invoice')->get();
         foreach ($losses as $loss) {
             $quantities[$loss->warehouse_id] -= (float) $loss->quantity;
         }
@@ -418,7 +418,7 @@ class ProductService
 
         $saleWarehouseCosts = null;
         if ($previousVoid === null && $saleQuantity > 0
-            && ! $losses->contains(fn (InventoryAdjustment $loss) => $loss->approved_at->toDateString() >= $sale->date->toDateString())) {
+            && ! $losses->contains(fn (InventoryAdjustment $loss) => $loss->invoice->date->toDateString() >= $sale->date->toDateString())) {
             $saleWarehouseCosts = [];
             foreach (array_unique([$fallbackWarehouseId, (int) $sale->warehouse_id]) as $warehouseId) {
                 $currentQuantity = $quantities[$warehouseId]
@@ -775,9 +775,8 @@ class ProductService
             }
 
             $invoices = Invoice::withoutGlobalScopes()
-                ->where(function ($query) {
-                    $query->where('status', InvoiceStatus::APPROVED);
-                })
+                ->where('status', InvoiceStatus::APPROVED)
+                ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT)
                 ->whereHas('items', function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
                 })
@@ -795,13 +794,16 @@ class ProductService
 
             $losses = InventoryAdjustment::withoutGlobalScopes()->approvedLosses()
                 ->where('fiscal_year_id', $product->fiscal_year_id)->where('product_id', $product->id)
-                ->with('document:id,documentable_id,documentable_type')->orderBy('approved_at')->orderBy('id')->get();
+                ->with(['invoice' => fn ($query) => $query->withoutGlobalScopes()->select('id', 'date', 'document_id')])->get()->sortBy([
+                    fn ($a, $b) => $a->invoice->date <=> $b->invoice->date,
+                    fn ($a, $b) => $a->invoice->document_id <=> $b->invoice->document_id,
+                ])->values();
             $lossIndex = 0;
 
             foreach ($invoices as $invoice) {
                 while (($loss = $losses->get($lossIndex)) && (
-                    $loss->approved_at->toDateString() < $invoice->date->toDateString()
-                    || ($loss->approved_at->isSameDay($invoice->date) && $loss->document?->id < $invoice->document_id)
+                    $loss->invoice->date->toDateString() < $invoice->date->toDateString()
+                    || ($loss->invoice->date->isSameDay($invoice->date) && $loss->invoice->document_id < $invoice->document_id)
                 )) {
                     $quantity -= (float) $loss->quantity;
                     $lossIndex++;

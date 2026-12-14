@@ -2,14 +2,18 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
+use App\Http\Requests\SaveInventoryAdjustmentRequest;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\Warehouse;
 use App\Services\InventoryAdjustmentService;
+use App\Services\InvoiceService;
 use App\Services\SubjectService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -17,7 +21,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -25,10 +28,17 @@ use Throwable;
 
 class InventoryAdjustmentController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
+        $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
+            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment']);
+        $statusFilter = $request->query('status');
+        $status = is_string($statusFilter) ? InvoiceStatus::tryFromName($statusFilter) : null;
+        $query->when($status, fn ($query) => $query->where('status', $status));
+
         return view('inventory-adjustments.index', [
-            'adjustments' => InventoryAdjustment::query()->with(['invoice', 'product', 'warehouse'])->latest('id')->paginate(20),
+            'invoices' => $query->orderByDesc('date')->orderByDesc('number')->paginate(20)->withQueryString(),
+            'status' => $status,
             'fiscalYearClosed' => FiscalYear::findOrFail(getActiveFiscalYear())->isClosed(),
         ]);
     }
@@ -40,18 +50,26 @@ class InventoryAdjustmentController extends Controller
 
     public function edit(Request $request, InventoryAdjustment $adjustment, SubjectService $subjectService): View
     {
-        abort_if($adjustment->approved_at, 403);
+        $adjustment = $adjustment->invoice->inventoryAdjustment;
+        abort_if($adjustment->invoice->status->isApprovedOrSettled(), 403);
 
         return $this->form($request, $subjectService, $adjustment);
     }
 
     private function form(Request $request, SubjectService $subjectService, ?InventoryAdjustment $adjustment = null): View
     {
-        $selectedProduct = Product::with('productGroup')->find(old('product_id', $adjustment?->product_id ?? $request->input('product_id')));
-        $products = Product::with('productGroup')->orderBy('name')->limit(30)->get();
-        if ($selectedProduct && ! $products->contains('id', $selectedProduct->id)) {
-            $products->prepend($selectedProduct);
-        }
+        $invoice = $adjustment?->invoice;
+        $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
+            'product_id' => $item->itemable_id,
+            'quantity' => $item->quantity,
+            'desc' => $item->description,
+        ])->all();
+        $rows = old('transactions', $savedRows ?: [[
+            'product_id' => $request->input('product_id'), 'quantity' => 1, 'desc' => '',
+        ]]);
+        $rows = array_values(array_filter(is_array($rows) ? $rows : [], 'is_array'));
+        $selectedIds = array_filter(array_column($rows, 'product_id'), fn ($id) => filter_var($id, FILTER_VALIDATE_INT));
+        $products = $this->products()->limit(30)->get()->merge($this->products()->whereKey($selectedIds)->get());
 
         $expenseSubjects = $this->expenseSubjects()->limit(15)->get();
         $selectedExpenseId = filter_var(old('expense_subject_id', $adjustment?->expense_subject_id), FILTER_VALIDATE_INT);
@@ -65,11 +83,47 @@ class InventoryAdjustmentController extends Controller
         return view('inventory-adjustments.form', [
             'adjustment' => $adjustment,
             'products' => $products,
-            'selectedProduct' => $selectedProduct,
+            'invoice' => $invoice,
+            'rows' => $rows,
+            'prices' => $products->mapWithKeys(fn (Product $product) => [$product->id => $this->productPrices($product)]),
             'warehouses' => Warehouse::query()->orderBy('name')->get(),
             'expenseSubjectTree' => $this->expenseSubjectTree($expenseSubjects, $subjectService),
             'selectedExpenseSubject' => $selectedExpenseSubject,
         ]);
+    }
+
+    public function searchProducts(Request $request): JsonResponse
+    {
+        $validated = $request->validate(['q' => 'required|string|max:100']);
+        $products = $this->products()->where('name', 'like', '%'.$validated['q'].'%')->limit(30)->get();
+
+        return response()->json($products->isEmpty() ? [] : [[
+            'id' => 'group_products',
+            'headerGroup' => 'product',
+            'options' => $products->map(fn (Product $product) => [
+                'id' => $product->id,
+                'groupId' => $product->productGroup?->id ?? 0,
+                'groupName' => $product->productGroup?->name ?? __('General'),
+                'text' => $product->name,
+                'type' => 'product',
+                'prices' => $this->productPrices($product),
+            ])->groupBy('groupId'),
+        ]]);
+    }
+
+    private function products(): Builder
+    {
+        return Product::query()->with(['productGroup', 'warehouseStocks'])->orderBy('name');
+    }
+
+    private function productPrices(Product $product): array
+    {
+        return [
+            'average' => (float) $product->average_cost,
+            'warehouses' => $product->warehouseStocks->mapWithKeys(fn ($stock) => [
+                $stock->warehouse_id => (float) $stock->average_cost,
+            ])->all(),
+        ];
     }
 
     public function searchExpenseSubjects(Request $request, SubjectService $subjectService): JsonResponse
@@ -111,40 +165,21 @@ class InventoryAdjustmentController extends Controller
         return $subjectService->buildSubjectTreeFromCollection($treeSubjects->sortBy('code', SORT_STRING));
     }
 
-    public function store(Request $request, InventoryAdjustmentService $service): RedirectResponse
+    public function store(SaveInventoryAdjustmentRequest $request, InventoryAdjustmentService $service): RedirectResponse
     {
         return $this->save($request, $service);
     }
 
-    public function update(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    public function update(SaveInventoryAdjustmentRequest $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         abort_if($adjustment->approved_at, 403);
 
         return $this->save($request, $service, $adjustment);
     }
 
-    private function save(Request $request, InventoryAdjustmentService $service, ?InventoryAdjustment $adjustment = null): RedirectResponse
+    private function save(SaveInventoryAdjustmentRequest $request, InventoryAdjustmentService $service, ?InventoryAdjustment $adjustment = null): RedirectResponse
     {
-        $year = getActiveFiscalYear();
-        $data = $request->validate([
-            'product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('fiscal_year_id', $year)],
-            'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
-            'reason' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::reasons())],
-            'destination' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::destinations())],
-            'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,2', 'max:999999999999.99'],
-            'expense_subject_id' => [
-                'exclude_unless:destination,'.AdjustmentOption::LOSS->value, 'required', 'integer',
-                Rule::exists('subjects', 'id')->where(fn ($query) => $query
-                    ->where('fiscal_year_id', $year)
-                    ->where('is_permanent', false)
-                    ->whereIn('type', [SubjectType::DEBTOR->value, SubjectType::BOTH->value])),
-            ],
-            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:10240'],
-        ]);
-
-        if (isset($data['expense_subject_id']) && Subject::findOrFail($data['expense_subject_id'])->children()->exists()) {
-            throw ValidationException::withMessages(['expense_subject_id' => __('Select a valid expense account for this loss.')]);
-        }
+        $data = $request->validated();
 
         unset($data['attachment']);
         $path = null;
@@ -178,22 +213,27 @@ class InventoryAdjustmentController extends Controller
 
     public function show(InventoryAdjustment $adjustment): View
     {
+        $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments.warehouseTransfer.toWarehouse', 'document', 'warehouse']);
+        $adjustment = $invoice->inventoryAdjustment->load(['expenseSubject', 'approver']);
+
         return view('inventory-adjustments.show', [
-            'adjustment' => $adjustment->load(['invoice', 'product', 'warehouse', 'expenseSubject', 'document', 'warehouseTransfer.toWarehouse', 'approver']),
+            'adjustment' => $adjustment,
+            'invoice' => $invoice,
+            'changeStatusValidation' => InvoiceService::getChangeStatusValidation($invoice),
             'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
         ]);
     }
 
     public function approve(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
-        $service->approve($adjustment, $request->user());
+        $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user());
 
         return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
     }
 
     public function unapprove(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
-        $service->unapprove($adjustment);
+        $service->changeStatus($adjustment->invoice, InvoiceStatus::UNAPPROVED, null);
 
         return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
     }

@@ -27,7 +27,7 @@ class WarehouseService
         return $warehouse;
     }
 
-    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null): WarehouseTransfer
+    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null): WarehouseTransfer
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
@@ -46,7 +46,7 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return DB::transaction(function () use ($product, $from, $to, $quantity, $description) {
+        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date) {
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
@@ -78,7 +78,7 @@ class WarehouseService
                 'unit_cost' => $unitCost,
                 'description' => $description,
                 'transferred_by' => auth()->id(),
-                'transferred_at' => now()->toDateString(),
+                'transferred_at' => $date ?? now()->toDateString(),
             ]);
         });
     }

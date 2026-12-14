@@ -128,7 +128,9 @@ class GetProductMovementsTool extends AccountingTool
                         'date' => $event['date'],
                         'jalali_date' => gregorian_to_jalali_date($event['date'], '/', '-') ?: null,
                         'adjustment_id' => $adjustment->id,
-                        'document_id' => $adjustment->document?->id,
+                        'invoice_id' => $adjustment->invoice_id,
+                        'invoice_number' => $adjustment->invoice->number,
+                        'document_id' => $adjustment->invoice->document_id,
                         'type' => __('Inventory Adjustment'),
                         'type_code' => self::ADJUSTMENT_TYPE,
                         'reason' => $adjustment->reason->value,
@@ -310,7 +312,7 @@ class GetProductMovementsTool extends AccountingTool
         }
 
         $adjustments = InventoryAdjustment::query()->where('product_id', $product->id)->whereNotNull('approved_at')
-            ->with(['warehouseTransfer:id,to_warehouse_id', 'document:id,documentable_id,documentable_type'])->get();
+            ->with(['warehouseTransfer:id,to_warehouse_id', 'invoice' => fn ($query) => $query->select('id', 'number', 'date', 'document_id')->withCasts(['number' => 'decimal:2'])])->get();
         foreach ($adjustments as $adjustment) {
             $destinationId = $adjustment->warehouseTransfer?->to_warehouse_id;
             if ($warehouseId !== null && $warehouseId !== $adjustment->warehouse_id && $warehouseId !== $destinationId) {
@@ -328,11 +330,11 @@ class GetProductMovementsTool extends AccountingTool
                 $warehouseId === $destinationId => $adjustment->destination_stock_before,
                 default => $adjustment->source_stock_before,
             };
-            $date = $adjustment->approved_at->toDateString();
+            $date = $adjustment->invoice->date->toDateString();
             $events[$date][] = [
                 'kind' => 'adjustment',
                 'date' => $date,
-                'posting_time' => $adjustment->approved_at->format('H:i:s'),
+                'posting_time' => $adjustment->approved_at->toDateString() === $date ? $adjustment->approved_at->format('H:i:s') : null,
                 'id' => $adjustment->id,
                 'item_id' => 0,
                 'delta' => $delta,

@@ -18,42 +18,55 @@
             <div class="flex flex-wrap items-center gap-3 border-b border-base-200 px-4 py-4 lg:px-5">
                 <h2 class="text-base font-bold text-base-content">{{ __('Inventory Adjustment List') }}</h2>
                 <span class="badge badge-ghost">
-                    {{ localizeNumber($adjustments->total()) }} {{ __('records') }}
+                    {{ localizeNumber($invoices->total()) }} {{ __('records') }}
                 </span>
+                <form method="get" class="flex items-center gap-2">
+                    <label class="sr-only" for="adjustment-status">{{ __('Status') }}</label>
+                    <select class="select select-sm select-bordered" id="adjustment-status" name="status">
+                        <option value="">{{ __('All Statuses') }}</option>
+                        @foreach ([\App\Enums\InvoiceStatus::PENDING, \App\Enums\InvoiceStatus::APPROVED, \App\Enums\InvoiceStatus::UNAPPROVED, \App\Enums\InvoiceStatus::APPROVED_INACTIVE] as $option)
+                            <option value="{{ $option->valueName() }}" @selected($status === $option)>{{ $option->isPending() ? __('Draft') : $option->label() }}</option>
+                        @endforeach
+                    </select>
+                    <button class="btn btn-sm" type="submit">{{ __('Filter') }}</button>
+                </form>
             </div>
             <div class="overflow-x-auto">
                 <table class="table min-w-[52rem]">
                     <thead>
                         <tr>
                             <th>{{ __('Number') }}</th>
-                            <th>{{ __('Product') }}</th>
+                            <th>{{ __('Date') }}</th>
+                            <th>{{ __('Products') }}</th>
                             <th>{{ __('Source Warehouse') }}</th>
-                            <th>{{ __('Quantity') }}</th>
+                            <th>{{ __('Total') }}</th>
                             <th>{{ __('Adjustment reason') }}</th>
                             <th>{{ __('Status') }}</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach ($adjustments as $adjustment)
-                            <tr>
-                                <td><a class="link"
-                                        href="{{ route('invoices.inventory-adjustments.show', $adjustment) }}">{{ formatDocumentNumber($adjustment->invoice->number) }}</a>
+                        @foreach ($invoices as $invoice)
+                            <tr class="hover">
+                                <td>
+                                    <a class="link link-primary font-semibold"
+                                        href="{{ route('invoices.inventory-adjustments.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
                                 </td>
-                                <td>{{ $adjustment->product->name }}</td>
-                                <td>{{ $adjustment->warehouse->name }}</td>
-                                <td>{{ localizeNumber($adjustment->quantity) }}</td>
-                                <td>{{ $adjustment->reason->label() }}</td>
-                                <td>{{ $adjustment->invoice->status->isPending() ? __('Draft') : $adjustment->invoice->status->label() }}</td>
+                                <td>{{ formatDate($invoice->date) }}</td>
+                                <td>{{ $invoice->items->pluck('itemable.name')->implode(app()->getLocale() === 'fa' ? '، ' : ', ') }}</td>
+                                <td>{{ $invoice->warehouse?->name }}</td>
+                                <td>{{ formatNumber($invoice->amount) }}</td>
+                                <td>{{ $invoice->inventoryAdjustment->reason->label() }}</td>
+                                <td>@include('inventory-adjustments.status')</td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
-            @if ($adjustments->isEmpty())
+            @if ($invoices->isEmpty())
                 <p class="px-4 py-8 text-center text-base-content/50">{{ __('No inventory adjustments found.') }}</p>
             @endif
-            @if ($adjustments->hasPages())
-                <div class="border-t border-base-200 px-4 py-4 sm:px-5">{{ $adjustments->links() }}</div>
+            @if ($invoices->hasPages())
+                <div class="border-t border-base-200 px-4 py-4 sm:px-5">{{ $invoices->links() }}</div>
             @endif
         </div>
     </div>

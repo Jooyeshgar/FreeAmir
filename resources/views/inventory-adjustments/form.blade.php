@@ -1,7 +1,11 @@
 <x-app-layout :title="__('Inventory Adjustment')">
     <div class="card bg-base-100 shadow">
         <form method="POST" action="{{ $adjustment ? route('invoices.inventory-adjustments.update', $adjustment) : route('invoices.inventory-adjustments.store') }}" enctype="multipart/form-data"
-            class="card-body gap-5 p-4 sm:p-6" x-data="{ productId: @js((string) $selectedProduct?->id), destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)), lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value) }">
+            class="card-body gap-5 p-4 sm:p-6" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
+                warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
+                destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)),
+                lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value)
+            })" @change="if ($event.target.id === 'warehouse_id') warehouse = $event.target.value">
             @csrf
             @if ($adjustment)
                 @method('PUT')
@@ -11,34 +15,13 @@
                 <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
             </div>
             <x-show-message-bags />
-            <div class="grid gap-4 sm:grid-cols-2">
-                <div x-data="{ searchSelect: inventoryAdjustmentProductSelect }">
-                    <label class="label">{{ __('Product') }}</label>
-                    <x-select-box url="{{ route($adjustment ? 'invoices.inventory-adjustments.edit-search-products' : 'invoices.inventory-adjustments.search-products') }}" :options="[['headerGroup' => 'product', 'options' => $products]]"
-                        x-init="selectedValue = productId ? 'product-' + productId : ''" x-on:selected="productId = $event.detail.id" :placeholder="__('Select Product')" />
-                    <input type="hidden" name="product_id" x-bind:value="productId">
+            <div class="grid items-end gap-4 sm:grid-cols-3">
+                <div class="self-end">
+                    @include('invoices.forms.warehouse-select', [
+                        'warehouseClass' => 'w-full',
+                        'selectedWarehouseIdOverride' => $invoice?->warehouse_id ?? request('warehouse_id'),
+                    ])
                 </div>
-                {{-- Register this script at the same Blade render depth as the two picker components. --}}
-                @php($__env->incrementRender())
-                @push('scripts')
-                    <script>
-                        // Capture the product factory before the subject picker registers the same name.
-                        const inventoryAdjustmentProductFactory = window.searchSelect;
-                    </script>
-                @endpush
-                @php($__env->decrementRender())
-                <div>
-                    <label class="label" for="adjustment-warehouse">{{ __('Source Warehouse') }}</label>
-                    <select class="select select-bordered w-full" id="adjustment-warehouse" name="warehouse_id"
-                        required>
-                        <option value="">{{ __('Source Warehouse') }}</option>
-                        @foreach ($warehouses as $warehouse)
-                            <option value="{{ $warehouse->id }}" @selected((string) old('warehouse_id', $adjustment?->warehouse_id ?? request('warehouse_id')) === (string) $warehouse->id)>{{ $warehouse->name }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-                <x-input name="quantity" :title="__('Quantity')" :value="old('quantity', $adjustment?->quantity)" />
                 <div>
                     <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
                     <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required>
@@ -58,6 +41,10 @@
                         @endforeach
                     </select>
                 </div>
+            </div>
+            @include('invoices.forms.inventory_adjustment')
+
+            <div class="grid gap-4 sm:grid-cols-2">
                 <div x-show="destination === lossDestination" x-cloak
                     x-data="{
                         searchSelect: inventoryAdjustmentExpenseSelect,
@@ -80,6 +67,9 @@
                     <p class="mt-1 text-sm" id="adjustment-file-types">{{ __('JPG, PNG or PDF up to 10 MB') }}</p>
                 </div>
             </div>
+
+            <x-textarea name="description" id="description" title="{{ __('description') }}"
+                :value="old('description', $invoice?->description)" />
             <div class="card-actions justify-end">
                 <a class="btn btn-ghost" href="{{ $adjustment ? route('invoices.inventory-adjustments.show', $adjustment) : route('invoices.inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
                 <button class="btn btn-primary" type="submit">{{ __('Save draft') }}</button>
@@ -89,6 +79,39 @@
 
     @push('scripts')
         <script>
+            function inventoryAdjustmentForm(rows, prices, settings) {
+                let nextKey = 0;
+                const makeRow = (row = {}) => ({ product_id: '', quantity: '1', desc: '', ...row, key: nextKey++ });
+
+                return {
+                    ...settings,
+                    rows: rows.length ? rows.map(makeRow) : [makeRow()],
+                    prices,
+                    addRow() {
+                        this.rows.push(makeRow());
+                    },
+                    selectProduct(row, product) {
+                        row.product_id = product.id;
+                        if (product.prices) this.prices[product.id] = product.prices;
+                    },
+                    unitCost(row) {
+                        const price = this.prices[row.product_id];
+                        if (!price) return 0;
+
+                        const warehouseCost = price.warehouses[this.warehouse] || 0;
+                        return this.destination !== this.lossDestination && warehouseCost > 0
+                            ? warehouseCost : price.average;
+                    },
+                    amount(row) {
+                        const quantity = Number(this.$store.utils.convertToEnglish(String(row.quantity ?? ''))) || 0;
+                        return Math.round(quantity * this.unitCost(row) * 100) / 100;
+                    },
+                    format(value) {
+                        return this.$store.utils.localizeNumber(value.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+                    },
+                };
+            }
+
             function hideInitialEmptyPickerMessage(picker, minQueryLength) {
                 const { get: isEmpty } = Object.getOwnPropertyDescriptor(picker, 'isEmpty');
 

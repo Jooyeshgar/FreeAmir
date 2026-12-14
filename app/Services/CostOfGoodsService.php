@@ -208,9 +208,9 @@ class CostOfGoodsService
 
         $lossQuantity = InventoryAdjustment::query()->approvedLosses()
             ->where('product_id', $invoiceItem->itemable_id)
-            ->where(fn ($query) => $query->whereDate('approved_at', '<', $invoice->date->toDateString())
-                ->orWhere(fn ($sameDay) => $sameDay->whereDate('approved_at', $invoice->date->toDateString())
-                    ->whereHas('document', fn ($document) => $document->where('id', '<', $invoice->document_id))))
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '<', $invoice->date->toDateString())
+                ->orWhere(fn ($sameDay) => $sameDay->whereDate('date', $invoice->date->toDateString())
+                    ->where('document_id', '<', $invoice->document_id)))
             ->sum('quantity');
 
         return $totalIncomingQuantity - $totalOutgoingQuantity - (float) $lossQuantity;

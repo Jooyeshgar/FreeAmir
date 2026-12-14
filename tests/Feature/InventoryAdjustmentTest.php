@@ -232,8 +232,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('invoices.inventory-adjustments.edit', $draft))
             ->assertOk()->assertViewIs('inventory-adjustments.form')
             ->assertSee(route('invoices.inventory-adjustments.update', $draft))
-            ->assertSee('value="2.00"', false);
-        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertNotFound();
+            ->assertViewHas('rows', fn (array $rows) => (float) $rows[0]['quantity'] === 2.0);
 
         $updateUrl = route('invoices.inventory-adjustments.update', $draft);
         $data = [
@@ -277,6 +276,93 @@ class InventoryAdjustmentTest extends TestCase
         $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
         $this->assertEquals(100, $invoice->refresh()->amount);
         $this->assertEquals(4, $this->stock()->quantity);
+    }
+
+    public function test_multiple_products_post_to_one_document_and_appear_in_product_history(): void
+    {
+        $other = Product::factory()->withGroup()->withSubjects()->create(['name' => 'Second product']);
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-10', 4, 60, $other), 'approved');
+
+        $rows = [
+            ['product_id' => $this->product->id, 'quantity' => '۲.۵', 'desc' => 'Broken packaging'],
+            ['product_id' => $other->id, 'quantity' => '5', 'desc' => 'Count shortage'],
+        ];
+        $draft = $this->createDraft(['transactions' => $rows, 'description' => 'Stock count']);
+        $invoice = $draft->invoice;
+        $draft = $invoice->inventoryAdjustment;
+
+        $this->assertEquals(550, $invoice->amount);
+        $this->post(route('invoices.inventory-adjustments.approve', $draft))->assertSessionHasErrors('quantity');
+        $this->assertEquals(5, $this->product->refresh()->quantity);
+        $this->assertEquals(4, $other->refresh()->quantity);
+        $this->assertNull($invoice->refresh()->document_id);
+
+        $rows[1]['quantity'] = '1';
+        $this->put(route('invoices.inventory-adjustments.update', $draft), [
+            'transactions' => $rows,
+            'description' => 'Stock count',
+            'warehouse_id' => $this->warehouse->id,
+            'expense_subject_id' => $this->expense->id,
+            'reason' => AdjustmentOption::DEFECTIVE->value,
+            'destination' => AdjustmentOption::LOSS->value,
+        ])->assertSessionHasNoErrors();
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.change-status'));
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHasNoErrors();
+        $posted = $invoice->refresh()->document;
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->status);
+        $this->assertEquals(310, $invoice->amount);
+        $this->assertEquals(0, $posted->transactions()->sum('value'));
+        $this->assertEquals([-250, 250, -60, 60], $posted->transactions()->orderBy('id')->pluck('value')->map(fn ($value) => (int) $value)->all());
+        $this->assertEquals(2.5, $this->product->refresh()->quantity);
+        $this->assertEquals(3, $other->refresh()->quantity);
+        $this->assertEquals(100, $this->product->average_cost);
+        $this->assertEquals(60, $other->average_cost);
+
+        $this->get(route('invoices.inventory-adjustments.show', $draft))
+            ->assertOk()->assertSee('Broken packaging')->assertSee('Count shortage')->assertSee('Stock count');
+        $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
+        $this->get(route('products.show', $other))->assertOk()->assertSee(route('invoices.show', $invoice));
+        $this->assertEquals(3, ProductService::recalculateQuantity($other));
+
+        $this->post(route('invoices.inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertModelMissing($posted);
+        $this->assertEquals(5, $this->product->refresh()->quantity);
+        $this->assertEquals(4, $other->refresh()->quantity);
+
+        $data = FiscalYearService::exportData($this->year->id);
+        $importedYear = FiscalYearService::importData($data, ['name' => 'Restored stock count', 'fiscal_year' => 1405]);
+        config(['active-fiscal-year-id' => $importedYear->id]);
+        $restored = Invoice::where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->sole();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $restored->status);
+        $this->assertCount(2, $restored->inventoryAdjustments);
+        $this->assertSame(['Broken packaging', 'Count shortage'], $restored->items()->orderBy('id')->pluck('description')->all());
+    }
+
+    public function test_group_actions_reverse_and_reactivate_adjustments_in_invoice_order(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $first = $this->createDraft(['quantity' => 1]);
+        $second = $this->createDraft(['quantity' => 2]);
+        $this->post(route('invoices.inventory-adjustments.approve', $first))->assertSessionHasNoErrors();
+        $this->post(route('invoices.inventory-adjustments.approve', $second))->assertSessionHasNoErrors();
+        $purchase = $this->purchase('2026-12-13', 2, 200);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+
+        $this->get(route('invoices.conflicts', $first->invoice))->assertOk()
+            ->assertSee(route('invoices.show', $second->invoice))->assertSee(route('invoices.show', $purchase));
+        $this->post(route('invoices.group-action', $first->invoice))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $first->invoice->refresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $second->invoice->refresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $purchase->refresh()->status);
+        $this->assertEquals(5, $this->stock()->quantity);
+
+        $this->post(route('invoices.inactive.approve'))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::APPROVED, $first->invoice->refresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $second->invoice->refresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $purchase->refresh()->status);
+        $this->assertEquals(4, $this->stock()->quantity);
+        $this->assertEquals(150, $this->product->refresh()->average_cost);
     }
 
     public function test_unapproving_a_damaged_warehouse_transfer_restores_both_warehouse_costs(): void
@@ -426,8 +512,9 @@ class InventoryAdjustmentTest extends TestCase
             ->sole();
     }
 
-    private function purchase(string $date, int $quantity, int $unitCost): Invoice
+    private function purchase(string $date, int $quantity, int $unitCost, ?Product $product = null): Invoice
     {
+        $product ??= $this->product;
         $customer = Customer::factory()->withGroup()->withSubject()->create();
         $invoice = Invoice::create([
             'number' => Invoice::max('number') + 1,
@@ -444,12 +531,12 @@ class InventoryAdjustmentTest extends TestCase
         InvoiceItem::create([
             'invoice_id' => $invoice->id,
             'itemable_type' => Product::class,
-            'itemable_id' => $this->product->id,
+            'itemable_id' => $product->id,
             'quantity' => $quantity,
             'unit_price' => $unitCost,
             'discount' => 0,
             'amount' => $quantity * $unitCost,
-            'quantity_at' => $this->product->refresh()->quantity,
+            'quantity_at' => $product->refresh()->quantity,
             'vat' => 0,
         ]);
 

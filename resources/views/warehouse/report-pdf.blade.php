@@ -97,8 +97,8 @@
             <tbody>
                 @foreach ($adjustments as $adjustment)
                     <tr>
-                        <td>{{ localizeNumber($adjustment->id) }}</td>
-                        <td>{{ formatDate($adjustment->approved_at) }}</td>
+                        <td>{{ formatDocumentNumber($adjustment->invoice->number) }}</td>
+                        <td>{{ formatDate($adjustment->invoice->date) }}</td>
                         <td>{{ $adjustment->product->name }}</td>
                         <td>{{ $adjustment->warehouse->name }}</td>
                         <td>{{ $adjustment->warehouseTransfer?->toWarehouse?->name ?? $adjustment->destination->label() }}

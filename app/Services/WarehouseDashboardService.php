@@ -82,7 +82,7 @@ class WarehouseDashboardService
         $lastMovementByProduct = $this->lastMovementDates($fiscalStart, $to, $filters['category_id']);
         foreach ($this->adjustmentsBetween($fiscalStart, $to, $products->modelKeys())->approvedLosses()->get() as $loss) {
             $productId = $loss->product_id;
-            $date = $loss->approved_at->toDateString();
+            $date = $loss->invoice->date->toDateString();
             $lastMovementByProduct[$productId] = max($lastMovementByProduct[$productId] ?? $date, $date);
 
             if ($date >= $from->toDateString()) {
@@ -634,8 +634,11 @@ class WarehouseDashboardService
             ]);
 
         $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
-            ->whereDate('approved_at', '>=', $fiscalStart->toDateString())
-            ->with('document:id,documentable_id,documentable_type')->orderBy('approved_at')->orderBy('id')->get()->groupBy('product_id');
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '>=', $fiscalStart->toDateString()))
+            ->with('invoice:id,date,document_id')->get()->sortBy([
+                fn ($a, $b) => $a->invoice->date <=> $b->invoice->date,
+                fn ($a, $b) => $a->invoice->document_id <=> $b->invoice->document_id,
+            ])->groupBy('product_id');
         $quantities = [];
         $productsWithHistory = [];
 
@@ -645,9 +648,9 @@ class WarehouseDashboardService
             if (! isset($productsWithHistory[$productId])) {
                 $firstLoss = $losses->get($productId)?->first();
                 $beforeFirstInvoice = $firstLoss && (
-                    $firstLoss->approved_at->toDateString() < $movement->date
-                    || ($firstLoss->approved_at->toDateString() === $movement->date
-                        && $firstLoss->document?->id < $movement->document_id)
+                    $firstLoss->invoice->date->toDateString() < $movement->date
+                    || ($firstLoss->invoice->date->toDateString() === $movement->date
+                        && $firstLoss->invoice->document_id < $movement->document_id)
                 );
                 $quantities[$productId] = $beforeFirstInvoice ? (float) $firstLoss->stock_before : (float) $movement->quantity_at;
                 $productsWithHistory[$productId] = true;
@@ -744,7 +747,7 @@ class WarehouseDashboardService
         $movement = $this->fiscalYearMovement($fyStart, $now, $products->modelKeys());
         $adjustments = $this->adjustmentsBetween($fyStart, $now, $products->modelKeys())
             ->with(['product:id,name', 'warehouse:id,name', 'warehouseTransfer.toWarehouse:id,name'])
-            ->orderBy('approved_at')->orderBy('id')->get();
+            ->get()->sortBy(fn ($line) => [$line->invoice->date, $line->invoice_id, $line->id])->values();
         foreach ($adjustments as $adjustment) {
             if ($adjustment->warehouse_transfer_id === null) {
                 $movement[$adjustment->product_id] ??= ['in' => 0.0, 'out' => 0.0];
@@ -953,7 +956,9 @@ class WarehouseDashboardService
     private function adjustmentsBetween(Carbon $from, Carbon $to, array $productIds): Builder
     {
         return InventoryAdjustment::query()->whereIn('product_id', $productIds)
-            ->whereBetween('approved_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()]);
+            ->whereNotNull('approved_at')->with('invoice:id,date,number')
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '>=', $from->toDateString())
+                ->whereDate('date', '<=', $to->toDateString()));
     }
 
     private function fiscalYearMovement(Carbon $from, Carbon $to, array $productIds): array

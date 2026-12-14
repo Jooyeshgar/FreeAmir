@@ -31,255 +31,304 @@ class InventoryAdjustmentService
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail(getActiveFiscalYear());
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
 
-            if ($adjustment) {
-                $adjustment = InventoryAdjustment::query()->lockForUpdate()->findOrFail($adjustment->id);
-                if ($adjustment->approved_at !== null) {
-                    throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice first to edit')]);
-                }
-            } else {
-                $adjustment = new InventoryAdjustment;
-                $adjustment->fiscal_year_id = $fiscalYear->id;
-                $adjustment->creator_id = $user->id;
+            $invoice = $adjustment?->invoice()->lockForUpdate()->firstOrFail();
+            $primary = $invoice?->inventoryAdjustment()->firstOrFail();
+            if ($invoice?->status->isApprovedOrSettled()) {
+                throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice first to edit')]);
             }
 
-            $replacedPath = isset($data['attachment_path']) ? $adjustment->attachment_path : null;
-            $adjustment->fill($data + ['expense_subject_id' => null]);
-            if (isset($data['attachment_path'])) {
-                $adjustment->forceFill([
-                    'attachment_path' => $data['attachment_path'],
-                    'attachment_name' => $data['attachment_name'],
+            $replacedPath = isset($data['attachment_path']) ? $primary?->attachment_path : null;
+            $details = collect($data)->only(['warehouse_id', 'reason', 'destination', 'expense_subject_id'])->all()
+                + ['expense_subject_id' => null];
+
+            $invoice ??= new Invoice([
+                'number' => app(InvoiceNumberService::class)->nextNumber(InvoiceType::INVENTORY_ADJUSTMENT, $fiscalYear->id),
+                'invoice_type' => InvoiceType::INVENTORY_ADJUSTMENT,
+                'fiscal_year_id' => $fiscalYear->id,
+                'creator_id' => $user->id,
+                'date' => now()->toDateString(),
+                'status' => InvoiceStatus::PENDING,
+                'vat' => 0,
+            ]);
+            $rows = array_values($data['transactions']);
+            $products = Product::whereKey(array_column($rows, 'product_id'))->get()->keyBy('id');
+            $warehouseCosts = (int) $data['destination'] === AdjustmentOption::DAMAGED_WAREHOUSE->value
+                ? WarehouseProductStock::query()->where('warehouse_id', $data['warehouse_id'])
+                    ->whereIn('product_id', $products->keys())->pluck('average_cost', 'product_id')
+                : collect();
+            $invoice->fill(['warehouse_id' => $data['warehouse_id'], 'description' => $data['description'] ?? null])->save();
+
+            if ($primary) {
+                $invoice->inventoryAdjustments()->whereKeyNot($primary->id)->delete();
+            }
+            $invoice->items()->delete();
+            foreach ($rows as $index => $row) {
+                $line = $index === 0 && $primary ? $primary : new InventoryAdjustment;
+                $line->fill($details + [
+                    'product_id' => $row['product_id'],
+                    'quantity' => $row['quantity'],
                 ]);
+                if (! $line->exists) {
+                    $line->forceFill(['fiscal_year_id' => $fiscalYear->id, 'creator_id' => $user->id]);
+                    $line->invoice()->associate($invoice);
+                }
+                if ($index === 0 && isset($data['attachment_path'])) {
+                    $line->forceFill(collect($data)->only(['attachment_path', 'attachment_name'])->all());
+                }
+                $line->save();
+                $primary ??= $line;
+                $warehouseCost = (float) $warehouseCosts->get($line->product_id);
+                $price = $warehouseCost > 0 ? $warehouseCost : (float) $products[$line->product_id]->average_cost;
+                self::createItem($invoice, $line, $row['desc'] ?? null, $price);
             }
+            $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
 
-            $invoice = $adjustment->exists ? $adjustment->invoice : self::newInvoice($adjustment);
-            $invoice->warehouse_id = $adjustment->warehouse_id;
-            $invoice->save();
-            $adjustment->invoice()->associate($invoice);
-            $adjustment->save();
-
-            return [$adjustment, $replacedPath];
+            return [$primary, $replacedPath];
         }, 5);
     }
 
-    public static function newInvoice(InventoryAdjustment $adjustment, int|float|string|null $number = null): Invoice
+    public static function createItem(Invoice $invoice, InventoryAdjustment $line, ?string $description, float $price): void
     {
-        return new Invoice([
-            'number' => $number ?? app(InvoiceNumberService::class)->nextNumber(InvoiceType::INVENTORY_ADJUSTMENT, $adjustment->fiscal_year_id),
-            'invoice_type' => InvoiceType::INVENTORY_ADJUSTMENT,
-            'fiscal_year_id' => $adjustment->fiscal_year_id,
-            'creator_id' => $adjustment->creator_id,
-            'warehouse_id' => $adjustment->warehouse_id,
-            'date' => $adjustment->approved_at ?? $adjustment->created_at ?? now(),
-            'status' => $adjustment->approved_at ? InvoiceStatus::APPROVED : InvoiceStatus::PENDING,
+        $invoice->items()->create([
+            'itemable_type' => Product::class,
+            'itemable_id' => $line->product_id,
+            'quantity' => $line->quantity,
+            'quantity_at' => $line->stock_before ?? 0,
+            'unit_price' => $price,
+            'amount' => self::lineAmount($line, $price),
+            'description' => $description,
+            'discount' => 0,
             'vat' => 0,
-            'amount' => round((float) $adjustment->quantity * (float) $adjustment->unit_cost, 2),
         ]);
     }
 
-    public function approve(InventoryAdjustment $adjustment, User $user): void
+    private static function lineAmount(InventoryAdjustment $line, float $price): float
     {
-        DB::transaction(function () use ($adjustment, $user): void {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($adjustment->fiscal_year_id);
-            $this->fiscalYearGuard->ensureOpen($fiscalYear);
+        $amount = round((float) $line->quantity * $price, 2);
+        if ($amount < 0 || $amount > 999999999999.99) {
+            throw ValidationException::withMessages(['quantity' => __('The inventory adjustment amount is outside the supported range.')]);
+        }
 
-            $adjustment = InventoryAdjustment::query()->lockForUpdate()->findOrFail($adjustment->id);
-            if ($adjustment->approved_at !== null) {
+        return $amount;
+    }
+
+    private function invoiceAmount(Invoice $invoice): float
+    {
+        return (float) $invoice->items()->sum('amount');
+    }
+
+    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user): void
+    {
+        DB::transaction(function () use ($invoice, $status, $user): void {
+            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
+            $this->fiscalYearGuard->ensureOpen($fiscalYear);
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            $currentlyPosted = $invoice->status->isApprovedOrSettled();
+
+            if ($invoice->status === $status || ($status->isUnapproved() && ! $currentlyPosted)) {
                 return;
             }
 
-            $approvedAt = now();
-            if (! $approvedAt->betweenIncluded(...$fiscalYear->range())) {
-                throw ValidationException::withMessages([
-                    'fiscal_year' => __('The approval date must be within the selected fiscal year.'),
-                ]);
+            if (! in_array($status, [InvoiceStatus::APPROVED, InvoiceStatus::UNAPPROVED, InvoiceStatus::APPROVED_INACTIVE], true)
+                || ($status->isApprovedInactive() && ! $currentlyPosted)) {
+                throw ValidationException::withMessages(['status' => __('Invalid status action.')]);
             }
 
-            $product = $adjustment->product()->lockForUpdate()->firstOrFail();
-            $quantity = (float) $adjustment->quantity;
-            $adjustment->stock_before = $product->quantity;
+            $lines = $invoice->inventoryAdjustments()->with('warehouseTransfer')->lockForUpdate()->get();
+            $productIds = $lines->pluck('product_id');
+            $products = Product::whereKey($productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $decision = InvoiceService::getChangeStatusDecision($invoice, $status);
+            if ($decision->hasErrors()) {
+                throw ValidationException::withMessages(['status' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
+            }
 
-            $document = null;
-            if ($adjustment->destination === AdjustmentOption::DAMAGED_WAREHOUSE) {
-                $destination = Warehouse::query()->where('code', 'DAMAGED')->first();
-                if ($destination === null) {
-                    throw ValidationException::withMessages([
-                        'destination' => __('The damaged warehouse is missing in this fiscal year.'),
-                    ]);
+            if ($status->isApproved()) {
+                if (! $invoice->date->betweenIncluded(...$fiscalYear->range())) {
+                    throw ValidationException::withMessages(['fiscal_year' => __('The approval date must be within the selected fiscal year.')]);
                 }
-
-                $stocks = $this->lockStocks($adjustment, $destination->id);
-                $adjustment->source_cost_before = $stocks->get($adjustment->warehouse_id)?->average_cost;
-                $adjustment->destination_cost_before = $stocks->get($destination->id)?->average_cost ?? $product->average_cost ?? 0;
-
-                $transfer = $this->warehouseService->transfer(
-                    $product, $adjustment->warehouse, $destination, $quantity,
-                    __('Inventory Adjustment').' #'.(int) $adjustment->invoice->number.' · '.$adjustment->reason->label(),
-                );
-                $adjustment->warehouseTransfer()->associate($transfer);
-                $adjustment->unit_cost = $transfer->unit_cost;
-                $stocks = WarehouseProductStock::query()->where('product_id', $product->id)
-                    ->whereIn('warehouse_id', [$adjustment->warehouse_id, $destination->id])->pluck('quantity', 'warehouse_id');
-                $adjustment->source_stock_before = (float) $stocks[$adjustment->warehouse_id] + $quantity;
-                $adjustment->destination_stock_before = (float) $stocks[$destination->id] - $quantity;
+                $this->post($invoice, $lines, $products, $user ?? auth()->user());
             } else {
-                $document = $this->postLoss($adjustment, $product, $quantity, $user, $approvedAt->toDateString());
-            }
-
-            $adjustment->approver()->associate($user);
-            $adjustment->approved_at = $approvedAt;
-            $adjustment->save();
-            $invoice = $adjustment->invoice;
-            $invoice->forceFill([
-                'date' => $approvedAt->toDateString(),
-                'status' => InvoiceStatus::APPROVED,
-                'approver_id' => $user->id,
-                'document_id' => $document?->id,
-                'amount' => round($quantity * (float) $adjustment->unit_cost, 2),
-            ])->save();
-        }, 5);
-    }
-
-    public function unapprove(InventoryAdjustment $adjustment): void
-    {
-        DB::transaction(function () use ($adjustment): void {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($adjustment->fiscal_year_id);
-            $this->fiscalYearGuard->ensureOpen($fiscalYear);
-
-            $adjustment = InventoryAdjustment::query()->lockForUpdate()->findOrFail($adjustment->id);
-            if ($adjustment->approved_at === null) {
-                return;
-            }
-
-            $product = $adjustment->product()->lockForUpdate()->firstOrFail();
-            $transfer = $adjustment->warehouseTransfer;
-            $stocks = $this->lockStocks($adjustment, $transfer?->to_warehouse_id);
-            $source = $stocks->get($adjustment->warehouse_id);
-            $destination = $stocks->get($transfer?->to_warehouse_id);
-            $quantity = (float) $adjustment->quantity;
-            $document = $adjustment->document;
-
-            if (! $source || $this->hasLaterStockMovements($adjustment, $document)
-                || (float) $source->quantity !== round((float) $adjustment->source_stock_before - $quantity, 2)
-                || (float) $product->quantity !== round((float) $adjustment->stock_before - ($transfer ? 0 : $quantity), 2)
-                || ($transfer && (! $destination || (float) $destination->quantity !== round((float) $adjustment->destination_stock_before + $quantity, 2)))) {
-                throw ValidationException::withMessages(['status' => __('This invoice cannot be unapproved after subsequent stock movements for this product.')]);
-            }
-
-            if ($transfer && ($adjustment->source_cost_before === null || $adjustment->destination_cost_before === null)) {
-                throw ValidationException::withMessages(['status' => __('The original warehouse costs are unavailable for this transfer.')]);
-            }
-
-            $source->quantity = $adjustment->source_stock_before;
-            if ($transfer) {
-                $source->average_cost = $adjustment->source_cost_before;
-                $destination->quantity = $adjustment->destination_stock_before;
-                $destination->average_cost = $adjustment->destination_cost_before;
-                $destination->save();
-            } else {
-                $product->increment('quantity', $quantity);
-            }
-            $source->save();
-
-            $adjustment->forceFill([
-                'approved_at' => null,
-                'approver_id' => null,
-                'warehouse_transfer_id' => null,
-                'unit_cost' => null,
-                'stock_before' => null,
-                'source_stock_before' => null,
-                'destination_stock_before' => null,
-                'source_cost_before' => null,
-                'destination_cost_before' => null,
-            ])->save();
-            $adjustment->invoice->forceFill([
-                'status' => InvoiceStatus::UNAPPROVED,
-                'approver_id' => null,
-                'document_id' => null,
-                'amount' => 0,
-            ])->save();
-
-            $transfer?->delete();
-            if ($document) {
-                DocumentService::deleteInventoryAdjustmentPosting($adjustment, $document);
+                $this->reverse($invoice, $lines, $products, $status);
             }
         }, 5);
     }
 
-    private function lockStocks(InventoryAdjustment $adjustment, ?int $destinationId): Collection
+    private function post(Invoice $invoice, Collection $lines, Collection $products, User $user): void
     {
-        $warehouseIds = array_filter([$adjustment->warehouse_id, $destinationId]);
+        $primary = $lines->firstOrFail();
+        $date = $invoice->date->toDateString();
+        if (WarehouseTransfer::query()->whereIn('product_id', $products->keys())->whereDate('transferred_at', '>', $date)->exists()) {
+            throw ValidationException::withMessages(['status' => __('The adjustment date must follow subsequent warehouse transfers.')]);
+        }
+        $approvedAt = now();
+        $isLoss = $primary->destination === AdjustmentOption::LOSS;
+        $destination = $isLoss ? null : Warehouse::query()->where('code', 'DAMAGED')->first();
+        if (! $isLoss && $destination === null) {
+            throw ValidationException::withMessages(['destination' => __('The damaged warehouse is missing in this fiscal year.')]);
+        }
 
-        return WarehouseProductStock::query()
-            ->where('product_id', $adjustment->product_id)
-            ->whereIn('warehouse_id', $warehouseIds)
-            ->orderBy('warehouse_id')->lockForUpdate()->get()->keyBy('warehouse_id');
+        $title = __('Inventory Adjustment').' #'.(int) $invoice->number;
+        $items = $invoice->items()->get()->keyBy('itemable_id');
+        $transactions = [];
+        foreach ($lines as $line) {
+            $product = $products[$line->product_id];
+            $item = $items[$line->product_id];
+            $line->stock_before = $product->quantity;
+            $description = implode(' · ', array_filter([$product->name, $line->reason->label(), $item->description], fn ($value) => filled($value)));
+
+            if ($destination) {
+                $this->postTransfer($line, $product, $destination, $title.' · '.$description, $date);
+            } else {
+                array_push($transactions, ...$this->postLoss($line, $product, $user, $description));
+            }
+
+            $line->approver()->associate($user);
+            $line->approved_at = $approvedAt;
+            $line->save();
+            $item->update([
+                'quantity_at' => $line->stock_before,
+                'unit_price' => $line->unit_cost,
+                'amount' => self::lineAmount($line, (float) $line->unit_cost),
+            ]);
+        }
+
+        $document = $isLoss ? DocumentService::createDocument($user, [
+            'title' => $title,
+            'date' => $date,
+            'fiscal_year_id' => $invoice->fiscal_year_id,
+            'documentable' => $primary,
+            'approved_at' => $approvedAt,
+            'approver_id' => $user->id,
+        ], $transactions) : null;
+
+        $invoice->forceFill([
+            'status' => InvoiceStatus::APPROVED,
+            'approver_id' => $user->id,
+            'document_id' => $document?->id,
+            'amount' => $this->invoiceAmount($invoice),
+        ])->save();
     }
 
-    private function hasLaterStockMovements(InventoryAdjustment $adjustment, ?Document $posting): bool
+    private function postTransfer(InventoryAdjustment $line, Product $product, Warehouse $destination, string $description, string $date): void
     {
-        $at = $adjustment->approved_at;
+        $stocks = $this->lockStocks($line, $destination->id);
+        $source = $stocks->get($line->warehouse_id);
+        $target = $stocks->get($destination->id);
+        $line->source_cost_before = $source?->average_cost;
+        $line->destination_cost_before = $target?->average_cost ?? $product->average_cost ?? 0;
+        $line->source_stock_before = $source?->quantity ?? 0;
+        $line->destination_stock_before = $target?->quantity ?? 0;
 
-        return Invoice::query()
-            ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->whereIn('status', InvoiceStatus::approvedOrSettled())
-            ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class)->where('itemable_id', $adjustment->product_id))
-            ->where(fn ($invoices) => $invoices->whereDate('date', '>', $at)
-                ->orWhereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
-                    ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
-                        ->when($posting, fn ($query) => $query->where('id', '>', $posting->id),
-                            fn ($query) => $query->whereDate('invoices.date', $at)))))
-            ->exists()
-            || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
-                ->whereHas('items', fn ($items) => $items->where('product_id', $adjustment->product_id))
-                ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
-                    ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
-                        ->when($posting, fn ($query) => $query->where('id', '>', $posting->id))))
-                ->exists()
-            || InventoryAdjustment::query()->where('product_id', $adjustment->product_id)->whereKeyNot($adjustment->id)
-                ->where('approved_at', '>=', $at)->exists()
-            || WarehouseTransfer::query()->where('product_id', $adjustment->product_id)
-                ->when($adjustment->warehouse_transfer_id, fn ($transfers, $id) => $transfers->whereKeyNot($id))
-                ->where('created_at', '>=', $at)->exists();
+        $transfer = $this->warehouseService->transfer($product, $line->warehouse, $destination, (float) $line->quantity, mb_substr($description, 0, 1000), $date);
+        $line->warehouseTransfer()->associate($transfer);
+        $line->unit_cost = $transfer->unit_cost;
     }
 
-    private function postLoss(InventoryAdjustment $adjustment, Product $product, float $quantity, User $user, string $date): Document
+    private function postLoss(InventoryAdjustment $line, Product $product, User $user, string $description): array
     {
-        $stock = WarehouseProductStock::query()->where('product_id', $product->id)->where('warehouse_id', $adjustment->warehouse_id)->lockForUpdate()->first();
-
+        $stock = $this->lockStocks($line, null)->get($line->warehouse_id);
+        $quantity = (float) $line->quantity;
         if ($stock === null || (float) $stock->quantity < $quantity || (float) $product->quantity < $quantity) {
             throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
         }
 
-        $expense = $adjustment->expenseSubject;
+        $expense = $line->expenseSubject;
         if ($expense === null || ! $product->inventorySubject || $expense->is($product->inventorySubject) || $expense->is_permanent
             || ! in_array($expense->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $expense->children()->exists()) {
             throw ValidationException::withMessages(['expense_subject_id' => __('Select a valid expense account for this loss.')]);
         }
 
-        $adjustment->unit_cost = $product->average_cost ?? 0;
-        $amount = round($quantity * (float) $adjustment->unit_cost, 2);
-        if ($amount < 0 || $amount > 999999999999.99) {
-            throw ValidationException::withMessages(['quantity' => __('The inventory adjustment amount is outside the supported range.')]);
-        }
-
-        $adjustment->source_stock_before = $stock->quantity;
-        $description = $product->name.' · '.$adjustment->reason->label();
-
-        $document = DocumentService::createDocument($user, [
-            'title' => __('Inventory Adjustment').' #'.(int) $adjustment->invoice->number,
-            'date' => $date,
-            'fiscal_year_id' => $adjustment->fiscal_year_id,
-            'documentable' => $adjustment,
-            'approved_at' => $date,
-            'approver_id' => $user->id,
-        ], [
-            ['subject_id' => $expense->id, 'value' => -$amount, 'desc' => $description, 'user_id' => $user->id],
-            ['subject_id' => $product->inventory_subject_id, 'value' => $amount, 'desc' => $description, 'user_id' => $user->id],
-        ]);
-
+        $line->source_stock_before = $stock->quantity;
+        $line->unit_cost = $product->average_cost ?? 0;
+        $amount = self::lineAmount($line, (float) $line->unit_cost);
         $stock->decrement('quantity', $quantity);
         $product->decrement('quantity', $quantity);
 
-        return $document;
+        return [
+            ['subject_id' => $expense->id, 'value' => -$amount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
+            ['subject_id' => $product->inventory_subject_id, 'value' => $amount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
+        ];
+    }
+
+    private function reverse(Invoice $invoice, Collection $lines, Collection $products, InvoiceStatus $status): void
+    {
+        $document = $invoice->document;
+        foreach ($lines as $line) {
+            $this->reverseLine($line, $products[$line->product_id], $document);
+        }
+
+        $invoice->forceFill(['status' => $status, 'approver_id' => null, 'document_id' => null])->save();
+        if ($document) {
+            DocumentService::deleteInventoryAdjustmentPosting($lines->firstOrFail(), $document);
+        }
+    }
+
+    private function reverseLine(InventoryAdjustment $line, Product $product, ?Document $document): void
+    {
+        $transfer = $line->warehouseTransfer;
+        $stocks = $this->lockStocks($line, $transfer?->to_warehouse_id);
+        $source = $stocks->get($line->warehouse_id);
+        $destination = $stocks->get($transfer?->to_warehouse_id);
+        $quantity = (float) $line->quantity;
+
+        if (! $source || $this->hasLaterExternalMovements($line, $document)
+            || (float) $source->quantity !== round((float) $line->source_stock_before - $quantity, 2)
+            || (float) $product->quantity !== round((float) $line->stock_before - ($transfer ? 0 : $quantity), 2)
+            || ($transfer && (! $destination || (float) $destination->quantity !== round((float) $line->destination_stock_before + $quantity, 2)))) {
+            throw ValidationException::withMessages(['status' => __('This invoice cannot be unapproved after subsequent stock movements for this product.')]);
+        }
+
+        $source->quantity = $line->source_stock_before;
+        if ($transfer) {
+            if ($line->source_cost_before === null || $line->destination_cost_before === null) {
+                throw ValidationException::withMessages(['status' => __('The original warehouse costs are unavailable for this transfer.')]);
+            }
+
+            $source->average_cost = $line->source_cost_before;
+            $destination->quantity = $line->destination_stock_before;
+            $destination->average_cost = $line->destination_cost_before;
+            $destination->save();
+        } else {
+            $product->increment('quantity', $quantity);
+        }
+        $source->save();
+
+        $line->forceFill([
+            'approved_at' => null,
+            'approver_id' => null,
+            'warehouse_transfer_id' => null,
+            'unit_cost' => null,
+            'stock_before' => null,
+            'source_stock_before' => null,
+            'destination_stock_before' => null,
+            'source_cost_before' => null,
+            'destination_cost_before' => null,
+        ])->save();
+
+        $transfer?->delete();
+    }
+
+    private function lockStocks(InventoryAdjustment $line, ?int $destinationId): Collection
+    {
+        return WarehouseProductStock::query()
+            ->where('product_id', $line->product_id)
+            ->whereIn('warehouse_id', array_filter([$line->warehouse_id, $destinationId]))
+            ->orderBy('warehouse_id')->lockForUpdate()->get()->keyBy('warehouse_id');
+    }
+
+    private function hasLaterExternalMovements(InventoryAdjustment $line, ?Document $document): bool
+    {
+        $at = $line->approved_at;
+
+        return AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
+            ->whereHas('items', fn ($items) => $items->where('product_id', $line->product_id))
+            ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
+                ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
+                    ->when($document, fn ($query) => $query->where('id', '>', $document->id))))
+            ->exists()
+            || WarehouseTransfer::query()->where('product_id', $line->product_id)
+                ->when($line->warehouse_transfer_id, fn ($transfers, $id) => $transfers->whereKeyNot($id))
+                ->whereNotIn('id', InventoryAdjustment::query()->whereNotNull('warehouse_transfer_id')->select('warehouse_transfer_id'))
+                ->where('created_at', '>=', $at)->exists();
     }
 }

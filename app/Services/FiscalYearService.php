@@ -78,6 +78,7 @@ use App\Models\WorkSiteContract;
 use Cookie;
 use Exception;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -828,8 +829,11 @@ class FiscalYearService
                 : [];
             $sourceData['inventory_adjustments'] = InventoryAdjustment::withoutGlobalScope(FiscalYearScope::class)
                 ->where('fiscal_year_id', $sourceYearId)->whereIn('product_id', $productIds)
-                ->with('invoice:id,number,status')
-                ->get()->makeHidden(['attachment_path', 'attachment_name', 'invoice_id'])->toArray();
+                ->with(['invoice' => fn ($query) => $query->withoutGlobalScope(FiscalYearScope::class)
+                    ->select('id', 'number', 'status', 'date', 'description')
+                    ->withCasts(['date' => 'date:Y-m-d'])
+                    ->with('items:id,invoice_id,itemable_id,description,unit_price')])
+                ->orderBy('id')->get()->makeHidden(['attachment_path', 'attachment_name', 'invoice_id'])->toArray();
         }
         if (in_array('warehouses', $sections) && ! in_array('products', $sections)) {
             $sourceData['warehouses'] = Warehouse::withoutGlobalScope(FiscalYearScope::class)
@@ -2188,6 +2192,7 @@ class FiscalYearService
         $documentsByAdjustment = collect($documentsData)->where('documentable_type', InventoryAdjustment::class)
             ->keyBy('documentable_id');
 
+        $invoices = [];
         foreach ($adjustmentsData as $data) {
             $product = $mappings['products'][$data['product_id']] ?? null;
             $warehouse = $mappings['warehouses'][$data['warehouse_id']] ?? null;
@@ -2208,21 +2213,44 @@ class FiscalYearService
             $adjustment->expense_subject_id = $mappings['subjects'][$data['expense_subject_id'] ?? null] ?? null;
             $adjustment->warehouse_transfer_id = $transfer;
 
-            $oldDocumentId = $documentsByAdjustment->get($data['id'])['id'] ?? null;
-            $invoice = InventoryAdjustmentService::newInvoice($adjustment, $data['invoice']['number'] ?? $data['id']);
-            $invoice->document_id = $mappings['documents'][$oldDocumentId] ?? null;
-            if ($adjustment->approved_at === null && InvoiceStatus::tryFromName($data['invoice']['status'] ?? null) === InvoiceStatus::UNAPPROVED) {
-                $invoice->status = InvoiceStatus::UNAPPROVED;
+            $source = $data['invoice'] ?? [];
+            $invoiceKey = isset($source['id']) ? 'invoice:'.$source['id'] : 'adjustment:'.$data['id'];
+            if (! isset($invoices[$invoiceKey])) {
+                $invoice = new Invoice([
+                    'number' => $source['number'] ?? $data['id'],
+                    'invoice_type' => InvoiceType::INVENTORY_ADJUSTMENT,
+                    'fiscal_year_id' => $targetYearId,
+                    'warehouse_id' => $warehouse,
+                    'date' => $source['date'] ?? Carbon::parse($adjustment->approved_at ?? $adjustment->created_at)->toDateString(),
+                    'description' => $source['description'] ?? null,
+                    'status' => InvoiceStatus::tryFromName($source['status'] ?? null)
+                        ?? ($adjustment->approved_at ? InvoiceStatus::APPROVED : InvoiceStatus::PENDING),
+                    'vat' => 0,
+                ]);
+                $invoice->saveQuietly();
+                $invoices[$invoiceKey] = $invoice;
             }
-            $invoice->saveQuietly();
+            $invoice = $invoices[$invoiceKey];
             $adjustment->invoice()->associate($invoice);
             $adjustment->save();
 
-            if ($invoice->document_id) {
+            $sourceItem = collect($source['items'] ?? [])->firstWhere('itemable_id', $data['product_id']);
+            InventoryAdjustmentService::createItem(
+                $invoice, $adjustment, $sourceItem['description'] ?? null,
+                (float) ($sourceItem['unit_price'] ?? $adjustment->unit_cost ?? 0),
+            );
+
+            $oldDocumentId = $documentsByAdjustment->get($data['id'])['id'] ?? null;
+            if ($documentId = $mappings['documents'][$oldDocumentId] ?? null) {
+                $invoice->update(['document_id' => $documentId]);
                 Document::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $targetYearId)
-                    ->whereKey($invoice->document_id)
+                    ->whereKey($documentId)
                     ->update(['documentable_type' => InventoryAdjustment::class, 'documentable_id' => $adjustment->id]);
             }
+        }
+
+        foreach ($invoices as $invoice) {
+            $invoice->update(['amount' => $invoice->items()->sum('amount')]);
         }
     }
 

@@ -362,7 +362,8 @@
                         id: opt.id,
                         type: opt.type,
                         text: opt.text,
-                        customer_id: opt.customer_id ?? null
+                        customer_id: opt.customer_id ?? null,
+                        prices: opt.prices
                     });
                 },
 
