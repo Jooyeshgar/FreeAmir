@@ -68,11 +68,13 @@ php artisan mcp:serve
 | `get_product` | جزئیات کامل و موجودی انبارهای یک کالا با شناسه یا کد کالا | `products.show` |
 | `get_product_movements` | گردش فاکتوری یک کالا با شناسه یا کد، موجودی قبل و بعد، تفکیک ماهانه و فروش به‌ازای روز موجود بودن | `invoices.show` |
 | `list_bank_accounts` | حساب‌های بانکی و صندوق‌ها با مانده فعلی | `bank-accounts.index` + `bank-accounts.show` |
+| `get_bank_account` | یک حساب بانکی با شناسه، همراه بانک، شبا، سرفصل و مانده فعلی | `bank-accounts.index` + `bank-accounts.show` |
 | `list_subjects` | سرفصل‌های حسابداری با کد و مانده، قابل جست‌وجو با نام یا کد | `subjects.index` + `reports.trial-balance` |
 | `get_subject_ledger` | گردش یک حساب در بازهٔ تاریخی با مانده جاری | `transactions.index` یا (`reports.ledger` + `reports.result`) |
 | `create_customer` | ایجاد مشتری/طرف‌حساب و سرفصل حسابداری آن | `customers.store` |
 | `update_customer` | ویرایش فیلدهای هویتی و اطلاعات تماس مشتری | `customers.update` |
 | `create_product` | تعریف کالا، قیمت، گروه و سرفصل‌های حسابداری | `products.store` |
+| `create_bank_account` | حساب بانکی و سرفصل حسابداری آن | `bank-accounts.store` |
 | `create_invoice` | ایجاد فاکتور خرید یا فروش تأییدنشده همراه اقلام (و اکستنشن‌های ثبت‌شده در صورت وجود) | `invoices.store` |
 | `approve_invoice` | تأیید صریح فاکتور پیش‌نویس (ثبت سند حسابداری و اعمال تغییرات انبار) | `invoices.approve` |
 | `update_invoice` | تنظیم، تغییر یا پاک‌کردن `external_reference_id` یک فاکتور موجود | `invoices.edit` |
