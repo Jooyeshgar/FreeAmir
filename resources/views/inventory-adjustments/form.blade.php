@@ -1,7 +1,11 @@
-<x-app-layout :title="__('Inventory Adjustment')">
-    <div class="card bg-base-100 shadow">
+@php
+    $title = $adjustment ? __('Edit') . ' ' . __('Inventory Adjustment') . ' #' . formatDocumentNumber($invoice->number) : __('New inventory adjustment');
+@endphp
+
+<x-app-layout :title="$title">
+    <div>
         <form method="POST" action="{{ $adjustment ? route('inventory-adjustments.update', $adjustment) : route('inventory-adjustments.store') }}" enctype="multipart/form-data"
-            class="card-body gap-5 p-4 sm:p-6" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
+            class="card-body min-w-0 gap-4 p-4 sm:p-6 lg:p-8" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
                 warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
                 destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)),
                 lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value)
@@ -11,74 +15,80 @@
                 @method('PUT')
             @endif
             <div class="flex flex-wrap items-center">
-                <h1 class="card-title">{{ __('Inventory Adjustment') }}</h1>
+                <h1 class="card-title">{{ $title }}</h1>
                 <x-user-guide-link source="warehouse/inventory-adjustments/inventory-adjustments.md" />
             </div>
             <x-show-message-bags />
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
-                    <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
-                        :input_value="old('date', formatDate($date))" required />
-                @else
-                    <x-date-picker type="date" name="date" :title="__('Date')" :value="old('date', $date->toDateString())" required />
-                @endif
-                <div class="self-end">
-                    @include('invoices.forms.warehouse-select', [
-                        'warehouseClass' => 'w-full',
-                        'selectedWarehouseIdOverride' => $invoice?->warehouse_id ?? request('warehouse_id'),
-                    ])
+            <x-card class_body="p-4">
+                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
+                        <x-text-input data-jdp input_name="date" id_input="date" :title="__('Date')"
+                            :input_value="old('date', formatDate($date))" required />
+                    @else
+                        <x-date-picker type="date" name="date" :title="__('Date')" :value="old('date', $date->toDateString())" required />
+                    @endif
+                    <div class="min-w-0">
+                        @include('invoices.forms.warehouse-select', [
+                            'warehouseClass' => 'w-full',
+                            'selectedWarehouseIdOverride' => $invoice?->warehouse_id ?? request('warehouse_id'),
+                        ])
+                    </div>
+                    <div>
+                        <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
+                        <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required>
+                            @foreach (\App\Enums\InventoryAdjustment::reasons() as $reason)
+                                <option value="{{ $reason->value }}" @selected((int) old('reason', $adjustment?->reason->value) === $reason->value)>{{ $reason->label() }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="label" for="adjustment-destination">{{ __('Destination') }}</label>
+                        <select class="select select-bordered w-full" id="adjustment-destination" name="destination"
+                            x-model.number="destination">
+                            @foreach (\App\Enums\InventoryAdjustment::destinations() as $destination)
+                                <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value) === $destination->value)>
+                                    {{ $destination->label() }}</option>
+                            @endforeach
+                        </select>
+                    </div>
                 </div>
-                <div>
-                    <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
-                    <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required>
-                        @foreach (\App\Enums\InventoryAdjustment::reasons() as $reason)
-                            <option value="{{ $reason->value }}" @selected((int) old('reason', $adjustment?->reason->value) === $reason->value)>{{ $reason->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-                <div>
-                    <label class="label" for="adjustment-destination">{{ __('Destination') }}</label>
-                    <select class="select select-bordered w-full" id="adjustment-destination" name="destination"
-                        x-model.number="destination">
-                        @foreach (\App\Enums\InventoryAdjustment::destinations() as $destination)
-                            <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value) === $destination->value)>
-                                {{ $destination->label() }}</option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
+            </x-card>
+
             @include('invoices.forms.inventory_adjustment')
 
-            <div class="grid gap-4 sm:grid-cols-2">
-                <div x-show="destination === lossDestination" x-cloak
-                    x-data="{
-                        searchSelect: inventoryAdjustmentExpenseSelect,
-                        selectedId: @js($selectedExpenseSubject?->id),
-                        selectedName: @js($selectedExpenseSubject?->name),
-                        selectedCode: @js($selectedExpenseSubject?->code)
-                    }">
-                    <x-subject-select :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
-                        :title="__('Expense account')" placeholder="Expense account" />
-                    <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
-                        x-bind:disabled="destination !== lossDestination">
+            <x-card class="w-full rounded-2xl" class_body="p-4">
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div x-show="destination === lossDestination" x-cloak
+                        x-data="{
+                            searchSelect: inventoryAdjustmentExpenseSelect,
+                            selectedId: @js($selectedExpenseSubject?->id),
+                            selectedName: @js($selectedExpenseSubject?->name),
+                            selectedCode: @js($selectedExpenseSubject?->code)
+                        }">
+                        <x-subject-select :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
+                            :title="__('Expense account')" placeholder="Expense account" />
+                        <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
+                            x-bind:disabled="destination !== lossDestination">
+                    </div>
+                    <div>
+                        <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
+                        <input class="file-input file-input-bordered w-full" id="adjustment-attachment" name="attachment"
+                            type="file" accept=".jpg,.jpeg,.png,.pdf" aria-describedby="adjustment-file-types">
+                        @if ($adjustment?->attachment_name)
+                            <p class="mt-1 text-sm">{{ $adjustment->attachment_name }}</p>
+                        @endif
+                        <p class="mt-1 text-sm" id="adjustment-file-types">{{ __('JPG, PNG or PDF up to 10 MB') }}</p>
+                    </div>
                 </div>
-                <div>
-                    <label class="label" for="adjustment-attachment">{{ __('Attachment') }}</label>
-                    <input class="file-input file-input-bordered w-full" id="adjustment-attachment" name="attachment"
-                        type="file" accept=".jpg,.jpeg,.png,.pdf" aria-describedby="adjustment-file-types">
-                    @if ($adjustment?->attachment_name)
-                        <p class="mt-1 text-sm">{{ $adjustment->attachment_name }}</p>
-                    @endif
-                    <p class="mt-1 text-sm" id="adjustment-file-types">{{ __('JPG, PNG or PDF up to 10 MB') }}</p>
-                </div>
-            </div>
 
-            <x-textarea name="description" id="description" title="{{ __('description') }}"
-                :value="old('description', $invoice?->description)" />
-            <div class="card-actions justify-end">
-                <a class="btn btn-ghost" href="{{ $adjustment ? route('inventory-adjustments.show', $adjustment) : route('inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
-                <button class="btn btn-primary" type="submit">{{ __('Save draft') }}</button>
+                <x-textarea name="description" id="description" title="{{ __('description') }}"
+                    :value="old('description', $invoice?->description)" />
+            </x-card>
+
+            <div class="mt-4 flex flex-wrap justify-end gap-2">
+                <a class="btn btn-sm lg:btn-md btn-default" href="{{ $adjustment ? route('inventory-adjustments.show', $adjustment) : route('inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
+                <button class="btn btn-sm lg:btn-md btn-primary" type="submit">{{ __('Save draft') }}</button>
             </div>
         </form>
     </div>

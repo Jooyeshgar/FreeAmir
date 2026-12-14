@@ -67,9 +67,9 @@ class InventoryAdjustmentTest extends TestCase
 
     public function test_empty_adjustment_index_shows_the_centered_message_and_guide(): void
     {
-        $this->get('/inventory_adjustment/')
+        $this->get(route('inventory-adjustments.index'))
             ->assertOk()
-            ->assertSee('class="px-4 py-8 text-center text-base-content/50"', false)
+            ->assertSee('<td colspan="8" class="px-4 py-6 text-center text-base-content/50">', false)
             ->assertSee(__('No inventory adjustments found.'))
             ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
     }
@@ -417,7 +417,13 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(60, $other->average_cost);
 
         $this->get(route('inventory-adjustments.show', $draft))
-            ->assertOk()->assertSee('Broken packaging')->assertSee('Count shortage')->assertSee('Stock count');
+            ->assertOk()
+            ->assertSee(__('Issued on :date', ['date' => formatDate($invoice->date)]))
+            ->assertSee(__('Grand total'))
+            ->assertSee(__('Total items: :count', ['count' => localizeNumber(2)]))
+            ->assertSee('Broken packaging')
+            ->assertSee('Count shortage')
+            ->assertSee('Stock count');
         $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
         $this->get(route('products.show', $other))->assertOk()->assertSee(route('invoices.show', $invoice));
         $this->assertEquals(3, ProductService::recalculateQuantity($other));
