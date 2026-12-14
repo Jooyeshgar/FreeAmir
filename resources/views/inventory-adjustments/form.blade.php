@@ -90,10 +90,6 @@
                     addRow() {
                         this.rows.push(makeRow());
                     },
-                    selectProduct(row, product) {
-                        row.product_id = product.id;
-                        if (product.prices) this.prices[product.id] = product.prices;
-                    },
                     unitCost(row) {
                         const price = this.prices[row.product_id];
                         if (!price) return 0;
@@ -123,7 +119,17 @@
             }
 
             function inventoryAdjustmentProductSelect(options) {
-                return hideInitialEmptyPickerMessage(inventoryAdjustmentProductFactory(options), 1);
+                const picker = hideInitialEmptyPickerMessage(inventoryAdjustmentProductFactory(options), 1);
+                const { selectOption } = picker;
+
+                return Object.assign(picker, {
+                    selectOption(option) {
+                        if (option.prices) {
+                            this.$dispatch('product-prices-selected', { id: option.id, prices: option.prices });
+                        }
+                        selectOption.call(this, option);
+                    }
+                });
             }
 
             function inventoryAdjustmentExpenseSelect(options) {

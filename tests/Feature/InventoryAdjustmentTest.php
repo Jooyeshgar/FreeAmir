@@ -425,6 +425,21 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertNull($draft->refresh()->approved_at);
     }
 
+    public function test_invoice_wildcard_grants_adjustment_access_without_allowing_regular_invoice_edits(): void
+    {
+        $draft = $this->createDraft();
+        $this->user->revokePermissionTo('invoices.inventory-adjustments.*');
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.*', 'guard_name' => 'web']));
+
+        $this->get(route('invoices.inventory-adjustments.edit', $draft))->assertOk();
+        $this->getJson(route('invoices.inventory-adjustments.edit-search-products', ['q' => $this->product->name]))
+            ->assertOk()->assertJsonFragment(['average' => 100]);
+
+        $this->put(route('invoices.update', $draft->invoice), [])->assertNotFound();
+        $this->delete(route('invoices.destroy', $draft->invoice))->assertNotFound();
+        $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
+    }
+
     public function test_fiscal_year_round_trip_preserves_adjustments_and_their_postings(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);

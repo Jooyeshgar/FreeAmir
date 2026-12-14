@@ -1,3 +1,8 @@
+---
+title: "Inventory adjustments"
+description: "Create and approve an inventory adjustment to write off goods or transfer them to the damaged warehouse."
+---
+
 # Inventory adjustments
 
 [Back to the warehouse guides](../README.en.md)

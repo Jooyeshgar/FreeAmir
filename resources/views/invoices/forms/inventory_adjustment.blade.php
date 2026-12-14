@@ -3,7 +3,8 @@
         <h2 id="adjustment-items" class="font-semibold">{{ __('Products') }}</h2>
     </div>
 
-    <div class="divide-y divide-base-300" x-data="{ searchSelect: inventoryAdjustmentProductSelect }">
+    <div class="divide-y divide-base-300" x-data="{ searchSelect: inventoryAdjustmentProductSelect }"
+        @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
         <template x-for="(row, index) in rows" :key="row.key">
             <div class="grid items-end gap-3 p-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,2fr)_minmax(10rem,2fr)_1fr_1fr_1fr_auto]">
                 <div class="min-w-0">
@@ -11,7 +12,7 @@
                     <x-select-box url="{{ route($adjustment ? 'invoices.inventory-adjustments.edit-search-products' : 'invoices.inventory-adjustments.search-products') }}"
                         :options="[['headerGroup' => 'product', 'options' => $products]]"
                         x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
-                        @selected="selectProduct(row, $event.detail)" :placeholder="__('Select Product')" />
+                        @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
                     <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
                 </div>
                 <label class="form-control">

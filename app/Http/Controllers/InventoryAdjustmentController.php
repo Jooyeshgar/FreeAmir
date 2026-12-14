@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\InventoryAdjustment as AdjustmentOption;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
-use App\Http\Requests\SaveInventoryAdjustmentRequest;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
@@ -21,7 +21,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Validator as RequestValidator;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
@@ -165,21 +168,21 @@ class InventoryAdjustmentController extends Controller
         return $subjectService->buildSubjectTreeFromCollection($treeSubjects->sortBy('code', SORT_STRING));
     }
 
-    public function store(SaveInventoryAdjustmentRequest $request, InventoryAdjustmentService $service): RedirectResponse
+    public function store(Request $request, InventoryAdjustmentService $service): RedirectResponse
     {
         return $this->save($request, $service);
     }
 
-    public function update(SaveInventoryAdjustmentRequest $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    public function update(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         abort_if($adjustment->approved_at, 403);
 
         return $this->save($request, $service, $adjustment);
     }
 
-    private function save(SaveInventoryAdjustmentRequest $request, InventoryAdjustmentService $service, ?InventoryAdjustment $adjustment = null): RedirectResponse
+    private function save(Request $request, InventoryAdjustmentService $service, ?InventoryAdjustment $adjustment = null): RedirectResponse
     {
-        $data = $request->validated();
+        $data = $this->validateDraft($request);
 
         unset($data['attachment']);
         $path = null;
@@ -209,6 +212,51 @@ class InventoryAdjustmentController extends Controller
         }
 
         return redirect()->route('invoices.inventory-adjustments.show', $adjustment);
+    }
+
+    private function validateDraft(Request $request): array
+    {
+        $rows = $request->input('transactions');
+        if (! $request->has('transactions') && $request->has('product_id')) {
+            $rows = [$request->only(['product_id', 'quantity'])];
+        }
+        if (is_array($rows)) {
+            foreach ($rows as $index => $row) {
+                if (is_array($row) && is_string($row['quantity'] ?? null)) {
+                    $rows[$index]['quantity'] = toEnglish($row['quantity']);
+                }
+            }
+        }
+
+        $year = getActiveFiscalYear();
+        $validator = Validator::make(array_replace($request->all(), ['transactions' => $rows]), [
+            'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
+            'reason' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::reasons())],
+            'destination' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::destinations())],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'transactions' => ['required', 'array', 'min:1', 'max:100'],
+            'transactions.*' => ['required', 'array:product_id,quantity,desc'],
+            'transactions.*.product_id' => ['required', 'integer', 'distinct', Rule::exists('products', 'id')->where('fiscal_year_id', $year)],
+            'transactions.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,2', 'max:99999999.99'],
+            'transactions.*.desc' => ['nullable', 'string', 'max:2000'],
+            'expense_subject_id' => [
+                'exclude_unless:destination,'.AdjustmentOption::LOSS->value, 'required', 'integer',
+                Rule::exists('subjects', 'id')->where(fn ($query) => $query
+                    ->where('fiscal_year_id', $year)
+                    ->where('is_permanent', false)
+                    ->whereIn('type', [SubjectType::DEBTOR->value, SubjectType::BOTH->value])),
+            ],
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:10240'],
+        ]);
+        $validator->after(function (RequestValidator $validator) use ($request): void {
+            $id = $request->input('expense_subject_id');
+            if ($id && (int) $request->input('destination') === AdjustmentOption::LOSS->value
+                && ! $validator->errors()->has('expense_subject_id') && Subject::find($id)?->children()->exists()) {
+                $validator->errors()->add('expense_subject_id', __('Select a valid expense account for this loss.'));
+            }
+        });
+
+        return $validator->validate();
     }
 
     public function show(InventoryAdjustment $adjustment): View

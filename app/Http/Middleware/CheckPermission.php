@@ -2,8 +2,6 @@
 
 namespace App\Http\Middleware;
 
-use App\Enums\InvoiceType;
-use App\Models\Invoice;
 use App\Services\InvoiceService;
 use Closure;
 use Illuminate\Http\Request;
@@ -35,13 +33,9 @@ class CheckPermission
         $user = $request->user();
         $canEditSentInvoice = in_array($routeName, ['invoices.edit', 'invoices.update'], true) && InvoiceService::canEditSentToMoadian($request->route('invoice'), $user);
 
-        $canManageAdjustmentInvoices = str_starts_with($routeName, 'invoices.inventory-adjustments.')
-            && $user->can('invoices.*');
-
         if (
             ! $user->can($routeName) &&
             ! $user->can($wildcardPermission) &&
-            ! $canManageAdjustmentInvoices &&
             ! $canEditSentInvoice
         ) {
             throw UnauthorizedException::forPermissions([$wildcardPermission]);
@@ -58,12 +52,6 @@ class CheckPermission
             if (! $tokenAllowsRoute) {
                 throw UnauthorizedException::forPermissions([$wildcardPermission]);
             }
-        }
-
-        $invoice = $request->route('invoice');
-        if ($invoice instanceof Invoice && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            abort_unless($request->routeIs('invoices.show', 'invoices.edit', 'invoices.bookmark',
-                'invoices.conflicts', 'invoices.conflicts.more', 'invoices.group-action', 'invoices.change-status', 'invoices.approve'), 404);
         }
 
         return $next($request);
