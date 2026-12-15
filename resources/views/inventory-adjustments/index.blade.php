@@ -31,14 +31,36 @@
         <div class="card-actions flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
             <form method="get" action="{{ route('inventory-adjustments.index') }}" class="min-w-0 flex-1">
                 @php
-                    $dateInputType = in_array(app()->getLocale(), ['fa', 'fa_IR'], true) ? 'text' : 'date';
+                    $isPersianLocale = in_array(app()->getLocale(), ['fa', 'fa_IR'], true);
                 @endphp
                 <div class="grid grid-cols-2 items-end gap-2 sm:grid-cols-4 lg:flex lg:flex-wrap">
                     <div class="min-w-0 [&_.input]:input-sm">
-                        <x-date-picker :type="$dateInputType" name="start_date" :title="__('Start date')" :value="request('start_date')" />
+                        @if ($isPersianLocale)
+                            <x-date-picker name="start_date" :title="__('Start date')" :value="request('start_date')" />
+                        @else
+                            <fieldset class="w-full">
+                                <label class="label" for="start_date">{{ __('Start date') }}</label>
+                                <input type="date" name="start_date" id="start_date"
+                                    class="input input-sm border-slate-400 w-full max-w-full max-h-10" value="{{ request('start_date') }}">
+                                @error('start_date')
+                                    <span class="label text-xs text-rose-700">{{ $message }}</span>
+                                @enderror
+                            </fieldset>
+                        @endif
                     </div>
                     <div class="min-w-0 [&_.input]:input-sm">
-                        <x-date-picker :type="$dateInputType" name="end_date" :title="__('End date')" :value="request('end_date')" />
+                        @if ($isPersianLocale)
+                            <x-date-picker name="end_date" :title="__('End date')" :value="request('end_date')" />
+                        @else
+                            <fieldset class="w-full">
+                                <label class="label" for="end_date">{{ __('End date') }}</label>
+                                <input type="date" name="end_date" id="end_date"
+                                    class="input input-sm border-slate-400 w-full max-w-full max-h-10" value="{{ request('end_date') }}">
+                                @error('end_date')
+                                    <span class="label text-xs text-rose-700">{{ $message }}</span>
+                                @enderror
+                            </fieldset>
+                        @endif
                     </div>
                     <div class="min-w-0">
                         <label class="sr-only" for="adjustment-status">{{ __('Status') }}</label>

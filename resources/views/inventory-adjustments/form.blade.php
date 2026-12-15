@@ -21,9 +21,18 @@
             <x-show-message-bags />
             <x-card class_body="p-4">
                 <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                    <x-text-input data-jdp title="{{ __('date') }}" input_name="date" placeholder="{{ __('date') }}" readonly
-                        input_value="{{ old('date') ?? convertToJalali($invoice->date ?? now(), true) }}"
-                        label_text_class="text-gray-500 text-nowrap" input_class="datePicker"></x-text-input>
+                    @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
+                        <x-text-input data-jdp title="{{ __('date') }}" input_name="date" placeholder="{{ __('date') }}" readonly
+                            input_value="{{ old('date') ?? convertToJalali($invoice->date ?? $date, true) }}"
+                            label_text_class="text-gray-500 text-nowrap" input_class="datePicker"></x-text-input>
+                    @else
+                        <fieldset class="w-full">
+                            <label class="label" for="date">{{ __('date') }}</label>
+                            <input type="date" name="date" id="date"
+                                class="input border-slate-400 w-full max-w-full max-h-10"
+                                value="{{ old('date') ?? convertToJalali($invoice->date ?? $date, true) }}" required>
+                        </fieldset>
+                    @endif
                     <div class="min-w-0">
                         @include('invoices.forms.warehouse-select', [
                             'warehouseClass' => 'w-full',

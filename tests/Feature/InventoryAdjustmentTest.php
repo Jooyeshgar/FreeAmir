@@ -192,7 +192,7 @@ class InventoryAdjustmentTest extends TestCase
         $draft = $this->createDraft(['date' => $date]);
 
         $this->withSession(['locale' => 'en'])->get(route('inventory-adjustments.edit', $draft))
-            ->assertOk()->assertSee('name="date" value="'.$date.'"', false);
+            ->assertOk()->assertSee('type="date" name="date"', false)->assertSee('value="'.$date.'"', false);
         $this->withSession(['locale' => 'en'])->get(route('inventory-adjustments.index', ['start_date' => $date, 'end_date' => $date]))
             ->assertOk()->assertSee('type="date" name="start_date"', false)->assertSee('type="date" name="end_date"', false)
             ->assertSee(route('inventory-adjustments.show', $draft));

@@ -23,7 +23,7 @@
             @endif
         </div>
     @endif
-    <input {{ $attributes->whereStartsWith('x-')->merge() }} @if ($type !== 'date') data-jdp @endif title="{{ $title }}" type="{{ $type }}" name="{{ $name }}"
+    <input {{ $attributes->whereStartsWith('x-')->merge() }} data-jdp title="{{ $title }}" type="{{ $type }}" name="{{ $name }}"
         id="{{ $name }}" value="{{ $value ?? '' }}" placeholder="{{ $placeholder ?? '' }}"
         class="input {{ $bordered ? 'border-slate-400' : 'input-ghost' }} w-full max-w-full max-h-10" {{ $required ? 'required' : '' }} {{ $disabled ? 'disabled' : '' }}
         {!! $model_name ? "x-model=\"$model_name\"" : '' !!} {{ $readonly ? 'readonly' : '' }} />
@@ -43,10 +43,8 @@
         @endif
     @endif
 </fieldset>
-@if ($type !== 'date')
-    @pushOnce('scripts')
-        <script type="module">
-            jalaliDatepicker.startWatch();
-        </script>
-    @endpushOnce
-@endif
+@pushOnce('scripts')
+    <script type="module">
+        jalaliDatepicker.startWatch();
+    </script>
+@endpushOnce
