@@ -238,14 +238,14 @@ class CostOfGoodsService
             ->whereNotNull('inventory_adjustments.product_cost_before')
             ->where(function ($query) use ($invoice, $postingId) {
                 $date = $invoice->date->toDateString();
-                $query->where('invoices.date', '<', $date)
-                    ->orWhere(fn ($sameDay) => $sameDay->where('invoices.date', $date)
+                $query->whereDate('invoices.date', '<', $date)
+                    ->orWhere(fn ($sameDay) => $sameDay->whereDate('invoices.date', $date)
                         ->where($postingId === null ? 'invoices.id' : 'invoices.document_id', '<', $postingId ?? $invoice->id));
             })
             ->when($previousInvoice, function ($query, Invoice $previous) {
                 $date = $previous->date->toDateString();
-                $query->where(fn ($later) => $later->where('invoices.date', '>', $date)
-                    ->orWhere(fn ($sameDay) => $sameDay->where('invoices.date', $date)
+                $query->where(fn ($later) => $later->whereDate('invoices.date', '>', $date)
+                    ->orWhere(fn ($sameDay) => $sameDay->whereDate('invoices.date', $date)
                         ->where($previous->document_id === null ? 'invoices.id' : 'invoices.document_id', '>', $previous->document_id ?? $previous->id)));
             })
             ->orderByDesc('invoices.date')

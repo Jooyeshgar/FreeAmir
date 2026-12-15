@@ -27,6 +27,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -338,13 +339,16 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(3, $purchase->items()->sole()->quantity_at);
     }
 
-    public function test_loss_reconciles_warehouse_value_and_inventory_account_when_averages_differ(): void
+    #[TestWith(['2026-12-12'], 'loss on the previous day')]
+    #[TestWith(['2026-12-13'], 'loss on the same day')]
+    public function test_loss_reconciles_warehouse_value_and_inventory_account_when_averages_differ(string $lossDate): void
     {
         $otherWarehouse = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
         $purchase = $this->purchase('2026-12-11', 5, 200, warehouse: $otherWarehouse);
         (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
         $this->assertEquals(150, $this->product->refresh()->average_cost);
-        $draft = $this->createDraft();
+        $draft = $this->createDraft(['date' => formatDate($lossDate)]);
+        $this->assertSame($lossDate, $draft->invoice->date->toDateString());
         $this->assertEquals(100, $draft->invoice->items()->sole()->unit_price);
 
         $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
