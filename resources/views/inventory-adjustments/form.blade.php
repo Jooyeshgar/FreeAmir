@@ -125,10 +125,7 @@
                         const price = this.prices[row.product_id];
                         if (!price) return 0;
 
-                        const warehouseCost = price.warehouses[this.warehouse];
-                        if (this.destination === this.lossDestination) return warehouseCost ?? price.average;
-
-                        return warehouseCost > 0 ? warehouseCost : price.average;
+                        return price.warehouses[this.warehouse] ?? price.average;
                     },
                     amount(row) {
                         const quantity = Number(this.$store.utils.convertToEnglish(String(row.quantity ?? ''))) || 0;

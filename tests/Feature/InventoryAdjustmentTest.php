@@ -380,18 +380,94 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertWarehouseAndLedgerValue(1300, $otherWarehouse);
     }
 
-    public function test_dashboard_applies_approved_loss_on_its_invoice_date(): void
+    public function test_dashboard_and_report_apply_approved_loss_on_its_invoice_date(): void
     {
+        $this->product->update(['quantity_warning' => 3]);
         $draft = $this->createDraft(['date' => formatDate(now()->addDays(2))]);
         $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
         $this->assertEquals(3, $this->stock()->quantity);
         $dashboard = app(WarehouseDashboardService::class);
         $before = $dashboard->dashboard(['period' => 'month'])['summary'];
         $this->assertEquals([5, 500], [$before['total_stock_quantity'], $before['total_inventory_value']]);
+        $reportBefore = $dashboard->report(['min_quantity' => 5]);
+        $row = $reportBefore['rows']->sole();
+        $this->assertEquals([5, 5, 0, 500], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['outbound'], $row['inventory_account']]);
+        $this->assertEmpty($reportBefore['adjustments']);
+        $this->assertEmpty($dashboard->report(['need_order' => true])['rows']);
 
         $this->travel(2)->days();
         $onDate = $dashboard->dashboard(['period' => 'month'])['summary'];
         $this->assertEquals([3, 300], [$onDate['total_stock_quantity'], $onDate['total_inventory_value']]);
+        $reportOnDate = $dashboard->report(['need_order' => true]);
+        $row = $reportOnDate['rows']->sole();
+        $this->assertEquals([3, 3, 2, 300], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['outbound'], $row['inventory_account']]);
+        $this->assertTrue($reportOnDate['adjustments']->sole()->is($draft));
+        $this->assertEmpty($dashboard->report(['min_quantity' => 5])['rows']);
+    }
+
+    public function test_warehouse_report_applies_both_sides_of_a_future_damaged_transfer_on_its_invoice_date(): void
+    {
+        $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        $draft = $this->createDraft([
+            'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value,
+            'date' => formatDate(now()->addDay()),
+        ]);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $report = app(WarehouseDashboardService::class);
+        $row = $report->report()['rows']->sole();
+        $this->assertEquals([5, 5, 0, 500], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['warehouse_'.$damaged->id], $row['inventory_account']]);
+
+        $this->travel(1)->days();
+        $onDate = $report->report();
+        $row = $onDate['rows']->sole();
+        $this->assertEquals([5, 3, 2, 500], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['warehouse_'.$damaged->id], $row['inventory_account']]);
+        $this->assertTrue($onDate['adjustments']->sole()->is($draft));
+    }
+
+    public function test_warehouse_report_applies_a_future_purchase_on_its_invoice_date(): void
+    {
+        $purchase = $this->purchase(now()->addDay()->toDateString(), 2, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $report = app(WarehouseDashboardService::class);
+        $row = $report->report()['rows']->sole();
+        $this->assertEquals([5, 5, 5, 500], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['inbound'], $row['inventory_account']]);
+
+        $this->travel(1)->days();
+        $row = $report->report()['rows']->sole();
+        $this->assertEquals([7, 7, 7, 700], [$row['stock'], $row['warehouse_'.$this->warehouse->id], $row['inbound'], $row['inventory_account']]);
+    }
+
+    public function test_movements_use_document_order_for_a_purchase_and_loss_posted_in_the_same_second(): void
+    {
+        $purchase = $this->purchase(now()->toDateString(), 2, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $draft = $this->createDraft(['quantity' => 7]);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+
+        $this->travel(1)->days();
+        $nextPurchase = $this->purchase(now()->toDateString(), 1, 100);
+        (new InvoiceService)->changeInvoiceStatus($nextPurchase, 'approved');
+        $movements = $this->movements($this->warehouse, ['buy', 'inventory_adjustment'])->keyBy('invoice_id');
+        $this->assertEquals([5, 7], [$movements[$purchase->id]['stock_before'], $movements[$purchase->id]['stock_after']]);
+        $this->assertEquals([7, 0], [$movements[$draft->invoice_id]['stock_before'], $movements[$draft->invoice_id]['stock_after']]);
+        $this->assertEquals([0, 1], [$movements[$nextPurchase->id]['stock_before'], $movements[$nextPurchase->id]['stock_after']]);
+    }
+
+    public function test_ambiguous_movement_order_carries_the_net_quantity_into_the_next_day(): void
+    {
+        Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        $purchase = $this->purchase(now()->toDateString(), 2, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $draft = $this->createDraft(['quantity' => 7, 'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+
+        $this->travel(1)->days();
+        $nextPurchase = $this->purchase(now()->toDateString(), 1, 100);
+        (new InvoiceService)->changeInvoiceStatus($nextPurchase, 'approved');
+        $movements = $this->movements($this->warehouse, ['buy', 'inventory_adjustment'])->keyBy('invoice_id');
+        $this->assertSame('ambiguous', $movements[$purchase->id]['stock_source']);
+        $this->assertNull($movements[$draft->invoice_id]['stock_after']);
+        $this->assertEquals([0, 1], [$movements[$nextPurchase->id]['stock_before'], $movements[$nextPurchase->id]['stock_after']]);
     }
 
     public function test_damaged_transfer_preserves_value_and_product_quantity(): void
@@ -414,6 +490,25 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(2, $this->movements($damaged)->sole()['stock_delta']);
         $this->assertEquals(0, $this->movements()->sole()['stock_delta']);
 
+    }
+
+    public function test_damaged_transfer_keeps_zero_cost_stock_at_zero_without_changing_the_inventory_account(): void
+    {
+        $freeStock = Warehouse::create(['name' => 'Zero cost stock', 'code' => 'FREE']);
+        $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        $purchase = $this->purchase('2026-12-11', 5, 0, warehouse: $freeStock);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $this->assertWarehouseAndLedgerValue(500, $freeStock);
+
+        $draft = $this->createDraft(['warehouse_id' => $freeStock->id, 'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $this->assertEquals(0, $draft->invoice->amount);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+
+        $this->assertEquals(0, $draft->refresh()->warehouseTransfer->unit_cost);
+        $this->assertNull($draft->invoice->document_id);
+        $this->assertEquals([3, 0], [$this->stock($freeStock)->quantity, $this->stock($freeStock)->average_cost]);
+        $this->assertEquals([2, 0], [$this->stock($damaged)->quantity, $this->stock($damaged)->average_cost]);
+        $this->assertWarehouseAndLedgerValue(500, $freeStock);
     }
 
     public function test_adjustment_invoice_has_dedicated_views_and_can_be_edited_after_unapproval(): void
@@ -592,7 +687,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
-        $this->assertEquals(93.33, $this->stock($damaged)->average_cost);
+        $this->assertEquals(26.67, $this->stock($damaged)->average_cost);
 
         $this->post(route('inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $draft->invoice->status);
@@ -766,7 +861,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals($expected, $row['inventory_account']);
     }
 
-    private function movements(?Warehouse $warehouse = null): Collection
+    private function movements(?Warehouse $warehouse = null, array $types = ['inventory_adjustment']): Collection
     {
         foreach (['api.access', 'invoices.show'] as $permission) {
             $this->user->givePermissionTo(Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']));
@@ -775,7 +870,7 @@ class InventoryAdjustmentTest extends TestCase
         $arguments = [
             'product_id' => $this->product->id,
             'fiscal_year_id' => $this->year->id,
-            'types' => ['inventory_adjustment'],
+            'types' => $types,
             'group_by' => 'month',
         ];
         if ($warehouse) {

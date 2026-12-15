@@ -118,7 +118,8 @@ class GetProductMovementsTool extends AccountingTool
 
             if ($event['kind'] === 'adjustment') {
                 $adjustment = $event['adjustment'];
-                $before = $event['stock_before'] ?? $balance;
+                // A snapshot on an unordered day may already include other movements from that day.
+                $before = $event['ambiguous'] ? $balance : ($event['stock_before'] ?? $balance);
                 $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
                 $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
@@ -155,7 +156,7 @@ class GetProductMovementsTool extends AccountingTool
             $delta = $event['delta'];
             $stored = (float) $item->quantity_at;
             // Legacy rows default to zero, so a zero value cannot establish snapshot provenance.
-            $useStored = $warehouseId === null && $stored !== 0.0;
+            $useStored = ! $event['ambiguous'] && $warehouseId === null && $stored !== 0.0;
             // A stored zero that agrees with the running balance (typical restock into empty stock) gives the
             // same value either way, so it is reliable and does not count as a reconstruction.
             $zeroSnapshot = $warehouseId === null && ! $useStored && $balance === 0.0;
@@ -302,6 +303,7 @@ class GetProductMovementsTool extends AccountingTool
                     'kind' => 'invoice',
                     'date' => $date,
                     'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
+                    'document_id' => $invoice->document?->id,
                     'id' => (int) $invoice->id,
                     'item_id' => (int) $item->id,
                     'invoice' => $invoice,
@@ -335,6 +337,7 @@ class GetProductMovementsTool extends AccountingTool
                 'kind' => 'adjustment',
                 'date' => $date,
                 'posting_time' => $adjustment->approved_at->toDateString() === $date ? $adjustment->approved_at->format('H:i:s') : null,
+                'document_id' => $adjustment->invoice->document_id,
                 'id' => $adjustment->id,
                 'item_id' => 0,
                 'delta' => $delta,
@@ -356,6 +359,7 @@ class GetProductMovementsTool extends AccountingTool
                     'kind' => 'transfer',
                     'date' => $date,
                     'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
+                    'document_id' => null,
                     'id' => (int) $transfer->id,
                     'item_id' => 0,
                     'delta' => ((int) $transfer->to_warehouse_id === $warehouseId ? 1 : -1) * (float) $transfer->quantity,
@@ -367,12 +371,20 @@ class GetProductMovementsTool extends AccountingTool
         $ordered = [];
         foreach ($events as $dayEvents) {
             $dayEvents = collect($dayEvents);
-            $postingTimes = $dayEvents->groupBy('kind')->map(fn ($group) => $group->pluck('posting_time')->all());
-            // Posting timestamps can establish the order only for movements posted on their effective date.
-            $mixed = $postingTimes->count() > 1;
-            $ambiguous = $mixed && ($postingTimes->flatten()->containsStrict(null)
-                || $postingTimes->map(fn (array $times) => array_unique($times))->flatten()->duplicates()->isNotEmpty());
-            $sort = $mixed && ! $ambiguous ? ['posting_time', 'id', 'item_id'] : ['kind', 'id', 'item_id'];
+            $mixed = $dayEvents->pluck('kind')->unique()->count() > 1;
+            $sort = ['kind', 'id', 'item_id'];
+            $ambiguous = false;
+            if ($mixed && $dayEvents->every(fn ($event) => $event['document_id'] !== null)) {
+                $sort = ['document_id', 'id', 'item_id'];
+            } elseif ($mixed) {
+                // Effective-day timestamps order transfers relative to documents unless they tie.
+                $ambiguous = $dayEvents->contains('posting_time', null)
+                    || $dayEvents->groupBy('posting_time')->contains(fn ($group) => $group->pluck('kind')->unique()->count() > 1
+                        && $group->contains('document_id', null));
+                if (! $ambiguous) {
+                    $sort = ['posting_time', 'document_id', 'id', 'item_id'];
+                }
+            }
             foreach ($dayEvents->sortBy($sort) as $event) {
                 $ordered[] = $event + ['ambiguous' => $ambiguous];
             }

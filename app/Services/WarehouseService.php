@@ -27,7 +27,7 @@ class WarehouseService
         return $warehouse;
     }
 
-    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null): WarehouseTransfer
+    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null, bool $preserveSourceCost = false): WarehouseTransfer
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
@@ -46,7 +46,7 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date) {
+        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date, $preserveSourceCost) {
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
@@ -55,11 +55,13 @@ class WarehouseService
                 throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
             }
 
-            $unitCost = (float) $source->average_cost > 0 ? (float) $source->average_cost : (float) ($product->average_cost ?? 0);
-
-            if ((float) $source->average_cost <= 0 && $unitCost > 0) {
-                $source->average_cost = $unitCost;
-                $source->save();
+            $unitCost = (float) $source->average_cost;
+            if (! $preserveSourceCost && $unitCost <= 0) {
+                $unitCost = (float) $product->average_cost;
+                if ($unitCost > 0) {
+                    $source->average_cost = $unitCost;
+                    $source->save();
+                }
             }
 
             $source->decrement('quantity', $quantity);

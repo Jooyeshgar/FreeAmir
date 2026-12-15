@@ -81,11 +81,7 @@ class InventoryAdjustmentService
                 }
                 $line->save();
                 $primary ??= $line;
-                $warehouseCost = $warehouseCosts->get($line->product_id);
-                $price = (float) $products[$line->product_id]->average_cost;
-                if ($warehouseCost !== null && ($line->destination === AdjustmentOption::LOSS || (float) $warehouseCost > 0)) {
-                    $price = (float) $warehouseCost;
-                }
+                $price = (float) ($warehouseCosts->get($line->product_id) ?? $products[$line->product_id]->average_cost);
                 self::createItem($invoice, $line, $row['desc'] ?? null, $price);
             }
             $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
@@ -247,7 +243,10 @@ class InventoryAdjustmentService
         $line->source_stock_before = $source?->quantity ?? 0;
         $line->destination_stock_before = $target?->quantity ?? 0;
 
-        $transfer = $this->warehouseService->transfer($product, $line->warehouse, $destination, (float) $line->quantity, mb_substr($description, 0, 1000), $date);
+        $transfer = $this->warehouseService->transfer(
+            $product, $line->warehouse, $destination, (float) $line->quantity, mb_substr($description, 0, 1000), $date,
+            preserveSourceCost: true,
+        );
         $line->warehouseTransfer()->associate($transfer);
         $line->unit_cost = $transfer->unit_cost;
     }
