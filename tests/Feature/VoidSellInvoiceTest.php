@@ -157,6 +157,22 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertNotNull($voidInvoice->document_id);
         $this->assertEquals(10, $product->quantity);
 
+        $customerTransaction = $voidInvoice->document->transactions()
+            ->where('subject_id', $this->customer->subject_id)
+            ->sole();
+        $this->assertSame(
+            __('Void sales invoice number :number', ['number' => formatNumber($sell->number)], 'fa'),
+            $customerTransaction->desc
+        );
+
+        $originalRevenueTransaction = $sell->document->transactions()
+            ->where('subject_id', $product->income_subject_id)
+            ->firstOrFail();
+        $voidedRevenueTransaction = $voidInvoice->document->transactions()
+            ->where('subject_id', $product->income_subject_id)
+            ->firstOrFail();
+        $this->assertSame(__('For Void').' '.$originalRevenueTransaction->desc, $voidedRevenueTransaction->desc);
+
         $this->assertEqualsWithDelta(100, $product->average_cost, 0.01);
         $this->assertTrue($voidInvoice->voidedInvoice()->exists());
     }

@@ -1206,11 +1206,22 @@ class InvoiceService
 
         if ($invoice->invoice_type->isVoid()) {
             $voidedDocument ??= self::lockVoidedSaleDocument($invoice);
-            $buildResult['transactions'] = $voidedDocument->transactions()->lockForUpdate()->get()->map(fn ($transaction) => [
-                'subject_id' => $transaction->subject_id,
-                'desc' => __('For Void').' '.($transaction->desc ?? ''),
-                'value' => -1 * $transaction->value,
-            ])->all();
+            $originalInvoice = $voidedDocument->invoice()->with('customer.subject')->firstOrFail();
+            $customer = $originalInvoice->customer;
+            $customerSubjectId = (int) ($customer->subject?->id ?? $customer->subject_id);
+            $customerTransactionDescription = __('Void sales invoice number :number', [
+                'number' => formatNumber($originalInvoice->number),
+            ]);
+
+            $buildResult['transactions'] = $voidedDocument->transactions()->lockForUpdate()->get()->map(function ($transaction) use ($customerSubjectId, $customerTransactionDescription) {
+                return [
+                    'subject_id' => $transaction->subject_id,
+                    'desc' => (int) $transaction->subject_id === $customerSubjectId
+                        ? $customerTransactionDescription
+                        : __('For Void').' '.($transaction->desc ?? ''),
+                    'value' => -1 * $transaction->value,
+                ];
+            })->all();
             $documentTitle = self::voidDocumentTitle($invoice);
         } else {
             $transactionBuilder = new InvoiceTransactionBuilder(self::itemsFormatterForSyncingInvoiceItems($invoice), $invoiceData);

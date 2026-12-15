@@ -4088,6 +4088,7 @@
     "Void invoice date cannot be earlier than the invoice date.": "تاریخ ابطال فاکتور نمی‌تواند زودتر از تاریخ فاکتور باشد.",
     "Void invoice is linked to original invoice (:invoice)": "فاکتور بی اعتبار به فاکتور اصلی پیوند داده می شود (:invoice)",
     "Void Invoice Number": "شماره فاکتور باطل",
+    "Void sales invoice number :number": "ابطال فاکتور فروش شمارهٔ :number",
     "Voided": "ابطال شده",
     "Voided invoice is not approved": "فاکتور ابطال شده تایید نشده است",
     "Voided invoices cannot be deleted": "فاکتورهای باطل شده قابل حذف نیستند",
