@@ -280,6 +280,19 @@ class FiscalYearOverviewServiceTest extends TestCase
         $this->assertSame(1000.0, $this->service()->totalWarehouseValue());
     }
 
+    public function test_total_warehouse_value_is_non_negative_for_a_net_credit_balance(): void
+    {
+        $product = $this->makeProduct();
+        $subject = Subject::withoutGlobalScopes()->findOrFail($product->inventory_subject_id);
+        $subject->update(['type' => SubjectType::CREDITOR]);
+        $document = $this->makeDocument(jalali_to_gregorian(1405, 3, 1, '-'));
+
+        Transaction::create(['value' => 600, 'subject_id' => $subject->id, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'credit']);
+        Transaction::create(['value' => -100, 'subject_id' => $subject->id, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'debit']);
+
+        $this->assertSame(500.0, $this->service()->totalWarehouseValue());
+    }
+
     public function test_profit_and_loss_can_be_limited_to_a_date_interval(): void
     {
         $incomeSubject = Subject::create([

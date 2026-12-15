@@ -507,6 +507,26 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 6);
     }
 
+    public function test_save_sale_ready_to_approve_does_not_report_a_validation_failure(): void
+    {
+        $this->app->setLocale('en');
+        foreach (['invoices.create', 'invoices.store', 'invoices.approve'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $this->setStock($this->mainWarehouse, 5);
+        $payload = $this->formPayload(InvoiceType::SELL, 1, $this->mainWarehouse, true);
+
+        $this->post(route('invoices.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', __('Invoice created successfully.'))
+            ->assertSessionMissing('warning');
+
+        $sale = Invoice::where('invoice_type', InvoiceType::SELL)->where('number', $payload['invoice_number'])->sole();
+        $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $sale->status);
+        $this->assertNull($sale->document_id);
+        $this->assertStock($this->mainWarehouse, 5);
+    }
+
     public function test_service_purchases_and_returns_can_be_created_and_edited_without_a_warehouse(): void
     {
         $this->withoutVite();

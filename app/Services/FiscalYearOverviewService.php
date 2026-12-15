@@ -87,8 +87,8 @@ class FiscalYearOverviewService
             $total += $this->subjectService->sumSubject($inventorySubjectId);
         }
 
-        // Ledger debits are negative; inventory is presented as a debit asset balance.
-        return -$total;
+        // Present the net inventory value without imposing a debit or credit sign.
+        return abs($total);
     }
 
     /**

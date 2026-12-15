@@ -44,8 +44,13 @@ class StoreTransactionRequest extends FormRequest
                 if (! is_array($transaction)) {
                     return $transaction;
                 }
-                $transaction['credit'] = $this->normalizeAmount($transaction['credit'] ?? null);
-                $transaction['debit'] = $this->normalizeAmount($transaction['debit'] ?? null);
+                // Normalize only digits and separators; leave malformed values for validation.
+                foreach (['credit', 'debit'] as $side) {
+                    $amount = $transaction[$side] ?? 0;
+                    $transaction[$side] = is_string($amount)
+                        ? str_replace(['٫', '٬', ',', ' '], ['.', '', '', ''], toEnglish($amount))
+                        : $amount;
+                }
 
                 return [
                     'debit' => $transaction['debit'],
@@ -59,20 +64,6 @@ class StoreTransactionRequest extends FormRequest
             });
             $this->merge(['transactions' => $transactions->toArray()]);
         }
-    }
-
-    private function normalizeAmount(mixed $value): mixed
-    {
-        if ($value === null) {
-            return 0;
-        }
-        if (! is_scalar($value)) {
-            return $value;
-        }
-
-        $normalized = str_replace(['٫', '٬', ',', ' '], ['.', '', '', ''], toEnglish((string) $value));
-
-        return preg_match('/^-?\d+(?:\.\d+)?$/', $normalized) ? (float) $normalized : $value;
     }
 
     /**
