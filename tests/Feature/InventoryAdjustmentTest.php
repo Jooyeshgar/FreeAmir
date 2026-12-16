@@ -769,6 +769,22 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertNull($draft->refresh()->approved_at);
     }
 
+    public function test_super_admin_can_manage_adjustments_without_adjustment_permission(): void
+    {
+        $draft = $this->createDraft();
+        $permission = Permission::findByName('inventory-adjustments.*', 'web');
+        $this->user->revokePermissionTo($permission);
+
+        $superAdmin = Role::findOrCreate('Super-Admin', 'web');
+        $superAdmin->revokePermissionTo($permission);
+        $this->user->assignRole($superAdmin);
+
+        $this->assertFalse($this->user->getAllPermissions()->contains('name', 'inventory-adjustments.*'));
+
+        $this->get(route('inventory-adjustments.index'))->assertOk();
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+    }
+
     public function test_invoice_wildcard_does_not_grant_adjustment_access(): void
     {
         $draft = $this->createDraft();
@@ -800,7 +816,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertFalse(Role::findByName(__('Seller'), 'web')->hasPermissionTo($permission));
     }
 
-    public function test_permission_migration_grants_adjustment_access_to_core_roles_but_not_sellers(): void
+    public function test_permission_migration_creates_adjustment_permission_without_assigning_roles(): void
     {
         $warehousekeeper = Role::create(['name' => __('Warehousekeeper', [], 'fa'), 'guard_name' => 'web']);
         $accountant = Role::create(['name' => __('Accountant', [], 'fa'), 'guard_name' => 'web']);
@@ -811,8 +827,8 @@ class InventoryAdjustmentTest extends TestCase
         $migration->up();
 
         $permission = Permission::findByName('inventory-adjustments.*', 'web');
-        $this->assertTrue($warehousekeeper->fresh()->hasPermissionTo($permission));
-        $this->assertTrue($accountant->fresh()->hasPermissionTo($permission));
+        $this->assertFalse($warehousekeeper->fresh()->hasPermissionTo($permission));
+        $this->assertFalse($accountant->fresh()->hasPermissionTo($permission));
         $this->assertFalse($seller->fresh()->hasPermissionTo($permission));
     }
 
