@@ -385,10 +385,8 @@ class McpServerIntegrationTest extends TestCase
 
     #[TestWith([1404, '2025-10-26'])]
     #[TestWith([1405, '2026-10-26'])]
-    #[TestWith([1405, '2026-10-26', 0.75, 0.25, 0.5])]
-    public function test_nonzero_financial_reports_match_approved_host_ledger(
-        int $year, string $date, int|float $revenue = 1000, int|float $expense = 400, int|float $profit = 600
-    ): void {
+    public function test_nonzero_financial_reports_match_approved_host_ledger(int $year, string $date): void
+    {
         $this->year->update(['year' => $year]);
         config(['active-fiscal-year-id' => $this->year->id, 'active-company-fiscal-year' => 1403]);
         $income = Subject::factory()->create(['name' => 'Revenue', 'is_permanent' => false, 'fiscal_year_id' => $this->year->id]);
@@ -398,26 +396,18 @@ class McpServerIntegrationTest extends TestCase
             'number' => 1, 'date' => $date, 'creator_id' => $this->user->id,
             'approved_at' => now(), 'approver_id' => $this->user->id, 'title' => 'Integration fixture', 'fiscal_year_id' => $this->year->id,
         ]);
-        foreach ([[$income, $revenue], [$cost, -$expense], [$counter, -$profit]] as [$subject,$value]) {
+        foreach ([[$income, 1000], [$cost, -400], [$counter, -600]] as [$subject,$value]) {
             Transaction::create(['subject_id' => $subject->id, 'value' => $value, 'document_id' => $document->id, 'user_id' => $this->user->id, 'desc' => 'Integration fixture']);
         }
         config(['active-fiscal-year-id' => null]);
         foreach (['get_financial_summary', 'get_profit_loss'] as $tool) {
             $report = $this->callTool($tool, ['fiscal_year_id' => $this->year->id]);
-            self::assertSame($revenue, $report['total_income']);
-            self::assertSame($expense, $report['total_cost']);
-            self::assertSame($profit, $report['net_profit']);
-            if (is_float($revenue)) {
-                self::assertStringContainsString('0.75', $report['human_summary']);
-                self::assertStringContainsString('0.25', $report['human_summary']);
-                if ($tool === 'get_financial_summary') {
-                    self::assertSame(0.75, $report['top_income_sources'][0]['amount']);
-                    self::assertStringContainsString('0.75', $report['top_income_sources'][0]['formatted']);
-                }
-            }
+            self::assertSame(1000, $report['total_income']);
+            self::assertSame(400, $report['total_cost']);
+            self::assertSame(600, $report['net_profit']);
         }
         $monthly = $this->callTool('get_profit_loss', ['fiscal_year_id' => $this->year->id, 'month' => 8]);
-        self::assertSame($profit, $monthly['net_profit']);
+        self::assertSame(600, $monthly['net_profit']);
         self::assertNull(config('active-fiscal-year-id'));
         self::assertSame(1403, config('active-company-fiscal-year'));
     }

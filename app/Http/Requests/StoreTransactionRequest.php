@@ -36,7 +36,7 @@ class StoreTransactionRequest extends FormRequest
             ]);
         }
 
-        // Convert debit and credit values to float for each document entry
+        // Normalize submitted web-form amounts before validating each document entry.
         if ($this->input('transactions') === null) {
             $this->merge(['transactions' => []]);
         } elseif (is_array($this->input('transactions'))) {
@@ -44,11 +44,11 @@ class StoreTransactionRequest extends FormRequest
                 if (! is_array($transaction)) {
                     return $transaction;
                 }
-                // Normalize only digits and separators; leave malformed values for validation.
+                // The browser submits the displayed Persian digits and grouping commas.
                 foreach (['credit', 'debit'] as $side) {
                     $amount = $transaction[$side] ?? 0;
                     $transaction[$side] = is_string($amount)
-                        ? str_replace(['٫', '٬', ',', ' '], ['.', '', '', ''], toEnglish($amount))
+                        ? str_replace(',', '', toEnglish($amount))
                         : $amount;
                 }
 

@@ -87,8 +87,7 @@ class FiscalYearOverviewService
             $total += $this->subjectService->sumSubject($inventorySubjectId);
         }
 
-        // Present the net inventory value without imposing a debit or credit sign.
-        return abs($total);
+        return $total;
     }
 
     /**
@@ -285,7 +284,7 @@ class FiscalYearOverviewService
     {
         $subject = Subject::find(config('amir.cost'));
 
-        return $this->mapMonths($this->subjectService->sumApprovedSubjectWithDateRange($subject));
+        return $this->mapMonths($this->subjectService->sumSubjectWithDateRange($subject));
     }
 
     public function getMonthlyIncome()
@@ -300,7 +299,7 @@ class FiscalYearOverviewService
         foreach ($incomeSubjectIds as $index => $incomeSubjectId) {
             $subject = Subject::find($incomeSubjectId);
             $monthlyIncomes[$index] = $subject
-                ? $this->mapMonths($this->subjectService->sumApprovedSubjectWithDateRange($subject))
+                ? $this->mapMonths($this->subjectService->sumSubjectWithDateRange($subject))
                 : $this->mapMonths([]);
         }
 
@@ -349,23 +348,32 @@ class FiscalYearOverviewService
 
     public function getMonthlyProductsStat()
     {
-        [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
-        $sales = Invoice::query()
-            ->where('invoice_type', InvoiceType::SELL)
-            ->where('status', InvoiceStatus::APPROVED)
-            ->whereBetween('date', [$start, $end])
-            ->selectRaw('DATE(date) as sale_date, SUM(amount) as total')
-            ->groupBy('sale_date')
-            ->get();
+        $productInventorySubjectIds = Product::pluck('inventory_subject_id')->all();
+        $monthlyProductsStat = [];
 
-        $monthlySales = array_fill(1, 12, 0.0);
-        foreach ($sales as $sale) {
-            $month = (int) toEnglish(jdate('m', strtotime($sale->sale_date)));
-            $monthlySales[$month] += (float) $sale->total;
+        foreach ($productInventorySubjectIds as $productInventorySubjectId) {
+            $productSubject = Subject::find($productInventorySubjectId);
+            if (! is_null($productSubject)) {
+                $monthlyProductsStat[] = $this->subjectService->sumSubjectWithDateRange($productSubject);
+            }
         }
 
-        // Preserve fractional rials; mapMonths truncates values used by older charts.
-        return array_combine(array_keys($this->mapMonths([])), array_values($monthlySales));
+        $productsStat = [];
+        foreach ($monthlyProductsStat as $monthlyProductStat) {
+            if (empty($monthlyProductStat)) {
+                continue;
+            }
+
+            foreach ($monthlyProductStat as $month => $stat) {
+                if (! isset($productsStat[$month])) {
+                    $productsStat[$month] = 0;
+                }
+
+                $productsStat[$month] += $stat;
+            }
+        }
+
+        return $this->mapMonths($productsStat);
     }
 
     public function balanceForSubjectIds(array $subjectIds, int $duration, bool $inverse = true)
@@ -485,8 +493,7 @@ class FiscalYearOverviewService
         $result = [];
 
         foreach ($months as $number => $name) {
-            $value = abs($data[$number] ?? 0);
-            $result[$name] = $value == (int) $value ? (int) $value : $value;
+            $result[$name] = (int) abs($data[$number] ?? 0);
         }
 
         return $result;

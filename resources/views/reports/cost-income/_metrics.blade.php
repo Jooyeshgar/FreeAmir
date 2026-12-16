@@ -1,7 +1,6 @@
 @php
     $currency = config('amir.currency') ?? __('Rial');
-    $profitValue = (float) ($profit ?? 0);
-    $forecastDetail = isset($forecastProfit) ? __('FY forecast') . ': ' . formatNumber($forecastProfit) . ' ' . $currency . ' | ' : '';
+    $profitValue = (int) ($profit ?? 0);
 
     $cards = [
         [
@@ -22,12 +21,12 @@
         ],
         [
             'title' => __('Net Profit'),
-            'value' => abs($profitValue),
-            'suffix' => $profitValue >= 0 ? __('Profit') : __('Loss'),
-            'detail' => $forecastDetail . __('Completed') . ': ' . formatNumber(abs((float) ($actualCompletedProfit ?? 0))) . ' ' . $currency . ' (' . localizeNumber(number_format((float) ($profitCompletionPercent ?? 0), 0)) . __('Percent sign') . ')',
+            'value' => abs((int) ($forecastProfit ?? $profitValue)),
+            'suffix' => ($forecastProfit ?? $profitValue) >= 0 ? __('Profit') : __('Loss'),
+            'detail' => __('Completed') . ': ' . localizeNumber(number_format(abs((float) ($actualCompletedProfit ?? 0)))) . ' ' . $currency . ' (' . localizeNumber(number_format((float) ($profitCompletionPercent ?? 0), 0)) . __('Percent sign') . ')',
             'progress' => $profitCompletionPercent ?? 0,
             'progressLabel' => __('FY forecast'),
-            'tone' => $profitValue >= 0 ? 'success' : 'error',
+            'tone' => ($forecastProfit ?? $profitValue) >= 0 ? 'success' : 'error',
             'icon' => 'profit',
         ],
         [
