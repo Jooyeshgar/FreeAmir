@@ -805,6 +805,64 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
     }
 
+    public function test_deactivating_an_adjustment_requires_unapprove_permission(): void
+    {
+        $draft = $this->createDraft();
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $document = $draft->invoice->refresh()->document;
+
+        $this->user->revokePermissionTo('inventory-adjustments.*');
+        $this->user->givePermissionTo(
+            Permission::firstOrCreate(['name' => 'invoices.approve', 'guard_name' => 'web']),
+            Permission::firstOrCreate(['name' => 'inventory-adjustments.approve', 'guard_name' => 'web']),
+        );
+
+        $this->post(route('invoices.approve', $draft->invoice))->assertForbidden();
+
+        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->refresh()->status);
+        $this->assertModelExists($document);
+        $this->assertEquals(3, $this->product->refresh()->quantity);
+    }
+
+    public function test_invoice_group_action_requires_unapprove_permission_for_dependent_adjustments(): void
+    {
+        $purchase = $this->purchase('2026-12-11', 1, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $draft = $this->createDraft(['date' => formatDate('2026-12-12'), 'quantity' => 1]);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        $document = $draft->invoice->refresh()->document;
+
+        $this->user->revokePermissionTo('inventory-adjustments.*');
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.group-action', 'guard_name' => 'web']));
+
+        $this->post(route('invoices.group-action', $purchase))->assertForbidden();
+
+        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->refresh()->status);
+        $this->assertModelExists($document);
+        $this->assertEquals(5, $this->product->refresh()->quantity);
+    }
+
+    public function test_recalculate_quantity_orders_same_day_losses_with_invoice_postings(): void
+    {
+        // Create the first invoice earliest, but post it after the second invoice and the loss.
+        $laterPosting = $this->purchase('2026-12-15', 3, 100);
+        $earlierPosting = $this->purchase('2026-12-11', 2, 100);
+        (new InvoiceService)->changeInvoiceStatus($earlierPosting, 'approved');
+
+        $draft = $this->createDraft(['date' => formatDate('2026-12-12'), 'quantity' => 1]);
+        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
+        (new InvoiceService)->changeInvoiceStatus($laterPosting, 'approved');
+
+        $sameDay = '2026-12-13';
+        $laterPosting->updateQuietly(['date' => $sameDay]);
+        $earlierPosting->updateQuietly(['date' => $sameDay]);
+        $draft->invoice->updateQuietly(['date' => $sameDay]);
+
+        $this->assertEquals(9, ProductService::recalculateQuantity($this->product->fresh()));
+        $this->assertEquals(5, $earlierPosting->items()->sole()->fresh()->quantity_at);
+        $this->assertEquals(6, $laterPosting->items()->sole()->fresh()->quantity_at);
+    }
+
     public function test_inventory_adjustment_permission_is_seeded_for_roles_that_manage_stock_and_accounting(): void
     {
         app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();

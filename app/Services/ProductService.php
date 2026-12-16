@@ -787,6 +787,11 @@ class ProductService
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+            $invoices = $invoices->sortBy(fn (Invoice $invoice) => [
+                $invoice->date->toDateString(),
+                $invoice->document_id ?? $invoice->id,
+                $invoice->id,
+            ])->values();
 
             $quantity = 0.0;
             $warehouseQuantities = [];
@@ -795,15 +800,17 @@ class ProductService
             $losses = InventoryAdjustment::withoutGlobalScopes()->approvedLosses()
                 ->where('fiscal_year_id', $product->fiscal_year_id)->where('product_id', $product->id)
                 ->with(['invoice' => fn ($query) => $query->withoutGlobalScopes()->select('id', 'date', 'document_id')])->get()->sortBy([
-                    fn ($a, $b) => $a->invoice->date <=> $b->invoice->date,
-                    fn ($a, $b) => $a->invoice->document_id <=> $b->invoice->document_id,
+                    fn ($a, $b) => $a->invoice->date->toDateString() <=> $b->invoice->date->toDateString(),
+                    fn ($a, $b) => ($a->invoice->document_id ?? $a->invoice->id) <=> ($b->invoice->document_id ?? $b->invoice->id),
+                    fn ($a, $b) => $a->id <=> $b->id,
                 ])->values();
             $lossIndex = 0;
 
             foreach ($invoices as $invoice) {
                 while (($loss = $losses->get($lossIndex)) && (
                     $loss->invoice->date->toDateString() < $invoice->date->toDateString()
-                    || ($loss->invoice->date->isSameDay($invoice->date) && $loss->invoice->document_id < $invoice->document_id)
+                    || ($loss->invoice->date->isSameDay($invoice->date)
+                        && ($loss->invoice->document_id ?? $loss->invoice->id) < ($invoice->document_id ?? $invoice->id))
                 )) {
                     $quantity -= (float) $loss->quantity;
                     $lossIndex++;

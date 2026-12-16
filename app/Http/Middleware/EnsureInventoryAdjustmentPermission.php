@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Invoice;
+use App\Services\GroupActionService;
 use Closure;
 use Illuminate\Http\Request;
 use Spatie\Permission\Exceptions\UnauthorizedException;
@@ -35,9 +36,21 @@ class EnsureInventoryAdjustmentPermission
         if ($invoice instanceof Invoice && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             $permission = match ($routeName) {
                 'invoices.change-status' => $request->route('status') === 'unapproved' ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve',
-                'invoices.approve', 'invoices.group-action' => 'inventory-adjustments.approve',
+                'invoices.approve', 'invoices.group-action' => 'inventory-adjustments.unapprove',
                 default => $permission,
             };
+        }
+
+        if ($routeName === 'invoices.group-action' && $invoice instanceof Invoice) {
+            [$conflictingInvoices] = app(GroupActionService::class)->findAllConflictsRecursively($invoice);
+            $affectsAdjustment = collect($conflictingInvoices)->push($invoice)->contains(fn ($candidate) => $candidate instanceof Invoice
+                && $candidate->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT
+                && $candidate->status->isApproved()
+            );
+
+            if ($affectsAdjustment) {
+                $permission = 'inventory-adjustments.unapprove';
+            }
         } elseif ($routeName === 'invoices.inactive.approve' && Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->where('status', InvoiceStatus::APPROVED_INACTIVE)->exists()) {
             $permission = 'inventory-adjustments.approve';
         }
