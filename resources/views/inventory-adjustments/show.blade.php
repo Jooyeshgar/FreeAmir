@@ -72,14 +72,14 @@
                         </div>
                     @endif
                 @endcanany
-                @canany(['inventory-adjustments.*', 'invoices.*'])
+                @can('inventory-adjustments.*')
                     @if ($adjustment->attachment_path)
                         <div>
                             <dt>{{ __('Attachment') }}</dt>
                             <dd><a class="link link-primary break-all" href="{{ route('inventory-adjustments.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a></dd>
                         </div>
                     @endif
-                @endcanany
+                @endcan
             </dl>
 
             <section aria-labelledby="adjustment-items">
@@ -201,15 +201,14 @@
                         $posted = $invoice->status->isApproved();
                         $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
                         $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
-                        $canChangeInvoice = auth()->user()->canAny(['invoices.change-status', 'invoices.*']);
-                        $canDeactivate = $invoice->status->isApproved() && auth()->user()->canAny(['invoices.approve', 'invoices.*']);
+                        $canDeactivate = $invoice->status->isApproved() && auth()->user()->can('inventory-adjustments.*');
                         $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
                         $statusColor = $posted ? 'btn-warning' : 'btn-success';
                         $statusTip = $changeStatusValidation->toText();
                         $warning = $changeStatusValidation->hasWarning();
                     @endphp
 
-                    @if ($canChangeAdjustment || $canChangeInvoice || $canDeactivate)
+                    @if ($canChangeAdjustment || $canDeactivate)
                         @if ($fiscalYearClosed)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                 <button type="button" class="btn btn-sm lg:btn-md btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
@@ -237,8 +236,8 @@
                                         data-tip="{{ $statusTip }}">{{ __('Approve inactive') }}</button>
                                 </form>
                             @endif
-                            @if ($canChangeAdjustment || $canChangeInvoice)
-                                <form method="post" action="{{ $canChangeAdjustment ? route($ability, $adjustment) : route('invoices.change-status', [$invoice, $posted ? 'unapproved' : 'approved']) }}"
+                            @if ($canChangeAdjustment)
+                                <form method="post" action="{{ route($ability, $adjustment) }}"
                                     @if ($warning) onsubmit="return confirm(@js($statusTip))" @endif>
                                     @csrf
                                     @if ($warning)

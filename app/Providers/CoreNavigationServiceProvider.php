@@ -59,7 +59,7 @@ class CoreNavigationServiceProvider extends ServiceProvider
         $link('core.invoices.purchases.service-buy-return', 'Service Buy Return', 'invoices.index', 'core.invoices.purchases', 400, ['invoices.index'], ['invoice_type' => 'return_buy', 'service_buy' => '1']);
         $link('core.invoices.purchases.ancillary-costs', 'Ancillary Cost List', 'ancillary-costs.index', 'core.invoices.purchases', 500, ['ancillary-costs.index']);
         $link('core.invoices.beginning-inventory', 'Beginning Inventory', 'invoices.index', 'core.invoices', 400, ['invoices.index'], ['invoice_type' => 'beginning_inventory']);
-        $link('core.inventory-adjustments', 'Inventory Adjustment', 'inventory-adjustments.index', 'core.invoices', 450, ['inventory-adjustments.index', 'inventory-adjustments.*', 'invoices.*']);
+        $link('core.inventory-adjustments', 'Inventory Adjustment', 'inventory-adjustments.index', 'core.invoices', 450, ['inventory-adjustments.index', 'inventory-adjustments.*']);
         $link('core.invoices.inactive', 'Activate Confirmed Invoices', 'invoices.inactive', 'core.invoices', 500, ['invoices.inactive']);
         $link('core.invoices.payments', 'Payments', 'payments.index', 'core.invoices', 550, ['payments.index']);
         $link('core.invoices.add-customer', 'Add Customer', 'customers.create', 'core.invoices', 600, ['customers.create']);

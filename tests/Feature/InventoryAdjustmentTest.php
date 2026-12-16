@@ -22,6 +22,7 @@ use App\Services\FiscalYearService;
 use App\Services\InvoiceService;
 use App\Services\ProductService;
 use App\Services\WarehouseDashboardService;
+use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class InventoryAdjustmentTest extends TestCase
@@ -767,19 +769,51 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertNull($draft->refresh()->approved_at);
     }
 
-    public function test_invoice_wildcard_grants_adjustment_access_without_allowing_regular_invoice_edits(): void
+    public function test_invoice_wildcard_does_not_grant_adjustment_access(): void
     {
         $draft = $this->createDraft();
         $this->user->revokePermissionTo('inventory-adjustments.*');
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.*', 'guard_name' => 'web']));
 
+        $this->get(route('inventory-adjustments.edit', $draft))->assertForbidden();
+        $this->getJson(route('inventory-adjustments.edit-search-products', ['q' => $this->product->name]))->assertForbidden();
+        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertForbidden();
+
+        $this->user->givePermissionTo('inventory-adjustments.*');
         $this->get(route('inventory-adjustments.edit', $draft))->assertOk();
-        $this->getJson(route('inventory-adjustments.edit-search-products', ['q' => $this->product->name]))
-            ->assertOk()->assertJsonFragment(['average' => 100]);
+        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertSessionHasNoErrors();
+        $this->assertTrue($draft->invoice->refresh()->status->isApproved());
 
         $this->put(route('invoices.update', $draft->invoice), [])->assertNotFound();
         $this->delete(route('invoices.destroy', $draft->invoice))->assertNotFound();
         $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
+    }
+
+    public function test_inventory_adjustment_permission_is_seeded_for_roles_that_manage_stock_and_accounting(): void
+    {
+        app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
+
+        $permission = Permission::findByName('inventory-adjustments.*', 'web');
+        foreach (['Super-Admin', __('Admin'), __('Accountant'), __('Warehousekeeper')] as $roleName) {
+            $this->assertTrue(Role::findByName($roleName, 'web')->hasPermissionTo($permission), $roleName);
+        }
+        $this->assertFalse(Role::findByName(__('Seller'), 'web')->hasPermissionTo($permission));
+    }
+
+    public function test_permission_migration_grants_adjustment_access_to_core_roles_but_not_sellers(): void
+    {
+        $warehousekeeper = Role::create(['name' => __('Warehousekeeper', [], 'fa'), 'guard_name' => 'web']);
+        $accountant = Role::create(['name' => __('Accountant', [], 'fa'), 'guard_name' => 'web']);
+        $seller = Role::create(['name' => __('Seller', [], 'fa'), 'guard_name' => 'web']);
+
+        app()->setLocale('en');
+        $migration = require database_path('migrations/2026_12_16_000001_add_inventory_adjustment_permission.php');
+        $migration->up();
+
+        $permission = Permission::findByName('inventory-adjustments.*', 'web');
+        $this->assertTrue($warehousekeeper->fresh()->hasPermissionTo($permission));
+        $this->assertTrue($accountant->fresh()->hasPermissionTo($permission));
+        $this->assertFalse($seller->fresh()->hasPermissionTo($permission));
     }
 
     public function test_fiscal_year_round_trip_preserves_adjustments_and_their_postings(): void

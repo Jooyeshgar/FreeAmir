@@ -196,14 +196,13 @@
                                     @php
                                         $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
                                         $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
-                                        $canChangeInvoice = auth()->user()->canAny(['invoices.change-status', 'invoices.*']);
                                         $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
                                         $statusColor = $posted ? 'btn-warning' : 'btn-success';
                                         $statusTip = $invoice->changeStatusValidation?->toText();
                                         $warning = $invoice->changeStatusValidation?->hasWarning();
                                     @endphp
 
-                                    @if ($canChangeAdjustment || $canChangeInvoice)
+                                    @if ($canChangeAdjustment)
                                         @if ($fiscalYearClosed)
                                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                                 <button type="button" class="btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
@@ -220,7 +219,7 @@
                                                 </span>
                                             @endcanany
                                         @else
-                                            <form method="post" action="{{ $canChangeAdjustment ? route($ability, $adjustment) : route('invoices.change-status', [$invoice, $posted ? 'unapproved' : 'approved']) }}"
+                                            <form method="post" action="{{ route($ability, $adjustment) }}"
                                                 @if ($warning) onsubmit="return confirm(@js($statusTip))" @endif>
                                                 @csrf
                                                 @if ($warning)

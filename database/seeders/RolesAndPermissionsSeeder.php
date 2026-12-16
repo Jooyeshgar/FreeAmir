@@ -69,6 +69,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'cheques',
             'chequebooks',
             'invoices',
+            'inventory-adjustments',
             'ancillary-costs',
             'invoices.ancillary-costs',
             'payments',
@@ -165,6 +166,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->where('name', 'LIKE', 'products.%')
                     ->orWhere('name', 'LIKE', 'product-groups.%')
                     ->orWhere('name', 'LIKE', 'warehouse.%')
+                    ->orWhere('name', 'LIKE', 'inventory-adjustments.%')
                     ->orWhere('name', 'LIKE', 'home%'))
         );
 

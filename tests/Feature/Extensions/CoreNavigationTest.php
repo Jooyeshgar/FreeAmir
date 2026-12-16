@@ -74,6 +74,17 @@ class CoreNavigationTest extends TestCase
         self::assertStringNotContainsString(__('Accounting'), $html);
     }
 
+    public function test_invoice_wildcard_does_not_show_inventory_adjustment_navigation(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('invoices.*', 'web'));
+        $this->actingAs($user);
+
+        $html = Blade::render('<ul><x-menu /></ul>');
+
+        self::assertStringNotContainsString(route('inventory-adjustments.index'), $html);
+    }
+
     public function test_portal_and_report_children_keep_the_original_menu_order(): void
     {
         $nodes = $this->flatten(app(NavigationRegistry::class)->tree());
