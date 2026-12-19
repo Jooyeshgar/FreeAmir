@@ -852,17 +852,30 @@ class ProductService
                     if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
                         $quantityDelta = -(float) $adjustment->quantity;
                         $warehouseDeltas[$adjustment->warehouse_id] = $quantityDelta;
-                        if ($adjustment->source_stock_before !== null) {
-                            $warehouseAnchors[$adjustment->warehouse_id] ??= ['index' => $eventIndex, 'quantity' => (float) $adjustment->source_stock_before];
+                        if ($adjustment->source_stock_before !== null
+                            && (! isset($warehouseAnchors[$adjustment->warehouse_id]) || $warehouseAnchors[$adjustment->warehouse_id]['kind'] === 'transfer')) {
+                            $warehouseAnchors[$adjustment->warehouse_id] = [
+                                'index' => $eventIndex,
+                                'quantity' => (float) $adjustment->source_stock_before,
+                                'kind' => 'loss',
+                            ];
                         }
                     } elseif ($transfer) {
                         $warehouseDeltas[$transfer->from_warehouse_id] = -(float) $transfer->quantity;
                         $warehouseDeltas[$transfer->to_warehouse_id] = (float) $transfer->quantity;
                         if ($adjustment->source_stock_before !== null) {
-                            $warehouseAnchors[$transfer->from_warehouse_id] ??= ['index' => $eventIndex, 'quantity' => (float) $adjustment->source_stock_before];
+                            $warehouseAnchors[$transfer->from_warehouse_id] ??= [
+                                'index' => $eventIndex,
+                                'quantity' => (float) $adjustment->source_stock_before,
+                                'kind' => 'transfer',
+                            ];
                         }
                         if ($adjustment->destination_stock_before !== null) {
-                            $warehouseAnchors[$transfer->to_warehouse_id] ??= ['index' => $eventIndex, 'quantity' => (float) $adjustment->destination_stock_before];
+                            $warehouseAnchors[$transfer->to_warehouse_id] ??= [
+                                'index' => $eventIndex,
+                                'quantity' => (float) $adjustment->destination_stock_before,
+                                'kind' => 'transfer',
+                            ];
                         }
                     }
                 } elseif ($event['invoice']) {
@@ -884,7 +897,24 @@ class ProductService
                 $eventWarehouseDeltas[$eventIndex] = $warehouseDeltas;
             }
 
-            $anchorIndex = $events->search(fn (array $event) => $event['adjustment']?->stock_before !== null);
+            $anchorIndex = $events->search(fn (array $event) => $event['adjustment']?->destination === InventoryAdjustmentReason::LOSS
+                    && $event['adjustment']->stock_before !== null
+            );
+            if ($anchorIndex === false) {
+                $transferAnchorIndex = $events->search(fn (array $event) => $event['transfer'] !== null && $event['adjustment']?->stock_before !== null
+                );
+                if ($transferAnchorIndex !== false) {
+                    $anchorDate = $events[$transferAnchorIndex]['key'][0];
+                    $hasSameDayQuantityMovement = collect($eventQuantityDeltas)->contains(
+                        fn (float $delta, int $eventIndex) => $eventIndex !== $transferAnchorIndex
+                            && $events[$eventIndex]['key'][0] === $anchorDate
+                            && $delta !== 0.0
+                    );
+                    if (! $hasSameDayQuantityMovement) {
+                        $anchorIndex = $transferAnchorIndex;
+                    }
+                }
+            }
             $quantity = 0.0;
             if ($anchorIndex !== false) {
                 $quantity = (float) $events[$anchorIndex]['adjustment']->stock_before;
@@ -900,6 +930,17 @@ class ProductService
             $warehouseQuantities = [];
             foreach ($warehouseIds as $warehouseId) {
                 $anchor = $warehouseAnchors[$warehouseId] ?? null;
+                if ($anchor && $anchor['kind'] === 'transfer') {
+                    $anchorDate = $events[$anchor['index']]['key'][0];
+                    $hasSameDayWarehouseMovement = collect($eventWarehouseDeltas)->contains(
+                        fn (array $deltas, int $eventIndex) => $eventIndex !== $anchor['index']
+                            && $events[$eventIndex]['key'][0] === $anchorDate
+                            && ($deltas[$warehouseId] ?? 0.0) !== 0.0
+                    );
+                    if ($hasSameDayWarehouseMovement) {
+                        $anchor = null;
+                    }
+                }
                 $priorDelta = $anchor
                     ? collect($eventWarehouseDeltas)->take($anchor['index'])->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0)
                     : 0.0;
@@ -934,8 +975,9 @@ class ProductService
                 if (! $adjustment) {
                     continue;
                 }
-                $adjustment->invoice->items->each(function ($item) use ($quantity): void {
-                    $item->quantity_at = $quantity;
+                $quantityBeforeAdjustment = $adjustment->stock_before ?? $quantity;
+                $adjustment->invoice->items->each(function ($item) use ($quantityBeforeAdjustment): void {
+                    $item->quantity_at = $quantityBeforeAdjustment;
                     $item->save();
                 });
 
