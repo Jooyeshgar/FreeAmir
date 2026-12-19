@@ -54,6 +54,9 @@ For a restricted payment token, select both `payments.store` and `invoices.show`
 |---|---|---|
 | `get_current_context` | Calendar context, active fiscal year, and accessible fiscal years | A supported report/read permission (including `bank-accounts.index` + `bank-accounts.show` or `transactions.index`) or one of `customers.store`, `customers.update`, `products.store`, `invoices.store`, `invoices.approve` |
 | `get_profit_loss` | P&L calculation, income, cost, and profit margin | `reports.cost-income`, `reports.result`, or (`reports.company-overview` + `documents.show`) |
+| `get_monthly_forecasts` | Current and future open-month forecasts, signed income and expenses, net profit, and subject breakdown | `budgets.index` |
+| `list_forecast_subjects` | Find forecastable roots and direct children by name or code, including subjects without manual forecasts | `budgets.index` or `budgets.store` |
+| `save_monthly_forecast` | Save a signed manual forecast for an explicit subject and month; replacement requires `replace_existing: true` | `budgets.store` |
 | `get_financial_summary` | Overall financial totals and top income/expense subjects | `reports.trial-balance`, `reports.ledger`, or (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | Sales and purchase invoices, 12-month breakdown, and recent invoices | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
 | `list_invoices` | Search and paginate invoices by number, title, type, status, customer, or date | `invoices.index` or `invoices.show` (`customers.index` needed to expose customer names) |
