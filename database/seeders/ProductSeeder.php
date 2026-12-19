@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\InvoiceType;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
@@ -20,6 +21,22 @@ use RuntimeException;
 class ProductSeeder extends Seeder
 {
     public function run(): void
+    {
+        $previousAmirConfig = config('amir');
+
+        try {
+            // Artisan seeding does not run the HTTP configuration middleware.
+            $globalConfig = Config::withoutGlobalScopes()->whereNull('fiscal_year_id')->where('category', 1)->get();
+            $yearConfig = Config::query()->where('category', 1)->get();
+            config(['amir' => $globalConfig->concat($yearConfig)->whereNotNull('value')->pluck('value', 'key')->all()]);
+
+            $this->seedProducts();
+        } finally {
+            config(['amir' => $previousAmirConfig]);
+        }
+    }
+
+    private function seedProducts(): void
     {
         $fiscalYearId = (int) getActiveFiscalYear();
         $fiscalYear = FiscalYear::withoutGlobalScopes()->findOrFail($fiscalYearId);

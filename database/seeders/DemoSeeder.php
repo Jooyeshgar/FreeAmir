@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\Config;
 use App\Models\FiscalYear;
 use Illuminate\Database\Seeder;
 use RuntimeException;
@@ -21,15 +20,9 @@ class DemoSeeder extends Seeder
         }
 
         $previousActiveFiscalYearId = config('active-fiscal-year-id');
-        $previousAmirConfig = config('amir');
         config(['active-fiscal-year-id' => $fiscalYearId]);
 
         try {
-            // Artisan seeding does not run the HTTP configuration middleware.
-            $globalConfig = Config::withoutGlobalScopes()->whereNull('fiscal_year_id')->where('category', 1)->get();
-            $yearConfig = Config::query()->where('category', 1)->get();
-            config(['amir' => $globalConfig->concat($yearConfig)->whereNotNull('value')->pluck('value', 'key')->all()]);
-
             $this->call([
                 WarehouseSeeder::class,
                 BankAccountSeeder::class,
@@ -48,7 +41,7 @@ class DemoSeeder extends Seeder
                 HomeSeeder::class,
             ]);
         } finally {
-            config(['active-fiscal-year-id' => $previousActiveFiscalYearId, 'amir' => $previousAmirConfig]);
+            config(['active-fiscal-year-id' => $previousActiveFiscalYearId]);
         }
     }
 }
