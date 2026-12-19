@@ -7,7 +7,6 @@ use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\EnsureEmployee;
 use App\Http\Middleware\EnsureFeatureEnabled;
 use App\Http\Middleware\EnsureFiscalYearOpen;
-use App\Http\Middleware\EnsureInventoryAdjustmentPermission;
 use App\Http\Middleware\LogUserActivity;
 use App\Http\Middleware\PreventRequestsDuringMaintenance;
 use App\Http\Middleware\SetApiFiscalYear;
@@ -63,7 +62,6 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => RoleMiddleware::class,
             'permission' => PermissionMiddleware::class,
             'check-permission' => CheckPermission::class,
-            'ensure-inventory-adjustment-permission' => EnsureInventoryAdjustmentPermission::class,
             'ensure-employee' => EnsureEmployee::class,
             'api-fiscal-year' => SetApiFiscalYear::class,
             'ensure-feature-enabled' => EnsureFeatureEnabled::class,

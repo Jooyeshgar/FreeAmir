@@ -42,11 +42,11 @@
                                 </button>
                             </div>
                             <div role="cell" class="min-w-0">
-                                <x-select-box factory="inventoryAdjustmentProductSelect" url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
+                                <x-select-box url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
                                     :options="[['headerGroup' => 'product', 'options' => $products]]"
-                                    x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''"
-                                    @resize.window="positionDropdown()" @scroll.window.capture="positionDropdown()"
-                                    @keydown.escape.stop="close(); trigger().focus({ preventScroll: true })"
+                                    x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''; $nextTick(() => configureInventoryAdjustmentProductSelect($data, row, $root, $refs, $watch, $nextTick, $dispatch))"
+                                    @resize.window="row.positionDropdown?.()" @scroll.window.capture="row.positionDropdown?.()"
+                                    @keydown.escape.stop="close(); $root.querySelector('button').focus({ preventScroll: true })"
                                     @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
                                 <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
                             </div>

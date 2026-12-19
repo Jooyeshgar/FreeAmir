@@ -13,7 +13,7 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 
 1. Open **Inventory Adjustment** from the **Warehouses** page or the **Invoices** menu, then select **New inventory adjustment**.
 2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The form shows the unit cost and recalculates the row total as you type.
-3. Choose a **Destination**. For **Recognize final loss**, search for the **Expense account** by name. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year.
+3. Choose a **Destination**. For **Recognize final loss**, the expense account comes from the active fiscal year’s **Inventory adjustment document** setting. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
 ## Approve the adjustment

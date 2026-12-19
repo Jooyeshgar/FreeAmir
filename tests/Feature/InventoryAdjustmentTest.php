@@ -6,6 +6,7 @@ use App\Enums\InventoryAdjustment as AdjustmentOption;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\FiscalYear;
@@ -62,6 +63,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->warehouse = Warehouse::create(['name' => 'Main', 'code' => 'MAIN']);
         $this->product = Product::factory()->withGroup()->withSubjects()->create();
         $this->expense = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => false]);
+        Config::create(['fiscal_year_id' => $this->year->id, 'key' => 'inventory_adjustment', 'value' => $this->expense->id, 'type' => 3, 'category' => 1, 'desc' => 'ضایعات سند']);
         $opening = $this->purchase('2026-12-10', 5, 100);
         (new InvoiceService)->changeInvoiceStatus($opening, 'approved');
         $this->assertEquals(5, $this->product->refresh()->quantity);
@@ -150,7 +152,7 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('name="date" value="'.toEnglish(formatDate(now())).'"', false)
             ->assertSee('role="table" aria-label="'.__('Items').'"', false)
             ->assertSee('role="columnheader">'.__('Quantity').'</div>', false)
-            ->assertSee('@scroll.window.capture="positionDropdown()"', false)
+            ->assertSee('@scroll.window.capture="row.positionDropdown?.()"', false)
             ->assertSee('aria-label="'.__('Unit Cost').'" readonly', false)
             ->assertSee('aria-label="'.__('Total').'" readonly', false);
 
@@ -241,51 +243,22 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
     }
 
-    public function test_expense_picker_limits_initial_options_and_restores_a_remote_selection(): void
+    public function test_loss_uses_configured_subject_on_create_and_edit(): void
     {
-        for ($i = 0; $i < 15; $i++) {
-            Subject::factory()->create(['is_permanent' => false]);
-        }
-        $remote = Subject::factory()->create(['name' => 'Remote loss account', 'is_permanent' => false]);
+        $other = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => false]);
+        $this->get(route('inventory-adjustments.create'))->assertOk()->assertDontSee('name="expense_subject_id"', false);
+        $draft = $this->createDraft(['expense_subject_id' => $other->id]);
+        $this->assertEquals($this->expense->id, $draft->expense_subject_id);
 
-        $this->get(route('inventory-adjustments.create'))
-            ->assertOk()
-            ->assertViewHas('expenseSubjectTree', fn (array $tree) => ! in_array($remote->id, array_column($tree, 'id'), true))
-            ->assertSee(route('inventory-adjustments.search-expense-subjects'))
-            ->assertSee('makeSelectBox(options)', false)
-            ->assertSee('makeSubjectSelect(options)', false);
-
-        $this->withSession(['_old_input' => ['expense_subject_id' => (string) $remote->id]])
-            ->get(route('inventory-adjustments.create'))
-            ->assertOk()
-            ->assertViewHas('selectedExpenseSubject', fn (Subject $subject) => $subject->is($remote))
-            ->assertViewHas('expenseSubjectTree', fn (array $tree) => in_array($remote->id, array_column($tree, 'id'), true));
+        Config::where('key', 'inventory_adjustment')->update(['value' => $other->id]);
+        $this->put(route('inventory-adjustments.update', $draft), $this->draftData([]))->assertSessionHasNoErrors();
+        $this->assertEquals($other->id, $draft->fresh()->expense_subject_id);
     }
 
-    public function test_remote_expense_search_returns_grouped_eligible_accounts_for_the_active_year(): void
+    public function test_loss_requires_valid_configured_subject(): void
     {
-        $parent = Subject::factory()->create(['name' => 'Remote loss heading', 'is_permanent' => false]);
-        $leaf = Subject::factory()->withParent($parent)->create(['name' => 'Remote loss account']);
-        Subject::factory()->withParent($parent)->create(['name' => 'Unmatched expense']);
-        Subject::factory()->create(['name' => 'Remote loss creditor', 'type' => SubjectType::CREDITOR, 'is_permanent' => false]);
-        Subject::factory()->create(['name' => 'Remote loss permanent', 'is_permanent' => true]);
-        Subject::factory()->create([
-            'name' => 'Remote loss other year',
-            'fiscal_year_id' => FiscalYear::factory()->create()->id,
-            'is_permanent' => false,
-        ]);
-        $url = route('inventory-adjustments.search-expense-subjects', ['q' => 'Remote loss']);
-        $this->user->revokePermissionTo('inventory-adjustments.*');
-        $this->getJson($url)->assertForbidden();
-
-        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'inventory-adjustments.create', 'guard_name' => 'web']));
-        $this->getJson($url)
-            ->assertOk()
-            ->assertJsonCount(1)
-            ->assertJsonPath('0.id', $parent->id)
-            ->assertJsonCount(1, '0.children')
-            ->assertJsonPath('0.children.0.id', $leaf->id)
-            ->assertJsonPath('0.children.0.code', $leaf->code);
+        Config::where('key', 'inventory_adjustment')->delete();
+        $this->post(route('inventory-adjustments.store'), $this->draftData([]))->assertSessionHasErrors('expense_subject_id');
     }
 
     public function test_loss_posts_once_using_the_saved_cost_and_appears_in_reports(): void
@@ -793,7 +766,10 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->get(route('inventory-adjustments.edit', $draft))->assertForbidden();
         $this->getJson(route('inventory-adjustments.edit-search-products', ['q' => $this->product->name]))->assertForbidden();
-        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertForbidden();
+        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertSessionHasNoErrors();
+        $this->assertTrue($draft->invoice->refresh()->status->isApproved());
+        $this->user->givePermissionTo('inventory-adjustments.*');
+        $this->post(route('inventory-adjustments.unapprove', $draft))->assertSessionHasNoErrors();
 
         $this->user->givePermissionTo('inventory-adjustments.*');
         $this->get(route('inventory-adjustments.edit', $draft))->assertOk();
@@ -803,43 +779,6 @@ class InventoryAdjustmentTest extends TestCase
         $this->put(route('invoices.update', $draft->invoice), [])->assertNotFound();
         $this->delete(route('invoices.destroy', $draft->invoice))->assertNotFound();
         $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
-    }
-
-    public function test_deactivating_an_adjustment_requires_unapprove_permission(): void
-    {
-        $draft = $this->createDraft();
-        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
-        $document = $draft->invoice->refresh()->document;
-
-        $this->user->revokePermissionTo('inventory-adjustments.*');
-        $this->user->givePermissionTo(
-            Permission::firstOrCreate(['name' => 'invoices.approve', 'guard_name' => 'web']),
-            Permission::firstOrCreate(['name' => 'inventory-adjustments.approve', 'guard_name' => 'web']),
-        );
-
-        $this->post(route('invoices.approve', $draft->invoice))->assertForbidden();
-
-        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->refresh()->status);
-        $this->assertModelExists($document);
-        $this->assertEquals(3, $this->product->refresh()->quantity);
-    }
-
-    public function test_invoice_group_action_requires_unapprove_permission_for_dependent_adjustments(): void
-    {
-        $purchase = $this->purchase('2026-12-11', 1, 100);
-        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
-        $draft = $this->createDraft(['date' => formatDate('2026-12-12'), 'quantity' => 1]);
-        $this->post(route('inventory-adjustments.approve', $draft))->assertSessionHasNoErrors();
-        $document = $draft->invoice->refresh()->document;
-
-        $this->user->revokePermissionTo('inventory-adjustments.*');
-        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.group-action', 'guard_name' => 'web']));
-
-        $this->post(route('invoices.group-action', $purchase))->assertForbidden();
-
-        $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->refresh()->status);
-        $this->assertModelExists($document);
-        $this->assertEquals(5, $this->product->refresh()->quantity);
     }
 
     public function test_recalculate_quantity_orders_same_day_losses_with_invoice_postings(): void
@@ -863,15 +802,20 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(6, $laterPosting->items()->sole()->fresh()->quantity_at);
     }
 
-    public function test_inventory_adjustment_permission_is_seeded_for_roles_that_manage_stock_and_accounting(): void
+    public function test_inventory_adjustment_permission_is_seeded_without_automatic_role_assignment(): void
     {
         app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
 
         $permission = Permission::findByName('inventory-adjustments.*', 'web');
         foreach (['Super-Admin', __('Admin'), __('Accountant'), __('Warehousekeeper')] as $roleName) {
-            $this->assertTrue(Role::findByName($roleName, 'web')->hasPermissionTo($permission), $roleName);
+            $this->assertFalse(Role::findByName($roleName, 'web')->hasPermissionTo($permission), $roleName);
         }
         $this->assertFalse(Role::findByName(__('Seller'), 'web')->hasPermissionTo($permission));
+
+        $warehousekeeper = Role::findByName(__('Warehousekeeper'), 'web');
+        $warehousekeeper->givePermissionTo($permission);
+        app(RolesAndPermissionsSeeder::class)->seedPermissionsAndRoles();
+        $this->assertTrue($warehousekeeper->fresh()->hasPermissionTo($permission));
     }
 
     public function test_permission_migration_creates_adjustment_permission_without_assigning_roles(): void

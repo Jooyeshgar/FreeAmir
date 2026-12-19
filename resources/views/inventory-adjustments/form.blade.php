@@ -20,7 +20,7 @@
             </div>
             <x-show-message-bags />
             <x-card class_body="p-4">
-                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
                         <x-text-input data-jdp title="{{ __('date') }}" input_name="date" placeholder="{{ __('date') }}" readonly
                             input_value="{{ old('date') ?? convertToJalali($invoice->date ?? $date, true) }}"
@@ -57,17 +57,6 @@
                                     {{ $destination->label() }}</option>
                             @endforeach
                         </select>
-                    </div>
-                    <div x-show="destination === lossDestination"
-                        x-data="{
-                            selectedId: @js($selectedExpenseSubject?->id),
-                            selectedName: @js($selectedExpenseSubject?->name),
-                            selectedCode: @js($selectedExpenseSubject?->code)
-                        }">
-                        <x-subject-select factory="inventoryAdjustmentExpenseSelect" :subjects="$expenseSubjectTree" :url="route($adjustment ? 'inventory-adjustments.edit-search-expense-subjects' : 'inventory-adjustments.search-expense-subjects')"
-                            :title="__('Expense account')" placeholder="Expense account" />
-                        <input type="hidden" name="expense_subject_id" x-bind:value="selectedId"
-                            x-bind:disabled="destination !== lossDestination">
                     </div>
                 </div>
             </x-card>
@@ -148,122 +137,58 @@
                 };
             }
 
-            function hideInitialEmptyPickerMessage(picker, minQueryLength) {
-                const {
-                    get: isEmpty
-                } = Object.getOwnPropertyDescriptor(picker, 'isEmpty');
+            function configureInventoryAdjustmentProductSelect(picker, row, root, refs, watch, nextTick, dispatch) {
+                const trigger = root.querySelector('button');
+                const dropdown = refs.optionsList.parentElement;
+                const selectOption = picker.selectOption;
 
-                return Object.defineProperty(picker, 'isEmpty', {
-                    get() {
-                        return this.search.trim().length >= minQueryLength && isEmpty.call(this);
+                row.positionDropdown = () => {
+                    if (!picker.open) return;
+
+                    const rect = trigger.getBoundingClientRect();
+                    const gap = 4;
+                    const width = Math.min(Math.max(rect.width, 224), window.innerWidth - 2 * gap);
+                    const rtl = getComputedStyle(trigger).direction === 'rtl';
+                    const left = Math.max(gap, Math.min(rtl ? rect.right - width : rect.left, window.innerWidth - width - gap));
+                    const roomBelow = window.innerHeight - rect.bottom - 2 * gap;
+                    const roomAbove = rect.top - 2 * gap;
+                    const opensAbove = roomBelow < 240 && roomAbove > roomBelow;
+                    const availableHeight = Math.max(0, opensAbove ? roomAbove : roomBelow);
+
+                    Object.assign(dropdown.style, {
+                        position: 'fixed',
+                        margin: '0',
+                        right: 'auto',
+                        width: width + 'px',
+                        left: left + 'px',
+                        top: opensAbove ? 'auto' : rect.bottom + gap + 'px',
+                        bottom: opensAbove ? window.innerHeight - rect.top + gap + 'px' : 'auto',
+                        maxHeight: Math.min(240, availableHeight) + 'px',
+                    });
+                };
+
+                trigger.setAttribute('aria-expanded', 'false');
+                watch('open', open => {
+                    trigger.setAttribute('aria-expanded', String(open));
+                    if (open) {
+                        dropdown.setAttribute('popover', 'manual');
+                        row.positionDropdown();
+                        dropdown.showPopover();
+                        nextTick(() => refs.searchInput.focus({ preventScroll: true }));
+                    } else {
+                        dropdown.hidePopover();
                     }
                 });
-            }
 
-            function inventoryAdjustmentProductSelect(options) {
-                const picker = hideInitialEmptyPickerMessage(makeSelectBox(options), 1);
-                const {
-                    init,
-                    selectOption
-                } = picker;
-
-                return Object.assign(picker, {
-                    trigger() {
-                        return this.$root.querySelector('button');
-                    },
-                    dropdown() {
-                        return this.$refs.optionsList.parentElement;
-                    },
-                    init() {
-                        init.call(this);
-                        this.trigger().setAttribute('aria-expanded', 'false');
-                        this.$watch('open', open => {
-                            const dropdown = this.dropdown();
-                            this.trigger().setAttribute('aria-expanded', String(open));
-                            if (open) {
-                                dropdown.setAttribute('popover', 'manual');
-                                this.positionDropdown();
-                                dropdown.showPopover();
-                                this.$nextTick(() => this.$refs.searchInput.focus({ preventScroll: true }));
-                            } else {
-                                dropdown.hidePopover();
-                            }
+                picker.selectOption = function(option) {
+                    if (option.prices) {
+                        dispatch('product-prices-selected', {
+                            id: option.id,
+                            prices: option.prices
                         });
-                    },
-                    toggle() {
-                        this.open = !this.open;
-                    },
-                    positionDropdown() {
-                        if (!this.open) return;
-
-                        const trigger = this.trigger();
-                        const rect = trigger.getBoundingClientRect();
-                        const gap = 4;
-                        const width = Math.min(Math.max(rect.width, 224), window.innerWidth - 2 * gap);
-                        const rtl = getComputedStyle(trigger).direction === 'rtl';
-                        const left = Math.max(gap, Math.min(rtl ? rect.right - width : rect.left, window.innerWidth - width - gap));
-                        const roomBelow = window.innerHeight - rect.bottom - 2 * gap;
-                        const roomAbove = rect.top - 2 * gap;
-                        const opensAbove = roomBelow < 240 && roomAbove > roomBelow;
-                        const availableHeight = Math.max(0, opensAbove ? roomAbove : roomBelow);
-
-                        Object.assign(this.dropdown().style, {
-                            position: 'fixed',
-                            margin: '0',
-                            right: 'auto',
-                            width: width + 'px',
-                            left: left + 'px',
-                            top: opensAbove ? 'auto' : rect.bottom + gap + 'px',
-                            bottom: opensAbove ? window.innerHeight - rect.top + gap + 'px' : 'auto',
-                            maxHeight: Math.min(240, availableHeight) + 'px',
-                        });
-                    },
-                    selectOption(option) {
-                        if (option.prices) {
-                            this.$dispatch('product-prices-selected', {
-                                id: option.id,
-                                prices: option.prices
-                            });
-                        }
-                        selectOption.call(this, option);
                     }
-                });
-            }
-
-            function inventoryAdjustmentExpenseSelect(options) {
-                const picker = hideInitialEmptyPickerMessage(makeSubjectSelect(options), 2);
-                const {
-                    handleSearch,
-                    rebuildFlatOptions,
-                    selectOption
-                } = picker;
-                const escapeLabel = document.createElement('span');
-
-                return Object.assign(picker, {
-                    handleSearch() {
-                        this.abortController?.abort();
-                        this.isLoading = false;
-                        this.focusedIndex = -1;
-                        handleSearch.call(this);
-                    },
-
-                    rebuildFlatOptions() {
-                        rebuildFlatOptions.call(this);
-                        this.flatOptions = this.flatOptions.map(option => {
-                            escapeLabel.textContent = option.name;
-                            return {
-                                ...option,
-                                highlightedName: escapeLabel.innerHTML
-                            };
-                        });
-                    },
-
-                    selectOption(option) {
-                        if (!option.children?.length) {
-                            selectOption.call(this, option);
-                        }
-                    }
-                });
+                    selectOption.call(this, option);
+                };
             }
         </script>
     @endpush
