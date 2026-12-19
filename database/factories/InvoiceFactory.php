@@ -35,7 +35,7 @@ class InvoiceFactory extends Factory
             'date' => $this->faker->dateTimeBetween(now()->startOfYear(), now()->endOfYear()),
             'invoice_type' => $invoiceType,
             'customer_id' => $customer->id,
-            'warehouse_id' => Warehouse::withoutGlobalScopes()->where('fiscal_year_id', getActiveFiscalYear())->inRandomOrder()->value('id'),
+            'warehouse_id' => Warehouse::withoutGlobalScopes()->where('fiscal_year_id', getActiveFiscalYear())->where('code', '!=', 'DAMAGED')->inRandomOrder()->value('id'),
             'creator_id' => $creator->id,
             'subtraction' => 0,
             'status' => $this->faker->randomElement([InvoiceStatus::APPROVED, InvoiceStatus::UNAPPROVED]),
@@ -161,15 +161,6 @@ class InvoiceFactory extends Factory
                 $itemDiscount = (float) ($item['discount'] ?? 0);
                 $vat = (float) ($item['vat'] ?? 0);
                 $lineAmount = $quantity * $unitPrice - $itemDiscount + $vat;
-
-                if ($item['itemable_type'] === 'product') {
-                    $product = Product::withoutGlobalScopes()->find($item['itemable_id']);
-                    if ($product && $invoice->invoice_type === InvoiceType::SELL && $targetApprove) {
-                        if ($product->quantity < $quantity) {
-                            $product->updateQuietly(['quantity' => $quantity + random_int(1, 5)]);
-                        }
-                    }
-                }
 
                 InvoiceItem::updateOrCreate(
                     [
