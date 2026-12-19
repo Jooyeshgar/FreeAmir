@@ -777,11 +777,18 @@ class InventoryAdjustmentTest extends TestCase
         $adjustment = $transfer->inventoryAdjustment()->sole();
         $purchaseItem = Invoice::where('invoice_type', InvoiceType::BUY)->firstOrFail()->items()->sole();
 
+        $this->product->update(['quantity' => 99]);
+        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99]);
+        InvoiceItem::query()->whereIn('invoice_id', [$purchaseItem->invoice_id, $adjustment->invoice_id])
+            ->update(['quantity_at' => 99]);
+
         $this->assertEquals(5, ProductService::recalculateQuantity($this->product));
         $this->assertEquals([3, 100], [$this->stock()->quantity, $this->stock()->average_cost]);
         $this->assertEquals([2, 100], [$this->stock($destination)->quantity, $this->stock($destination)->average_cost]);
+        $this->assertEquals(5, $this->stock()->quantity + $this->stock($destination)->quantity);
         $this->assertEquals(0, $purchaseItem->fresh()->quantity_at);
         $this->assertEquals(5, $adjustment->invoice->items()->sole()->fresh()->quantity_at);
+        $this->assertEquals(2, $adjustment->invoice->items()->sole()->quantity);
 
         $this->user->givePermissionTo(Permission::findOrCreate('products.show', 'web'));
         $historyResponse = $this->get(route('products.show', $this->product))->assertOk();
