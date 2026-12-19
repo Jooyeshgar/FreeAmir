@@ -39,7 +39,7 @@ class InventoryAdjustmentController extends Controller
         }
 
         $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment', 'document'])
+            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment.destinationWarehouse', 'document'])
             ->when($startDate, fn ($query) => $query->whereDate('date', '>=', $startDate))
             ->when($endDate, fn ($query) => $query->whereDate('date', '<=', $endDate));
         $statusFilter = $request->query('status');

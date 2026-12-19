@@ -49,7 +49,7 @@
                     <dd>{{ $adjustment->reason->label() }}</dd>
                 </div>
                 <div>
-                    <dt>{{ __('Destination') }}</dt>
+                    <dt>{{ __('Destination Warehouse') }}</dt>
                     <dd>{{ $adjustment->warehouseTransfer?->toWarehouse?->name ?? $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</dd>
                 </div>
                 @if ($adjustment->expenseSubject)
@@ -66,7 +66,7 @@
                 @endif
                 @if ($invoice->document)
                     <div>
-                        <dt>{{ __('Accounting Document') }}</dt>
+                        <dt>{{ __('Document') }}</dt>
                         <dd>
                             @canany(['documents.show', 'documents.*'])
                                 <a class="link link-primary" href="{{ route('documents.show', $invoice->document) }}" title="{{ __('View Document') }}">{{ formatDocumentNumber($invoice->document->number) }}</a>

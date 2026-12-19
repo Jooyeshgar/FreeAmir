@@ -78,7 +78,7 @@ class InventoryAdjustmentTest extends TestCase
     {
         $this->get(route('inventory_adjustment.index'))
             ->assertOk()
-            ->assertSee('<td colspan="9" class="px-4 py-6 text-center text-base-content/50">', false)
+            ->assertSee('<td colspan="10" class="px-4 py-6 text-center text-base-content/50">', false)
             ->assertSee(__('No inventory adjustments found.'))
             ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
     }
@@ -134,7 +134,7 @@ class InventoryAdjustmentTest extends TestCase
                 ->assertSee(formatDocumentNumber($document->number));
         }
 
-        $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertDontSee(__('Accounting Document'));
+        $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertDontSee($link, false);
         $this->get($documentUrl)->assertOk();
     }
 
@@ -349,7 +349,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals('2026-12-13', $draft->approved_at->toDateString());
         $this->assertEquals('2026-12-13', $draft->document->date->toDateString());
         $this->assertNotNull($draft->document->approved_at);
-        $description = 'ضایعات کالا "'.$this->product->name.'" به دلیل "معیوب"';
+        $description = 'ضایعات کالا "'.$this->product->name.'" به دلیل "معیوب شدن"';
         $this->assertSame($description, $draft->document->title);
         $this->assertSame([$description, $description], $draft->document->transactions()->orderBy('id')->pluck('desc')->all());
         $this->assertEquals(-200, $draft->document->transactions()->where('subject_id', $this->expense->id)->sole()->value);
@@ -768,7 +768,10 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(3, $this->stock()->quantity);
         $this->assertEquals(2, $this->stock($destination)->quantity);
         $this->assertEquals(5, $this->product->fresh()->quantity);
-        $this->get(route('inventory_adjustment.show', $adjustment))->assertOk()->assertSee('Secondary');
+        $this->get(route('inventory_adjustment.show', $adjustment))->assertOk()
+            ->assertSee('Secondary')
+            ->assertSee('بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست.')
+            ->assertDontSee('بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست..');
 
         $invoice = $adjustment->invoice;
         $migration->down();
@@ -996,6 +999,9 @@ class InventoryAdjustmentTest extends TestCase
         ]);
         $this->assertSame(InventoryAdjustmentReason::BROKEN, $draft->reason);
         $this->assertTrue($draft->destinationWarehouse->is($destination));
+        foreach ([route('inventory_adjustment.index'), route('inventory_adjustment.show', $draft)] as $url) {
+            $this->get($url)->assertOk()->assertSee('انبار مقصد')->assertSee('Secondary')->assertSee('خراب شده');
+        }
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
         $this->assertTrue($transfer->toWarehouse->is($destination));
