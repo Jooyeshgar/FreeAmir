@@ -7,9 +7,9 @@
         <form method="POST" action="{{ $adjustment ? route('inventory_adjustment.update', $adjustment) : route('inventory_adjustment.store') }}" enctype="multipart/form-data"
             class="card-body min-w-0 gap-4 p-4 sm:p-6 lg:p-8" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
                 warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
-                destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)),
-                lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value),
-                transferDestination: @js(\App\Enums\InventoryAdjustment::TRANSFER->value),
+                destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustmentReason::LOSS->value)),
+                lossDestination: @js(\App\Enums\InventoryAdjustmentReason::LOSS->value),
+                transferDestination: @js(\App\Enums\InventoryAdjustmentReason::TRANSFER->value),
                 targetWarehouse: @js((string) old('destination_warehouse_id', $adjustment?->destination_warehouse_id ?? ''))
             })" @change="if ($event.target.id === 'warehouse_id') changeWarehouse($event.target.value)">
             @csrf
@@ -45,7 +45,7 @@
                         <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
                         <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required
                             @change="if (Number($event.target.value) === transferDestination && destination === lossDestination) destination = transferDestination">
-                            @foreach (\App\Enums\InventoryAdjustment::reasons() as $reason)
+                            @foreach (\App\Enums\InventoryAdjustmentReason::reasons() as $reason)
                                 <option value="{{ $reason->value }}" @selected((int) old('reason', $adjustment?->reason->value) === $reason->value)>{{ $reason->label() }}
                                 </option>
                             @endforeach
@@ -55,8 +55,8 @@
                         <label class="label" for="adjustment-destination">{{ __('Destination') }}</label>
                         <select class="select select-bordered w-full" id="adjustment-destination" name="destination"
                             x-model.number="destination">
-                            @foreach (\App\Enums\InventoryAdjustment::destinations() as $destination)
-                                <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value) === $destination->value)>
+                            @foreach (\App\Enums\InventoryAdjustmentReason::destinations() as $destination)
+                                <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustmentReason::LOSS->value) === $destination->value)>
                                     {{ $destination->label() }}</option>
                             @endforeach
                         </select>

@@ -14,7 +14,7 @@ use App\Enums\EmployeeInsuranceType;
 use App\Enums\EmployeeMaritalStatus;
 use App\Enums\EmployeeNationality;
 use App\Enums\FiscalYearSection;
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\PaymentStatus;
@@ -488,7 +488,7 @@ class FiscalYearService
                 if (in_array('products', $sectionsToImport)) {
                     WarehouseTransfer::withoutGlobalScopes()->where('fiscal_year_id', $targetYearId)
                         ->whereDoesntHave('inventoryAdjustment', fn ($query) => $query->withoutGlobalScopes())
-                        ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, AdjustmentOption::DEFECTIVE));
+                        ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, InventoryAdjustmentReason::DEFECTIVE));
                 }
                 if (in_array('document_files', $sectionsToImport)) {
                     if (isset($importData['document_files'])) {
@@ -990,7 +990,7 @@ class FiscalYearService
     private static function validateInventoryLossPostings(array $data): void
     {
         $losses = collect($data['inventory-adjustments'] ?? [])
-            ->where('destination', AdjustmentOption::LOSS->value)->whereNotNull('approved_at')->keyBy('id');
+            ->where('destination', InventoryAdjustmentReason::LOSS->value)->whereNotNull('approved_at')->keyBy('id');
         $documents = collect($data['documents'] ?? [])->where('documentable_type', InventoryAdjustment::class);
         if ($losses->isEmpty() && $documents->isEmpty()) {
             return;

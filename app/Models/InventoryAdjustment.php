@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -22,8 +22,8 @@ class InventoryAdjustment extends Model
     ];
 
     protected $casts = [
-        'reason' => AdjustmentOption::class,
-        'destination' => AdjustmentOption::class,
+        'reason' => InventoryAdjustmentReason::class,
+        'destination' => InventoryAdjustmentReason::class,
         'stock_before' => 'decimal:2',
         'product_cost_before' => 'decimal:2',
         'source_stock_before' => 'decimal:2',
@@ -40,7 +40,7 @@ class InventoryAdjustment extends Model
 
     public function scopeApprovedLosses(Builder $query): Builder
     {
-        return $query->where('destination', AdjustmentOption::LOSS)->whereNotNull('approved_at');
+        return $query->where('destination', InventoryAdjustmentReason::LOSS)->whereNotNull('approved_at');
     }
 
     // Adjustments recorded from existing transfers have no pre-transfer stock snapshot.

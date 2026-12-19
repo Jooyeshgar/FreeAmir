@@ -50,7 +50,7 @@ return new class extends Migration
             }
 
             DB::table('configs')->insertOrIgnore(
-                ['key' => 'inventory_adjustment', 'fiscal_year_id' => $fiscalYearId, 'value' => (string) $subjectId, 'desc' => 'ضایعات سند', 'type' => 3, 'category' => 1],
+                ['key' => 'inventory_adjustment', 'fiscal_year_id' => $fiscalYearId, 'value' => (string) $subjectId, 'desc' => 'ضایعات کالا', 'type' => 3, 'category' => 1],
             );
         });
     }

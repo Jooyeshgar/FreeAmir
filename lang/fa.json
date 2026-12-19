@@ -1,5 +1,6 @@
 {
-    "Inventory adjustment document": "ضایعات سند",
+    "Inventory adjustment": "ضایعات کالا",
+    "Inventory loss \":product\" due to \":reason\"": "ضایعات کالا \":product\" به دلیل \":reason\"",
     " with number ": "شماره",
     "(From amount) - (To amount) : Discount amount": "(از مقدار) - (به مبلغ) : مبلغ تخفیف",
     "-- Select fiscal year --": "-- انتخاب سال مالی --",

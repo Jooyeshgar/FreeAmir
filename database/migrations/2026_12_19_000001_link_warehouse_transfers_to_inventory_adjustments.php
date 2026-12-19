@@ -1,6 +1,6 @@
 <?php
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Models\WarehouseTransfer;
 use App\Services\InventoryAdjustmentService;
 use Illuminate\Database\Migrations\Migration;
@@ -12,7 +12,7 @@ return new class extends Migration
     {
         WarehouseTransfer::withoutGlobalScopes()
             ->whereDoesntHave('inventoryAdjustment', fn ($query) => $query->withoutGlobalScopes())
-            ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, AdjustmentOption::DEFECTIVE));
+            ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, InventoryAdjustmentReason::DEFECTIVE));
     }
 
     public function down(): void

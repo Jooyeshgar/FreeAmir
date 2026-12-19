@@ -2,7 +2,7 @@
 
 namespace App\Mcp\Tools;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Mcp\Support\ContextResolver;
@@ -321,7 +321,7 @@ class GetProductMovementsTool extends AccountingTool
                 continue;
             }
 
-            $isLoss = $adjustment->destination === AdjustmentOption::LOSS;
+            $isLoss = $adjustment->destination === InventoryAdjustmentReason::LOSS;
             $delta = match (true) {
                 $warehouseId === null => $isLoss ? -(float) $adjustment->quantity : 0.0,
                 $warehouseId === $destinationId => (float) $adjustment->quantity,

@@ -2,7 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\ConfigTitle;
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
@@ -65,7 +66,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->warehouse = Warehouse::create(['name' => 'Main', 'code' => 'MAIN']);
         $this->product = Product::factory()->withGroup()->withSubjects()->create();
         $this->expense = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => false]);
-        Config::create(['fiscal_year_id' => $this->year->id, 'key' => 'inventory_adjustment', 'value' => $this->expense->id, 'type' => 3, 'category' => 1, 'desc' => 'ضایعات سند']);
+        Config::create(['fiscal_year_id' => $this->year->id, 'key' => 'inventory_adjustment', 'value' => $this->expense->id, 'type' => 3, 'category' => 1, 'desc' => 'ضایعات کالا']);
         $opening = $this->purchase('2026-12-10', 5, 100);
         (new InvoiceService)->changeInvoiceStatus($opening, 'approved');
         $this->assertEquals(5, $this->product->refresh()->quantity);
@@ -267,8 +268,10 @@ class InventoryAdjustmentTest extends TestCase
     public function test_loss_posts_once_using_the_saved_cost_and_appears_in_reports(): void
     {
         Storage::fake('local');
+        $this->withSession(['locale' => 'fa']);
         $this->get(route('inventory_adjustment.create', ['product_id' => $this->product->id]))
             ->assertOk()->assertSee(__('Inventory Adjustment'));
+        $this->assertSame('ضایعات کالا', ConfigTitle::INVENTORY_ADJUSTMENT->label());
 
         $draft = $this->createDraft(['attachment' => UploadedFile::fake()->createWithContent('minutes.pdf', '%PDF-1.7')]);
 
@@ -283,7 +286,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->post(route('inventory_adjustment.approve', $draft))->assertRedirect(route('inventory_adjustment.show', $draft));
         $draft->refresh();
 
-        $this->assertSame(AdjustmentOption::DEFECTIVE, $draft->reason);
+        $this->assertSame(InventoryAdjustmentReason::DEFECTIVE, $draft->reason);
         $this->assertEquals(3, $this->product->refresh()->quantity);
         $this->assertEquals(3, $this->stock()->quantity);
         $this->assertEquals(100, $this->product->average_cost);
@@ -291,6 +294,9 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals('2026-12-13', $draft->approved_at->toDateString());
         $this->assertEquals('2026-12-13', $draft->document->date->toDateString());
         $this->assertNotNull($draft->document->approved_at);
+        $description = 'ضایعات کالا "'.$this->product->name.'" به دلیل "معیوب"';
+        $this->assertSame($description, $draft->document->title);
+        $this->assertSame([$description, $description], $draft->document->transactions()->orderBy('id')->pluck('desc')->all());
         $this->assertEquals(-200, $draft->document->transactions()->where('subject_id', $this->expense->id)->sole()->value);
         $this->assertEquals(200, $draft->document->transactions()->where('subject_id', $this->product->inventory_subject_id)->sole()->value);
         $this->assertEquals(0, $draft->document->transactions()->sum('value'));
@@ -387,7 +393,7 @@ class InventoryAdjustmentTest extends TestCase
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $draft = $this->createDraft([
-            'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value,
+            'destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value,
             'date' => formatDate(now()->addDay()),
         ]);
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
@@ -436,7 +442,7 @@ class InventoryAdjustmentTest extends TestCase
         Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $purchase = $this->purchase(now()->toDateString(), 2, 100);
         (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
-        $draft = $this->createDraft(['quantity' => 7, 'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $draft = $this->createDraft(['quantity' => 7, 'destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
 
         $this->travel(1)->days();
@@ -451,7 +457,7 @@ class InventoryAdjustmentTest extends TestCase
     public function test_damaged_transfer_preserves_value_and_product_quantity(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
-        $draft = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $draft->refresh();
@@ -478,7 +484,7 @@ class InventoryAdjustmentTest extends TestCase
         (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
         $this->assertWarehouseAndLedgerValue(500, $freeStock);
 
-        $draft = $this->createDraft(['warehouse_id' => $freeStock->id, 'destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $draft = $this->createDraft(['warehouse_id' => $freeStock->id, 'destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
         $this->assertEquals(0, $draft->invoice->amount);
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
 
@@ -516,8 +522,8 @@ class InventoryAdjustmentTest extends TestCase
             'product_id' => $this->product->id,
             'warehouse_id' => $this->warehouse->id,
             'expense_subject_id' => $this->expense->id,
-            'reason' => AdjustmentOption::DEFECTIVE->value,
-            'destination' => AdjustmentOption::LOSS->value,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'destination' => InventoryAdjustmentReason::LOSS->value,
             'quantity' => 3,
         ];
         $originalPath = $draft->attachment_path;
@@ -581,8 +587,8 @@ class InventoryAdjustmentTest extends TestCase
             'description' => 'Stock count',
             'warehouse_id' => $this->warehouse->id,
             'expense_subject_id' => $this->expense->id,
-            'reason' => AdjustmentOption::DEFECTIVE->value,
-            'destination' => AdjustmentOption::LOSS->value,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'destination' => InventoryAdjustmentReason::LOSS->value,
         ])->assertSessionHasNoErrors();
 
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.change-status'));
@@ -680,8 +686,8 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->assertModelExists($transfer);
         $adjustment = $transfer->inventoryAdjustment()->sole();
-        $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->reason);
-        $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->destination);
+        $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->reason);
+        $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->destination);
         $this->assertTrue($adjustment->destinationWarehouse->is($destination));
         $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->status);
         $this->assertSame('2026-12-11', $adjustment->invoice->date->toDateString());
@@ -708,8 +714,8 @@ class InventoryAdjustmentTest extends TestCase
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
         $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2, 'Transfer note');
         $adjustment = $transfer->inventoryAdjustment()->sole();
-        $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->destination);
-        $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->reason);
+        $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->destination);
+        $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->reason);
         $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->status);
         $this->assertEquals(2, $adjustment->quantity);
         $this->assertEquals(100, $adjustment->unit_cost);
@@ -756,16 +762,16 @@ class InventoryAdjustmentTest extends TestCase
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
         $this->get(route('inventory_adjustment.create'))->assertOk()->assertSee('name="destination_warehouse_id"', false);
         $this->post(route('inventory_adjustment.store'), $this->draftData([
-            'destination' => AdjustmentOption::TRANSFER->value,
+            'destination' => InventoryAdjustmentReason::TRANSFER->value,
             'destination_warehouse_id' => $this->warehouse->id,
         ]))->assertSessionHasErrors('destination_warehouse_id');
         $draft = $this->createDraft([
-            'reason' => AdjustmentOption::BROKEN->value,
-            'destination' => AdjustmentOption::TRANSFER->value,
+            'reason' => InventoryAdjustmentReason::BROKEN->value,
+            'destination' => InventoryAdjustmentReason::TRANSFER->value,
             'destination_warehouse_id' => $destination->id,
             'unit_cost' => 130,
         ]);
-        $this->assertSame(AdjustmentOption::BROKEN, $draft->reason);
+        $this->assertSame(InventoryAdjustmentReason::BROKEN, $draft->reason);
         $this->assertTrue($draft->destinationWarehouse->is($destination));
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
@@ -804,7 +810,7 @@ class InventoryAdjustmentTest extends TestCase
     public function test_user_can_change_transfer_unit_cost_without_changing_total_inventory_value(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
-        $draft = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value, 'unit_cost' => 130]);
+        $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value, 'unit_cost' => 130]);
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
         $this->assertEquals(130, $transfer->unit_cost);
@@ -833,7 +839,7 @@ class InventoryAdjustmentTest extends TestCase
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $this->stock()->update(['average_cost' => 0]);
         WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 80]);
-        $draft = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
@@ -1011,7 +1017,7 @@ class InventoryAdjustmentTest extends TestCase
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $loss = $this->createDraft(['quantity' => 1]);
-        $transfer = $this->createDraft(['destination' => AdjustmentOption::DAMAGED_WAREHOUSE->value]);
+        $transfer = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
         $this->post(route('inventory_adjustment.approve', $loss))->assertSessionHasNoErrors();
         $this->post(route('inventory_adjustment.approve', $transfer))->assertSessionHasNoErrors();
 
@@ -1030,7 +1036,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertTrue($importedLoss->invoice->document->is($importedLoss->document));
         $this->assertEquals($data['inventory-adjustments'][0]['invoice']['number'], $importedLoss->invoice->number);
 
-        $importedTransfer = InventoryAdjustment::where('destination', AdjustmentOption::DAMAGED_WAREHOUSE)->sole();
+        $importedTransfer = InventoryAdjustment::where('destination', InventoryAdjustmentReason::DAMAGED_WAREHOUSE)->sole();
         $this->assertNotSame($damaged->id, $importedTransfer->warehouseTransfer->to_warehouse_id);
         $this->assertSame('DAMAGED', $importedTransfer->warehouseTransfer->toWarehouse->code);
         $this->assertEquals(4, ProductService::recalculateQuantity($importedLoss->product));
@@ -1128,8 +1134,8 @@ class InventoryAdjustmentTest extends TestCase
             'product_id' => $this->product->id,
             'warehouse_id' => $this->warehouse->id,
             'expense_subject_id' => $this->expense->id,
-            'reason' => AdjustmentOption::DEFECTIVE->value,
-            'destination' => AdjustmentOption::LOSS->value,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'destination' => InventoryAdjustmentReason::LOSS->value,
             'quantity' => '2.00',
         ];
     }

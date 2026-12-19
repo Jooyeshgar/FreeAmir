@@ -2,7 +2,7 @@
 
 namespace App\Enums;
 
-enum InventoryAdjustment: int
+enum InventoryAdjustmentReason: int
 {
     case DEFECTIVE = 1;
     case BROKEN = 2;

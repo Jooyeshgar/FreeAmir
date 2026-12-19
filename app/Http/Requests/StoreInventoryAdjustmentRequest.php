@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\SubjectType;
 use App\Models\Config;
 use App\Models\Subject;
@@ -47,11 +47,11 @@ class StoreInventoryAdjustmentRequest extends FormRequest
             'date' => ['required', 'string'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
             'destination_warehouse_id' => [
-                'exclude_unless:destination,'.AdjustmentOption::TRANSFER->value, 'required', 'integer', 'different:warehouse_id',
+                'exclude_unless:destination,'.InventoryAdjustmentReason::TRANSFER->value, 'required', 'integer', 'different:warehouse_id',
                 Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year),
             ],
-            'reason' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::reasons())],
-            'destination' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::destinations())],
+            'reason' => ['required', Rule::enum(InventoryAdjustmentReason::class)->only(InventoryAdjustmentReason::reasons())],
+            'destination' => ['required', Rule::enum(InventoryAdjustmentReason::class)->only(InventoryAdjustmentReason::destinations())],
             'description' => ['nullable', 'string', 'max:2000'],
             'transactions' => ['required', 'array', 'min:1', 'max:100'],
             'transactions.*' => ['required', 'array:product_id,quantity,unit_cost,desc'],
@@ -60,7 +60,7 @@ class StoreInventoryAdjustmentRequest extends FormRequest
             'transactions.*.unit_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
             'transactions.*.desc' => ['nullable', 'string', 'max:2000'],
             'expense_subject_id' => [
-                'exclude_unless:destination,'.AdjustmentOption::LOSS->value, 'required', 'integer',
+                'exclude_unless:destination,'.InventoryAdjustmentReason::LOSS->value, 'required', 'integer',
                 Rule::exists('subjects', 'id')->where(fn ($query) => $query
                     ->where('fiscal_year_id', $year)
                     ->where('is_permanent', false)
@@ -81,11 +81,11 @@ class StoreInventoryAdjustmentRequest extends FormRequest
     public function after(): array
     {
         return [function (Validator $validator): void {
-            if ((int) $this->input('reason') === AdjustmentOption::TRANSFER->value && (int) $this->input('destination') === AdjustmentOption::LOSS->value) {
+            if ((int) $this->input('reason') === InventoryAdjustmentReason::TRANSFER->value && (int) $this->input('destination') === InventoryAdjustmentReason::LOSS->value) {
                 $validator->errors()->add('destination', __('Select a destination warehouse for the transfer.'));
             }
 
-            if ((int) $this->input('destination') === AdjustmentOption::LOSS->value
+            if ((int) $this->input('destination') === InventoryAdjustmentReason::LOSS->value
                 && ! $validator->errors()->has('expense_subject_id')
                 && Subject::find($this->input('expense_subject_id'))?->children()->exists()) {
                 $validator->errors()->add('expense_subject_id', __('Select a valid expense account for this loss.'));

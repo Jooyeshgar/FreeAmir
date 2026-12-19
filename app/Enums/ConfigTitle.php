@@ -41,7 +41,7 @@ enum ConfigTitle: string
             self::BANK_SERVICE_FEE => __('Bank service fee'),
             self::INCOME => __('Income'),
             self::COST => __('Cost'),
-            self::INVENTORY_ADJUSTMENT => __('Inventory adjustment document'),
+            self::INVENTORY_ADJUSTMENT => __('Inventory adjustment'),
             self::PAYROLL => __('Payroll'),
             self::SELL_DISCOUNT => __('Sell Discount'),
             self::BUY_DISCOUNT => __('Buy Discount'),

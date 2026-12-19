@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Enums\InventoryAdjustment as AdjustmentOption;
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
@@ -26,7 +26,7 @@ class InventoryAdjustmentService
     public function __construct(private readonly FiscalYearMutationGuard $fiscalYearGuard, private readonly WarehouseService $warehouseService) {}
 
     /** Record a warehouse movement that has already been applied to stock. */
-    public static function recordWarehouseTransfer(WarehouseTransfer $transfer, AdjustmentOption $reason = AdjustmentOption::TRANSFER): InventoryAdjustment
+    public static function recordWarehouseTransfer(WarehouseTransfer $transfer, InventoryAdjustmentReason $reason = InventoryAdjustmentReason::TRANSFER): InventoryAdjustment
     {
         return DB::transaction(function () use ($transfer, $reason): InventoryAdjustment {
             FiscalYear::query()->whereKey($transfer->fiscal_year_id)->lockForUpdate()->firstOrFail();
@@ -61,7 +61,7 @@ class InventoryAdjustmentService
                 'warehouse_transfer_id' => $transfer->id,
                 'destination_warehouse_id' => $transfer->to_warehouse_id,
                 'reason' => $reason,
-                'destination' => AdjustmentOption::TRANSFER,
+                'destination' => InventoryAdjustmentReason::TRANSFER,
                 'quantity' => $transfer->quantity,
                 'unit_cost' => $transfer->unit_cost,
                 'approver_id' => $transfer->transferred_by,
@@ -238,14 +238,14 @@ class InventoryAdjustmentService
             throw ValidationException::withMessages(['status' => __('The adjustment date must follow subsequent warehouse transfers.')]);
         }
         $approvedAt = now();
-        $isLoss = $primary->destination === AdjustmentOption::LOSS;
+        $isLoss = $primary->destination === InventoryAdjustmentReason::LOSS;
         $destination = match ($primary->destination) {
-            AdjustmentOption::LOSS => null,
-            AdjustmentOption::TRANSFER => Warehouse::find($primary->destination_warehouse_id),
-            AdjustmentOption::DAMAGED_WAREHOUSE => Warehouse::query()->where('code', 'DAMAGED')->first(),
+            InventoryAdjustmentReason::LOSS => null,
+            InventoryAdjustmentReason::TRANSFER => Warehouse::find($primary->destination_warehouse_id),
+            InventoryAdjustmentReason::DAMAGED_WAREHOUSE => Warehouse::query()->where('code', 'DAMAGED')->first(),
         };
         if (! $isLoss && $destination === null) {
-            throw ValidationException::withMessages(['destination' => $primary->destination === AdjustmentOption::TRANSFER
+            throw ValidationException::withMessages(['destination' => $primary->destination === InventoryAdjustmentReason::TRANSFER
                 ? __('Select a destination warehouse for the transfer.')
                 : __('The damaged warehouse is missing in this fiscal year.')]);
         }
@@ -253,6 +253,7 @@ class InventoryAdjustmentService
         $title = __('Inventory Adjustment').' #'.(int) $invoice->number;
         $items = $invoice->items()->get()->keyBy('itemable_id');
         $transactions = [];
+        $lossDescriptions = [];
         foreach ($lines as $line) {
             $product = $products[$line->product_id];
             $item = $items[$line->product_id];
@@ -262,7 +263,12 @@ class InventoryAdjustmentService
             if ($destination) {
                 $this->postTransfer($line, $product, $destination, $title.' · '.$description, $date);
             } else {
-                array_push($transactions, ...$this->postLoss($line, $product, $user, $description));
+                $lossDescription = __('Inventory loss ":product" due to ":reason"', [
+                    'product' => $product->name,
+                    'reason' => $line->reason->label(),
+                ]);
+                $lossDescriptions[] = $lossDescription;
+                array_push($transactions, ...$this->postLoss($line, $product, $user, $lossDescription));
             }
 
             $line->approver()->associate($user);
@@ -276,7 +282,7 @@ class InventoryAdjustmentService
         }
 
         $document = $isLoss ? DocumentService::createDocument($user, [
-            'title' => $title,
+            'title' => mb_substr(implode(' · ', $lossDescriptions), 0, 255),
             'date' => $date,
             'fiscal_year_id' => $invoice->fiscal_year_id,
             'documentable' => $primary,
