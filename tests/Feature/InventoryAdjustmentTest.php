@@ -112,6 +112,32 @@ class InventoryAdjustmentTest extends TestCase
             ]);
     }
 
+    public function test_adjustment_accounting_document_links_respect_document_permissions(): void
+    {
+        $approved = $this->createDraft();
+        $this->post(route('inventory_adjustment.approve', $approved), ['confirm' => 1])->assertSessionHasNoErrors();
+        $draft = $this->createDraft();
+        $document = $approved->refresh()->invoice->document;
+        $documentUrl = route('documents.show', $document);
+        $link = 'href="'.$documentUrl.'"';
+        $pages = [route('inventory_adjustment.index'), route('inventory_adjustment.show', $approved)];
+
+        foreach ($pages as $page) {
+            $this->get($page)->assertOk()->assertDontSee($link, false);
+        }
+
+        $this->user->givePermissionTo(Permission::findOrCreate('documents.show'));
+
+        foreach ($pages as $page) {
+            $this->get($page)->assertOk()
+                ->assertSee($link.' title="'.__('View Document').'"', false)
+                ->assertSee(formatDocumentNumber($document->number));
+        }
+
+        $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertDontSee(__('Accounting Document'));
+        $this->get($documentUrl)->assertOk();
+    }
+
     public function test_adjustment_approval_warnings_are_shown_on_list_and_details(): void
     {
         $this->purchase('2026-12-11', 1, 100);

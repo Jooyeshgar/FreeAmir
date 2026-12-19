@@ -64,14 +64,18 @@
                         <dd>{{ formatDate($adjustment->approved_at) }} · {{ $adjustment->approver?->name }}</dd>
                     </div>
                 @endif
-                @canany(['documents.show', 'documents.*'])
-                    @if ($invoice->document)
-                        <div>
-                            <dt>{{ __('Document') }}</dt>
-                            <dd><a class="link link-primary" href="{{ route('documents.show', $invoice->document) }}">{{ formatDocumentNumber($invoice->document->number) }}</a></dd>
-                        </div>
-                    @endif
-                @endcanany
+                @if ($invoice->document)
+                    <div>
+                        <dt>{{ __('Accounting Document') }}</dt>
+                        <dd>
+                            @canany(['documents.show', 'documents.*'])
+                                <a class="link link-primary" href="{{ route('documents.show', $invoice->document) }}" title="{{ __('View Document') }}">{{ formatDocumentNumber($invoice->document->number) }}</a>
+                            @else
+                                <span class="text-gray-500">{{ formatDocumentNumber($invoice->document->number) }}</span>
+                            @endcanany
+                        </dd>
+                    </div>
+                @endif
                 @can('inventory_adjustment.*')
                     @if ($adjustment->attachment_path)
                         <div>
@@ -271,7 +275,7 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                         d="M9 12h6m2 8H7a2 2 0 01-2-2V6a2 2 0 012-2h7l5 5v9a2 2 0 01-2 2z" />
                                 </svg>
-                                {{ formatDocumentNumber($invoice->document->number) }}
+                                {{ __('View Document') }} {{ formatDocumentNumber($invoice->document->number) }}
                             </a>
                         @endif
                     @endcanany
