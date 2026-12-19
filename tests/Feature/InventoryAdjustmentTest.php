@@ -129,11 +129,13 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->user->givePermissionTo(Permission::findOrCreate('documents.show'));
 
-        foreach ($pages as $page) {
-            $this->get($page)->assertOk()
-                ->assertSee($link.' title="'.__('View Document').'"', false)
-                ->assertSee(formatDocumentNumber($document->number));
-        }
+        $this->get(route('inventory_adjustment.index'))->assertOk()
+            ->assertSee($link.' title="'.__('View Document').'"', false)
+            ->assertSee(formatDocumentNumber($document->number));
+
+        $this->get(route('inventory_adjustment.show', $approved))->assertOk()
+            ->assertSee($link, false)
+            ->assertSeeText(__('View Document').' '.formatDocumentNumber($document->number));
 
         $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertDontSee($link, false);
         $this->get($documentUrl)->assertOk();
