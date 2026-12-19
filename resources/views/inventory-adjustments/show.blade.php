@@ -64,18 +64,6 @@
                         <dd>{{ formatDate($adjustment->approved_at) }} · {{ $adjustment->approver?->name }}</dd>
                     </div>
                 @endif
-                @if ($invoice->document)
-                    <div>
-                        <dt>{{ __('Document') }}</dt>
-                        <dd>
-                            @canany(['documents.show', 'documents.*'])
-                                <a class="link link-primary" href="{{ route('documents.show', $invoice->document) }}" title="{{ __('View Document') }}">{{ formatDocumentNumber($invoice->document->number) }}</a>
-                            @else
-                                <span class="text-gray-500">{{ formatDocumentNumber($invoice->document->number) }}</span>
-                            @endcanany
-                        </dd>
-                    </div>
-                @endif
                 @can('inventory_adjustment.*')
                     @if ($adjustment->attachment_path)
                         <div>
