@@ -984,9 +984,9 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null): void
+    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null, bool $confirmInventoryAdjustment = false): void
     {
-        $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber);
+        $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber, $confirmInventoryAdjustment);
     }
 
     /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
@@ -995,10 +995,10 @@ class InvoiceService
         $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null): void
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, bool $confirmInventoryAdjustment = false): void
     {
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user);
+            app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmInventoryAdjustment);
             $invoice->refresh();
 
             return;

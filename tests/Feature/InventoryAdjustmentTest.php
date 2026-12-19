@@ -1231,19 +1231,133 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->get(route('inventory_adjustment.edit', $draft))->assertForbidden();
         $this->getJson(route('inventory_adjustment.edit-search-products', ['q' => $this->product->name]))->assertForbidden();
-        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertSessionHasNoErrors();
-        $this->assertTrue($draft->invoice->refresh()->status->isApproved());
-        $this->user->givePermissionTo('inventory_adjustment.*');
-        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertForbidden();
+        $this->assertFalse($draft->invoice->refresh()->status->isApproved());
+        $this->assertNull($draft->invoice->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
 
         $this->user->givePermissionTo('inventory_adjustment.*');
         $this->get(route('inventory_adjustment.edit', $draft))->assertOk();
         $this->post(route('invoices.change-status', [$draft->invoice, 'approved']))->assertSessionHasNoErrors();
         $this->assertTrue($draft->invoice->refresh()->status->isApproved());
 
+        $this->user->revokePermissionTo('inventory_adjustment.*');
+        $this->post(route('invoices.change-status', [$draft->invoice, 'unapproved']))->assertForbidden();
+        $this->post(route('invoices.approve', $draft->invoice))->assertForbidden();
+        $this->assertTrue($draft->invoice->refresh()->status->isApproved());
+        $this->assertNotNull($draft->invoice->document_id);
+        $this->assertEquals(3, $this->stock()->quantity);
+
+        $this->user->givePermissionTo('inventory_adjustment.*');
         $this->put(route('invoices.update', $draft->invoice), [])->assertNotFound();
         $this->delete(route('invoices.destroy', $draft->invoice))->assertNotFound();
         $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
+    }
+
+    public function test_group_operations_require_adjustment_permission_for_dependent_invoices(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $purchase = $this->purchase('2026-12-12', 1, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $draft = $this->createDraft();
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $documentId = $draft->invoice->fresh()->document_id;
+
+        $this->user->revokePermissionTo('inventory_adjustment.*');
+        $this->post(route('invoices.group-action', $purchase))->assertForbidden();
+        $this->assertTrue($purchase->fresh()->status->isApproved());
+        $this->assertTrue($draft->invoice->fresh()->status->isApproved());
+        $this->assertEquals($documentId, $draft->invoice->fresh()->document_id);
+        $this->assertEquals(4, $this->stock()->quantity);
+
+        $this->user->givePermissionTo('inventory_adjustment.*');
+        $this->post(route('invoices.group-action', $purchase))->assertSessionHasNoErrors();
+        $this->user->revokePermissionTo('inventory_adjustment.*');
+        $this->post(route('invoices.inactive.approve'))->assertForbidden();
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $draft->invoice->fresh()->status);
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+    }
+
+    public function test_api_adjustment_approval_requires_permission_and_rounding_confirmation(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 101]);
+        $this->user->givePermissionTo(Permission::findOrCreate('api.access'), Permission::findOrCreate('invoices.approve'));
+        $this->user->revokePermissionTo('inventory_adjustment.*');
+        $token = $this->user->createToken('Invoice approval', ['invoices.approve'])->plainTextToken;
+        $url = route('api.invoices.approve', [$this->year->id, $draft->invoice_id]);
+
+        app('auth')->forgetGuards();
+        $this->withToken($token)->postJson($url, ['confirm' => true])->assertForbidden();
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+
+        $this->user->givePermissionTo('inventory_adjustment.*');
+        app('auth')->forgetGuards();
+        $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('needs_confirmation', true);
+        $this->withToken($token)->postJson($url, ['confirm' => true])->assertOk();
+        $this->assertTrue($draft->invoice->fresh()->status->isApproved());
+        $this->assertEquals([3, 99.33], [$this->stock()->quantity, $this->stock()->average_cost]);
+    }
+
+    public function test_mcp_adjustment_approval_requires_permission_and_rounding_confirmation(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 101]);
+        $this->user->givePermissionTo(Permission::findOrCreate('api.access'), Permission::findOrCreate('invoices.approve'));
+        $this->user->revokePermissionTo('inventory_adjustment.*');
+        $token = $this->user->createToken('Invoice approval', ['invoices.approve'])->plainTextToken;
+        $payload = [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'approve_invoice', 'arguments' => [
+                'fiscal_year_id' => $this->year->id, 'invoice_id' => $draft->invoice_id, 'confirm' => true,
+            ]],
+        ];
+
+        $this->withToken($token)->postJson('/api/mcp', $payload)->assertOk()->assertJsonPath('result.isError', true);
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+
+        $this->user->givePermissionTo('inventory_adjustment.*');
+        $payload['params']['arguments']['confirm'] = false;
+        $this->withToken($token)->postJson('/api/mcp', $payload)->assertOk()->assertJsonPath('result.isError', true);
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $payload['params']['arguments']['confirm'] = true;
+        $this->withToken($token)->postJson('/api/mcp', $payload)->assertOk()->assertJsonMissing(['isError' => true]);
+        $this->assertTrue($draft->invoice->fresh()->status->isApproved());
+        $this->assertEquals([3, 99.33], [$this->stock()->quantity, $this->stock()->average_cost]);
+    }
+
+    public function test_bulk_reactivation_requires_confirmation_when_updated_purchase_causes_loss_rounding(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $purchase = $this->purchase('2026-12-12', 1, 100);
+        (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
+        $draft = $this->createDraft(['unit_cost' => 101]);
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertTrue($draft->invoice->fresh()->status->isApproved());
+
+        $this->post(route('invoices.group-action', $purchase))->assertSessionHasNoErrors();
+        $purchase->items()->sole()->update(['quantity' => 3, 'amount' => 300]);
+        $purchase->update(['amount' => 300]);
+
+        $this->post(route('invoices.inactive.approve'))
+            ->assertRedirect(route('invoices.inactive'))
+            ->assertSessionHas('warning', __('Average cost rounding may cause a small difference in inventory value.'));
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $draft->invoice->fresh()->status);
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+
+        $this->get(route('invoices.inactive'))->assertOk()
+            ->assertSee(__('Average cost rounding may cause a small difference in inventory value.'))
+            ->assertSee(__('Confirm and approve all'));
+
+        $this->post(route('invoices.inactive.approve'), ['confirm_inventory_adjustments' => 1])->assertSessionHasNoErrors();
+        $this->assertTrue($purchase->fresh()->status->isApproved());
+        $this->assertTrue($draft->invoice->fresh()->status->isApproved());
+        $this->assertNotNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals([6, 99.67], [$this->stock()->quantity, $this->stock()->average_cost]);
     }
 
     public function test_recalculate_quantity_orders_same_day_losses_with_invoice_postings(): void

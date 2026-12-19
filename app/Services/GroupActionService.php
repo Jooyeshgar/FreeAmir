@@ -22,7 +22,7 @@ class GroupActionService
         private readonly PaymentService $paymentService
     ) {}
 
-    public function approveInactiveInvoices(): void
+    public function approveInactiveInvoices(bool $confirmInventoryAdjustments = false): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
@@ -32,7 +32,11 @@ class GroupActionService
                 ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
         })->orderBy('date')->orderBy('id')->get();
 
-        DB::transaction(function () use ($invoices) {
+        if ($invoices->contains(fn (Invoice $invoice) => $invoice->status->isApprovedInactive() && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT)) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::APPROVED);
+        }
+
+        DB::transaction(function () use ($invoices, $confirmInventoryAdjustments) {
             foreach ($invoices as $invoice) {
                 if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
                     $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
@@ -46,7 +50,7 @@ class GroupActionService
                         ]);
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved');
+                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmInventoryAdjustment: $confirmInventoryAdjustments);
                 }
 
                 // Restore costs before any legacy payments awaiting restoration.
@@ -118,6 +122,10 @@ class GroupActionService
                 if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
                 }
+            }
+
+            if ($lockedInvoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
             }
 
             $reversedInvoiceIds = [];

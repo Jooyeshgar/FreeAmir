@@ -203,7 +203,7 @@ class InventoryAdjustmentController extends Controller
             return redirect()->route('inventory_adjustment.show', $adjustment);
         }
 
-        $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user());
+        $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user(), $request->boolean('confirm'));
 
         return redirect()->route('inventory_adjustment.show', $adjustment);
     }

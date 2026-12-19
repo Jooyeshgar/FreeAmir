@@ -30,3 +30,5 @@ Open the approved adjustment to see the approval details and the linked accounti
 ## Editing and unapproval
 
 Use **Edit** or **Delete** in the **Actions** column for a draft or unapproved invoice. Adjustments generated from warehouse transfer history have no original stock snapshots and cannot be unapproved. To edit or delete an approved invoice, select **Unapprove** first. Unapproval reverses the inventory and accounting effects. If later invoices block unapproval, open **Fix Conflict** to review them and use the invoice group action to deactivate them in reverse order. The inactive invoices page can reactivate them in invoice order. Manage the generated accounting document through the invoice.
+
+Approval, unapproval, and group operations that change an adjustment's status require the corresponding inventory adjustment permission. If reactivating inactive invoices produces a rounding warning, the entire batch waits for confirmation. Select **Confirm and approve all** to proceed.

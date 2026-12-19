@@ -26,6 +26,7 @@ use App\Services\ChequeService;
 use App\Services\FiscalYearMutationGuard;
 use App\Services\FiscalYearTransferService;
 use App\Services\GroupActionService;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
@@ -937,6 +938,9 @@ class InvoiceController extends Controller
 
     private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?string $redirectTo = null): RedirectResponse
     {
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status));
+        }
         $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
         $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
         if ($decision->hasErrors()) {
@@ -952,7 +956,7 @@ class InvoiceController extends Controller
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-        $this->invoiceService->changeInvoiceStatus($invoice, $status);
+        $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmInventoryAdjustment: request()->boolean('confirm'));
 
         $message = match (true) {
             $reactivating => __('Invoice activated successfully.'),
@@ -988,9 +992,18 @@ class InvoiceController extends Controller
         return view('invoices.inactive', compact('invoices'));
     }
 
-    public function approveInactiveInvoices()
+    public function approveInactiveInvoices(Request $request)
     {
-        $this->groupActionService->approveInactiveInvoices();
+        try {
+            $this->groupActionService->approveInactiveInvoices($request->boolean('confirm_inventory_adjustments'));
+        } catch (ValidationException $exception) {
+            $warning = $exception->errors()['inventory_adjustment_confirmation'][0] ?? null;
+            if ($warning === null) {
+                throw $exception;
+            }
+
+            return redirect()->route('invoices.inactive')->with('warning', $warning)->with('confirm_inventory_adjustments', true);
+        }
 
         return redirect()->route('invoices.index', ['invoice_type' => InvoiceType::BUY->valueName()])->with('success', __('Inactive invoices approved successfully.'));
     }

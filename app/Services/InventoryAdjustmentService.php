@@ -272,9 +272,23 @@ class InventoryAdjustmentService
         return (float) $invoice->items()->sum('amount');
     }
 
-    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user): void
+    public static function canChangeStatus(InvoiceStatus $status, ?User $user = null): bool
     {
-        DB::transaction(function () use ($invoice, $status, $user): void {
+        $ability = $status->isApproved() ? 'inventory_adjustment.approve' : 'inventory_adjustment.unapprove';
+
+        return ($user ?? auth()->user())?->canAny([$ability, 'inventory_adjustment.*']) ?? false;
+    }
+
+    public static function authorizeStatusChange(InvoiceStatus $status, ?User $user = null): void
+    {
+        abort_unless(self::canChangeStatus($status, $user), 403);
+    }
+
+    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user, bool $confirm = false): void
+    {
+        self::authorizeStatusChange($status, $user);
+
+        DB::transaction(function () use ($invoice, $status, $user, $confirm): void {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
@@ -298,6 +312,11 @@ class InventoryAdjustmentService
             }
 
             if ($status->isApproved()) {
+                if (! $confirm && $this->hasValuationRoundingDifference($invoice)) {
+                    throw ValidationException::withMessages([
+                        'inventory_adjustment_confirmation' => __('Average cost rounding may cause a small difference in inventory value.'),
+                    ]);
+                }
                 if (! $invoice->date->betweenIncluded(...$fiscalYear->range())) {
                     throw ValidationException::withMessages(['fiscal_year' => __('The approval date must be within the selected fiscal year.')]);
                 }
