@@ -102,4 +102,21 @@ class ProductSeederTest extends TestCase
             ->where('warehouse_id', $this->warehouse->id)
             ->value('quantity'));
     }
+
+    public function test_seeding_again_uses_purchases_when_opening_invoices_already_exist(): void
+    {
+        (new ProductSeeder)->run();
+        (new ProductSeeder)->run();
+
+        $purchases = Invoice::query()->where('invoice_type', InvoiceType::BUY)
+            ->where('status', InvoiceStatus::APPROVED)->with('items')->get();
+
+        $this->assertCount(3, $purchases);
+        $this->assertCount(20, Product::all());
+
+        foreach (Product::all() as $product) {
+            $this->assertEquals(3000, $product->quantity);
+            $this->assertEquals(3000, $product->warehouseStocks()->sum('quantity'));
+        }
+    }
 }

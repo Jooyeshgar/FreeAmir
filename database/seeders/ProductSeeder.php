@@ -3,7 +3,9 @@
 namespace Database\Seeders;
 
 use App\Enums\InvoiceType;
+use App\Models\Customer;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\User;
@@ -11,7 +13,9 @@ use App\Models\Warehouse;
 use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use App\Services\WarehouseService;
+use Carbon\Carbon;
 use Illuminate\Database\Seeder;
+use RuntimeException;
 
 class ProductSeeder extends Seeder
 {
@@ -31,14 +35,25 @@ class ProductSeeder extends Seeder
         }
 
         $user = User::query()->inRandomOrder()->first() ?? User::factory()->create();
-        $openingDate = $fiscalYear->range()[0]->toDateString();
+        $date = $fiscalYear->range()[0]->toDateString();
+        $type = InvoiceType::BEGINNING_INVENTORY;
+        $customer = null;
+
+        // A fiscal year with existing invoices may no longer accept opening inventory.
+        if (Invoice::query()->exists()) {
+            $type = InvoiceType::BUY;
+            $customer = Customer::query()->whereNotNull('subject_id')->first()
+                ?? Customer::factory()->withGroup()->withSubject()->create();
+            $latestOpening = Invoice::where('invoice_type', InvoiceType::BEGINNING_INVENTORY)->max('date');
+            $date = max($date, Invoice::max('date'), $latestOpening ? Carbon::parse($latestOpening)->addDay()->toDateString() : $date);
+        }
 
         foreach ($warehouses as $warehouse) {
             $items = $products->map(fn (Product $product): array => [
                 'itemable_type' => 'product',
                 'itemable_id' => $product->id,
                 'quantity' => 1_000,
-                'unit' => (float) ($product->average_cost ?? 0),
+                'unit' => max(1, round((float) $product->selling_price * 0.7, 2)),
                 'discount' => 0,
                 'vat' => 0,
             ])->all();
@@ -47,21 +62,26 @@ class ProductSeeder extends Seeder
                 continue;
             }
 
-            InvoiceService::createInvoice($user, [
-                'title' => __('Beginning Inventory'),
-                'date' => $openingDate,
-                'invoice_type' => InvoiceType::BEGINNING_INVENTORY,
-                'number' => app(InvoiceNumberService::class)->nextNumber(InvoiceType::BEGINNING_INVENTORY, $fiscalYearId),
+            $invoice = InvoiceService::createInvoice($user, [
+                'title' => $type->label(),
+                'date' => $date,
+                'invoice_type' => $type,
+                'number' => app(InvoiceNumberService::class)->nextNumber($type, $fiscalYearId, $date),
                 'warehouse_id' => $warehouse->id,
                 'fiscal_year_id' => $fiscalYearId,
-                'customer_id' => null,
+                'customer_id' => $customer?->id,
+                'subtraction' => 0,
                 'description' => 'Initial stock',
-            ], $items, true);
+            ], $items, true)['invoice'];
+
+            if (! $invoice->status->isApproved()) {
+                throw new RuntimeException('Demo stock invoice could not be approved.');
+            }
         }
 
         $transferredToDamaged = false;
         foreach ($products as $product) {
-            if ($damagedWarehouse && (! $transferredToDamaged || fake()->boolean(35))) {
+            if ($damagedWarehouse && $warehouses->isNotEmpty() && (! $transferredToDamaged || fake()->boolean(35))) {
                 $sourceWarehouse = $warehouses->random();
                 app(WarehouseService::class)->transfer($product, $sourceWarehouse, $damagedWarehouse, fake()->numberBetween(1, 20), 'خراب شده');
                 $transferredToDamaged = true;
