@@ -12,7 +12,7 @@
             </div>
             <div class="flex flex-wrap gap-2">
                 <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-primary"
-                    :href="route('inventory-adjustments.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
+                    :href="route('inventory_adjustment.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
                 @canany(['invoices.sort-numbers', 'invoices.*'])
                     @if ($fiscalYearClosed)
                         <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
@@ -29,7 +29,7 @@
             </div>
         </div>
         <div class="card-actions flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
-            <form method="get" action="{{ route('inventory-adjustments.index') }}" class="min-w-0 flex-1">
+            <form method="get" action="{{ route('inventory_adjustment.index') }}" class="min-w-0 flex-1">
                 @php
                     $isPersianLocale = in_array(app()->getLocale(), ['fa', 'fa_IR'], true);
                 @endphp
@@ -159,7 +159,7 @@
                             <td class="px-4 py-2"><x-invoice-bookmark :invoice="$invoice" /></td>
                             <td class="px-4 py-2">
                                 <a class="link link-hover"
-                                    href="{{ route('inventory-adjustments.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
+                                    href="{{ route('inventory_adjustment.show', $invoice->inventoryAdjustment) }}">{{ formatDocumentNumber($invoice->number) }}</a>
                             </td>
                             <td class="px-4 py-2">{{ formatDate($invoice->date) }}</td>
                             <td class="px-4 py-2">
@@ -190,12 +190,12 @@
                             </td>
                             <td class="px-4 py-2 whitespace-nowrap">
                                 <div class="flex items-center gap-2">
-                                    <a class="btn btn-sm btn-info" href="{{ route('inventory-adjustments.show', $adjustment) }}"
+                                    <a class="btn btn-sm btn-info" href="{{ route('inventory_adjustment.show', $adjustment) }}"
                                         target="_blank" rel="noopener">{{ __('Show') }}</a>
 
                                     @php
-                                        $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
-                                        $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
+                                        $ability = $posted ? 'inventory_adjustment.unapprove' : 'inventory_adjustment.approve';
+                                        $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory_adjustment.*']);
                                         $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
                                         $statusColor = $posted ? 'btn-warning' : 'btn-success';
                                         $statusTip = $invoice->changeStatusValidation?->toText();
@@ -206,6 +206,10 @@
                                         @if ($fiscalYearClosed)
                                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                                 <button type="button" class="btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
+                                            </span>
+                                        @elseif ($adjustment->isRecordedWarehouseTransfer())
+                                            <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
+                                                <button type="button" class="btn btn-sm {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                                             </span>
                                         @elseif ($invoice->changeStatusValidation->hasErrors())
                                             @canany(['invoices.conflicts', 'invoices.*'])
@@ -231,23 +235,23 @@
                                         @endif
                                     @endif
 
-                                    @canany(['inventory-adjustments.edit', 'inventory-adjustments.*'])
+                                    @canany(['inventory_adjustment.edit', 'inventory_adjustment.*'])
                                         @if ($fiscalYearClosed || $posted)
                                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
                                                 <button type="button" class="btn btn-sm btn-error btn-disabled cursor-not-allowed" disabled>{{ __('Edit') }}</button>
                                             </span>
                                         @else
-                                            <a class="btn btn-sm btn-info" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                                            <a class="btn btn-sm btn-info" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit') }}</a>
                                         @endif
                                     @endcanany
 
-                                    @canany(['inventory-adjustments.destroy', 'inventory-adjustments.*'])
+                                    @canany(['inventory_adjustment.destroy', 'inventory_adjustment.*'])
                                         @if ($fiscalYearClosed || $posted)
                                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}">
                                                 <button type="button" class="btn btn-sm btn-error btn-disabled cursor-not-allowed" disabled>{{ __('Delete') }}</button>
                                             </span>
                                         @else
-                                            <form method="post" action="{{ route('inventory-adjustments.destroy', $adjustment) }}"
+                                            <form method="post" action="{{ route('inventory_adjustment.destroy', $adjustment) }}"
                                                 onsubmit="return confirm(@js(__('Are you sure?')))">
                                                 @csrf
                                                 @method('DELETE')

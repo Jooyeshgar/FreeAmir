@@ -60,7 +60,7 @@ class InvoiceController extends Controller
     public function index(Request $request)
     {
         if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('inventory-adjustments.index', $request->only(['status', 'start_date', 'end_date']));
+            return redirect()->route('inventory_adjustment.index', $request->only(['status', 'start_date', 'end_date']));
         }
 
         $invoiceType = InvoiceType::tryFromName($request->invoice_type);
@@ -206,7 +206,7 @@ class InvoiceController extends Controller
     public function create(Request $request)
     {
         if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('inventory-adjustments.create', $request->only(['product_id', 'warehouse_id']));
+            return redirect()->route('inventory_adjustment.create', $request->only(['product_id', 'warehouse_id']));
         }
 
         $isBeginningInventory = $request->invoice_type === 'beginning_inventory';
@@ -353,7 +353,7 @@ class InvoiceController extends Controller
     public function show(Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
     {
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('inventory-adjustments.show', $invoice->inventoryAdjustment()->firstOrFail());
+            return redirect()->route('inventory_adjustment.show', $invoice->inventoryAdjustment()->firstOrFail());
         }
 
         if ($invoice->invoice_type->isBeginningInventory()) {
@@ -478,7 +478,7 @@ class InvoiceController extends Controller
     public function edit(Invoice $invoice)
     {
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            return redirect()->route('inventory-adjustments.edit', $invoice->inventoryAdjustment()->firstOrFail());
+            return redirect()->route('inventory_adjustment.edit', $invoice->inventoryAdjustment()->firstOrFail());
         }
 
         if ($invoice->isSentToMoadian() && ! InvoiceService::canEditSentToMoadian($invoice, auth()->user())) {

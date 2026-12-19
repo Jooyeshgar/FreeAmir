@@ -4,12 +4,14 @@
 
 <x-app-layout :title="$title">
     <div>
-        <form method="POST" action="{{ $adjustment ? route('inventory-adjustments.update', $adjustment) : route('inventory-adjustments.store') }}" enctype="multipart/form-data"
+        <form method="POST" action="{{ $adjustment ? route('inventory_adjustment.update', $adjustment) : route('inventory_adjustment.store') }}" enctype="multipart/form-data"
             class="card-body min-w-0 gap-4 p-4 sm:p-6 lg:p-8" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
                 warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
                 destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value)),
-                lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value)
-            })" @change="if ($event.target.id === 'warehouse_id') warehouse = $event.target.value">
+                lossDestination: @js(\App\Enums\InventoryAdjustment::LOSS->value),
+                transferDestination: @js(\App\Enums\InventoryAdjustment::TRANSFER->value),
+                targetWarehouse: @js((string) old('destination_warehouse_id', $adjustment?->destination_warehouse_id ?? ''))
+            })" @change="if ($event.target.id === 'warehouse_id') changeWarehouse($event.target.value)">
             @csrf
             @if ($adjustment)
                 @method('PUT')
@@ -41,7 +43,8 @@
                     </div>
                     <div>
                         <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
-                        <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required>
+                        <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required
+                            @change="if (Number($event.target.value) === transferDestination && destination === lossDestination) destination = transferDestination">
                             @foreach (\App\Enums\InventoryAdjustment::reasons() as $reason)
                                 <option value="{{ $reason->value }}" @selected((int) old('reason', $adjustment?->reason->value) === $reason->value)>{{ $reason->label() }}
                                 </option>
@@ -55,6 +58,16 @@
                             @foreach (\App\Enums\InventoryAdjustment::destinations() as $destination)
                                 <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustment::LOSS->value) === $destination->value)>
                                     {{ $destination->label() }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div x-cloak x-show="destination === transferDestination">
+                        <label class="label" for="destination-warehouse">{{ __('Destination Warehouse') }}</label>
+                        <select class="select select-bordered w-full" id="destination-warehouse" name="destination_warehouse_id"
+                            x-model="targetWarehouse" :required="destination === transferDestination" :disabled="destination !== transferDestination">
+                            <option value="">{{ __('Select Warehouse') }}</option>
+                            @foreach ($warehouses as $warehouse)
+                                <option value="{{ $warehouse->id }}" :disabled="String(warehouse) === @js((string) $warehouse->id)">{{ $warehouse->name }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -79,7 +92,7 @@
             </x-card>
 
             <div class="mt-4 flex flex-wrap justify-end gap-2">
-                <a class="btn btn-sm lg:btn-md btn-default" href="{{ $adjustment ? route('inventory-adjustments.show', $adjustment) : route('inventory-adjustments.index') }}">{{ __('Cancel') }}</a>
+                <a class="btn btn-sm lg:btn-md btn-default" href="{{ $adjustment ? route('inventory_adjustment.show', $adjustment) : route('inventory_adjustment.index') }}">{{ __('Cancel') }}</a>
                 <button class="btn btn-sm lg:btn-md btn-primary" type="submit">{{ __('Save draft') }}</button>
             </div>
         </form>
@@ -97,6 +110,7 @@
                 const makeRow = (row = {}) => ({
                     product_id: '',
                     quantity: '1',
+                    unit_cost: null,
                     desc: '',
                     ...row,
                     key: nextKey++
@@ -109,9 +123,9 @@
                     addRow() {
                         this.rows.push(makeRow());
                     },
-                    updateQuantity(row, input) {
-                        row.quantity = this.$store.utils.cleanupNumber(input.value.replaceAll('٫', '.'));
-                        const localized = this.$store.utils.localizeNumber(row.quantity);
+                    updateNumber(row, field, input) {
+                        row[field] = this.$store.utils.cleanupNumber(input.value.replaceAll('٫', '.'));
+                        const localized = this.$store.utils.localizeNumber(row[field]);
                         if (input.value !== localized) {
                             const digitsToRight = input.value.length - input.selectionEnd;
                             input.value = localized;
@@ -119,7 +133,15 @@
                             input.setSelectionRange(caret, caret);
                         }
                     },
+                    changeWarehouse(id) {
+                        if (this.warehouse !== id) {
+                            this.warehouse = id;
+                            if (this.targetWarehouse === id) this.targetWarehouse = '';
+                            this.rows.forEach(row => row.unit_cost = null);
+                        }
+                    },
                     unitCost(row) {
+                        if (row.unit_cost !== null && row.unit_cost !== undefined) return Number(row.unit_cost) || 0;
                         const price = this.prices[row.product_id];
                         if (!price) return 0;
 

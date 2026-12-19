@@ -50,7 +50,7 @@
                 </div>
                 <div>
                     <dt>{{ __('Destination') }}</dt>
-                    <dd>{{ $invoice->inventoryAdjustments->first()?->warehouseTransfer?->toWarehouse?->name ?? $adjustment->destination->label() }}</dd>
+                    <dd>{{ $adjustment->warehouseTransfer?->toWarehouse?->name ?? $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</dd>
                 </div>
                 @if ($adjustment->expenseSubject)
                     <div>
@@ -72,11 +72,11 @@
                         </div>
                     @endif
                 @endcanany
-                @can('inventory-adjustments.*')
+                @can('inventory_adjustment.*')
                     @if ($adjustment->attachment_path)
                         <div>
                             <dt>{{ __('Attachment') }}</dt>
-                            <dd><a class="link link-primary break-all" href="{{ route('inventory-adjustments.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a></dd>
+                            <dd><a class="link link-primary break-all" href="{{ route('inventory_adjustment.attachment', $adjustment) }}">{{ $adjustment->attachment_name }}</a></dd>
                         </div>
                     @endif
                 @endcan
@@ -189,7 +189,7 @@
                         x-text="tooltipText" :style="tooltipStyle" :dir="tooltipDirection"
                         class="fixed z-[100] w-max max-w-[min(20rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-center text-sm leading-tight text-neutral-content whitespace-pre-line break-words pointer-events-none"></div>
                 </template>
-                <a class="btn btn-sm lg:btn-md btn-ghost" href="{{ route('inventory-adjustments.index') }}">{{ __('Back') }}</a>
+                <a class="btn btn-sm lg:btn-md btn-ghost" href="{{ route('inventory_adjustment.index') }}">{{ __('Back') }}</a>
                 <div class="flex flex-wrap items-center gap-2">
                     @if ($hasOtherFiscalYears)
                         <span class="tooltip" data-tip="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}" tabindex="0" aria-label="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}">
@@ -199,9 +199,9 @@
 
                     @php
                         $posted = $invoice->status->isApproved();
-                        $ability = $posted ? 'inventory-adjustments.unapprove' : 'inventory-adjustments.approve';
-                        $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory-adjustments.*']);
-                        $canDeactivate = $invoice->status->isApproved() && auth()->user()->can('inventory-adjustments.*');
+                        $ability = $posted ? 'inventory_adjustment.unapprove' : 'inventory_adjustment.approve';
+                        $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory_adjustment.*']);
+                        $canDeactivate = $invoice->status->isApproved() && auth()->user()->can('inventory_adjustment.*');
                         $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
                         $statusColor = $posted ? 'btn-warning' : 'btn-success';
                         $statusTip = $changeStatusValidation->toText();
@@ -212,6 +212,10 @@
                         @if ($fiscalYearClosed)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                 <button type="button" class="btn btn-sm lg:btn-md btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
+                            </span>
+                        @elseif ($adjustment->isRecordedWarehouseTransfer())
+                            <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
+                                <button type="button" class="btn btn-sm {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                             </span>
                         @elseif ($changeStatusValidation->hasErrors())
                             @canany(['invoices.conflicts', 'invoices.*'])
@@ -250,13 +254,13 @@
                         @endif
                     @endif
 
-                    @canany(['inventory-adjustments.edit', 'inventory-adjustments.*'])
+                    @canany(['inventory_adjustment.edit', 'inventory_adjustment.*'])
                         @if ($fiscalYearClosed || $invoice->status->isApproved())
                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
                                 <button type="button" class="btn btn-sm lg:btn-md btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit invoice') }}</button>
                             </span>
                         @else
-                            <a class="btn btn-sm lg:btn-md btn-primary" href="{{ route('inventory-adjustments.edit', $adjustment) }}">{{ __('Edit invoice') }}</a>
+                            <a class="btn btn-sm lg:btn-md btn-primary" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit invoice') }}</a>
                         @endif
                     @endcanany
 

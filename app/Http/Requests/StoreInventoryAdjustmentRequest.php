@@ -12,16 +12,23 @@ use Illuminate\Validation\Validator;
 
 class StoreInventoryAdjustmentRequest extends FormRequest
 {
+    public function authorize(): bool
+    {
+        return ! $this->route('adjustment')?->approved_at;
+    }
+
     protected function prepareForValidation(): void
     {
         $rows = $this->input('transactions');
         if (! $this->has('transactions') && $this->has('product_id')) {
-            $rows = [$this->only(['product_id', 'quantity'])];
+            $rows = [$this->only(['product_id', 'quantity', 'unit_cost'])];
         }
         if (is_array($rows)) {
             foreach ($rows as $index => $row) {
-                if (is_array($row) && is_string($row['quantity'] ?? null)) {
-                    $rows[$index]['quantity'] = toEnglish($row['quantity']);
+                foreach (['quantity', 'unit_cost'] as $field) {
+                    if (is_array($row) && is_string($row[$field] ?? null)) {
+                        $rows[$index][$field] = str_replace(['٬', ',', '٫'], ['', '', '.'], toEnglish($row[$field]));
+                    }
                 }
             }
         }
@@ -39,13 +46,18 @@ class StoreInventoryAdjustmentRequest extends FormRequest
         return [
             'date' => ['required', 'string'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
+            'destination_warehouse_id' => [
+                'exclude_unless:destination,'.AdjustmentOption::TRANSFER->value, 'required', 'integer', 'different:warehouse_id',
+                Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year),
+            ],
             'reason' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::reasons())],
             'destination' => ['required', Rule::enum(AdjustmentOption::class)->only(AdjustmentOption::destinations())],
             'description' => ['nullable', 'string', 'max:2000'],
             'transactions' => ['required', 'array', 'min:1', 'max:100'],
-            'transactions.*' => ['required', 'array:product_id,quantity,desc'],
+            'transactions.*' => ['required', 'array:product_id,quantity,unit_cost,desc'],
             'transactions.*.product_id' => ['required', 'integer', 'distinct', Rule::exists('products', 'id')->where('fiscal_year_id', $year)],
             'transactions.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,2', 'max:99999999.99'],
+            'transactions.*.unit_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
             'transactions.*.desc' => ['nullable', 'string', 'max:2000'],
             'expense_subject_id' => [
                 'exclude_unless:destination,'.AdjustmentOption::LOSS->value, 'required', 'integer',
@@ -69,6 +81,10 @@ class StoreInventoryAdjustmentRequest extends FormRequest
     public function after(): array
     {
         return [function (Validator $validator): void {
+            if ((int) $this->input('reason') === AdjustmentOption::TRANSFER->value && (int) $this->input('destination') === AdjustmentOption::LOSS->value) {
+                $validator->errors()->add('destination', __('Select a destination warehouse for the transfer.'));
+            }
+
             if ((int) $this->input('destination') === AdjustmentOption::LOSS->value
                 && ! $validator->errors()->has('expense_subject_id')
                 && Subject::find($this->input('expense_subject_id'))?->children()->exists()) {

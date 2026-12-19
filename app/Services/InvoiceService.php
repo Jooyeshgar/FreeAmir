@@ -1487,7 +1487,7 @@ class InvoiceService
             return collect();
         }
 
-        $query = Invoice::whereKeyNot($invoice->id)
+        $query = Invoice::withoutRecordedWarehouseTransfers()->whereKeyNot($invoice->id)
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {
@@ -1546,6 +1546,13 @@ class InvoiceService
     public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
+
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT && ! $nextStatus->isApproved()
+            && $invoice->inventoryAdjustment?->isRecordedWarehouseTransfer()) {
+            $decision->addMessage('error', __('The original warehouse costs are unavailable for this transfer.'));
+
+            return $decision;
+        }
 
         self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision);
 

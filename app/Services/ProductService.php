@@ -373,6 +373,7 @@ class ProductService
         $productItems = fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
         $invoices = Invoice::query()
             ->where('fiscal_year_id', $product->fiscal_year_id)
+            ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT)
             ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
             ->where('status', InvoiceStatus::APPROVED)
             ->whereKeyNot([$sale->id, $void->id])

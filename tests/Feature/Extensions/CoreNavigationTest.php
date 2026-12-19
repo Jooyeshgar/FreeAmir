@@ -49,7 +49,7 @@ class CoreNavigationTest extends TestCase
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
         $adjustments = $this->find($nodes, 'core.inventory-adjustments');
         self::assertSame('core.invoices', $adjustments->parent);
-        self::assertSame('inventory-adjustments.index', $adjustments->route);
+        self::assertSame('inventory_adjustment.index', $adjustments->route);
 
         $invoiceChildren = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->parent === 'core.invoices'));
         $invoiceChildIds = array_column($invoiceChildren, 'id');
@@ -82,7 +82,7 @@ class CoreNavigationTest extends TestCase
 
         $html = Blade::render('<ul><x-menu /></ul>');
 
-        self::assertStringNotContainsString(route('inventory-adjustments.index'), $html);
+        self::assertStringNotContainsString(route('inventory_adjustment.index'), $html);
     }
 
     public function test_portal_and_report_children_keep_the_original_menu_order(): void

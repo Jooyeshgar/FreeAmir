@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Requests\StoreInventoryAdjustmentRequest;
-use App\Http\Requests\UpdateInventoryAdjustmentRequest;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
@@ -82,6 +81,7 @@ class InventoryAdjustmentController extends Controller
         $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
             'product_id' => $item->itemable_id,
             'quantity' => $item->quantity,
+            'unit_cost' => $item->unit_price,
             'desc' => $item->description,
         ])->all();
         $rows = old('transactions', $savedRows ?: [[
@@ -141,7 +141,7 @@ class InventoryAdjustmentController extends Controller
         return $this->save($request, $service);
     }
 
-    public function update(UpdateInventoryAdjustmentRequest $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    public function update(StoreInventoryAdjustmentRequest $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         return $this->save($request, $service, $adjustment);
     }
@@ -177,7 +177,7 @@ class InventoryAdjustmentController extends Controller
             Storage::disk('local')->delete($replacedPath);
         }
 
-        return redirect()->route('inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory_adjustment.show', $adjustment);
     }
 
     public function show(InventoryAdjustment $adjustment): View
@@ -199,26 +199,26 @@ class InventoryAdjustmentController extends Controller
     {
         if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApproved()
             && InvoiceService::getChangeStatusValidation($adjustment->invoice)->hasWarning()) {
-            return redirect()->route('inventory-adjustments.show', $adjustment);
+            return redirect()->route('inventory_adjustment.show', $adjustment);
         }
 
         $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user());
 
-        return redirect()->route('inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory_adjustment.show', $adjustment);
     }
 
     public function unapprove(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         $service->changeStatus($adjustment->invoice, InvoiceStatus::UNAPPROVED, null);
 
-        return redirect()->route('inventory-adjustments.show', $adjustment);
+        return redirect()->route('inventory_adjustment.show', $adjustment);
     }
 
     public function destroy(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
         Storage::disk('local')->delete($service->deleteDraft($adjustment));
 
-        return redirect()->route('inventory-adjustments.index')->with('info', __('Invoice deleted successfully.'));
+        return redirect()->route('inventory_adjustment.index')->with('info', __('Invoice deleted successfully.'));
     }
 
     public function download(InventoryAdjustment $adjustment): StreamedResponse

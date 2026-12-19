@@ -87,7 +87,7 @@ class WarehouseController extends Controller
         if ($warehouse->transfersFrom()->exists() || $warehouse->transfersTo()->exists()) {
             return back()->with('error', __('A warehouse with transfer history cannot be deleted.'));
         }
-        if (InventoryAdjustment::query()->where('warehouse_id', $warehouse->id)->exists()) {
+        if (InventoryAdjustment::query()->where(fn ($query) => $query->where('warehouse_id', $warehouse->id)->orWhere('destination_warehouse_id', $warehouse->id))->exists()) {
             return back()->with('error', __('A warehouse with adjustments cannot be deleted.'));
         }
         $warehouse->delete();

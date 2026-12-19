@@ -42,12 +42,12 @@
                                 </button>
                             </div>
                             <div role="cell" class="min-w-0">
-                                <x-select-box url="{{ route($adjustment ? 'inventory-adjustments.edit-search-products' : 'inventory-adjustments.search-products') }}"
+                                <x-select-box url="{{ route($adjustment ? 'inventory_adjustment.edit-search-products' : 'inventory_adjustment.search-products') }}"
                                     :options="[['headerGroup' => 'product', 'options' => $products]]"
                                     x-init="selectedValue = row.product_id ? 'product-' + row.product_id : ''; $nextTick(() => configureInventoryAdjustmentProductSelect($data, row, $root, $refs, $watch, $nextTick, $dispatch))"
                                     @resize.window="row.positionDropdown?.()" @scroll.window.capture="row.positionDropdown?.()"
                                     @keydown.escape.stop="close(); $root.querySelector('button').focus({ preventScroll: true })"
-                                    @selected="row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
+                                    @selected="if (String(row.product_id) !== String($event.detail.id)) row.unit_cost = null; row.product_id = $event.detail.id" :placeholder="__('Select Product')" />
                                 <input type="hidden" :name="'transactions[' + index + '][product_id]'" :value="row.product_id">
                             </div>
                             <div role="cell">
@@ -62,12 +62,14 @@
                                     x-bind:name="'transactions[' + index + '][quantity]'"
                                     x-bind:value="$store.utils.localizeNumber(row.quantity)"
                                     x-bind:class="{ 'bg-base-200': !row.product_id }"
-                                    @input="updateQuantity(row, $event.target)" label_class="w-full"
+                                    @input="updateNumber(row, 'quantity', $event.target)" label_class="w-full"
                                     input_class="border-white tabular-nums" />
                             </div>
                             <div role="cell">
-                                <x-text-input :aria-label="__('Unit Cost')" readonly dir="ltr"
-                                    x-bind:value="row.product_id ? format(unitCost(row)) : '—'"
+                                <x-text-input :aria-label="__('Unit Cost')" inputmode="decimal" dir="ltr" required
+                                    x-bind:name="'transactions[' + index + '][unit_cost]'"
+                                    x-bind:value="row.product_id ? $store.utils.localizeNumber(row.unit_cost ?? unitCost(row)) : ''"
+                                    @input="updateNumber(row, 'unit_cost', $event.target)"
                                     x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     label_class="w-full" input_class="border-white tabular-nums" />
                             </div>

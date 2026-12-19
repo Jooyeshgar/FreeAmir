@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
@@ -27,7 +29,7 @@ class WarehouseService
         return $warehouse;
     }
 
-    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null, bool $preserveSourceCost = false): WarehouseTransfer
+    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null, bool $preserveSourceCost = false, ?InventoryAdjustment $adjustment = null): WarehouseTransfer
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
@@ -46,7 +48,9 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date, $preserveSourceCost) {
+        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date, $preserveSourceCost, $adjustment) {
+            $fiscalYear = FiscalYear::query()->whereKey($product->fiscal_year_id)->lockForUpdate()->firstOrFail();
+            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
@@ -64,7 +68,12 @@ class WarehouseService
                 }
             }
 
-            $source->decrement('quantity', $quantity);
+            if ($adjustment?->unit_cost !== null && (float) $adjustment->unit_cost !== $unitCost) {
+                $unitCost = (float) $adjustment->unit_cost;
+                $source->average_cost = self::remainingAverageCost((float) $source->quantity, (float) $source->average_cost, $quantity, $unitCost);
+            }
+            $source->quantity = (float) $source->quantity - $quantity;
+            $source->save();
             $destinationQuantityBefore = (float) $destination->quantity;
             $destination->quantity = $destinationQuantityBefore + $quantity;
             $destination->average_cost = $destination->quantity > 0
@@ -72,7 +81,8 @@ class WarehouseService
                 : $unitCost;
             $destination->save();
 
-            return WarehouseTransfer::create([
+            $transfer = WarehouseTransfer::create([
+                'fiscal_year_id' => $product->fiscal_year_id,
                 'product_id' => $product->id,
                 'from_warehouse_id' => $from->id,
                 'to_warehouse_id' => $to->id,
@@ -82,7 +92,27 @@ class WarehouseService
                 'transferred_by' => auth()->id(),
                 'transferred_at' => $date ?? now()->toDateString(),
             ]);
+
+            if ($adjustment === null) {
+                InventoryAdjustmentService::recordWarehouseTransfer($transfer);
+            } else {
+                $adjustment->warehouseTransfer()->associate($transfer);
+                $adjustment->save();
+            }
+
+            return $transfer;
         });
+    }
+
+    public static function remainingAverageCost(float $quantityBefore, float $averageCost, float $quantity, float $unitCost): float
+    {
+        $remainingQuantity = round($quantityBefore - $quantity, 2);
+        $remainingValue = round($quantityBefore * $averageCost, 2) - round($quantity * $unitCost, 2);
+        if ($remainingValue < 0 || ($remainingQuantity === 0.0 && $remainingValue !== 0.0)) {
+            throw ValidationException::withMessages(['unit_cost' => __('The unit cost must preserve the value of the remaining stock.')]);
+        }
+
+        return $remainingQuantity > 0 ? $remainingValue / $remainingQuantity : 0;
     }
 
     private function lockedStocks(Product $product, Warehouse ...$warehouses)
