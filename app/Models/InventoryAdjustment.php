@@ -30,6 +30,7 @@ class InventoryAdjustment extends Model
         'destination_stock_before' => 'decimal:2',
         'quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
+        'manual_unit_cost' => 'boolean',
         'approved_at' => 'datetime',
     ];
 
@@ -58,6 +59,9 @@ class InventoryAdjustment extends Model
     {
         $remainingQuantity = (float) $this->stock_before - (float) $this->quantity;
         $valueBefore = (float) $this->stock_before * (float) $this->product_cost_before;
+        if ($this->manual_unit_cost !== null) {
+            $valueBefore = round($valueBefore, 2);
+        }
         $lossValue = round((float) $this->quantity * (float) $this->unit_cost, 2);
 
         return $remainingQuantity > 0 ? ($valueBefore - $lossValue) / $remainingQuantity : 0;

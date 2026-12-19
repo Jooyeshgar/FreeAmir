@@ -4270,6 +4270,8 @@
     "Use the inventory adjustment invoice screen.": "از صفحه فاکتور ضایعات استفاده کنید.",
     "This invoice cannot be unapproved after subsequent stock movements for this product.": "به دلیل گردش بعدی این کالا در انبار، لغو تأیید این فاکتور ممکن نیست.",
     "The unit cost must preserve the value of the remaining stock.": "بهای واحد باید ارزش موجودی باقیمانده را حفظ کند.",
+    "The unit cost cannot preserve the stock value at the supported decimal precision.": "با این بهای واحد، حفظ ارزش موجودی با دقت اعشاری سیستم امکان‌پذیر نیست.",
+    "Edit this draft to confirm its unit cost because the warehouse average has changed.": "به دلیل تغییر بهای میانگین انبار، پیش‌نویس را ویرایش و بهای واحد را تأیید کنید.",
     "The original warehouse costs are unavailable for this transfer.": "بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست.",
     "Broken": "خراب",
     "Defective": "معیوب",

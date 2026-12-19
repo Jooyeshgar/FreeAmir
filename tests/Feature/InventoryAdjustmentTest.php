@@ -807,6 +807,63 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(130, $draft->refresh()->unit_cost);
     }
 
+    public function test_untouched_draft_uses_the_current_warehouse_cost_when_approved(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => '']);
+        $this->assertFalse($draft->manual_unit_cost);
+        $this->assertNull($draft->unit_cost);
+        $this->assertEquals(100, $draft->invoice->items()->sole()->unit_price);
+
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-12', 5, 200), 'approved');
+        $this->assertEquals(150, $this->stock()->average_cost);
+        $this->get(route('inventory_adjustment.edit', $draft))->assertOk()->assertSee('row.unit_cost ??');
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertFalse($draft->refresh()->manual_unit_cost);
+        $this->assertEquals(150, $draft->unit_cost);
+        $this->assertEquals(300, $draft->invoice->fresh()->amount);
+        $this->assertEquals(150, $this->stock()->average_cost);
+        $this->assertEquals(8, $this->stock()->quantity);
+        $this->assertEquals(1200, app(WarehouseDashboardService::class)->report()['rows']->sole()['inventory_account']);
+
+        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertNull($draft->refresh()->unit_cost);
+
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-12', 5, 300), 'approved');
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertEquals(200, $draft->refresh()->unit_cost);
+        $this->assertEquals(200, $this->stock()->average_cost);
+    }
+
+    public function test_untouched_transfer_draft_uses_the_current_warehouse_cost_when_approved(): void
+    {
+        $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value, 'unit_cost' => '']);
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-12', 5, 200), 'approved');
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertFalse($draft->refresh()->manual_unit_cost);
+        $this->assertEquals(150, $draft->warehouseTransfer->unit_cost);
+        $this->assertWarehouseAndLedgerValue(1500, $damaged);
+    }
+
+    public function test_legacy_draft_with_a_stale_cost_requires_confirmation_by_editing(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 100]);
+        $draft->forceFill(['manual_unit_cost' => null])->save();
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-12', 5, 200), 'approved');
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('unit_cost');
+        $this->assertNull($draft->refresh()->approved_at);
+        $this->assertEquals(10, $this->stock()->quantity);
+
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['unit_cost' => 130]))->assertSessionHasNoErrors();
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->assertTrue($draft->refresh()->manual_unit_cost);
+        $this->assertEquals(130, $draft->unit_cost);
+        $this->assertEquals(155, $this->stock()->average_cost);
+    }
+
     public function test_user_can_change_transfer_unit_cost_without_changing_total_inventory_value(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
@@ -834,16 +891,40 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(100, $this->stock()->average_cost);
     }
 
+    public function test_loss_cost_that_would_round_away_stock_value_is_rejected(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 101]);
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('unit_cost');
+        $this->assertNull($draft->refresh()->approved_at);
+        $this->assertNull($draft->invoice->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(100, $this->stock()->average_cost);
+        $this->assertEquals(500, app(WarehouseDashboardService::class)->report()['rows']->sole()['inventory_account']);
+    }
+
+    public function test_transfer_that_would_round_away_destination_value_is_rejected_atomically(): void
+    {
+        $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
+        WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 80]);
+        $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('unit_cost');
+        $this->assertNull($draft->refresh()->approved_at);
+        $this->assertNull($draft->warehouse_transfer_id);
+        $this->assertEquals([5, 100], [$this->stock()->quantity, $this->stock()->average_cost]);
+        $this->assertEquals([1, 80], [$this->stock($damaged)->quantity, $this->stock($damaged)->average_cost]);
+    }
+
     public function test_unapproving_a_damaged_warehouse_transfer_restores_both_warehouse_costs(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         $this->stock()->update(['average_cost' => 0]);
-        WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 80]);
+        WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 81]);
         $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $transfer = $draft->refresh()->warehouseTransfer;
-        $this->assertEquals(26.67, $this->stock($damaged)->average_cost);
+        $this->assertEquals(27, $this->stock($damaged)->average_cost);
 
         $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $draft->invoice->status);
@@ -851,7 +932,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(5, $this->stock()->quantity);
         $this->assertEquals(0, $this->stock()->average_cost);
         $this->assertEquals(1, $this->stock($damaged)->quantity);
-        $this->assertEquals(80, $this->stock($damaged)->average_cost);
+        $this->assertEquals(81, $this->stock($damaged)->average_cost);
     }
 
     public function test_unapproval_with_a_later_product_movement_preserves_posting_and_stock(): void
@@ -1030,6 +1111,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals($importedYear->id, $importedLoss->document->fiscal_year_id);
         $this->assertEquals(0, $importedLoss->document->transactions()->sum('value'));
         $this->assertEquals(100, $importedLoss->unit_cost);
+        $this->assertFalse($importedLoss->manual_unit_cost);
         $this->assertEquals(100, $importedLoss->product_cost_before);
         $this->assertSame(InvoiceType::INVENTORY_ADJUSTMENT, $importedLoss->invoice->invoice_type);
         $this->assertSame(InvoiceStatus::APPROVED, $importedLoss->invoice->status);

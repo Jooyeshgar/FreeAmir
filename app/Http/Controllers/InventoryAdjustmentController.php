@@ -78,10 +78,11 @@ class InventoryAdjustmentController extends Controller
     {
         $invoice = $adjustment?->invoice;
         [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
+        $manualCosts = $invoice?->inventoryAdjustments()->where('manual_unit_cost', true)->pluck('unit_cost', 'product_id');
         $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
             'product_id' => $item->itemable_id,
             'quantity' => $item->quantity,
-            'unit_cost' => $item->unit_price,
+            'unit_cost' => $manualCosts->get($item->itemable_id),
             'desc' => $item->description,
         ])->all();
         $rows = old('transactions', $savedRows ?: [[

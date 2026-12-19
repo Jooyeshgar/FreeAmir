@@ -66,12 +66,13 @@
                                     input_class="border-white tabular-nums" />
                             </div>
                             <div role="cell">
-                                <x-text-input :aria-label="__('Unit Cost')" inputmode="decimal" dir="ltr" required
-                                    x-bind:name="'transactions[' + index + '][unit_cost]'"
+                                <x-text-input :aria-label="__('Unit Cost')" inputmode="decimal" dir="ltr"
                                     x-bind:value="row.product_id ? $store.utils.localizeNumber(row.unit_cost ?? unitCost(row)) : ''"
                                     @input="updateNumber(row, 'unit_cost', $event.target)"
+                                    @blur="if (row.unit_cost === '') row.unit_cost = null"
                                     x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     label_class="w-full" input_class="border-white tabular-nums" />
+                                <input type="hidden" :name="'transactions[' + index + '][unit_cost]'" :value="row.unit_cost ?? ''">
                             </div>
                             <div role="cell">
                                 <x-text-input :aria-label="__('Total')" readonly dir="ltr"

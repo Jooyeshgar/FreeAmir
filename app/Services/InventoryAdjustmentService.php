@@ -132,6 +132,7 @@ class InventoryAdjustmentService
                     $line->forceFill(collect($data)->only(['attachment_path', 'attachment_name'])->all());
                 }
                 $line->unit_cost = $row['unit_cost'] ?? null;
+                $line->manual_unit_cost = $line->unit_cost !== null;
                 $line->save();
                 $primary ??= $line;
                 $price = (float) ($line->unit_cost ?? $warehouseCosts->get($line->product_id) ?? $products[$line->product_id]->average_cost);
@@ -307,6 +308,7 @@ class InventoryAdjustmentService
         $line->destination_cost_before = $target?->average_cost ?? $product->average_cost ?? 0;
         $line->source_stock_before = $source?->quantity ?? 0;
         $line->destination_stock_before = $target?->quantity ?? 0;
+        $this->resolvePostingUnitCost($line, (float) ($source?->average_cost ?? $product->average_cost));
 
         $transfer = $this->warehouseService->transfer(
             $product, $line->warehouse, $destination, (float) $line->quantity, mb_substr($description, 0, 1000), $date,
@@ -332,17 +334,15 @@ class InventoryAdjustmentService
 
         $line->source_stock_before = $stock->quantity;
         $line->source_cost_before = $stock->average_cost;
-        $line->unit_cost ??= $stock->average_cost;
+        $this->resolvePostingUnitCost($line, (float) $stock->average_cost);
         $amount = self::lineAmount($line, (float) $line->unit_cost);
         $line->product_cost_before = $product->average_cost ?? 0;
-        if ((float) $line->unit_cost !== (float) $stock->average_cost) {
-            $stock->average_cost = WarehouseService::remainingAverageCost((float) $stock->quantity, (float) $stock->average_cost, $quantity, (float) $line->unit_cost);
-            WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
-        }
+        $stock->average_cost = WarehouseService::remainingAverageCost((float) $stock->quantity, (float) $stock->average_cost, $quantity, (float) $line->unit_cost);
+        $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
         $product->quantity = (float) $line->stock_before - $quantity;
-        $product->average_cost = $line->productAverageAfterLoss();
+        $product->average_cost = $productAverage;
         $product->save();
 
         return [
@@ -361,6 +361,18 @@ class InventoryAdjustmentService
         $invoice->forceFill(['status' => $status, 'approver_id' => null, 'document_id' => null])->save();
         if ($document) {
             DocumentService::deleteInventoryAdjustmentPosting($lines->firstOrFail(), $document);
+        }
+    }
+
+    private function resolvePostingUnitCost(InventoryAdjustment $line, float $averageCost): void
+    {
+        if ($line->manual_unit_cost === null && $line->unit_cost !== null && (float) $line->unit_cost !== $averageCost) {
+            throw ValidationException::withMessages(['unit_cost' => __('Edit this draft to confirm its unit cost because the warehouse average has changed.')]);
+        }
+
+        if ($line->manual_unit_cost !== true) {
+            $line->manual_unit_cost = false;
+            $line->unit_cost = $averageCost;
         }
     }
 
@@ -398,6 +410,7 @@ class InventoryAdjustmentService
         $source->save();
 
         $line->forceFill([
+            'unit_cost' => $line->manual_unit_cost === false ? null : $line->unit_cost,
             'approved_at' => null,
             'approver_id' => null,
             'warehouse_transfer_id' => null,

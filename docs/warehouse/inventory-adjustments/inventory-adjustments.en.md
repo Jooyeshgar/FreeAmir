@@ -18,12 +18,12 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 
 ## Approve the adjustment
 
-Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the entered unit costs and applies all rows together. The entered cost must preserve the value of the remaining stock.
+Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the current source warehouse average for an untouched unit cost and the entered cost for a manual correction. Clear an entered unit cost to return to the automatic average. Approval applies all rows together and rejects a cost if the remaining stock value cannot be represented at the system's two-decimal precision.
 
 - **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the configured expense account and credits the product's inventory account using the entered unit cost. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
 - **Damaged warehouse** and **Transfer** move the quantity and its value to the selected destination warehouse. Total product stock and value stay the same, and the transfer creates no expense entry.
 
-Open the approved adjustment to see the approval details and the linked accounting document or warehouse transfer. Existing and new ordinary transfers between warehouses also have a linked approved adjustment with reason **Transfer**. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
+Open the approved adjustment to see the approval details and the linked accounting document or warehouse transfer. Historical warehouse transfers are linked to approved adjustments with reason **Defective**. New ordinary warehouse transfers use reason **Transfer**. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
 
 ## Editing and unapproval
 

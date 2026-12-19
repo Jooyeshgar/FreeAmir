@@ -2255,6 +2255,8 @@ class FiscalYearService
                 'source_stock_before', 'destination_stock_before', 'source_cost_before', 'destination_cost_before',
                 'approved_at', 'created_at', 'updated_at',
             ])->all());
+            $adjustment->manual_unit_cost = array_key_exists('manual_unit_cost', $data)
+                ? $data['manual_unit_cost'] : (isset($data['unit_cost']) ? null : false);
             $adjustment->fiscal_year_id = $targetYearId;
             $adjustment->product_id = $product;
             $adjustment->warehouse_id = $warehouse;

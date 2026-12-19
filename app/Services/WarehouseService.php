@@ -68,17 +68,23 @@ class WarehouseService
                 }
             }
 
-            if ($adjustment?->unit_cost !== null && (float) $adjustment->unit_cost !== $unitCost) {
-                $unitCost = (float) $adjustment->unit_cost;
+            if ($adjustment !== null) {
+                $unitCost = (float) ($adjustment->unit_cost ?? $unitCost);
                 $source->average_cost = self::remainingAverageCost((float) $source->quantity, (float) $source->average_cost, $quantity, $unitCost);
             }
             $source->quantity = (float) $source->quantity - $quantity;
             $source->save();
             $destinationQuantityBefore = (float) $destination->quantity;
+            $destinationCostBefore = (float) $destination->average_cost;
             $destination->quantity = $destinationQuantityBefore + $quantity;
-            $destination->average_cost = $destination->quantity > 0
-                ? (($destinationQuantityBefore * (float) $destination->average_cost) + ($quantity * $unitCost)) / (float) $destination->quantity
-                : $unitCost;
+            if ($adjustment !== null) {
+                $destinationValue = round($destinationQuantityBefore * $destinationCostBefore, 2) + round($quantity * $unitCost, 2);
+                $destination->average_cost = self::valuePreservingAverageCost((float) $destination->quantity, $destinationValue);
+            } else {
+                $destination->average_cost = $destination->quantity > 0
+                    ? (($destinationQuantityBefore * $destinationCostBefore) + ($quantity * $unitCost)) / (float) $destination->quantity
+                    : $unitCost;
+            }
             $destination->save();
 
             $transfer = WarehouseTransfer::create([
@@ -108,11 +114,23 @@ class WarehouseService
     {
         $remainingQuantity = round($quantityBefore - $quantity, 2);
         $remainingValue = round($quantityBefore * $averageCost, 2) - round($quantity * $unitCost, 2);
-        if ($remainingValue < 0 || ($remainingQuantity === 0.0 && $remainingValue !== 0.0)) {
+
+        return self::valuePreservingAverageCost($remainingQuantity, $remainingValue);
+    }
+
+    private static function valuePreservingAverageCost(float $quantity, float $value): float
+    {
+        $value = round($value, 2);
+        if ($value < 0 || ($quantity === 0.0 && $value !== 0.0)) {
             throw ValidationException::withMessages(['unit_cost' => __('The unit cost must preserve the value of the remaining stock.')]);
         }
 
-        return $remainingQuantity > 0 ? $remainingValue / $remainingQuantity : 0;
+        $average = $quantity > 0 ? round($value / $quantity, 2) : 0;
+        if (round($quantity * $average, 2) !== $value) {
+            throw ValidationException::withMessages(['unit_cost' => __('The unit cost cannot preserve the stock value at the supported decimal precision.')]);
+        }
+
+        return $average;
     }
 
     private function lockedStocks(Product $product, Warehouse ...$warehouses)
