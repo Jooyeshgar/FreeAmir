@@ -196,7 +196,7 @@ class TrialBalanceService
         }
 
         if ($filters['end_date']) {
-            $query->where('documents.date', '<=', $filters['end_date']);
+            $query->where('documents.date', '<', Carbon::parse($filters['end_date'])->addDay()->toDateString());
         }
 
         $sums = $query->selectRaw('

@@ -893,7 +893,7 @@
                 @if (auth()->user()->can('payments.store') || auth()->user()->can('payments.update'))
                     @can('payments.store')
                         <div class="flex flex-wrap gap-2 mt-4">
-                        @if ($fiscalYearClosed || $fiscalYearClosed || $paymentDecision->hasErrors())
+                        @if ($fiscalYearClosed || $paymentDecision->hasErrors())
                             <span class="tooltip"
                                 data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : $paymentDecision->messages->pluck('text')->implode(' ') }}">
                                 <button

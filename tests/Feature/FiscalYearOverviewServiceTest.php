@@ -308,10 +308,12 @@ class FiscalYearOverviewServiceTest extends TestCase
         ]);
 
         $inside = $this->makeDocument(jalali_to_gregorian(1405, 3, 10, '-'));
+        $inside->update(['approved_at' => now(), 'approver_id' => $this->user->id]);
         Transaction::create(['value' => 1200, 'subject_id' => $incomeSubject->id, 'document_id' => $inside->id, 'user_id' => $this->user->id, 'desc' => 'inside income']);
         Transaction::create(['value' => -350, 'subject_id' => $costSubject->id, 'document_id' => $inside->id, 'user_id' => $this->user->id, 'desc' => 'inside cost']);
 
         $outside = $this->makeDocument(jalali_to_gregorian(1405, 4, 1, '-'));
+        $outside->update(['approved_at' => now(), 'approver_id' => $this->user->id]);
         Transaction::create(['value' => 5000, 'subject_id' => $incomeSubject->id, 'document_id' => $outside->id, 'user_id' => $this->user->id, 'desc' => 'outside income']);
 
         $result = $this->service()->profitFromNonPermanentSubjects(

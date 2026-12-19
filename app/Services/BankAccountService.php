@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\BankAccount;
+use App\Models\Cheque;
+use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class BankAccountService
 {
@@ -43,9 +46,20 @@ class BankAccountService
         app(FiscalYearMutationGuard::class)->ensureOpen($account);
 
         DB::transaction(function () use ($account): void {
+            $account = BankAccount::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
             $subject = $account->subject;
+
+            if ($account->chequebooks()->exists()
+                || Cheque::withoutGlobalScopes()->where('bank_account_id', $account->id)->exists()
+                || ($subject && ($subject->transactions()->exists() || $subject->children()->exists()
+                    || Payment::where('settlement_subject_id', $subject->id)->exists()))) {
+                throw ValidationException::withMessages([
+                    'bank_account' => __('Cannot delete a bank account with related records.'),
+                ]);
+            }
+
             $account->delete();
-            $subject->delete();
+            $subject?->delete();
         });
     }
 }

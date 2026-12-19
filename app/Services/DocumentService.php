@@ -44,11 +44,11 @@ class DocumentService
 
             $document = Document::create($data);
             self::syncDocumentable($document, $data['documentable'] ?? null);
-            if (! empty($data['approved_at']) && ! empty($data['approver_id'])) {
-                self::approveDocument($user, $document);
-            }
             foreach ($transactions as $transactionData) {
                 DocumentService::createTransaction($document, $transactionData);
+            }
+            if (! empty($data['approved_at']) && ! empty($data['approver_id'])) {
+                self::approveDocument($user, $document);
             }
         });
 
@@ -176,7 +176,7 @@ class DocumentService
         $document = Document::findOrFail($documentId);
         app(FiscalYearMutationGuard::class)->ensureOpen($document);
 
-        DB::transaction(function () use ($documentId, $transactionsData) {
+        DB::transaction(function () use ($document, $documentId, $transactionsData) {
             $existingTransactionIds = [];
             foreach ($transactionsData as $transactionData) {
                 $transaction = Transaction::updateOrCreate(
@@ -193,6 +193,12 @@ class DocumentService
             app(ActivityLogService::class)->deleteModels(
                 Transaction::where('document_id', $documentId)->whereNotIn('id', $existingTransactionIds)
             );
+
+            if ($document->approved_at && $document->transactions()->sum('value') != 0) {
+                throw ValidationException::withMessages([
+                    'transactions' => [__('The sum of transactions must be zero.')],
+                ]);
+            }
         });
     }
 
