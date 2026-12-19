@@ -18,7 +18,7 @@ class ConfigSeeder extends Seeder
             ['type' => 3, 'category' => 1, 'key' => 'cust_subject', 'value' => '4', 'desc' => 'مشتریان', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'partners_current', 'value' => '8', 'desc' => 'جاری شرکا', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'cash_book', 'value' => '3', 'desc' => 'موجودی نقدی', 'fiscal_year_id' => 1],
-            ['type' => 3, 'category' => 1, 'key' => 'inventory_adjustment', 'value' => '29', 'desc' => 'ضایعات سند', 'fiscal_year_id' => 1],
+            ['type' => 3, 'category' => 1, 'key' => 'inventory_adjustment', 'value' => '29', 'desc' => 'ضایعات کالا', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'cost', 'value' => '2', 'desc' => 'هزینه ها', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'sundry_cost', 'value' => '32', 'desc' => 'هزینه های متفرقه', 'fiscal_year_id' => 1],
             ['type' => 3, 'category' => 1, 'key' => 'bank', 'value' => '1', 'desc' => 'بانکها', 'fiscal_year_id' => 1],
