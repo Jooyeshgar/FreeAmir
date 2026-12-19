@@ -267,7 +267,7 @@ class InventoryTurnoverReportTest extends TestCase
             ->assertSee('Product Inventory Turnover')
             ->assertSee('All Warehouses')
             ->assertSee('data-jdp', false)
-            ->assertSee('x-data="makeSelectBox({', false)
+            ->assertSee('x-data="searchSelect({', false)
             ->assertSee("url: ''", false)
             ->assertSee('name="product_group"', false)
             ->assertSee('name="warehouse_id"', false)

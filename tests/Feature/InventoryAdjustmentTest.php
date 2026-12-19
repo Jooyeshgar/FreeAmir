@@ -680,7 +680,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->assertModelExists($transfer);
         $adjustment = $transfer->inventoryAdjustment()->sole();
-        $this->assertSame(AdjustmentOption::DEFECTIVE, $adjustment->reason);
+        $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->reason);
         $this->assertSame(AdjustmentOption::TRANSFER, $adjustment->destination);
         $this->assertTrue($adjustment->destinationWarehouse->is($destination));
         $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->status);

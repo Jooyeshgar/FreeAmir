@@ -12,18 +12,18 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 ## Create a draft
 
 1. Open **Inventory Adjustment** from the **Warehouses** page or the **Invoices** menu, then select **New inventory adjustment**.
-2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The **Unit Cost** defaults to the current average cost in the source warehouse. You can edit it, and the form recalculates the row total as you type.
-3. Choose a **Destination**. For **Recognize final loss**, the expense account comes from the active fiscal year’s **Inventory adjustment document** setting. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year, or choose **Transfer** and select another destination warehouse.
+2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The **Unit Cost** defaults to the current average cost in the source warehouse. If the calculated average cost is incorrect, you can enter the corrected unit cost. The form recalculates the row total as you type.
+3. Choose a **Destination**. For **Recognize final loss**, all reasons use the expense account configured in the active fiscal year’s **Inventory adjustment document** setting. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year, or choose **Transfer** and select another destination warehouse.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
 ## Approve the adjustment
 
 Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the entered unit costs and applies all rows together. The entered cost must preserve the value of the remaining stock.
 
-- **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the selected expense account and credits the product's inventory account using the entered unit cost. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
+- **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the configured expense account and credits the product's inventory account using the entered unit cost. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
 - **Damaged warehouse** and **Transfer** move the quantity and its value to the selected destination warehouse. Total product stock and value stay the same, and the transfer creates no expense entry.
 
-Open the approved adjustment to see the approval details and the linked accounting document or warehouse transfer. Existing and new transfers between warehouses also have a linked approved adjustment. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
+Open the approved adjustment to see the approval details and the linked accounting document or warehouse transfer. Existing and new ordinary transfers between warehouses also have a linked approved adjustment with reason **Transfer**. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
 
 ## Editing and unapproval
 

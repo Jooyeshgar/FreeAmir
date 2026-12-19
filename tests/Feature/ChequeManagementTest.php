@@ -1359,7 +1359,7 @@ class ChequeManagementTest extends TestCase
             ->assertOk()
             ->assertSee(__('Issue cheque'))
             ->assertSee('x-model="direction"', false)
-            ->assertSee('makeSelectBox({', false)
+            ->assertSee('searchSelect({', false)
             ->assertSee('name="customer_id"', false)
             ->assertSee('name="bank_account_id"', false)
             ->assertSee('name="chequebook_id"', false)
