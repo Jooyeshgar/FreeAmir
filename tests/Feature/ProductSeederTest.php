@@ -11,9 +11,11 @@ use App\Models\ProductGroup;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
+use Database\Seeders\DemoSeeder;
 use Database\Seeders\ProductSeeder;
 use Database\Seeders\WarehouseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Assert;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
 
@@ -118,5 +120,27 @@ class ProductSeederTest extends TestCase
             $this->assertEquals(3000, $product->quantity);
             $this->assertEquals(3000, $product->warehouseStocks()->sum('quantity'));
         }
+    }
+
+    public function test_demo_seeder_loads_accounting_configuration_before_product_seeder(): void
+    {
+        config(['amir' => []]);
+
+        $seeder = new class extends DemoSeeder
+        {
+            public function call($class, $silent = false, array $parameters = [])
+            {
+                Assert::assertContains(ProductSeeder::class, $class);
+                (new ProductSeeder)->run();
+
+                return $this;
+            }
+        };
+
+        $seeder->run($this->fiscalYear->id);
+
+        $this->assertCount(3, Invoice::where('invoice_type', InvoiceType::BEGINNING_INVENTORY)
+            ->where('status', InvoiceStatus::APPROVED)->get());
+        $this->assertSame([], config('amir'));
     }
 }
