@@ -3665,6 +3665,7 @@
     "The service code has already been taken.": "The service code has already been taken.",
     "The service code is already used by another service.": "The service code is already used by another service.",
     "The service group ID is invalid.": "The service group ID is invalid.",
+    "The opening warehouse quantities cannot be reconciled with product history.": "The opening warehouse quantities cannot be reconciled with product history.",
     "The source and destination warehouses must be different.": "The source and destination warehouses must be different.",
     "The source warehouse does not have enough stock.": "The source warehouse does not have enough stock.",
     "The start date must be within the active fiscal year.": "The start date must be within the active fiscal year.",

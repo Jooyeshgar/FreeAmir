@@ -6,6 +6,7 @@ use App\Enums\InventoryAdjustmentReason;
 use App\Enums\SubjectType;
 use App\Models\Config;
 use App\Models\Subject;
+use App\Models\Warehouse;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -83,6 +84,12 @@ class StoreInventoryAdjustmentRequest extends FormRequest
         return [function (Validator $validator): void {
             if ((int) $this->input('reason') === InventoryAdjustmentReason::TRANSFER->value && (int) $this->input('destination') === InventoryAdjustmentReason::LOSS->value) {
                 $validator->errors()->add('destination', __('Select a destination warehouse for the transfer.'));
+            }
+
+            if ((int) $this->input('destination') === InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value
+                && ! $validator->errors()->has('warehouse_id')
+                && Warehouse::find($this->input('warehouse_id'))?->code === 'DAMAGED') {
+                $validator->errors()->add('warehouse_id', __('The source and destination warehouses must be different.'));
             }
 
             if ((int) $this->input('destination') === InventoryAdjustmentReason::LOSS->value

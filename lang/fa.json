@@ -3666,6 +3666,7 @@
     "The service code has already been taken.": "کد داخلی خدمت تکراری است.",
     "The service code is already used by another service.": "کد داخلی خدمت ارسالی قبلاً برای خدمت دیگری استفاده شده است.",
     "The service group ID is invalid.": "شناسه گروه خدمت معتبر نیست.",
+    "The opening warehouse quantities cannot be reconciled with product history.": "موجودی اول دوره انبارها با گردش کالا قابل تطبیق نیست.",
     "The source and destination warehouses must be different.": "انبار مبدأ و مقصد باید متفاوت باشند.",
     "The source warehouse does not have enough stock.": "موجودی انبار مبدأ کافی نیست.",
     "The start date must be within the active fiscal year.": "تاریخ شروع باید در محدوده سال مالی فعال باشد.",
