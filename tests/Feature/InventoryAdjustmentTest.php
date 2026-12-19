@@ -820,9 +820,15 @@ class InventoryAdjustmentTest extends TestCase
     public function test_quantity_recalculation_reconciles_same_day_transfer_and_loss_with_different_id_sequences(): void
     {
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
-        // Draft invoices advance the invoice ID sequence without creating accounting documents.
-        $this->purchase('2026-12-15', 1, 100);
-        $this->purchase('2026-12-15', 1, 100);
+        // Advance the invoice sequence independently of documents on both SQLite and MariaDB.
+        $purchase = Invoice::where('invoice_type', InvoiceType::BUY)->sole();
+        $unusedDraft = $purchase->replicate(['document_id', 'status', 'number']);
+        $unusedDraft->forceFill([
+            'id' => max($purchase->id, $purchase->document_id) + 10,
+            'number' => $purchase->number + 1,
+            'status' => InvoiceStatus::UNAPPROVED,
+            'date' => '2026-12-15',
+        ])->save();
         $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
         $loss = $this->createDraft(['quantity' => 1]);
         $this->post(route('inventory_adjustment.approve', $loss), ['confirm' => 1])->assertSessionHasNoErrors();

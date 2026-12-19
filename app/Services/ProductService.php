@@ -907,10 +907,13 @@ class ProductService
                 $transferAnchorIndex = $events->search(fn (array $event) => $event['transfer'] !== null && $event['adjustment']?->stock_before !== null
                 );
                 if ($transferAnchorIndex !== false) {
-                    $anchorKey = array_slice($events[$transferAnchorIndex]['key'], 0, 2);
+                    $anchorDate = $events[$transferAnchorIndex]['key'][0];
+                    // A legacy transfer may have been recorded with an effective date that
+                    // differs from its posting time. A same-day quantity movement makes
+                    // its global opening balance ambiguous.
                     $hasAmbiguousQuantityMovement = collect($eventQuantityDeltas)->contains(
                         fn (float $delta, int $eventIndex) => $eventIndex !== $transferAnchorIndex
-                            && array_slice($events[$eventIndex]['key'], 0, 2) === $anchorKey
+                            && $events[$eventIndex]['key'][0] === $anchorDate
                             && $delta !== 0.0
                     );
                     if (! $hasAmbiguousQuantityMovement) {
