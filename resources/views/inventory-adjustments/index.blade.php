@@ -183,7 +183,7 @@
                             <td class="px-4 py-2">{{ $invoice->inventoryAdjustment->reason->label() }}</td>
                             <td class="px-4 py-2">
                                 <span @class([
-                                    'badge badge-outline',
+                                    'badge badge-outline whitespace-nowrap',
                                     'badge-success' => $invoice->status->isApproved(),
                                     'badge-warning' => $invoice->status->isApprovedInactive(),
                                     'badge-info' => $invoice->status->isPending(),

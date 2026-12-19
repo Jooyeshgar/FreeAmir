@@ -93,6 +93,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('inventory_adjustment.index'))
             ->assertOk()
             ->assertSee(__('Invoice Number'))
+            ->assertSee('badge badge-outline whitespace-nowrap', false)
             ->assertSee(route('invoices.bookmark', $draft->invoice))
             ->assertSee(route('invoices.sort-numbers'))
             ->assertSee('target="_blank" rel="noopener">'.__('Show'), false)
@@ -182,6 +183,7 @@ class InventoryAdjustmentTest extends TestCase
         $response = $this->get(route('inventory_adjustment.show', $adjustment))->assertOk();
 
         $this->assertSame(2, substr_count($response->getContent(), 'lg:w-32'));
+        $response->assertSee('badge badge-sm md:badge-md lg:badge-lg h-auto whitespace-nowrap py-1', false);
         $response->assertSee('ویرایش')->assertDontSee('ویرایش فاکتور');
     }
 

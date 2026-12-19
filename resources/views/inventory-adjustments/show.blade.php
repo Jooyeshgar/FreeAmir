@@ -13,7 +13,7 @@
             </p>
             <div class="mt-2 flex flex-wrap items-center gap-2">
                 <span @class([
-                    'badge badge-sm md:badge-md lg:badge-lg h-auto max-w-full whitespace-normal break-words py-1',
+                    'badge badge-sm md:badge-md lg:badge-lg h-auto whitespace-nowrap py-1',
                     'badge-primary' => $invoice->status->isApproved(),
                     'badge-warning' => !$invoice->status->isApproved(),
                 ])>{{ $invoice->status->isPending() ? __('Draft') : $invoice->status->label() }}</span>
