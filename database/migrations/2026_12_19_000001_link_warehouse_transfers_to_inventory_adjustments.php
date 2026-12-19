@@ -12,7 +12,7 @@ return new class extends Migration
     {
         WarehouseTransfer::withoutGlobalScopes()
             ->whereDoesntHave('inventoryAdjustment', fn ($query) => $query->withoutGlobalScopes())
-            ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, AdjustmentOption::TRANSFER));
+            ->eachById(fn (WarehouseTransfer $transfer) => InventoryAdjustmentService::recordWarehouseTransfer($transfer, AdjustmentOption::DEFECTIVE));
     }
 
     public function down(): void
