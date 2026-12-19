@@ -165,7 +165,10 @@
                                 $isBeginningInventory = $item->invoice->invoice_type->isBeginningInventory();
                                 $isAdjustment = $item->invoice->invoice_type === \App\Enums\InvoiceType::INVENTORY_ADJUSTMENT;
                                 $isAdjustmentTransfer = $isAdjustment
-                                    && $item->invoice->inventoryAdjustment?->destination === \App\Enums\InventoryAdjustmentReason::DAMAGED_WAREHOUSE;
+                                    && in_array($item->invoice->inventoryAdjustment?->destination, [
+                                        \App\Enums\InventoryAdjustmentReason::DAMAGED_WAREHOUSE,
+                                        \App\Enums\InventoryAdjustmentReason::TRANSFER,
+                                    ], true);
                                 $isInventoryApplied =
                                     $isBeginningInventory || $item->invoice->status?->isApproved();
                             @endphp

@@ -215,17 +215,17 @@
                             </span>
                         @elseif ($adjustment->isRecordedWarehouseTransfer())
                             <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
-                                <button type="button" class="btn btn-sm {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
+                                <button type="button" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                             </span>
                         @elseif ($changeStatusValidation->hasErrors())
                             @canany(['invoices.conflicts', 'invoices.*'])
                                 <a href="{{ route('invoices.conflicts', $invoice) }}" data-tip="{{ $statusTip }}"
-                                    class="btn btn-sm lg:btn-md btn-accent tooltip">
+                                    class="btn btn-sm lg:btn-md lg:w-32 btn-accent tooltip">
                                     {{ $posted ? __('Resolve conflicts and deactivate invoice') : __('Fix Conflict') }}
                                 </a>
                             @else
                                 <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
-                                    <button type="button" class="btn btn-sm lg:btn-md {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
+                                    <button type="button" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                                 </span>
                             @endcanany
                         @else
@@ -247,7 +247,7 @@
                                     @if ($warning)
                                         <input type="hidden" name="confirm" value="1">
                                     @endif
-                                    <button type="submit" class="btn btn-sm lg:btn-md {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                    <button type="submit" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
                                         data-tip="{{ $statusTip }}">{{ $label }}</button>
                                 </form>
                             @endif
@@ -257,10 +257,10 @@
                     @canany(['inventory_adjustment.edit', 'inventory_adjustment.*'])
                         @if ($fiscalYearClosed || $invoice->status->isApproved())
                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
-                                <button type="button" class="btn btn-sm lg:btn-md btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit invoice') }}</button>
+                                <button type="button" class="btn btn-sm lg:btn-md lg:w-32 btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit') }}</button>
                             </span>
                         @else
-                            <a class="btn btn-sm lg:btn-md btn-primary" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit invoice') }}</a>
+                            <a class="btn btn-sm lg:btn-md lg:w-32 btn-primary" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit') }}</a>
                         @endif
                     @endcanany
 

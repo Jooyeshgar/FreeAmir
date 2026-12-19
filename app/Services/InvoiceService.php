@@ -1586,6 +1586,11 @@ class InvoiceService
         }
 
         if ($nextStatus->isApproved()) {
+            if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT
+                && app(InventoryAdjustmentService::class)->hasValuationRoundingDifference($invoice)) {
+                $decision->addMessage('warning', __('Average cost rounding may cause a small difference in inventory value.'));
+            }
+
             self::checkAncillaryCostsForStatusChange($invoice, $decision);
         }
 

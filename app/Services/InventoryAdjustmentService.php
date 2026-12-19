@@ -25,10 +25,17 @@ class InventoryAdjustmentService
 {
     public function __construct(private readonly FiscalYearMutationGuard $fiscalYearGuard, private readonly WarehouseService $warehouseService) {}
 
-    /** Record a warehouse movement that has already been applied to stock. */
-    public static function recordWarehouseTransfer(WarehouseTransfer $transfer, InventoryAdjustmentReason $reason = InventoryAdjustmentReason::TRANSFER): InventoryAdjustment
-    {
-        return DB::transaction(function () use ($transfer, $reason): InventoryAdjustment {
+    /**
+     * Record a warehouse movement that has already been applied to stock.
+     *
+     * @param  array{stock_before: numeric, source_stock_before: numeric, destination_stock_before: numeric, source_cost_before: numeric, destination_cost_before: numeric}|null  $stockSnapshot
+     */
+    public static function recordWarehouseTransfer(
+        WarehouseTransfer $transfer,
+        InventoryAdjustmentReason $reason = InventoryAdjustmentReason::TRANSFER,
+        ?array $stockSnapshot = null,
+    ): InventoryAdjustment {
+        return DB::transaction(function () use ($transfer, $reason, $stockSnapshot): InventoryAdjustment {
             FiscalYear::query()->whereKey($transfer->fiscal_year_id)->lockForUpdate()->firstOrFail();
             $existing = InventoryAdjustment::withoutGlobalScopes()->where('warehouse_transfer_id', $transfer->id)->first();
             if ($existing) {
@@ -64,6 +71,11 @@ class InventoryAdjustmentService
                 'destination' => InventoryAdjustmentReason::TRANSFER,
                 'quantity' => $transfer->quantity,
                 'unit_cost' => $transfer->unit_cost,
+                'stock_before' => $stockSnapshot['stock_before'] ?? null,
+                'source_stock_before' => $stockSnapshot['source_stock_before'] ?? null,
+                'destination_stock_before' => $stockSnapshot['destination_stock_before'] ?? null,
+                'source_cost_before' => $stockSnapshot['source_cost_before'] ?? null,
+                'destination_cost_before' => $stockSnapshot['destination_cost_before'] ?? null,
                 'approver_id' => $transfer->transferred_by,
                 'approved_at' => $transfer->created_at ?? $transfer->transferred_at,
                 'created_at' => $transfer->created_at,
@@ -75,6 +87,71 @@ class InventoryAdjustmentService
 
             return $line;
         }, 5);
+    }
+
+    public function hasValuationRoundingDifference(Invoice $invoice): bool
+    {
+        $lines = $invoice->inventoryAdjustments()->with('product')->get();
+        $warehouseStocks = WarehouseProductStock::query()
+            ->whereIn('product_id', $lines->pluck('product_id')->unique())
+            ->get()
+            ->keyBy(fn (WarehouseProductStock $stock) => $stock->product_id.':'.$stock->warehouse_id);
+        $damagedWarehouseId = Warehouse::query()
+            ->where('fiscal_year_id', $invoice->fiscal_year_id)
+            ->where('code', 'DAMAGED')
+            ->value('id');
+
+        foreach ($lines as $line) {
+            $product = $line->product;
+            if (! $product) {
+                continue;
+            }
+
+            $quantity = (float) $line->quantity;
+            $source = $warehouseStocks->get($product->id.':'.$line->warehouse_id);
+            $sourceQuantity = (float) ($source?->quantity ?? 0);
+            $sourceAverage = (float) ($source?->average_cost ?? $product->average_cost ?? 0);
+            $unitCost = $line->manual_unit_cost === true
+                ? (float) ($line->unit_cost ?? 0)
+                : $sourceAverage;
+            $sourceValueAfter = round($sourceQuantity * $sourceAverage, 2) - round($quantity * $unitCost, 2);
+
+            if (abs(WarehouseService::stockValueRoundingDifference($sourceQuantity - $quantity, $sourceValueAfter)) >= 0.005) {
+                return true;
+            }
+
+            if ($line->destination === InventoryAdjustmentReason::LOSS) {
+                $productQuantity = (float) ($line->stock_before ?? $product->quantity);
+                $productAverage = (float) ($line->product_cost_before ?? $product->average_cost ?? 0);
+                $productValueAfter = round($productQuantity * $productAverage, 2) - round($quantity * $unitCost, 2);
+
+                if (abs(WarehouseService::stockValueRoundingDifference($productQuantity - $quantity, $productValueAfter)) >= 0.005) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            $destinationId = $line->destination_warehouse_id;
+            if ($line->destination === InventoryAdjustmentReason::DAMAGED_WAREHOUSE) {
+                $destinationId = $damagedWarehouseId;
+            }
+
+            if (! $destinationId) {
+                continue;
+            }
+
+            $destination = $warehouseStocks->get($product->id.':'.$destinationId);
+            $destinationQuantity = (float) ($destination?->quantity ?? 0);
+            $destinationAverage = (float) ($destination?->average_cost ?? $product->average_cost ?? 0);
+            $destinationValueAfter = round($destinationQuantity * $destinationAverage, 2) + round($quantity * $unitCost, 2);
+
+            if (abs(WarehouseService::stockValueRoundingDifference($destinationQuantity + $quantity, $destinationValueAfter)) >= 0.005) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function saveDraft(?InventoryAdjustment $adjustment, User $user, array $data): array

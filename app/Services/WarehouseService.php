@@ -51,9 +51,17 @@ class WarehouseService
         return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date, $preserveSourceCost, $adjustment) {
             $fiscalYear = FiscalYear::query()->whereKey($product->fiscal_year_id)->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+            $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
+            $stockSnapshot = [
+                'stock_before' => $product->quantity,
+                'source_stock_before' => $source->quantity,
+                'destination_stock_before' => $destination->quantity,
+                'source_cost_before' => $source->average_cost,
+                'destination_cost_before' => $destination->average_cost,
+            ];
 
             if ((float) $source->quantity < $quantity) {
                 throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
@@ -79,7 +87,7 @@ class WarehouseService
             $destination->quantity = $destinationQuantityBefore + $quantity;
             if ($adjustment !== null) {
                 $destinationValue = round($destinationQuantityBefore * $destinationCostBefore, 2) + round($quantity * $unitCost, 2);
-                $destination->average_cost = self::valuePreservingAverageCost((float) $destination->quantity, $destinationValue);
+                $destination->average_cost = self::roundedAverageCost((float) $destination->quantity, $destinationValue);
             } else {
                 $destination->average_cost = $destination->quantity > 0
                     ? (($destinationQuantityBefore * $destinationCostBefore) + ($quantity * $unitCost)) / (float) $destination->quantity
@@ -100,7 +108,7 @@ class WarehouseService
             ]);
 
             if ($adjustment === null) {
-                InventoryAdjustmentService::recordWarehouseTransfer($transfer);
+                InventoryAdjustmentService::recordWarehouseTransfer($transfer, stockSnapshot: $stockSnapshot);
             } else {
                 $adjustment->warehouseTransfer()->associate($transfer);
                 $adjustment->save();
@@ -115,22 +123,29 @@ class WarehouseService
         $remainingQuantity = round($quantityBefore - $quantity, 2);
         $remainingValue = round($quantityBefore * $averageCost, 2) - round($quantity * $unitCost, 2);
 
-        return self::valuePreservingAverageCost($remainingQuantity, $remainingValue);
+        return self::roundedAverageCost($remainingQuantity, $remainingValue);
     }
 
-    private static function valuePreservingAverageCost(float $quantity, float $value): float
+    public static function stockValueRoundingDifference(float $quantity, float $value): float
     {
         $value = round($value, 2);
-        if ($value < 0 || ($quantity === 0.0 && $value !== 0.0)) {
+        if ($quantity <= 0 || $value < 0) {
+            return 0.0;
+        }
+
+        $average = round($value / $quantity, 2);
+
+        return round($quantity * $average, 2) - $value;
+    }
+
+    private static function roundedAverageCost(float $quantity, float $value): float
+    {
+        $value = round($value, 2);
+        if ($quantity < 0 || $value < 0 || ($quantity === 0.0 && $value !== 0.0)) {
             throw ValidationException::withMessages(['unit_cost' => __('The unit cost must preserve the value of the remaining stock.')]);
         }
 
-        $average = $quantity > 0 ? round($value / $quantity, 2) : 0;
-        if (round($quantity * $average, 2) !== $value) {
-            throw ValidationException::withMessages(['unit_cost' => __('The unit cost cannot preserve the stock value at the supported decimal precision.')]);
-        }
-
-        return $average;
+        return $quantity > 0 ? round($value / $quantity, 2) : 0.0;
     }
 
     private function lockedStocks(Product $product, Warehouse ...$warehouses)
