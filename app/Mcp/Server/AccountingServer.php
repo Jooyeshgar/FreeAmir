@@ -34,6 +34,7 @@ use App\Mcp\Tools\ListChequebooksTool;
 use App\Mcp\Tools\ListChequesTool;
 use App\Mcp\Tools\ListCustomersTool;
 use App\Mcp\Tools\ListDocumentsTool;
+use App\Mcp\Tools\ListForecastSubjectsTool;
 use App\Mcp\Tools\ListGuidesTool;
 use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
@@ -62,6 +63,7 @@ class AccountingServer extends Server
         ReadGuideTool::class,
         GetProfitLossTool::class,
         GetMonthlyForecastsTool::class,
+        ListForecastSubjectsTool::class,
         SaveMonthlyForecastTool::class,
         GetFinancialSummaryTool::class,
         GetInvoicesSummaryTool::class,

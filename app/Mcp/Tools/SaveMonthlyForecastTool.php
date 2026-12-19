@@ -27,7 +27,7 @@ class SaveMonthlyForecastTool extends AccountingTool
         return [
             'fiscal_year_id' => $schema->integer()->min(1)->required(),
             'month' => $schema->integer()->min(1)->max(12)->required(),
-            'subject_id' => $schema->integer()->min(1)->required()->description('Forecastable income or expense subject ID. Use list_subjects to find the appropriate subject.'),
+            'subject_id' => $schema->integer()->min(1)->required()->description('Forecastable income or expense subject ID. Use list_forecast_subjects to find the appropriate subject.'),
             'forecast_amount' => $schema->number()->required()->description('Nonzero signed amount in the company currency, with up to two decimal places.'),
             'replace_existing' => $schema->boolean()->description('Defaults to false. True only on explicit user request to replace the existing manual forecast.'),
         ];

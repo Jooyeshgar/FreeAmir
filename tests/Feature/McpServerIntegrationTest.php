@@ -493,6 +493,7 @@ class McpServerIntegrationTest extends TestCase
             ])->assertOk()->json('result.tools'), 'name');
         };
         self::assertContains('get_monthly_forecasts', $list());
+        self::assertContains('list_forecast_subjects', $list());
         self::assertNotContains('save_monthly_forecast', $list());
         $this->user->givePermissionTo(Permission::findOrCreate('budgets.store', 'web'));
         self::assertContains('budgets.index', app(ApiTokenAbilityService::class)->grantableAbilities($this->user));
@@ -500,7 +501,59 @@ class McpServerIntegrationTest extends TestCase
         $this->token = $this->user->createToken('Forecast write only', ['budgets.store'])->plainTextToken;
         app('auth')->forgetGuards();
         self::assertNotContains('get_monthly_forecasts', $list());
+        self::assertContains('list_forecast_subjects', $list());
         self::assertContains('save_monthly_forecast', $list());
+        $this->user->revokePermissionTo('budgets.store');
+        app('auth')->forgetGuards();
+        self::assertNotContains('list_forecast_subjects', $list());
+        $this->token = $this->user->createToken('Unrelated permissions', ['invoices.index'])->plainTextToken;
+        app('auth')->forgetGuards();
+        self::assertNotContains('list_forecast_subjects', $list());
+    }
+
+    public function test_budget_only_token_can_find_and_save_a_first_time_child_forecast(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-10 12:00:00', 'Asia/Tehran'));
+        $this->user->syncPermissions(['api.access', Permission::findOrCreate('budgets.index', 'web'), Permission::findOrCreate('budgets.store', 'web')]);
+        $this->token = $this->user->createToken('Forecast write only', ['budgets.store'])->plainTextToken;
+
+        $root = Subject::factory()->create(['fiscal_year_id' => $this->year->id, 'name' => 'Operating expenses', 'is_permanent' => false, 'type' => SubjectType::DEBTOR]);
+        $child = Subject::factory()->withParent($root)->create(['fiscal_year_id' => $this->year->id, 'name' => 'Office rent']);
+        Subject::factory()->withParent($child)->create(['fiscal_year_id' => $this->year->id, 'name' => 'Office rent detail']);
+        Subject::factory()->create(['fiscal_year_id' => $this->year->id, 'name' => 'Office building', 'is_permanent' => true]);
+        $otherYear = FiscalYear::factory()->create(['year' => 1405]);
+        Subject::factory()->create(['fiscal_year_id' => $otherYear->id, 'name' => 'Office rent', 'is_permanent' => false]);
+        $context = ['fiscal_year_id' => $this->year->id];
+
+        $tools = $this->withToken($this->token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk()->json('result.tools');
+        self::assertContains('list_forecast_subjects', array_column($tools, 'name'));
+        self::assertNotContains('list_subjects', array_column($tools, 'name'));
+        self::assertNotContains('get_monthly_forecasts', array_column($tools, 'name'));
+
+        $all = $this->callTool('list_forecast_subjects', $context);
+        self::assertSame([$root->id, $child->id], array_column($all['subjects'], 'id'));
+        $matches = $this->callTool('list_forecast_subjects', $context + ['query' => 'office']);
+        self::assertSame([[
+            'id' => $child->id,
+            'code' => $child->code,
+            'name' => 'Office rent',
+            'parent_id' => $root->id,
+            'parent_name' => 'Operating expenses',
+            'type' => 'debtor',
+        ]], $matches['subjects']);
+        self::assertSame($matches, $this->callTool('list_forecast_subjects', $context + ['query' => $child->formattedCode()]));
+        $this->assertDatabaseCount('monthly_budgets', 0);
+
+        $this->callTool('save_monthly_forecast', $context + ['subject_id' => $matches['subjects'][0]['id'], 'month' => 7, 'forecast_amount' => -500]);
+        $this->assertDatabaseHas('monthly_budgets', ['subject_id' => $child->id, 'month' => 7, 'budget_type' => 'expense', 'forecast_amount' => 500]);
+        self::assertSame($matches, $this->callTool('list_forecast_subjects', $context + ['query' => 'office']));
+
+        $this->token = $this->user->createToken('Forecast read only', ['budgets.index'])->plainTextToken;
+        app('auth')->forgetGuards();
+        self::assertSame($matches, $this->callTool('list_forecast_subjects', $context + ['query' => 'office']));
+        $forecast = $this->callTool('get_monthly_forecasts', $context);
+        self::assertEquals(-500, $forecast['months'][0]['forecast_expense']);
+        self::assertSame('manual', collect($forecast['months'][0]['subjects'])->firstWhere('subject_id', $child->id)['source']);
     }
 
     public function test_tool_visibility_requires_both_user_permission_and_token_ability(): void
