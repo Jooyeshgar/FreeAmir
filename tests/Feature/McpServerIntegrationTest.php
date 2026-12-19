@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Enums\SubjectType;
 use App\Mcp\Auth\TokenAuthenticator;
 use App\Mcp\Support\ContextResolver;
 use App\Models\Customer;
@@ -13,8 +14,11 @@ use App\Models\Invoice;
 use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\ApiTokenAbilityService;
 use App\Services\CostIncomeService;
+use App\Services\MonthlyBudgetService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -425,6 +429,78 @@ class McpServerIntegrationTest extends TestCase
         self::assertNull(config('active-fiscal-year-id'));
         self::assertSame(1403, config('active-company-fiscal-year'));
         self::assertNull(ContextResolver::authContext());
+    }
+
+    public function test_monthly_forecasts_match_workbench_and_require_explicit_replacement(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-10 12:00:00', 'Asia/Tehran'));
+        foreach (['budgets.index', 'budgets.store'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+        $this->token = $this->user->createToken('Forecasts', ['budgets.index', 'budgets.store'])->plainTextToken;
+        $income = Subject::factory()->create(['fiscal_year_id' => $this->year->id, 'is_permanent' => false, 'type' => SubjectType::CREDITOR]);
+        $expense = Subject::factory()->create(['fiscal_year_id' => $this->year->id, 'is_permanent' => false, 'type' => SubjectType::DEBTOR]);
+        $context = ['fiscal_year_id' => $this->year->id];
+        $read = $this->callTool('get_monthly_forecasts', $context);
+        self::assertSame(range(7, 12), array_column($read['months'], 'month'));
+        self::assertSame('system', $read['months'][0]['subjects'][0]['source']);
+        $this->assertDatabaseCount('monthly_budgets', 0);
+
+        $args = $context + ['month' => 7, 'subject_id' => $income->id, 'forecast_amount' => 1200.25];
+        $this->callTool('save_monthly_forecast', $args);
+        $this->callTool('save_monthly_forecast', $context + ['month' => 7, 'subject_id' => $expense->id, 'forecast_amount' => -400]);
+        $reject = function (array $arguments): void {
+            $this->withToken($this->token)->postJson('/api/mcp', [
+                'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+                'params' => ['name' => 'save_monthly_forecast', 'arguments' => $arguments],
+            ])->assertOk()->assertJsonPath('result.isError', true);
+        };
+        $reject(array_replace($args, ['forecast_amount' => 999]));
+        $reject($context + ['month' => 7, 'forecast_amount' => 999]);
+        $reject(array_replace($args, ['month' => 6]));
+        $otherYear = FiscalYear::factory()->create(['year' => 1405]);
+        $foreignSubject = Subject::factory()->create(['fiscal_year_id' => $otherYear->id, 'is_permanent' => false]);
+        $reject(array_replace($args, ['subject_id' => $foreignSubject->id]));
+        $reject(array_replace($args, ['fiscal_year_id' => $otherYear->id]));
+        $reject(array_replace($args, ['forecast_amount' => -999, 'replace_existing' => true]));
+        $read = $this->callTool('get_monthly_forecasts', $context);
+        self::assertEquals(1200.25, $read['months'][0]['forecast_income']);
+        self::assertEquals(-400, $read['months'][0]['forecast_expense']);
+        self::assertEquals(800.25, $read['months'][0]['forecast_profit']);
+        self::assertEquals(800.25, $read['months'][1]['forecast_profit']);
+        self::assertSame('manual', collect($read['months'][0]['subjects'])->firstWhere('subject_id', $income->id)['source']);
+        self::assertSame('system', collect($read['months'][1]['subjects'])->firstWhere('subject_id', $income->id)['source']);
+
+        config(['active-fiscal-year-id' => $this->year->id]);
+        $web = (new MonthlyBudgetService)->workbench(7)['analysis'];
+        self::assertEquals($web['forecastIncome'], $read['months'][0]['forecast_income']);
+        self::assertEquals($web['forecastExpense'], $read['months'][0]['forecast_expense']);
+        $this->callTool('save_monthly_forecast', array_replace($args, ['forecast_amount' => 1500, 'replace_existing' => true]));
+        $this->assertDatabaseHas('monthly_budgets', ['subject_id' => $income->id, 'month' => 7, 'forecast_amount' => 1500]);
+        $this->assertDatabaseCount('monthly_budgets', 2);
+        $this->year->update(['closed_at' => now()]);
+        $reject($args + ['replace_existing' => true]);
+        self::assertSame([], $this->callTool('get_monthly_forecasts', $context)['months']);
+    }
+
+    public function test_monthly_forecast_permissions_require_user_and_token_grants(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('budgets.index', 'web'));
+        $this->token = $this->user->createToken('Forecast read and write', ['budgets.index', 'budgets.store'])->plainTextToken;
+        $list = function (): array {
+            return array_column($this->withToken($this->token)->postJson('/api/mcp', [
+                'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
+            ])->assertOk()->json('result.tools'), 'name');
+        };
+        self::assertContains('get_monthly_forecasts', $list());
+        self::assertNotContains('save_monthly_forecast', $list());
+        $this->user->givePermissionTo(Permission::findOrCreate('budgets.store', 'web'));
+        self::assertContains('budgets.index', app(ApiTokenAbilityService::class)->grantableAbilities($this->user));
+        self::assertContains('budgets.store', app(ApiTokenAbilityService::class)->grantableAbilities($this->user));
+        $this->token = $this->user->createToken('Forecast write only', ['budgets.store'])->plainTextToken;
+        app('auth')->forgetGuards();
+        self::assertNotContains('get_monthly_forecasts', $list());
+        self::assertContains('save_monthly_forecast', $list());
     }
 
     public function test_tool_visibility_requires_both_user_permission_and_token_ability(): void

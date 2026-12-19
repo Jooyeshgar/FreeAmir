@@ -23,6 +23,7 @@ use App\Mcp\Tools\GetDocumentTool;
 use App\Mcp\Tools\GetFinancialSummaryTool;
 use App\Mcp\Tools\GetInvoicesSummaryTool;
 use App\Mcp\Tools\GetInvoiceTool;
+use App\Mcp\Tools\GetMonthlyForecastsTool;
 use App\Mcp\Tools\GetProductMovementsTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetProfitLossTool;
@@ -38,6 +39,7 @@ use App\Mcp\Tools\ListInvoicesTool;
 use App\Mcp\Tools\ListProductsTool;
 use App\Mcp\Tools\ListSubjectsTool;
 use App\Mcp\Tools\ReadGuideTool;
+use App\Mcp\Tools\SaveMonthlyForecastTool;
 use App\Mcp\Tools\UpdateCustomerTool;
 use App\Mcp\Tools\UpdateDocumentTool;
 use App\Mcp\Tools\UpdateInvoiceTool;
@@ -59,6 +61,8 @@ class AccountingServer extends Server
         ListGuidesTool::class,
         ReadGuideTool::class,
         GetProfitLossTool::class,
+        GetMonthlyForecastsTool::class,
+        SaveMonthlyForecastTool::class,
         GetFinancialSummaryTool::class,
         GetInvoicesSummaryTool::class,
         ListInvoicesTool::class,

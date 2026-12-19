@@ -3650,6 +3650,8 @@
     "The selected service is invalid.": "سرویس انتخاب شده نامعتبر است.",
     "The selected settlement account is invalid.": "حساب تسویه انتخاب‌شده معتبر نیست.",
     "The selected settlement account is not a valid bank or cash subject.": "حساب تسویه انتخاب‌شده یک حساب بانکی یا صندوق معتبر نیست.",
+    "Select the current or a future Jalali month.": "ماه جاری یا یکی از ماه‌های آینده را انتخاب کنید.",
+    "Select a forecastable income or expense subject in the selected fiscal year.": "یکی از سرفصل‌های قابل پیش‌بینی درآمد یا هزینه در سال مالی انتخاب‌شده را انتخاب کنید.",
     "The selected subject already has a forecast for this month.": "برای سرفصل انتخاب‌شده در این ماه قبلاً پیش‌بینی ثبت شده است.",
     "The selected Subject does not exist.": "سرفصل انتخاب شده وجود ندارد.",
     "The selected subject is invalid.": "سرفصل انتخاب‌شده نامعتبر است.",
