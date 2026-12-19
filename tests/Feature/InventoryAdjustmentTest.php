@@ -662,7 +662,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(150, $this->product->refresh()->average_cost);
     }
 
-    public function test_transfer_history_migration_links_existing_rows_without_replaying_stock(): void
+    public function test_transfer_history_migration_links_existing_rows_as_defective_without_replaying_stock(): void
     {
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
         $transfer = WarehouseTransfer::create([
@@ -686,7 +686,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->assertModelExists($transfer);
         $adjustment = $transfer->inventoryAdjustment()->sole();
-        $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->reason);
+        $this->assertSame(InventoryAdjustmentReason::DEFECTIVE, $adjustment->reason);
         $this->assertSame(InventoryAdjustmentReason::TRANSFER, $adjustment->destination);
         $this->assertTrue($adjustment->destinationWarehouse->is($destination));
         $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->status);
