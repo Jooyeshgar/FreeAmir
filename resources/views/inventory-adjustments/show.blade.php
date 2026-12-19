@@ -220,7 +220,7 @@
                         @elseif ($changeStatusValidation->hasErrors())
                             @canany(['invoices.conflicts', 'invoices.*'])
                                 <a href="{{ route('invoices.conflicts', $invoice) }}" data-tip="{{ $statusTip }}"
-                                    class="btn btn-sm lg:btn-md lg:w-32 btn-accent tooltip">
+                                    class="btn btn-sm lg:btn-md lg:whitespace-nowrap lg:flex-none btn-accent tooltip">
                                     {{ $posted ? __('Resolve conflicts and deactivate invoice') : __('Fix Conflict') }}
                                 </a>
                             @else

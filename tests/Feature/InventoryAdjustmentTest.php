@@ -159,6 +159,22 @@ class InventoryAdjustmentTest extends TestCase
         $response->assertSee('ویرایش')->assertDontSee('ویرایش فاکتور');
     }
 
+    public function test_conflict_action_label_stays_on_one_line_on_large_screens(): void
+    {
+        $adjustment = $this->createDraft();
+        $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
+        $this->travel(1)->hours();
+        $laterPurchase = $this->purchase('2026-12-13', 2, 200);
+        (new InvoiceService)->changeInvoiceStatus($laterPurchase, 'approved');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.conflicts', 'web'));
+        app()->setLocale('fa');
+
+        $this->get(route('inventory_adjustment.show', $adjustment))
+            ->assertOk()
+            ->assertSee('lg:whitespace-nowrap', false)
+            ->assertSee('رفع تعارض و غیرفعال‌سازی فاکتور');
+    }
+
     public function test_jalali_invoice_dates_are_saved_and_filter_the_index_inclusively(): void
     {
         app()->setLocale('fa');
