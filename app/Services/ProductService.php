@@ -891,9 +891,6 @@ class ProductService
                 foreach ($events->keys()->takeUntil(fn ($index) => $index === $anchorIndex) as $eventIndex) {
                     $quantity -= $eventQuantityDeltas[$eventIndex];
                 }
-            } elseif ($storedWarehouseQuantities->isNotEmpty()) {
-                // Preserve manually seeded opening stock if a legacy adjustment has no snapshot.
-                $quantity = (float) $product->quantity - array_sum($eventQuantityDeltas);
             }
 
             $warehouseIds = collect(array_keys($eventWarehouseDeltas))
@@ -902,15 +899,15 @@ class ProductService
                 ->unique();
             $warehouseQuantities = [];
             foreach ($warehouseIds as $warehouseId) {
-                $totalDelta = collect($eventWarehouseDeltas)->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0);
                 $anchor = $warehouseAnchors[$warehouseId] ?? null;
                 $priorDelta = $anchor
                     ? collect($eventWarehouseDeltas)->take($anchor['index'])->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0)
                     : 0.0;
                 $storedQuantity = (float) ($storedWarehouseQuantities[$warehouseId] ?? 0.0);
+                $totalDelta = collect($eventWarehouseDeltas)->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0);
                 $warehouseQuantities[$warehouseId] = $anchor
                     ? $anchor['quantity'] - $priorDelta
-                    : $storedQuantity - $totalDelta;
+                    : ($anchorIndex !== false ? $storedQuantity - $totalDelta : 0.0);
             }
 
             $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
