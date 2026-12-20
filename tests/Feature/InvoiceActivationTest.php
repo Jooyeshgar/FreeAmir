@@ -21,6 +21,7 @@ use App\Services\GroupActionService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
 use App\Services\PaymentService;
+use App\Services\ProductService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -68,6 +69,124 @@ class InvoiceActivationTest extends TestCase
         ProductGroup::factory()->withSubjects()->create(['fiscal_year_id' => $this->fiscalYearId]);
         $group = CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
         $this->customer = Customer::factory()->withGroup($group)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
+    }
+
+    public function test_stale_approval_does_not_duplicate_inventory_or_document(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $invoice = $this->buy([$this->productItem($product, 5, 120)], false)['invoice'];
+        $stale = $invoice->fresh();
+
+        $service = app(InvoiceService::class);
+        $service->changeInvoiceStatus($invoice, 'approved');
+        $documentId = $invoice->fresh()->document_id;
+        $service->changeInvoiceStatus($stale, 'approved');
+
+        $this->assertEquals(5, $product->fresh()->quantity);
+        $this->assertEquals($documentId, $invoice->fresh()->document_id);
+        $this->assertEquals(120, $product->fresh()->average_cost);
+    }
+
+    public function test_earlier_same_day_invoice_cannot_be_approved_after_later_invoice(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $earlier = $this->buy([$this->productItem($product, 5, 100)], false)['invoice'];
+        $later = $this->buy([$this->productItem($product, 5, 200)], false)['invoice'];
+        $service = app(InvoiceService::class);
+        $service->changeInvoiceStatus($later, 'approved');
+
+        try {
+            $service->changeInvoiceStatus($earlier, 'approved');
+            $this->fail('An earlier movement cannot be posted after a later movement.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+        }
+
+        $this->assertNull($earlier->fresh()->document_id);
+        $this->assertEquals(5, $product->fresh()->quantity);
+        $this->assertEquals(200, $product->fresh()->average_cost);
+    }
+
+    public function test_stale_invoice_edit_version_is_rejected(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 100)], false)['invoice'];
+        $version = InvoiceService::editVersion($invoice);
+        $invoice->update(['description' => 'Updated by another request']);
+
+        try {
+            InvoiceService::updateInvoice($invoice->id, [], [], editVersion: $version);
+            $this->fail('A stale edit must be rejected before persisting changes.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+        }
+
+        $this->assertSame('Updated by another request', $invoice->fresh()->description);
+    }
+
+    public function test_same_day_history_rebuild_is_repeatable_and_warns_of_ambiguous_order(): void
+    {
+        $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
+        $first = $this->buy([$this->productItem($product, 5, 100)])['invoice'];
+        $second = $this->buy([$this->productItem($product, 3, 200)])['invoice'];
+        $product->update(['quantity' => 999]);
+
+        $ambiguous = false;
+        $this->assertEquals(8, ProductService::recalculateQuantity($product, $ambiguous));
+        $this->assertTrue($ambiguous);
+        $this->assertEquals(0, $first->items()->sole()->quantity_at);
+        $this->assertEquals(5, $second->items()->sole()->quantity_at);
+
+        $this->assertEquals(8, ProductService::recalculateQuantity($product, $ambiguous));
+        $this->assertEquals(5, $second->items()->sole()->quantity_at);
+    }
+
+    public function test_oversell_requires_confirmation_when_stock_changes_before_approval(): void
+    {
+        $product = $this->createProduct(['quantity' => 5, 'average_cost' => 100, 'oversell' => true]);
+        $first = $this->sell([$this->productItem($product, 4, 150)], false)['invoice'];
+        $second = $this->sell([$this->productItem($product, 4, 150)], false)['invoice'];
+        $service = app(InvoiceService::class);
+        $service->changeInvoiceStatus($first, 'approved');
+
+        $decision = $service->changeInvoiceStatus($second, 'approved', confirmed: false);
+
+        $this->assertTrue($decision->needsConfirmation);
+        $this->assertNull($second->fresh()->document_id);
+        $this->assertEquals(1, $product->fresh()->quantity);
+
+        $service->changeInvoiceStatus($second, 'approved', confirmed: true);
+        $this->assertEquals(-3, $product->fresh()->quantity);
+        $this->assertNotNull($second->fresh()->document_id);
+    }
+
+    public function test_approved_invoice_description_can_be_edited_without_approval_permission(): void
+    {
+        $product = $this->createProduct(['quantity' => 10, 'average_cost' => 100]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $this->sell([$this->productItem($product, 2, 150)]);
+        $this->user->revokePermissionTo('invoices.approve');
+        $documentId = $invoice->document_id;
+        $version = InvoiceService::editVersion($invoice);
+
+        $this->get(route('invoices.show', $invoice))->assertSee(route('invoices.edit', $invoice), false);
+        $this->get(route('invoices.edit', $invoice))->assertSee($version);
+
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 2, 150);
+        $payload['description'] = 'Updated notes';
+        $payload['edit_version'] = $version;
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHas('success');
+
+        $this->assertSame('Updated notes', $invoice->fresh()->description);
+        $this->assertSame($documentId, $invoice->fresh()->document_id);
+        $this->assertEquals(6, $product->fresh()->quantity);
+
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasErrors('invoice');
+        $payload['edit_version'] = InvoiceService::editVersion($invoice->fresh());
+        $payload['transactions'][0]['quantity'] = 1;
+        $payload['transactions'][0]['total'] = 150;
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasErrors('invoice');
+        $this->assertEquals(6, $product->fresh()->quantity);
     }
 
     public function test_detail_actions_round_trip_accounting_and_inventory_buy(): void
@@ -302,7 +421,7 @@ class InvoiceActivationTest extends TestCase
         $updateUrl = route('invoices.update', $sale);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
-            ->assertSessionHasErrors('transactions');
+            ->assertSessionHasErrors('invoice');
 
         $this->assertSame($before, $this->accountingAndInventoryState());
         $this->assertEquals(4, $sale->items()->sole()->quantity);
@@ -310,11 +429,11 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame(InvoiceStatus::APPROVED, $secondReturn->fresh()->status);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 3, 150))
-            ->assertSessionHas('success');
-        $this->assertEquals(3, $sale->items()->sole()->quantity);
+            ->assertSessionHasErrors('invoice');
+        $this->assertEquals(4, $sale->items()->sole()->quantity);
     }
 
-    public function test_moadian_return_edit_applies_only_the_net_stock_change(): void
+    public function test_moadian_return_allows_metadata_but_blocks_financial_edit_after_later_sale(): void
     {
         $product = $this->createProduct(['quantity' => 4, 'average_cost' => 80, 'oversell' => false]);
         $sale = $this->sell([$this->productItem($product, 4, 150)], date: now()->subDays(2)->toDateString())['invoice'];
@@ -336,17 +455,17 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame($quantityAt, $return->items()->sole()->quantity_at);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 3, 150))
-            ->assertSessionHas('success');
-        $this->assertEquals(1, $product->fresh()->quantity);
-        $this->assertEquals(1, $product->warehouseStocks()->sole()->quantity);
-        $this->assertEquals(80, $product->warehouseStocks()->sole()->average_cost);
+            ->assertSessionHasErrors('invoice');
+        $this->assertEquals(0, $product->fresh()->quantity);
+        $this->assertEquals(0, $product->warehouseStocks()->sole()->quantity);
+        $this->assertSame($warehouseCost, $product->warehouseStocks()->sole()->average_cost);
         $this->assertEquals(0, $return->fresh()->document->transactions()->sum('value'));
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 1, 150))
-            ->assertSessionHasErrors('quantity');
-        $this->assertEquals(3, $return->items()->sole()->quantity);
-        $this->assertEquals(1, $product->fresh()->quantity);
-        $this->assertEquals(1, $product->warehouseStocks()->sole()->quantity);
+            ->assertSessionHasErrors('invoice');
+        $this->assertEquals(2, $return->items()->sole()->quantity);
+        $this->assertEquals(0, $product->fresh()->quantity);
+        $this->assertEquals(0, $product->warehouseStocks()->sole()->quantity);
     }
 
     public function test_moadian_edit_only_user_returns_to_the_edit_page_after_saving(): void

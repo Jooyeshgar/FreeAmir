@@ -1,4 +1,7 @@
 {
+    "Financial edits to approved invoices require approval permission.": "Financial edits to approved invoices require approval permission.",
+    "Historical stock movements have an ambiguous order. Cost of goods sold may differ.": "Historical stock movements have an ambiguous order. Cost of goods sold may differ.",
+    "The invoice has changed. Reload it before editing.": "The invoice has changed. Reload it before editing.",
     " with number ": " with number ",
     "(From amount) - (To amount) : Discount amount": "(From amount) - (To amount) : Discount amount",
     "-- Select fiscal year --": "-- Select fiscal year --",

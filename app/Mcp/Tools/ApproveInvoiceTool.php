@@ -99,6 +99,10 @@ class ApproveInvoiceTool extends AccountingTool
             return $this->error($error?->text ?? __('Invalid invoice status.'));
         }
 
+        if (! $decision->needsConfirmation || ($arguments['confirm'] ?? false)) {
+            $decision = $invoiceService->changeInvoiceStatus($invoice, 'approved', confirmed: (bool) ($arguments['confirm'] ?? false)) ?? $decision;
+        }
+
         if ($decision->needsConfirmation && ! ($arguments['confirm'] ?? false)) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
@@ -131,8 +135,6 @@ class ApproveInvoiceTool extends AccountingTool
                 })->values()->all(),
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         }
-
-        $invoiceService->changeInvoiceStatus($invoice, 'approved');
 
         /** @var Invoice $approvedInvoice */
         $approvedInvoice = $invoice->fresh(['document']);

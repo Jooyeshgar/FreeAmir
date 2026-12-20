@@ -191,6 +191,84 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertInventoryAndMoadianHistoryAfterResolution();
     }
 
+    public function test_second_approval_rechecks_the_invoice_after_the_first_transaction_commits(): void
+    {
+        $invoice = $this->buy([$this->productItem($this->product, 5, 200)], false)['invoice'];
+        $first = DB::connection();
+        $second = DB::connection('conflicts');
+        $postedDocumentId = null;
+        $second->beforeStartingTransaction(function () use ($first, $invoice, &$postedDocumentId): void {
+            if ($postedDocumentId !== null) {
+                return;
+            }
+
+            DB::usingConnection($first->getName(), function () use ($invoice, &$postedDocumentId): void {
+                app(InvoiceService::class)->changeInvoiceStatus($invoice->fresh(), 'approved');
+                $postedDocumentId = $invoice->fresh()->document_id;
+            });
+        });
+
+        DB::usingConnection('conflicts', fn () => app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved'));
+
+        $this->assertNotNull($postedDocumentId);
+        $this->assertSame($postedDocumentId, $invoice->fresh()->document_id);
+        $this->assertEqualsWithDelta(73, $this->product->fresh()->quantity, 0.001);
+    }
+
+    public function test_posting_lock_blocks_same_year_but_allows_another_fiscal_year(): void
+    {
+        $otherYear = FiscalYear::factory()->create(['year' => 1404]);
+        $second = DB::connection('conflicts');
+        $second->statement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        DB::transaction(function () use ($otherYear, $second): void {
+            InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+
+            DB::usingConnection('conflicts', function () use ($otherYear, $second): void {
+                $second->transaction(function () use ($otherYear): void {
+                    InvoiceService::lockInventoryPostingScope($otherYear->id);
+                });
+
+                try {
+                    $second->transaction(function (): void {
+                        InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+                    });
+                    $this->fail('A posting in the same fiscal year must wait.');
+                } catch (QueryException $exception) {
+                    $this->assertSame(1205, $exception->errorInfo[1]);
+                }
+            });
+        });
+
+        DB::usingConnection('conflicts', fn () => $second->transaction(fn () => InvoiceService::lockInventoryPostingScope($this->fiscalYearId)));
+    }
+
+    public function test_draft_creation_and_edit_do_not_wait_for_posting_lock(): void
+    {
+        DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        DB::transaction(function (): void {
+            InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+
+            DB::usingConnection('conflicts', function (): void {
+                $invoice = $this->buy([$this->productItem($this->product, 5, 120)], false)['invoice'];
+                InvoiceService::updateInvoice($invoice->id, [
+                    'title' => 'Draft edit',
+                    'date' => $invoice->date->toDateString(),
+                    'invoice_type' => $invoice->invoice_type,
+                    'customer_id' => $invoice->customer_id,
+                    'warehouse_id' => $invoice->warehouse_id,
+                    'number' => $invoice->number,
+                ], [$this->productItem($this->product, 7, 120)]);
+
+                $this->assertEquals(7, $invoice->items()->sole()->quantity);
+                $this->assertNull($invoice->fresh()->document_id);
+            });
+        });
+
+        $this->assertEqualsWithDelta(68, $this->product->fresh()->quantity, 0.001);
+    }
+
     private function resolveConflicts(): void
     {
         DB::usingConnection('conflicts', fn () => $this->post(route('invoices.group-action', $this->purchase))

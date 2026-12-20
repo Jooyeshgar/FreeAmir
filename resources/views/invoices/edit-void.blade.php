@@ -8,6 +8,7 @@
     >
         @csrf
         @method('PUT')
+        <input type="hidden" name="edit_version" value="{{ old('edit_version', \App\Services\InvoiceService::editVersion($invoice)) }}">
 
         <h2 class="card-title">
             {{ __('Edit invoice') }} {{ $invoice->invoice_type->label() }}

@@ -1,4 +1,7 @@
 {
+    "Financial edits to approved invoices require approval permission.": "ویرایش مالی فاکتورهای تأییدشده نیازمند مجوز تأیید فاکتور است.",
+    "Historical stock movements have an ambiguous order. Cost of goods sold may differ.": "ترتیب گردش‌های تاریخی موجودی مبهم است. احتمال اختلاف بهای تمام‌شده وجود دارد.",
+    "The invoice has changed. Reload it before editing.": "فاکتور تغییر کرده است. قبل از ویرایش، آن را دوباره بارگذاری کنید.",
     " with number ": "شماره",
     "(From amount) - (To amount) : Discount amount": "(از مقدار) - (به مبلغ) : مبلغ تخفیف",
     "-- Select fiscal year --": "-- انتخاب سال مالی --",

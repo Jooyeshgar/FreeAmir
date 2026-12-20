@@ -579,6 +579,7 @@ class InvoiceController extends Controller
                 $validated['title'] ?? null,
                 $confirmed,
                 (int) $validated['warehouse_id'],
+                $request->validate(['edit_version' => ['nullable', 'string', 'size:64']])['edit_version'] ?? null,
             );
 
             if ($warning !== null) {
@@ -587,7 +588,7 @@ class InvoiceController extends Controller
                 }
 
                 return redirect()->route('invoices.edit', $invoice)
-                    ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
+                    ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id', 'edit_version']))
                     ->with('number_order_warning', $warning)
                     ->with('number_order_token', $token)
                     ->with('number_order_approve', $approved);
@@ -608,15 +609,12 @@ class InvoiceController extends Controller
         $invoiceData = InvoiceService::extractInvoiceData($validated);
         $items = InvoiceService::mapTransactionsToItems($validated['transactions'], true);
 
-        if (! $invoice->invoice_type->isBeginningInventory() && $invoice->ancillaryCosts()->exists() && $invoice->ancillaryCosts->every(fn ($ac) => $ac->status->isApproved())) {
-            return redirect()->route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName()])->with('error', __('Invoice has associated approved ancillary costs and cannot be edited.'));
-        }
-
         $approved = $request->has('approve') && auth()->user()->can('invoices.approve');
         $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
         $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApproved());
 
-        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian);
+        $editVersion = $request->validate(['edit_version' => ['nullable', 'string', 'size:64']])['edit_version'] ?? null;
+        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian, $editVersion, $request->user()->can('invoices.approve') || $canEditSentToMoadian);
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
 
@@ -927,7 +925,12 @@ class InvoiceController extends Controller
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-        $this->invoiceService->changeInvoiceStatus($invoice, $status);
+        $confirmation = $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmed: request()->boolean('confirm'));
+        if ($confirmation !== null) {
+            $warning = $confirmation->messages->first(fn ($m) => $m->type === 'warning');
+
+            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $confirmation->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+        }
 
         $message = match (true) {
             $reactivating => __('Invoice activated successfully.'),

@@ -720,16 +720,19 @@ class ProductService
      *
      * @return array{processed: int, failed: list<string>}
      */
-    public static function recalculateAllQuantities(): array
+    public static function recalculateAllQuantities(?bool &$ambiguous = null): array
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
         $processed = 0;
         $failed = [];
+        $ambiguous = false;
 
-        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed): void {
+        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed, &$ambiguous): void {
             try {
-                self::recalculateQuantity($product);
+                $productAmbiguous = false;
+                self::recalculateQuantity($product, $productAmbiguous);
+                $ambiguous = $ambiguous || $productAmbiguous;
                 $processed++;
             } catch (ValidationException $e) {
                 if ($e->validator->errors()->has('fiscal_year')) {
@@ -746,11 +749,13 @@ class ProductService
         return ['processed' => $processed, 'failed' => $failed];
     }
 
-    public static function recalculateQuantity(Product $product): float
+    public static function recalculateQuantity(Product $product, ?bool &$ambiguous = null): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return DB::transaction(function () use ($product): float {
+        return DB::transaction(function () use ($product, &$ambiguous): float {
+            InvoiceService::lockInventoryPostingScope((int) $product->fiscal_year_id);
+            $product = Product::lockForUpdate()->findOrFail($product->id);
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)
                 ->lockForUpdate()
@@ -763,9 +768,7 @@ class ProductService
             }
 
             $invoices = Invoice::withoutGlobalScopes()
-                ->where(function ($query) {
-                    $query->where('status', InvoiceStatus::APPROVED);
-                })
+                ->where('status', InvoiceStatus::APPROVED)
                 ->whereHas('items', function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
                 })
@@ -776,6 +779,10 @@ class ProductService
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+
+            // Historical records have an effective date but no reliable within-day posting sequence.
+            $ambiguous = $invoices->groupBy(fn (Invoice $invoice) => $invoice->date->toDateString())
+                ->contains(fn (Collection $sameDay) => $sameDay->count() > 1);
 
             $quantity = 0.0;
             $warehouseQuantities = [];
@@ -801,6 +808,9 @@ class ProductService
 
             $transfers = WarehouseTransfer::withoutGlobalScopes()->where('product_id', $product->id)->where('fiscal_year_id', $product->fiscal_year_id)
                 ->orderBy('transferred_at')->orderBy('id')->lockForUpdate()->get();
+
+            $invoiceDates = $invoices->map(fn (Invoice $invoice) => $invoice->date->toDateString());
+            $ambiguous = $ambiguous || $transfers->contains(fn (WarehouseTransfer $transfer) => $invoiceDates->contains($transfer->transferred_at->toDateString()));
 
             foreach ($transfers as $transfer) {
                 $transferQuantity = (float) $transfer->quantity;

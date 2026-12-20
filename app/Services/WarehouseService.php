@@ -47,6 +47,8 @@ class WarehouseService
         }
 
         return DB::transaction(function () use ($product, $from, $to, $quantity, $description) {
+            InvoiceService::lockInventoryPostingScope((int) $product->fiscal_year_id);
+            $product = Product::lockForUpdate()->findOrFail($product->id);
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);

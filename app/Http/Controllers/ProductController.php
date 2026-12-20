@@ -153,26 +153,33 @@ class ProductController extends Controller
 
     public function recalculateQuantity(Product $product): RedirectResponse
     {
-        $quantity = ProductService::recalculateQuantity($product);
+        $ambiguous = false;
+        $quantity = ProductService::recalculateQuantity($product, $ambiguous);
 
-        return redirect()->route('products.show', $product)->with('success', __('Product stock recalculated successfully: :quantity.', [
+        $response = redirect()->route('products.show', $product)->with('success', __('Product stock recalculated successfully: :quantity.', [
             'quantity' => formatNumber($quantity),
         ]));
+
+        return $ambiguous ? $response->with('warning', __('Historical stock movements have an ambiguous order. Cost of goods sold may differ.')) : $response;
     }
 
     public function recalculateAllQuantities(): RedirectResponse
     {
-        $result = ProductService::recalculateAllQuantities();
+        $ambiguous = false;
+        $result = ProductService::recalculateAllQuantities($ambiguous);
 
         $message = __('Stock recalculated for :count products.', ['count' => formatNumber($result['processed'])]);
 
-        if ($result['failed'] === []) {
-            return redirect()->route('products.index')->with('success', $message);
+        $response = redirect()->route('products.index')->with('success', $message);
+        if ($ambiguous) {
+            $response->with('warning', __('Historical stock movements have an ambiguous order. Cost of goods sold may differ.'));
         }
 
-        return redirect()->route('products.index')
-            ->with('success', $message)
-            ->withErrors(['recalculate' => __('Stock recalculation failed for these products: :products', ['products' => implode(', ', $result['failed'])])]);
+        if ($result['failed'] === []) {
+            return $response;
+        }
+
+        return $response->withErrors(['recalculate' => __('Stock recalculation failed for these products: :products', ['products' => implode(', ', $result['failed'])])]);
     }
 
     public function destroy(Product $product)

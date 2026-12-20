@@ -22,6 +22,7 @@ use App\Services\InvoiceService;
 use Cookie;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
 
@@ -629,7 +630,7 @@ class ReturnInvoiceCOGSTest extends TestCase
     /**
      * unapprove برگشت از خرید که بعدش فروش هم داریم → میانگین‌های بعدی باید بازمحاسبه بشن
      */
-    public function test_unapproving_return_buy_triggers_recalculation_for_subsequent_transactions(): void
+    public function test_unapproving_return_buy_requires_reversing_subsequent_transactions_first(): void
     {
         $product = $this->createProduct();
 
@@ -641,7 +642,17 @@ class ReturnInvoiceCOGSTest extends TestCase
         $product = $this->findProduct($product->id);
         $this->assertEquals(3, $product->quantity);
 
+        try {
+            $this->unapproveInvoice($returnBuy);
+            $this->fail('A later approved sale must block the earlier reversal.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+        }
+        $this->assertEquals(3, $product->fresh()->quantity);
+
+        $this->unapproveInvoice($sell);
         $this->unapproveInvoice($returnBuy);
+        app(InvoiceService::class)->changeInvoiceStatus($sell->fresh(), 'approved');
 
         // بعد از unapprove برگشت از خرید: موجودی = 10 - 3 = 7
         $product = $this->findProduct($product->id);

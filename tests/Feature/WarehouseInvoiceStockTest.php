@@ -590,6 +590,8 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('product_id', $this->product->id)
             ->firstOrFail();
         $this->assertEqualsWithDelta(150, (float) $mainStock->average_cost, 0.01);
+        $globalCost = $this->product->fresh()->average_cost;
+        $globalQuantity = $this->product->fresh()->quantity;
 
         $transfer = app(WarehouseService::class)->transfer(
             $this->product->fresh(),
@@ -604,6 +606,8 @@ class WarehouseInvoiceStockTest extends TestCase
             ->firstOrFail();
         $this->assertEqualsWithDelta(150, (float) $transfer->unit_cost, 0.01);
         $this->assertEqualsWithDelta(150, (float) $destinationStock->average_cost, 0.01);
+        $this->assertSame($globalCost, $this->product->fresh()->average_cost);
+        $this->assertSame($globalQuantity, $this->product->fresh()->quantity);
     }
 
     public function test_buy_preserves_the_selected_warehouse_cost_when_it_differs_from_the_product_cost(): void

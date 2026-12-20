@@ -257,6 +257,22 @@ class InvoiceController extends Controller
             return [$invoice, $decision];
         }
 
+        auth()->setUser($request->user());
+
+        if (! $decision->needsConfirmation || $request->boolean('confirm')) {
+            $decision = DB::transaction(function () use ($invoice, $request, $documentNumber, $decision) {
+                $confirmation = app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber, $request->boolean('confirm'));
+                if ($confirmation !== null) {
+                    return $confirmation;
+                }
+
+                $invoice->approver_id = $invoice->approver_id ?? $request->user()->id;
+                $invoice->save();
+
+                return $decision;
+            });
+        }
+
         if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
@@ -270,16 +286,6 @@ class InvoiceController extends Controller
                 'conflicts' => $this->conflictPayload($decision->conflicts),
             ], 409));
         }
-
-        auth()->setUser($request->user());
-
-        $invoice = DB::transaction(function () use ($invoice, $request, $documentNumber) {
-            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber);
-            $invoice->approver_id = $request->user()->id;
-            $invoice->save();
-
-            return $invoice;
-        });
 
         return [$invoice, $decision];
     }
@@ -321,8 +327,11 @@ class InvoiceController extends Controller
             ], 409);
         }
 
-        $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
-            $invoiceService->changeInvoiceStatus($invoice, $status);
+        $confirmation = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
+            $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
+            if ($confirmation !== null) {
+                return $confirmation;
+            }
 
             // The approver is read after the locked status change: a concurrent
             // approval that already posted the document keeps its original approver.
@@ -331,8 +340,16 @@ class InvoiceController extends Controller
                 : null;
             $invoice->save();
 
-            return $invoice;
+            return null;
         });
+
+        if ($confirmation !== null) {
+            return response()->json([
+                'message' => $confirmation->messages->first(fn ($m) => $m->type === 'warning')?->text ?? __('Please confirm your action.'),
+                'needs_confirmation' => true,
+                'conflicts' => $this->conflictPayload($confirmation->conflicts),
+            ], 409);
+        }
 
         $invoice->refresh();
 

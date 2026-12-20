@@ -1280,8 +1280,7 @@
                         $isSentToMoadian = $invoice->isSentToMoadian();
                         $canEditMoadianInvoice = \App\Services\InvoiceService::canEditSentToMoadian($invoice, auth()->user());
                         $editDisabled = $fiscalYearClosed
-                            || ($isSentToMoadian && !$canEditMoadianInvoice)
-                            || (!$invoice->invoice_type->isVoid() && $invoice->status->isApproved() && !$canEditMoadianInvoice);
+                            || ($isSentToMoadian && !$canEditMoadianInvoice);
                         $editDisabledMessage = $fiscalYearClosed
                             ? $fiscalYearClosedMessage
                             : ($isSentToMoadian && !$canEditMoadianInvoice

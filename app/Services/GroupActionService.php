@@ -26,13 +26,16 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        // Match status validation and inventory costing: date, then internal ID.
-        $invoices = Invoice::where(function ($query) {
-            $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
-                ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
-        })->orderBy('date')->orderBy('id')->get();
+        DB::transaction(function () {
+            InvoiceService::lockExternalReferenceScope((int) getActiveFiscalYear());
+            InvoiceService::lockInventoryPostingScope((int) getActiveFiscalYear());
 
-        DB::transaction(function () use ($invoices) {
+            // Match status validation and inventory costing: date, then internal ID.
+            $invoices = Invoice::where(function ($query) {
+                $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
+                    ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
+            })->orderBy('date')->orderBy('id')->get();
+
             foreach ($invoices as $invoice) {
                 if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
                     $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
@@ -93,24 +96,23 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
-        $conflictingInvoices = $this->getConflictingInvoices($invoice);
+        DB::transaction(function () use ($invoice) {
+            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
+            if ($invoice->isSentToMoadian()) {
+                throw ValidationException::withMessages(['invoice' => __('The status of invoices sent to Moadian cannot be changed here.')]);
+            }
 
-        // Reverse the approval order so later inventory movements are undone first.
-        $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
-                ['date', 'desc'],
-                ['id', 'desc'],
-            ])->values()->all();
+            // Reverse the approval order so later inventory movements are undone first.
+            $sortedInvoices = collect($this->getConflictingInvoices($invoice))->unique('id')
+                ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
+                    ['date', 'desc'],
+                    ['id', 'desc'],
+                ])->values()->all();
 
-        DB::transaction(function () use ($invoice, $sortedInvoices) {
             $lockedInvoices = collect();
             foreach ($sortedInvoices as $candidate) {
-                // Match the status change's fiscal-year-before-invoice lock order for external references.
-                if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
-                    InvoiceService::lockExternalReferenceScope((int) $candidate->fiscal_year_id);
-                }
-
                 $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
                 if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
@@ -138,11 +140,7 @@ class GroupActionService
                 }
 
                 // Then unapprove the invoice itself
-                if ($conflictInvoice->is($invoice)) {
-                    $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
-                } else {
-                    $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
-                }
+                $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
                 $conflictInvoice->status = InvoiceStatus::APPROVED_INACTIVE;
                 $conflictInvoice->save();
                 $reversedInvoiceIds[] = $conflictInvoice->id;
@@ -223,9 +221,6 @@ class GroupActionService
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
-            // Match InvoiceService status rules: a SELL depends only on later cost-changing invoices.
-            // Later sales after one of those are still found through it recursively.
-            ->when($invoice->invoice_type === InvoiceType::SELL, fn ($q) => $q->whereIn('invoice_type', InvoiceService::averageCostChangingTypes()))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {
