@@ -5,7 +5,6 @@ namespace App\Models;
 use App\Models\Scopes\FiscalYearScope;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class WarehouseTransfer extends Model
 {
@@ -19,12 +18,22 @@ class WarehouseTransfer extends Model
         'description',
         'transferred_by',
         'transferred_at',
+        'stock_before',
+        'source_stock_before',
+        'destination_stock_before',
+        'source_cost_before',
+        'destination_cost_before',
     ];
 
     protected $casts = [
         'quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
         'transferred_at' => 'date',
+        'stock_before' => 'decimal:2',
+        'source_stock_before' => 'decimal:2',
+        'destination_stock_before' => 'decimal:2',
+        'source_cost_before' => 'decimal:2',
+        'destination_cost_before' => 'decimal:2',
     ];
 
     protected static function booted(): void
@@ -34,11 +43,6 @@ class WarehouseTransfer extends Model
         static::creating(function (WarehouseTransfer $transfer) {
             $transfer->fiscal_year_id ??= getActiveFiscalYear();
         });
-    }
-
-    public function inventoryAdjustment(): HasOne
-    {
-        return $this->hasOne(InventoryAdjustment::class);
     }
 
     public function product(): BelongsTo

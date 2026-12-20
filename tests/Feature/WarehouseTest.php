@@ -208,6 +208,85 @@ class WarehouseTest extends TestCase
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee('Transferred Product')->assertSee($this->user->name);
     }
 
+    public function test_delete_transfer_restores_both_warehouse_quantities_and_costs(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 6, 'average_cost' => 100]);
+        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5, 'average_cost' => 100]);
+        $destinationStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $destination->id, 'quantity' => 1, 'average_cost' => 80]);
+        $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
+        $this->assertEquals([3, 93.33], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+        $this->assertDatabaseCount('inventory_adjustments', 0);
+        $this->assertDatabaseCount('invoices', 0);
+        $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee(route('warehouses.transfer-destroy', $transfer));
+
+        $this->from(route('warehouses.transfer-history'))->delete(route('warehouses.transfer-destroy', $transfer))
+            ->assertRedirect(route('warehouses.transfer-history'))->assertSessionHasNoErrors();
+        $this->assertModelMissing($transfer);
+        $this->assertEquals([5, 100], [$sourceStock->fresh()->quantity, $sourceStock->fresh()->average_cost]);
+        $this->assertEquals([1, 80], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+        $this->assertEquals(6, $product->fresh()->quantity);
+        $this->assertEquals(100, $product->fresh()->average_cost);
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertNotFound();
+    }
+
+    public function test_delete_transfer_requires_permission_and_sufficient_destination_stock(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 5, 'average_cost' => 100]);
+        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5, 'average_cost' => 100]);
+        $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
+        $this->user->revokePermissionTo('warehouses.destroy');
+        $this->get(route('warehouses.transfer-history'))->assertOk()->assertDontSee(route('warehouses.transfer-destroy', $transfer));
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertForbidden();
+        $this->user->givePermissionTo('warehouses.destroy');
+        WarehouseProductStock::where('warehouse_id', $destination->id)->update(['quantity' => 1]);
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasErrors('quantity');
+        $this->assertModelExists($transfer);
+        $this->assertEquals(3, $sourceStock->fresh()->quantity);
+        $this->assertEquals(1, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
+    }
+
+    public function test_delete_transfer_does_not_remove_other_transfers_or_invalidate_later_movements(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $third = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 10, 'average_cost' => 100]);
+        WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 10, 'average_cost' => 100]);
+        $service = app(WarehouseService::class);
+        $first = $service->transfer($product, $source, $destination, 4);
+        $second = $service->transfer($product, $source, $third, 2);
+
+        $this->delete(route('warehouses.transfer-destroy', $first))->assertSessionHasErrors('quantity');
+        $this->assertModelExists($first);
+        $this->assertModelExists($second);
+        $this->delete(route('warehouses.transfer-destroy', $second))->assertSessionHasNoErrors();
+        $this->assertModelExists($first);
+        $this->assertModelMissing($second);
+        $this->assertEquals(6, WarehouseProductStock::where('warehouse_id', $source->id)->value('quantity'));
+        $this->assertEquals(4, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
+    }
+
+    public function test_legacy_transfer_can_be_deleted_using_its_recorded_unit_cost(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 7, 'average_cost' => 100]);
+        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 3, 'average_cost' => 100]);
+        $destinationStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $destination->id, 'quantity' => 4, 'average_cost' => 150]);
+        $transfer = WarehouseTransfer::create([
+            'product_id' => $product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
+            'quantity' => 2, 'unit_cost' => 100, 'transferred_at' => now()->toDateString(),
+        ]);
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
+        $this->assertModelMissing($transfer);
+        $this->assertEquals([5, 100], [$sourceStock->fresh()->quantity, $sourceStock->fresh()->average_cost]);
+        $this->assertEquals([2, 200], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+    }
+
     public function test_transfer_form_can_save_and_start_another_transfer(): void
     {
         $source = $this->makeWarehouse();

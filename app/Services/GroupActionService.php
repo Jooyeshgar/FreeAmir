@@ -222,7 +222,7 @@ class GroupActionService
         }
 
         // Find subsequent approved invoices that reference the same products
-        $subsequentInvoices = Invoice::withoutRecordedWarehouseTransfers()->where('id', '!=', $invoice->id)
+        $subsequentInvoices = Invoice::query()->where('id', '!=', $invoice->id)
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {

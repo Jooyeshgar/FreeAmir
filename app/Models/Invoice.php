@@ -99,13 +99,8 @@ class Invoice extends Model
 
     public function scopeNormalInventoryMovements(Builder $query): void
     {
-        $query->withoutRecordedWarehouseTransfers()->where('invoice_type', '!=', InvoiceType::BEGINNING_INVENTORY)
+        $query->where('invoice_type', '!=', InvoiceType::BEGINNING_INVENTORY)
             ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class));
-    }
-
-    public function scopeWithoutRecordedWarehouseTransfers(Builder $query): void
-    {
-        $query->whereDoesntHave('inventoryAdjustments', fn ($lines) => $lines->recordedWarehouseTransfers());
     }
 
     public function ancillaryCosts()

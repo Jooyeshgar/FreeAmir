@@ -109,8 +109,9 @@ class GetProductMovementsTool extends AccountingTool
         $netSales = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
-                $after = round($balance + $event['delta'], self::STOCK_QUANTITY_SCALE);
-                $timeline[] = [$event['date'], $balance, $after, $event['delta'], $event['ambiguous']];
+                $before = $event['ambiguous'] ? $balance : ($event['stock_before'] ?? $balance);
+                $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
+                $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
 
                 continue;
@@ -137,7 +138,7 @@ class GetProductMovementsTool extends AccountingTool
                         'reason' => $adjustment->reason->value,
                         'destination' => $adjustment->destination->value,
                         'warehouse_id' => $adjustment->warehouse_id,
-                        'destination_warehouse_id' => $adjustment->warehouseTransfer?->to_warehouse_id,
+                        'destination_warehouse_id' => $adjustment->destination_warehouse_id,
                         'quantity' => (float) $adjustment->quantity,
                         'stock_delta' => $event['delta'],
                         'unit_cost' => (float) $adjustment->unit_cost,
@@ -314,9 +315,9 @@ class GetProductMovementsTool extends AccountingTool
         }
 
         $adjustments = InventoryAdjustment::query()->where('product_id', $product->id)->whereNotNull('approved_at')
-            ->with(['warehouseTransfer:id,to_warehouse_id', 'invoice' => fn ($query) => $query->select('id', 'number', 'date', 'document_id')->withCasts(['number' => 'decimal:2'])])->get();
+            ->with(['invoice' => fn ($query) => $query->select('id', 'number', 'date', 'document_id')->withCasts(['number' => 'decimal:2'])])->get();
         foreach ($adjustments as $adjustment) {
-            $destinationId = $adjustment->warehouseTransfer?->to_warehouse_id;
+            $destinationId = $adjustment->destination_warehouse_id;
             if ($warehouseId !== null && $warehouseId !== $adjustment->warehouse_id && $warehouseId !== $destinationId) {
                 continue;
             }
@@ -349,12 +350,13 @@ class GetProductMovementsTool extends AccountingTool
         if ($warehouseId !== null) {
             $transfers = WarehouseTransfer::query()
                 ->where('product_id', $product->id)
-                ->whereNotIn('id', $adjustments->pluck('warehouse_transfer_id')->filter())
                 ->where(fn ($query) => $query->where('from_warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId))
                 ->get();
             foreach ($transfers as $transfer) {
                 $date = $transfer->transferred_at->toDateString();
                 $postedAt = $transfer->created_at;
+                $isDestination = (int) $transfer->to_warehouse_id === $warehouseId;
+                $before = $isDestination ? $transfer->destination_stock_before : $transfer->source_stock_before;
                 $events[$date][] = [
                     'kind' => 'transfer',
                     'date' => $date,
@@ -362,7 +364,8 @@ class GetProductMovementsTool extends AccountingTool
                     'document_id' => null,
                     'id' => (int) $transfer->id,
                     'item_id' => 0,
-                    'delta' => ((int) $transfer->to_warehouse_id === $warehouseId ? 1 : -1) * (float) $transfer->quantity,
+                    'delta' => ($isDestination ? 1 : -1) * (float) $transfer->quantity,
+                    'stock_before' => $before === null ? null : (float) $before,
                 ];
             }
         }

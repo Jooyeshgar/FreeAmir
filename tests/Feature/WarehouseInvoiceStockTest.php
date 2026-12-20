@@ -164,7 +164,7 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEqualsWithDelta(9, $quantity, 0.001);
         $this->assertStock($this->mainWarehouse, 6);
         $this->assertStock($this->emptyWarehouse, 3);
-        $this->assertEqualsWithDelta(10, (float) $transfer->inventoryAdjustment->invoice->items()->firstOrFail()->quantity_at, 0.001);
+        $this->assertEqualsWithDelta(10, (float) $transfer->stock_before, 0.001);
     }
 
     public function test_recalculate_quantity_uses_approved_beginning_inventory_instead_of_previous_fiscal_year_stock(): void

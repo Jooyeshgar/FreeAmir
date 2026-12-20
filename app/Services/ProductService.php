@@ -403,10 +403,15 @@ class ProductService
             }
         }
 
-        $losses = InventoryAdjustment::query()->approvedLosses()
-            ->where('product_id', $product->id)->whereIn('warehouse_id', $warehouseIds)->with('invoice')->get();
-        foreach ($losses as $loss) {
-            $quantities[$loss->warehouse_id] -= (float) $loss->quantity;
+        $adjustments = InventoryAdjustment::query()->whereNotNull('approved_at')
+            ->where('product_id', $product->id)->with('invoice')->get();
+        foreach ($adjustments as $adjustment) {
+            if (isset($quantities[$adjustment->warehouse_id])) {
+                $quantities[$adjustment->warehouse_id] -= (float) $adjustment->quantity;
+            }
+            if ($adjustment->destination !== InventoryAdjustmentReason::LOSS && isset($quantities[$adjustment->destination_warehouse_id])) {
+                $quantities[$adjustment->destination_warehouse_id] += (float) $adjustment->quantity;
+            }
         }
 
         $saleItems = $sale->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
@@ -420,7 +425,7 @@ class ProductService
 
         $saleWarehouseCosts = null;
         if ($previousVoid === null && $saleQuantity > 0
-            && ! $losses->contains(fn (InventoryAdjustment $loss) => $loss->invoice->date->toDateString() >= $sale->date->toDateString())) {
+            && ! $adjustments->contains(fn (InventoryAdjustment $adjustment) => $adjustment->invoice->date->toDateString() >= $sale->date->toDateString())) {
             $saleWarehouseCosts = [];
             foreach (array_unique([$fallbackWarehouseId, (int) $sale->warehouse_id]) as $warehouseId) {
                 $currentQuantity = $quantities[$warehouseId]
@@ -799,16 +804,15 @@ class ProductService
                     'invoice.items' => fn ($query) => $query->where('itemable_type', Product::class)
                         ->where('itemable_id', $product->id),
                     'invoice.document' => fn ($query) => $query->withoutGlobalScopes()->select('id', 'created_at'),
-                    'warehouseTransfer',
                 ])
                 ->get();
 
             // Document and warehouse-transfer IDs belong to different sequences.
-            $eventKey = fn (Invoice $invoice, ?WarehouseTransfer $transfer = null) => [
+            $eventKey = fn (Invoice $invoice) => [
                 $invoice->date->toDateString(),
-                ($transfer?->created_at ?? $invoice->document?->created_at ?? $invoice->date)->getTimestamp(),
-                $transfer ? 1 : 0,
-                $transfer?->id ?? $invoice->document_id ?? $invoice->id,
+                ($invoice->document?->created_at ?? $invoice->date)->getTimestamp(),
+                0,
+                $invoice->document_id ?? $invoice->id,
             ];
             $events = $invoices->map(fn (Invoice $invoice) => [
                 'key' => $eventKey($invoice),
@@ -816,21 +820,20 @@ class ProductService
                 'adjustment' => null,
                 'transfer' => null,
             ])->concat($adjustments->map(fn (InventoryAdjustment $adjustment) => [
-                'key' => $eventKey($adjustment->invoice, $adjustment->warehouseTransfer),
+                'key' => [$adjustment->invoice->date->toDateString(), $adjustment->approved_at->getTimestamp(), $adjustment->destination === InventoryAdjustmentReason::LOSS ? 0 : 2, $adjustment->invoice->document_id ?? $adjustment->id],
                 'invoice' => $adjustment->invoice,
                 'adjustment' => $adjustment,
-                'transfer' => $adjustment->warehouseTransfer,
+                'transfer' => null,
             ]))->sortBy('key')->values();
 
-            $unlinkedTransfers = WarehouseTransfer::withoutGlobalScopes()
+            $transfers = WarehouseTransfer::withoutGlobalScopes()
                 ->where('product_id', $product->id)
                 ->where('fiscal_year_id', $product->fiscal_year_id)
-                ->whereDoesntHave('inventoryAdjustment', fn ($query) => $query->withoutGlobalScopes())
                 ->orderBy('transferred_at')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
-            $events = $events->concat($unlinkedTransfers->map(fn (WarehouseTransfer $transfer) => [
+            $events = $events->concat($transfers->map(fn (WarehouseTransfer $transfer) => [
                 'key' => [$transfer->transferred_at->toDateString(), ($transfer->created_at ?? $transfer->transferred_at)->getTimestamp(), 1, $transfer->id],
                 'invoice' => null,
                 'adjustment' => null,
@@ -863,18 +866,18 @@ class ProductService
                                 'kind' => 'loss',
                             ];
                         }
-                    } elseif ($transfer) {
-                        $warehouseDeltas[$transfer->from_warehouse_id] = -(float) $transfer->quantity;
-                        $warehouseDeltas[$transfer->to_warehouse_id] = (float) $transfer->quantity;
+                    } else {
+                        $warehouseDeltas[$adjustment->warehouse_id] = -(float) $adjustment->quantity;
+                        $warehouseDeltas[$adjustment->destination_warehouse_id] = (float) $adjustment->quantity;
                         if ($adjustment->source_stock_before !== null) {
-                            $warehouseAnchors[$transfer->from_warehouse_id] ??= [
+                            $warehouseAnchors[$adjustment->warehouse_id] ??= [
                                 'index' => $eventIndex,
                                 'quantity' => (float) $adjustment->source_stock_before,
                                 'kind' => 'transfer',
                             ];
                         }
                         if ($adjustment->destination_stock_before !== null) {
-                            $warehouseAnchors[$transfer->to_warehouse_id] ??= [
+                            $warehouseAnchors[$adjustment->destination_warehouse_id] ??= [
                                 'index' => $eventIndex,
                                 'quantity' => (float) $adjustment->destination_stock_before,
                                 'kind' => 'transfer',
@@ -894,6 +897,20 @@ class ProductService
                 } elseif ($transfer) {
                     $warehouseDeltas[$transfer->from_warehouse_id] = -(float) $transfer->quantity;
                     $warehouseDeltas[$transfer->to_warehouse_id] = (float) $transfer->quantity;
+                    if ($transfer->source_stock_before !== null) {
+                        $warehouseAnchors[$transfer->from_warehouse_id] ??= [
+                            'index' => $eventIndex,
+                            'quantity' => (float) $transfer->source_stock_before,
+                            'kind' => 'transfer',
+                        ];
+                    }
+                    if ($transfer->destination_stock_before !== null) {
+                        $warehouseAnchors[$transfer->to_warehouse_id] ??= [
+                            'index' => $eventIndex,
+                            'quantity' => (float) $transfer->destination_stock_before,
+                            'kind' => 'transfer',
+                        ];
+                    }
                 }
 
                 $eventQuantityDeltas[$eventIndex] = $quantityDelta;
@@ -904,7 +921,7 @@ class ProductService
                     && $event['adjustment']->stock_before !== null
             );
             if ($anchorIndex === false) {
-                $transferAnchorIndex = $events->search(fn (array $event) => $event['transfer'] !== null && $event['adjustment']?->stock_before !== null
+                $transferAnchorIndex = $events->search(fn (array $event) => ($event['transfer']?->stock_before ?? $event['adjustment']?->stock_before) !== null
                 );
                 if ($transferAnchorIndex !== false) {
                     $anchorDate = $events[$transferAnchorIndex]['key'][0];
@@ -923,7 +940,7 @@ class ProductService
             }
             $quantity = 0.0;
             if ($anchorIndex !== false) {
-                $quantity = (float) $events[$anchorIndex]['adjustment']->stock_before;
+                $quantity = (float) ($events[$anchorIndex]['adjustment']?->stock_before ?? $events[$anchorIndex]['transfer']->stock_before);
                 foreach ($events->keys()->takeUntil(fn ($index) => $index === $anchorIndex) as $eventIndex) {
                     $quantity -= $eventQuantityDeltas[$eventIndex];
                 }

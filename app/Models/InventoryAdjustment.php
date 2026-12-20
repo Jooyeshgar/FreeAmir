@@ -15,7 +15,6 @@ class InventoryAdjustment extends Model
         'product_id',
         'warehouse_id',
         'destination_warehouse_id',
-        'expense_subject_id',
         'quantity',
         'reason',
         'destination',
@@ -42,17 +41,6 @@ class InventoryAdjustment extends Model
     public function scopeApprovedLosses(Builder $query): Builder
     {
         return $query->where('destination', InventoryAdjustmentReason::LOSS)->whereNotNull('approved_at');
-    }
-
-    // Adjustments recorded from existing transfers have no pre-transfer stock snapshot.
-    public function scopeRecordedWarehouseTransfers(Builder $query): Builder
-    {
-        return $query->whereNotNull('warehouse_transfer_id')->whereNull('stock_before');
-    }
-
-    public function isRecordedWarehouseTransfer(): bool
-    {
-        return $this->warehouse_transfer_id !== null && $this->stock_before === null;
     }
 
     public function productAverageAfterLoss(): float
@@ -85,16 +73,6 @@ class InventoryAdjustment extends Model
     public function destinationWarehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class, 'destination_warehouse_id');
-    }
-
-    public function expenseSubject(): BelongsTo
-    {
-        return $this->belongsTo(Subject::class);
-    }
-
-    public function warehouseTransfer(): BelongsTo
-    {
-        return $this->belongsTo(WarehouseTransfer::class);
     }
 
     public function approver(): BelongsTo

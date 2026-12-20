@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Requests\StoreInventoryAdjustmentRequest;
+use App\Models\Config;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Models\Subject;
 use App\Models\Warehouse;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
@@ -183,12 +186,20 @@ class InventoryAdjustmentController extends Controller
 
     public function show(InventoryAdjustment $adjustment): View
     {
-        $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments.warehouseTransfer.toWarehouse', 'document', 'warehouse']);
-        $adjustment = $invoice->inventoryAdjustment->load(['expenseSubject', 'approver']);
+        $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments.destinationWarehouse', 'document', 'warehouse']);
+        $adjustment = $invoice->inventoryAdjustment->load(['approver']);
+        $expenseSubject = null;
+        if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
+            $expenseSubjectId = $invoice->status->isApproved()
+                ? $invoice->document?->transactions()->orderBy('value')->orderBy('id')->value('subject_id')
+                : Config::where('key', 'inventory_adjustment')->value('value');
+            $expenseSubject = Subject::find($expenseSubjectId);
+        }
 
         return view('inventory-adjustments.show', [
             'adjustment' => $adjustment,
             'invoice' => $invoice,
+            'expenseSubject' => $expenseSubject,
             'changeStatusValidation' => InvoiceService::getChangeStatusValidation($invoice),
             'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
             'hasOtherFiscalYears' => auth()->user()->canAny(['invoices.transfer', 'invoices.*'])

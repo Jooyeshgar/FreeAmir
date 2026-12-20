@@ -209,10 +209,6 @@
                                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                                 <button type="button" class="btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
                                             </span>
-                                        @elseif ($adjustment->isRecordedWarehouseTransfer())
-                                            <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
-                                                <button type="button" class="btn btn-sm {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
-                                            </span>
                                         @elseif ($invoice->changeStatusValidation->hasErrors())
                                             @canany(['invoices.conflicts', 'invoices.*'])
                                                 <a href="{{ route('invoices.conflicts', $invoice) }}" data-tip="{{ $statusTip }}"

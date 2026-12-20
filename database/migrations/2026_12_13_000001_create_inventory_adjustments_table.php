@@ -18,8 +18,6 @@ return new class extends Migration
             $table->foreignId('product_id')->constrained()->restrictOnDelete();
             $table->foreignId('warehouse_id')->constrained()->restrictOnDelete();
             $table->foreignId('destination_warehouse_id')->nullable()->constrained('warehouses')->restrictOnDelete();
-            $table->foreignId('expense_subject_id')->nullable()->constrained('subjects')->restrictOnDelete();
-            $table->foreignId('warehouse_transfer_id')->nullable()->unique()->constrained()->restrictOnDelete();
             $table->foreignId('approver_id')->nullable()->constrained('users')->nullOnDelete();
             $table->unsignedTinyInteger('reason');
             $table->unsignedTinyInteger('destination');

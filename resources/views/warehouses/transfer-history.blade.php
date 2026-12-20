@@ -73,6 +73,7 @@
                             <th>{{ __('Unit') }}</th>
                             <th>{{ __('User') }}</th>
                             <th>{{ __('Description') }}</th>
+                            <th>{{ __('Actions') }}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -92,10 +93,19 @@
                                 <td>{{ formatNumber($transfer->unit_cost) }}</td>
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
+                                <td>
+                                    @canany(['warehouses.destroy', 'warehouses.*'])
+                                        <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
+                                        </form>
+                                    @endcanany
+                                </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
+                                <td colspan="9" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
                             </tr>
                         @endforelse
                     </tbody>

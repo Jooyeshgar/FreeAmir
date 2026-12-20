@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
@@ -753,10 +754,10 @@ class WarehouseDashboardService
 
         $movement = $this->fiscalYearMovement($fyStart, $now, $products->modelKeys());
         $adjustments = $this->adjustmentsBetween($fyStart, $now, $products->modelKeys())
-            ->with(['product:id,name', 'warehouse:id,name', 'warehouseTransfer.toWarehouse:id,name'])
+            ->with(['product:id,name', 'warehouse:id,name', 'destinationWarehouse:id,name'])
             ->get()->sortBy(fn ($line) => [$line->invoice->date, $line->invoice_id, $line->id])->values();
         foreach ($adjustments as $adjustment) {
-            if ($adjustment->warehouse_transfer_id === null) {
+            if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
                 $movement[$adjustment->product_id] ??= ['in' => 0.0, 'out' => 0.0];
                 $movement[$adjustment->product_id]['out'] += (float) $adjustment->quantity;
             }
@@ -850,14 +851,19 @@ class WarehouseDashboardService
             }
         }
 
-        $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
+        $adjustments = InventoryAdjustment::query()->whereNotNull('approved_at')->whereIn('product_id', $productIds)
             ->whereHas('invoice', fn (Builder $query) => $query->whereDate('date', '>', $date))
-            ->get(['product_id', 'warehouse_id', 'quantity']);
-        foreach ($losses as $loss) {
-            $productId = $loss->product_id;
-            $warehouseId = $loss->warehouse_id;
-            $productChanges[$productId] = ($productChanges[$productId] ?? 0) - (float) $loss->quantity;
-            $warehouseChanges[$productId][$warehouseId] = ($warehouseChanges[$productId][$warehouseId] ?? 0) - (float) $loss->quantity;
+            ->get(['product_id', 'warehouse_id', 'quantity', 'destination', 'destination_warehouse_id']);
+        foreach ($adjustments as $adjustment) {
+            $productId = $adjustment->product_id;
+            $warehouseId = $adjustment->warehouse_id;
+            if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
+                $productChanges[$productId] = ($productChanges[$productId] ?? 0) - (float) $adjustment->quantity;
+            } else {
+                $destinationId = $adjustment->destination_warehouse_id;
+                $warehouseChanges[$productId][$destinationId] = ($warehouseChanges[$productId][$destinationId] ?? 0) + (float) $adjustment->quantity;
+            }
+            $warehouseChanges[$productId][$warehouseId] = ($warehouseChanges[$productId][$warehouseId] ?? 0) - (float) $adjustment->quantity;
         }
 
         $transfers = WarehouseTransfer::query()->whereIn('product_id', $productIds)

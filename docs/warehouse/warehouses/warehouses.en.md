@@ -59,7 +59,7 @@ A transfer creates no accounting document, changes neither product-wide stock no
 
 ## Transfer history
 
-History records product, source, destination, quantity, unit cost, user, date, and description. Filter by product name/ID, source, destination, and a Jalali date range. The interface does not offer edit or delete for a saved transfer. Correct a mistake with a reverse transfer of the appropriate quantity and describe the correction.
+History records product, source, destination, quantity, unit cost, user, date, and description. Filter by product name/ID, source, destination, and a Jalali date range. To delete a selected transfer, choose **Delete** in the history. The quantity and cost of the transferred goods return to the source warehouse. Deletion requires sufficient destination stock and an open fiscal year. Later stock movements in either warehouse can prevent deletion.
 
 ## Product/warehouse quantity differences
 
