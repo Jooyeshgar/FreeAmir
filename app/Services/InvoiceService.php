@@ -210,7 +210,9 @@ class InvoiceService
                 self::lockInventoryPostingScope((int) getActiveFiscalYear());
             }
 
-            return self::persistInvoice($user, $invoiceData, $items, $approved, $extensionPersister);
+            $result = self::persistInvoice($user, $invoiceData, $items, $approved, $extensionPersister);
+
+            return self::withOversellWarning($result);
         }, 5);
     }
 
@@ -382,8 +384,26 @@ class InvoiceService
                 throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
             }
 
-            return self::persistInvoiceUpdate($invoice->id, $invoiceData, $items, $approved || $invoice->status->isApproved(), $extensionPersister, $allowSentToMoadian, $allowApprovedFinancialEdit);
+            $result = self::persistInvoiceUpdate($invoice->id, $invoiceData, $items, $approved || $invoice->status->isApproved(), $extensionPersister, $allowSentToMoadian, $allowApprovedFinancialEdit);
+
+            return self::withOversellWarning($result);
         }, 5);
+    }
+
+    private static function withOversellWarning(array $result): array
+    {
+        $invoice = $result['invoice'];
+        if ($invoice->status->isApproved()
+            && in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true)
+            && WarehouseProductStock::query()
+                ->where('warehouse_id', $invoice->warehouse_id)
+                ->whereIn('product_id', self::getProductIdsFromInvoice($invoice))
+                ->where('quantity', '<', 0)
+                ->exists()) {
+            $result['warning'] = __('product_oversell_allowed');
+        }
+
+        return $result;
     }
 
     public static function editVersion(Invoice $invoice): string

@@ -698,6 +698,10 @@ class InvoiceController extends Controller
 
     private function invoiceMessage(array $result, string $action = 'created', bool $approved = false)
     {
+        if (isset($result['warning'])) {
+            return ['warning', __("Invoice {$action} successfully.").' '.$result['warning']];
+        }
+
         if (! $approved) {
             return [
                 'success',

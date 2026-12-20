@@ -189,6 +189,19 @@ class InvoiceActivationTest extends TestCase
         $this->assertEquals(6, $product->fresh()->quantity);
     }
 
+    public function test_approved_financial_edit_warns_when_oversell_is_allowed(): void
+    {
+        $product = $this->createProduct(['quantity' => 5, 'average_cost' => 100, 'oversell' => true]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 6, 150);
+        $payload['edit_version'] = InvoiceService::editVersion($invoice);
+
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHas('warning');
+
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertEquals(-1, $product->fresh()->quantity);
+    }
+
     public function test_detail_actions_round_trip_accounting_and_inventory_buy(): void
     {
         $this->detailActionsRoundTripAccountingAndInventory(InvoiceType::BUY);
