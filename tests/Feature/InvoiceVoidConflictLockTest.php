@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\InvoiceStatus;
 use App\Extensions\Events\VoidInvoiceCreated;
+use App\Models\Config;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Document;
@@ -13,6 +14,7 @@ use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
 use Illuminate\Database\QueryException;
@@ -241,6 +243,20 @@ class InvoiceVoidConflictLockTest extends TestCase
         });
 
         DB::usingConnection('conflicts', fn () => $second->transaction(fn () => InvoiceService::lockInventoryPostingScope($this->fiscalYearId)));
+    }
+
+    public function test_lock_records_are_excluded_from_fiscal_year_configuration(): void
+    {
+        DB::transaction(function (): void {
+            InvoiceService::lockExternalReferenceScope($this->fiscalYearId);
+            InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+        });
+
+        $this->assertSame(2, DB::table('configs')->where('fiscal_year_id', $this->fiscalYearId)
+            ->where('category', Config::OPERATION_LOCK_CATEGORY)->count());
+        $this->assertFalse(Config::where('category', Config::OPERATION_LOCK_CATEGORY)->exists());
+        $export = FiscalYearService::exportData($this->fiscalYearId, ['configs']);
+        $this->assertNotContains(Config::OPERATION_LOCK_CATEGORY, array_column($export['configs'], 'category'));
     }
 
     public function test_draft_creation_and_edit_do_not_wait_for_posting_lock(): void

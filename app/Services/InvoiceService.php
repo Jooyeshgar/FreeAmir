@@ -9,6 +9,7 @@ use App\Enums\PaymentStatus;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\AncillaryCost;
 use App\Models\Cheque;
+use App\Models\Config;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
@@ -1079,11 +1080,17 @@ class InvoiceService
         $fiscalYear = FiscalYear::withoutGlobalScopes()->whereKey($fiscalYearId)->sharedLock()->firstOrFail();
         app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
 
-        // An upsert acquires an exclusive row lock, including the first posting in a fiscal year.
-        DB::table('fiscal_year_operation_locks')->upsert(
-            ['fiscal_year_id' => $fiscalYearId, 'scope' => $scope],
-            ['fiscal_year_id', 'scope'],
-            ['scope'],
+        // Reserved config rows provide transaction-scoped write locks even in an empty fiscal year.
+        DB::table('configs')->upsert(
+            [
+                'fiscal_year_id' => $fiscalYearId,
+                'key' => 'operation_lock_'.$scope,
+                'value' => '',
+                'type' => 'internal',
+                'category' => Config::OPERATION_LOCK_CATEGORY,
+            ],
+            ['key', 'fiscal_year_id'],
+            ['key'],
         );
     }
 
