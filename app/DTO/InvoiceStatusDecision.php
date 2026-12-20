@@ -2,7 +2,6 @@
 
 namespace App\DTO;
 
-use App\Models\Invoice;
 use Illuminate\Support\Collection;
 
 class InvoiceStatusDecision
@@ -56,11 +55,10 @@ class InvoiceStatusDecision
         $lines = [];
 
         foreach ($this->messages as $message) {
-            $text = str_ends_with($message->text, '.') ? $message->text : $message->text.'.';
             if ($message->type === 'error') {
-                $lines[] = '<span class="text-red-700">'.$text.' </span>';
+                $lines[] = '<span class="text-red-700">'.$message->text.'. </span>';
             } else {
-                $lines[] = '<span class="text-yellow-600">'.$text.'</span>';
+                $lines[] = '<span class="text-yellow-600">'.$message->text.'.</span>';
             }
         }
 
@@ -148,7 +146,7 @@ class InvoiceStatusDecision
 
     private function groupedConflictsByType(): Collection
     {
-        return $this->conflicts->groupBy(fn ($conflict) => $conflict instanceof Invoice ?
+        return $this->conflicts->groupBy(fn ($conflict) => $conflict instanceof \App\Models\Invoice ?
                 $conflict->invoice_type->valueName().' invoice' : strtolower(class_basename($conflict)));
     }
 

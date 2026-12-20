@@ -145,7 +145,7 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('warehouses/transfer', [Controllers\WarehouseController::class, 'transferForm'])->name('warehouses.transfer');
     Route::get('warehouses/search-products', [Controllers\WarehouseController::class, 'searchProducts'])->name('warehouses.search-products');
     Route::post('warehouses/transfer', [Controllers\WarehouseController::class, 'transfer'])->name('warehouses.transfer.store');
-    Route::delete('warehouses/transfer-history/{transfer}', [Controllers\WarehouseController::class, 'deleteTransfer'])->name('warehouses.transfer-destroy')->withoutMiddleware('check-permission')->middleware('check-permission:warehouses.destroy');
+    Route::delete('warehouses/transfer-history/{transfer}', [Controllers\WarehouseController::class, 'deleteTransfer'])->name('warehouses.transfer-destroy');
     Route::get('warehouses/transfer-history', [Controllers\WarehouseController::class, 'transferHistory'])->name('warehouses.transfer-history');
     Route::resource('warehouses', Controllers\WarehouseController::class);
     Route::resource('product-groups', Controllers\ProductGroupController::class);

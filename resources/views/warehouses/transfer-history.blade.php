@@ -94,7 +94,7 @@
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
                                 <td>
-                                    @canany(['warehouses.destroy', 'warehouses.*'])
+                                    @canany(['warehouses.transfer-destroy', 'warehouses.*'])
                                         <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
                                             @csrf
                                             @method('DELETE')

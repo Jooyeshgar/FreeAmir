@@ -245,6 +245,9 @@ class WarehouseTest extends TestCase
 
     public function test_delete_transfer_restores_both_warehouse_quantities_and_costs(): void
     {
+        $this->user->revokePermissionTo('warehouses.destroy');
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
+
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 6, 'average_cost' => 100]);
@@ -274,10 +277,11 @@ class WarehouseTest extends TestCase
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 5, 'average_cost' => 100]);
         $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5, 'average_cost' => 100]);
         $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
-        $this->user->revokePermissionTo('warehouses.destroy');
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertDontSee(route('warehouses.transfer-destroy', $transfer));
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertForbidden();
-        $this->user->givePermissionTo('warehouses.destroy');
+        $this->user->revokePermissionTo('warehouses.destroy');
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
+        $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee(route('warehouses.transfer-destroy', $transfer));
         WarehouseProductStock::where('warehouse_id', $destination->id)->update(['quantity' => 1]);
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasErrors('quantity');
         $this->assertModelExists($transfer);
@@ -287,6 +291,8 @@ class WarehouseTest extends TestCase
 
     public function test_delete_transfer_does_not_remove_other_transfers_or_invalidate_later_movements(): void
     {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
+
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $third = $this->makeWarehouse();
@@ -308,6 +314,8 @@ class WarehouseTest extends TestCase
 
     public function test_legacy_transfer_can_be_deleted_using_its_recorded_unit_cost(): void
     {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
+
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 7, 'average_cost' => 100]);
