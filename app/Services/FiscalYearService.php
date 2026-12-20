@@ -2239,7 +2239,7 @@ class FiscalYearService
 
             $adjustment = new InventoryAdjustment;
             $adjustment->forceFill(collect($data)->only([
-                'reason', 'destination', 'quantity', 'unit_cost', 'product_cost_before',
+                'reason', 'destination', 'quantity', 'unit_cost', 'recovery_cost', 'product_cost_before',
                 'approved_at', 'created_at', 'updated_at',
             ])->all());
             $adjustment->manual_unit_cost = array_key_exists('manual_unit_cost', $data)

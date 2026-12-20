@@ -12,6 +12,7 @@ enum ConfigTitle: string
     case INCOME = 'INCOME';
     case COST = 'COST';
     case INVENTORY_ADJUSTMENT = 'INVENTORY_ADJUSTMENT';
+    case SCRAP_INVENTORY = 'SCRAP_INVENTORY';
     case SUNDRY_COST = 'SUNDRY_COST';
     case PAYROLL = 'PAYROLL';
     case SELL_DISCOUNT = 'SELL_DISCOUNT';
@@ -42,6 +43,7 @@ enum ConfigTitle: string
             self::INCOME => __('Income'),
             self::COST => __('Cost'),
             self::INVENTORY_ADJUSTMENT => __('Inventory adjustment'),
+            self::SCRAP_INVENTORY => __('Scrap inventory'),
             self::PAYROLL => __('Payroll'),
             self::SELL_DISCOUNT => __('Sell Discount'),
             self::BUY_DISCOUNT => __('Buy Discount'),

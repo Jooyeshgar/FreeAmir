@@ -330,6 +330,61 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertViewHas('expenseSubject', fn ($subject) => $subject->is($other));
     }
 
+    #[TestWith([40, 120, 200, 100])]
+    #[TestWith([100, 0, 200, 100])]
+    #[TestWith([130, 0, 260, 80])]
+    public function test_recovery_cost_splits_approved_posting_and_keeps_inventory_balanced(int $recoveryCost, int $expenseAmount, int $inventoryAmount, int $remainingAverage): void
+    {
+        $scrap = $this->configureScrapInventory();
+        $draft = $this->createDraft(['recovery_cost' => $recoveryCost]);
+
+        $this->assertEquals($recoveryCost, $draft->recovery_cost);
+        $this->assertEquals($expenseAmount, $draft->invoice->amount);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->get(route('inventory_adjustment.edit', $draft))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => (float) $rows[0]['recovery_cost'] === (float) $recoveryCost);
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $draft->refresh();
+        $transactions = $draft->document->transactions();
+        $this->assertEquals(-$expenseAmount, (clone $transactions)->where('subject_id', $this->expense->id)->sole()->value);
+        $this->assertEquals(-2 * $recoveryCost, (clone $transactions)->where('subject_id', $scrap->id)->sole()->value);
+        $this->assertEquals($inventoryAmount, (clone $transactions)->where('subject_id', $this->product->inventory_subject_id)->sole()->value);
+        $this->assertEquals(0, $transactions->sum('value'));
+        $this->assertEquals(100, $draft->unit_cost);
+        $this->assertEquals($expenseAmount, $draft->invoice->refresh()->amount);
+        $this->assertEquals($expenseAmount, $draft->invoice->items()->sole()->amount);
+        $this->assertEquals(3, $this->stock()->quantity);
+        $this->assertEquals($remainingAverage, $this->product->refresh()->average_cost);
+        $this->assertWarehouseAndLedgerValue(500 - $inventoryAmount, $this->warehouse);
+        $this->get(route('inventory_adjustment.show', $draft))->assertOk()
+            ->assertViewHas('expenseSubject', fn ($subject) => $subject->is($this->expense))
+            ->assertViewHas('recoverySubject', fn ($subject) => $subject->is($scrap));
+        $this->assertEquals(3, ProductService::recalculateQuantity($this->product));
+        $this->assertEquals($remainingAverage, $this->product->refresh()->average_cost);
+
+        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+        $this->assertEquals($recoveryCost, $draft->refresh()->recovery_cost);
+        $this->assertNull($draft->document);
+    }
+
+    public function test_recovery_requires_a_valid_scrap_inventory_account_at_approval(): void
+    {
+        $this->post(route('inventory_adjustment.store'), $this->draftData(['recovery_cost' => -1]))
+            ->assertSessionHasErrors('transactions.0.recovery_cost');
+
+        $draft = $this->createDraft(['recovery_cost' => 40]);
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('recovery_cost');
+
+        $this->configureScrapInventory();
+        Config::where('key', 'scrap_inventory')->update(['value' => $this->product->inventory_subject_id]);
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('recovery_cost');
+        $this->assertNull($draft->refresh()->document);
+        $this->assertEquals(5, $this->stock()->quantity);
+    }
+
     public function test_loss_requires_valid_configured_subject(): void
     {
         Config::where('key', 'inventory_adjustment')->delete();
@@ -1192,7 +1247,8 @@ class InventoryAdjustmentTest extends TestCase
 
     public function test_fiscal_year_round_trip_preserves_adjustments_and_their_postings(): void
     {
-        $loss = $this->createDraft(['quantity' => 1]);
+        $this->configureScrapInventory();
+        $loss = $this->createDraft(['quantity' => 1, 'recovery_cost' => 40]);
         $this->post(route('inventory_adjustment.approve', $loss))->assertSessionHasNoErrors();
 
         $data = FiscalYearService::exportData($this->year->id);
@@ -1204,6 +1260,9 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals($importedYear->id, $importedLoss->document->fiscal_year_id);
         $this->assertEquals(0, $importedLoss->document->transactions()->sum('value'));
         $this->assertEquals(100, $importedLoss->unit_cost);
+        $this->assertEquals(40, $importedLoss->recovery_cost);
+        $importedScrap = Config::where('key', 'scrap_inventory')->value('value');
+        $this->assertEquals(-40, $importedLoss->document->transactions()->where('subject_id', $importedScrap)->sole()->value);
         $this->assertFalse($importedLoss->manual_unit_cost);
         $this->assertEquals(100, $importedLoss->product_cost_before);
         $this->assertSame(InvoiceType::INVENTORY_ADJUSTMENT, $importedLoss->invoice->invoice_type);
@@ -1289,6 +1348,21 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertFalse($result['isError'] ?? false, json_encode($result, JSON_UNESCAPED_UNICODE));
 
         return collect(json_decode($result['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR)['movements']);
+    }
+
+    private function configureScrapInventory(): Subject
+    {
+        $scrap = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => true]);
+        Config::create([
+            'fiscal_year_id' => $this->year->id,
+            'key' => 'scrap_inventory',
+            'value' => $scrap->id,
+            'type' => 3,
+            'category' => 1,
+            'desc' => 'موجودی ضایعات',
+        ]);
+
+        return $scrap;
     }
 
     private function createDraft(array $overrides = []): InventoryAdjustment

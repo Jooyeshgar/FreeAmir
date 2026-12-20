@@ -54,6 +54,12 @@
                         <dd>{{ $expenseSubject->name }}</dd>
                     </div>
                 @endif
+                @if ($recoverySubject && $invoice->inventoryAdjustments->contains(fn ($line) => (float) $line->recovery_cost > 0))
+                    <div>
+                        <dt>{{ __('Scrap inventory') }}</dt>
+                        <dd>{{ $recoverySubject->name }}</dd>
+                    </div>
+                @endif
                 @if ($adjustment->approved_at)
                     <div>
                         <dt>{{ __('Approval Date') }}</dt>
@@ -81,6 +87,7 @@
                                 <th scope="col">{{ __('description') }}</th>
                                 <th scope="col" class="text-end">{{ __('Quantity') }}</th>
                                 <th scope="col" class="text-end">{{ __('Unit Cost') }}</th>
+                                <th scope="col" class="text-end">{{ __('Recovery cost') }}</th>
                                 <th scope="col" class="text-end">{{ __('Total') }}</th>
                             </tr>
                         </thead>
@@ -98,17 +105,18 @@
                                     <td class="whitespace-pre-line">{{ $item->description }}</td>
                                     <td class="text-end">{{ formatNumber($item->quantity) }}</td>
                                     <td class="text-end">{{ formatNumber($item->unit_price) }}</td>
+                                    <td class="text-end">{{ formatNumber($invoice->inventoryAdjustments->firstWhere('product_id', $item->itemable_id)?->recovery_cost ?? 0) }}</td>
                                     <td class="text-end">{{ formatNumber($item->amount) }}</td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center text-base-content/50">{{ __('There are no items on this invoice yet.') }}</td>
+                                    <td colspan="7" class="text-center text-base-content/50">{{ __('There are no items on this invoice yet.') }}</td>
                                 </tr>
                             @endforelse
                         </tbody>
                         <tfoot>
                             <tr>
-                                <td colspan="6">
+                                <td colspan="7">
                                     {{ __('Total items: :count', ['count' => localizeNumber($invoice->items->count())]) }}
                                 </td>
                             </tr>

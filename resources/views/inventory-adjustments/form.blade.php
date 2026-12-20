@@ -87,6 +87,7 @@
                     product_id: '',
                     quantity: '1',
                     unit_cost: null,
+                    recovery_cost: '0',
                     desc: '',
                     ...row,
                     key: nextKey++
@@ -127,7 +128,10 @@
                     },
                     amount(row) {
                         const quantity = Number(this.$store.utils.convertToEnglish(String(row.quantity ?? ''))) || 0;
-                        return Math.round(quantity * this.unitCost(row) * 100) / 100;
+                        const recoveryCost = Number(this.$store.utils.convertToEnglish(String(row.recovery_cost ?? ''))) || 0;
+                        const inventoryAmount = Math.round(quantity * Math.max(this.unitCost(row), recoveryCost) * 100);
+                        const recoveryAmount = Math.round(quantity * recoveryCost * 100);
+                        return (inventoryAmount - recoveryAmount) / 100;
                     },
                     format(value) {
                         return this.$store.utils.localizeNumber(value.toLocaleString('en-US', {

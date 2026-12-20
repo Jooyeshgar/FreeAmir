@@ -12,15 +12,15 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 ## Create a draft
 
 1. Open **Inventory Adjustment** from the **Invoices** menu, then select **New inventory adjustment**.
-2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss on the row. The **Unit Cost** defaults to the product average cost on the selected invoice date. If the calculated average cost is incorrect, you can enter the corrected unit cost. The form recalculates the row total as you type.
-3. All adjustments recognize final loss using the expense account configured in the active fiscal year’s **Inventory adjustment** setting.
+2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss on the row. The **Unit Cost** defaults to the product average cost on the selected invoice date. If the calculated average cost is incorrect, you can enter the corrected unit cost. Enter the per-unit **Recovery cost** for any recoverable scrap, or leave it at zero. The row total is the net scrap expense, with a minimum of zero.
+3. All adjustments recognize final loss using the expense account configured in the active fiscal year’s **Inventory adjustment** setting. Configure a separate permanent asset account in **Scrap inventory** when recording recovery.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
 ## Approve the adjustment
 
 Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the product average on the invoice date for an untouched unit cost and the entered cost for a manual correction. Clear an entered unit cost to return to the automatic average. If rounding the average cost to two decimal places causes a small inventory value difference, the app shows a warning before posting and proceeds after confirmation.
 
-- **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the configured expense account and credits the product's inventory account using the entered unit cost. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
+- **Recognize final loss** reduces both warehouse stock and the product's total stock. The amount debited to the expense account is the unit cost minus the recovery cost, floored at zero and multiplied by quantity. The full recovery amount is debited to **Scrap inventory**. Product inventory is credited with the combined debit amount. For two units at a unit cost of 100 and a recovery cost of 40, the expense is 120, scrap inventory is 80, and product inventory is credited 200. If recovery exceeds unit cost, expense is zero and the inventory reduction equals the recovery amount; the remaining stock value must stay valid.
 
 **Average cost rounding warning.** Permanent losses can cause a small rounding difference in product inventory value. The app warns before posting and proceeds after confirmation. Insufficient stock, a negative remaining product value, or nonzero product value with zero quantity blocks approval.
 

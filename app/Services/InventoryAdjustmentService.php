@@ -40,7 +40,7 @@ class InventoryAdjustmentService
             $unitCost = $line->manual_unit_cost === true
                 ? (float) $line->unit_cost
                 : CostOfGoodsService::averageCostOnDate($product, $invoice->date->toDateString());
-            $valueAfter = round((float) $product->quantity * $average, 2) - round($quantity * $unitCost, 2);
+            $valueAfter = round((float) $product->quantity * $average, 2) - round($quantity * $line->inventoryUnitCost($unitCost), 2);
             if (abs(WarehouseService::stockValueRoundingDifference((float) $product->quantity - $quantity, $valueAfter)) >= 0.005) {
                 return true;
             }
@@ -102,6 +102,7 @@ class InventoryAdjustmentService
                     $line->forceFill(collect($data)->only(['attachment_path', 'attachment_name'])->all());
                 }
                 $line->unit_cost = $row['unit_cost'] ?? null;
+                $line->recovery_cost = $row['recovery_cost'] ?? 0;
                 $line->manual_unit_cost = $line->unit_cost !== null;
                 $line->save();
                 $primary ??= $line;
@@ -143,7 +144,7 @@ class InventoryAdjustmentService
             'quantity' => $line->quantity,
             'quantity_at' => $quantityBefore,
             'unit_price' => $price,
-            'amount' => self::lineAmount($line, $price),
+            'amount' => self::expenseAmount($line, $price),
             'description' => $description,
             'discount' => 0,
             'vat' => 0,
@@ -158,6 +159,14 @@ class InventoryAdjustmentService
         }
 
         return $amount;
+    }
+
+    private static function expenseAmount(InventoryAdjustment $line, float $unitCost): float
+    {
+        $inventoryAmount = self::lineAmount($line, $line->inventoryUnitCost($unitCost));
+        $recoveryAmount = self::lineAmount($line, (float) $line->recovery_cost);
+
+        return round($inventoryAmount - $recoveryAmount, 2);
     }
 
     private function invoiceAmount(Invoice $invoice): float
@@ -250,7 +259,7 @@ class InventoryAdjustmentService
             $item->update([
                 'quantity_at' => $quantityBefore,
                 'unit_price' => $line->unit_cost,
-                'amount' => self::lineAmount($line, (float) $line->unit_cost),
+                'amount' => self::expenseAmount($line, (float) $line->unit_cost),
             ]);
         }
 
@@ -286,19 +295,37 @@ class InventoryAdjustmentService
         }
 
         $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
-        $amount = self::lineAmount($line, (float) $line->unit_cost);
+        $amount = self::lineAmount($line, $line->inventoryUnitCost());
+        $recoveryAmount = self::lineAmount($line, (float) $line->recovery_cost);
+        $expenseAmount = round($amount - $recoveryAmount, 2);
+
+        $recoverySubject = null;
+        if ($recoveryAmount > 0) {
+            $recoverySubject = Subject::find(Config::where('key', 'scrap_inventory')->value('value'));
+            if ($recoverySubject === null || $recoverySubject->is($product->inventorySubject) || ! $recoverySubject->is_permanent
+                || ! in_array($recoverySubject->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $recoverySubject->children()->exists()
+                || Product::where('inventory_subject_id', $recoverySubject->id)->exists()) {
+                throw ValidationException::withMessages(['recovery_cost' => __('Select a valid scrap inventory account for the recovery cost.')]);
+            }
+        }
+
         $line->product_cost_before = $product->average_cost ?? 0;
-        $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
+        $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, $line->inventoryUnitCost());
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
         $product->quantity = (float) $product->quantity - $quantity;
         $product->average_cost = $productAverage;
         $product->save();
 
-        return [
-            ['subject_id' => $expense->id, 'value' => -$amount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
+        $transactions = [
+            ['subject_id' => $expense->id, 'value' => -$expenseAmount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
             ['subject_id' => $product->inventory_subject_id, 'value' => $amount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id],
         ];
+        if ($recoverySubject) {
+            $transactions[] = ['subject_id' => $recoverySubject->id, 'value' => -$recoveryAmount, 'desc' => mb_substr($description, 0, 500), 'user_id' => $user->id];
+        }
+
+        return $transactions;
     }
 
     private function reverse(Invoice $invoice, Collection $lines, Collection $products, InvoiceStatus $status): void

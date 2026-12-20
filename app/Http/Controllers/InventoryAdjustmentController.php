@@ -83,10 +83,12 @@ class InventoryAdjustmentController extends Controller
         $invoice = $adjustment?->invoice;
         [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
         $manualCosts = $invoice?->inventoryAdjustments()->where('manual_unit_cost', true)->pluck('unit_cost', 'product_id');
+        $recoveryCosts = $invoice?->inventoryAdjustments()->pluck('recovery_cost', 'product_id');
         $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
             'product_id' => $item->itemable_id,
             'quantity' => $item->quantity,
             'unit_cost' => $manualCosts->get($item->itemable_id),
+            'recovery_cost' => $recoveryCosts->get($item->itemable_id),
             'desc' => $item->description,
         ])->all();
         $rows = old('transactions', $savedRows ?: [[
@@ -191,15 +193,20 @@ class InventoryAdjustmentController extends Controller
         $expenseSubject = null;
         if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
             $expenseSubjectId = $invoice->status->isApproved()
-                ? $invoice->document?->transactions()->orderBy('value')->orderBy('id')->value('subject_id')
+                ? $invoice->document?->transactions()->whereHas('subject', fn ($query) => $query->where('is_permanent', false))->orderBy('value')->orderBy('id')->value('subject_id')
                 : Config::where('key', 'inventory_adjustment')->value('value');
             $expenseSubject = Subject::find($expenseSubjectId);
         }
+
+        $recoverySubjectId = $invoice->status->isApproved()
+            ? $invoice->document?->transactions()->where('value', '<', 0)->whereHas('subject', fn ($query) => $query->where('is_permanent', true))->value('subject_id')
+            : Config::where('key', 'scrap_inventory')->value('value');
 
         return view('inventory-adjustments.show', [
             'adjustment' => $adjustment,
             'invoice' => $invoice,
             'expenseSubject' => $expenseSubject,
+            'recoverySubject' => Subject::find($recoverySubjectId),
             'changeStatusValidation' => InvoiceService::getChangeStatusValidation($invoice),
             'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
             'hasOtherFiscalYears' => auth()->user()->canAny(['invoices.transfer', 'invoices.*'])

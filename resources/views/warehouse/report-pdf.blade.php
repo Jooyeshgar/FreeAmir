@@ -92,6 +92,7 @@
                     <th>{{ __('Adjustment reason') }}</th>
                     <th>{{ __('Quantity') }}</th>
                     <th>{{ __('Unit Cost') }}</th>
+                    <th>{{ __('Recovery cost') }}</th>
                 </tr>
             </thead>
             <tbody>
@@ -106,6 +107,7 @@
                         <td>{{ $adjustment->reason->label() }}</td>
                         <td>{{ localizeNumber($adjustment->quantity) }}</td>
                         <td>{{ localizeNumber($adjustment->unit_cost) }}</td>
+                        <td>{{ localizeNumber($adjustment->recovery_cost) }}</td>
                     </tr>
                 @endforeach
             </tbody>

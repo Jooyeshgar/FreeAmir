@@ -1,9 +1,9 @@
 <x-card class="rounded-2xl w-full" class_body="p-4">
     <div class="invoice-transactions-scroll max-w-full"
         @product-prices-selected="prices[$event.detail.id] = $event.detail.prices">
-        <div class="min-h-96 w-full min-w-[49rem]">
+        <div class="min-h-96 w-full min-w-[57rem]">
             <div role="table" aria-label="{{ __('Items') }}"
-                class="[--adjustment-columns:2rem_minmax(6rem,16rem)_minmax(12rem,1fr)_repeat(3,8rem)]">
+                class="[--adjustment-columns:2rem_minmax(6rem,16rem)_minmax(12rem,1fr)_repeat(4,8rem)]">
                 <div role="row"
                     class="grid grid-cols-[var(--adjustment-columns)] items-center gap-2 px-4 pt-3 text-center text-sm text-gray-500">
                     <div role="columnheader"><span aria-hidden="true">*</span><span class="sr-only">#</span></div>
@@ -22,6 +22,7 @@
                     <div role="columnheader">{{ __('description') }}</div>
                     <div role="columnheader">{{ __('Quantity') }}</div>
                     <div role="columnheader">{{ __('Unit Cost') }}</div>
+                    <div role="columnheader">{{ __('Recovery cost') }}</div>
                     <div role="columnheader">{{ __('Total') }}</div>
                 </div>
                 <div role="rowgroup">
@@ -73,6 +74,13 @@
                                     x-bind:class="{ 'bg-base-200': !row.product_id }"
                                     label_class="w-full" input_class="border-white tabular-nums" />
                                 <input type="hidden" :name="'transactions[' + index + '][unit_cost]'" :value="row.unit_cost ?? ''">
+                            </div>
+                            <div role="cell">
+                                <x-text-input :aria-label="__('Recovery cost')" inputmode="decimal" dir="ltr"
+                                    x-bind:name="'transactions[' + index + '][recovery_cost]'"
+                                    x-bind:value="$store.utils.localizeNumber(row.recovery_cost ?? 0)"
+                                    @input="updateNumber(row, 'recovery_cost', $event.target)"
+                                    label_class="w-full" input_class="border-white tabular-nums" />
                             </div>
                             <div role="cell">
                                 <x-text-input :aria-label="__('Total')" readonly dir="ltr"
