@@ -62,23 +62,9 @@ class WarehouseService
                 throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
             }
 
-            $unitCost = (float) $source->average_cost;
-            if ($unitCost <= 0) {
-                $unitCost = (float) $product->average_cost;
-                if ($unitCost > 0) {
-                    $source->average_cost = $unitCost;
-                    $source->save();
-                }
-            }
-
             $source->quantity = (float) $source->quantity - $quantity;
             $source->save();
-            $destinationQuantityBefore = (float) $destination->quantity;
-            $destinationCostBefore = (float) $destination->average_cost;
-            $destination->quantity = $destinationQuantityBefore + $quantity;
-            $destination->average_cost = $destination->quantity > 0
-                ? (($destinationQuantityBefore * $destinationCostBefore) + ($quantity * $unitCost)) / (float) $destination->quantity
-                : $unitCost;
+            $destination->quantity = (float) $destination->quantity + $quantity;
             $destination->save();
 
             $transfer = WarehouseTransfer::create([
@@ -87,7 +73,6 @@ class WarehouseService
                 'from_warehouse_id' => $from->id,
                 'to_warehouse_id' => $to->id,
                 'quantity' => $quantity,
-                'unit_cost' => $unitCost,
                 'description' => $description,
                 'transferred_by' => auth()->id(),
                 'transferred_at' => $date ?? now()->toDateString(),
@@ -183,7 +168,7 @@ class WarehouseService
         foreach ($warehouseIds as $warehouseId) {
             WarehouseProductStock::firstOrCreate(
                 ['product_id' => $product->id, 'warehouse_id' => $warehouseId],
-                ['quantity' => 0, 'average_cost' => $product->average_cost ?? 0]
+                ['quantity' => 0]
             );
         }
 

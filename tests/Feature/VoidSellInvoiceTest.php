@@ -258,7 +258,6 @@ class VoidSellInvoiceTest extends TestCase
         $destinationItem['warehouse_id'] = $destination->id;
         $this->buy([$destinationItem], true, 7012, '2026-07-02');
         $sale = $this->sell([$this->productItem($product, 4, 250)], true, 7013, '2026-07-03')['invoice'];
-        $saleCost = (float) $sale->items()->sole()->cog_after;
 
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/13',
@@ -269,10 +268,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame((int) $sourceStock->warehouse_id, (int) $sale->fresh()->warehouse_id);
         $this->assertSame($destination->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
         $this->assertEqualsWithDelta(6, $sourceStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $sourceStock->fresh()->average_cost, 0.001);
         $destinationStock = $product->warehouseStocks()->where('warehouse_id', $destination->id)->sole();
         $this->assertEqualsWithDelta(14, $destinationStock->quantity, 0.001);
-        $this->assertEqualsWithDelta(round((10 * 200 + 4 * $saleCost) / 14, 2), $destinationStock->average_cost, 0.001);
         $this->assertEqualsWithDelta(20, $product->fresh()->quantity, 0.001);
     }
 
@@ -336,7 +333,6 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertEqualsWithDelta(6, $product->warehouseStocks()->where('warehouse_id', $originalWarehouse->id)->sole()->quantity, 0.001);
         $destinationStock = $product->warehouseStocks()->where('warehouse_id', $destination->id)->sole();
         $this->assertEqualsWithDelta(4, $destinationStock->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $destinationStock->average_cost, 0.001);
     }
 
     #[DataProvider('legacySaleStockCases')]
@@ -365,7 +361,6 @@ class VoidSellInvoiceTest extends TestCase
             $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
             $this->assertEqualsWithDelta(10 - $soldQuantity, $fallbackStock->fresh()->quantity, 0.001);
         }
-        $saleCost = (float) $sale->items()->sole()->cog_after;
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/12',
             'invoice_number' => 7014,
@@ -376,13 +371,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
         $this->assertSame($sale->document_id, $sale->fresh()->document_id);
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $fallbackStock->fresh()->average_cost, 0.001);
         $selectedStock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
         $this->assertEqualsWithDelta($destinationQuantity, $selectedStock->quantity, 0.001);
-        $expectedDestinationCost = $destinationQuantity > 0
-            ? round((($destinationQuantity - $soldQuantity) * $destinationCost + $soldQuantity * $saleCost) / $destinationQuantity, 2)
-            : 0;
-        $this->assertEqualsWithDelta($expectedDestinationCost, $selectedStock->average_cost, 0.001);
         $this->assertEqualsWithDelta(10 + $destinationQuantity, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta($product->fresh()->quantity, $product->warehouseStocks()->sum('quantity'), 0.001);
     }
@@ -420,7 +410,6 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertNull($otherSale->fresh()->warehouse_id);
         $this->assertEqualsWithDelta(8, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $fallbackStock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(0, $product->warehouseStocks()->where('warehouse_id', $selected->id)->sole()->quantity, 0.001);
         $this->assertEqualsWithDelta(8, $product->fresh()->quantity, 0.001);
     }
@@ -453,10 +442,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$laterSelectedPurchase], true, 7015, '2026-07-03');
 
         $this->assertEqualsWithDelta(16, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(225, $fallbackStock->fresh()->average_cost, 0.001);
         $selectedStock = $product->warehouseStocks()->where('warehouse_id', $selectedWarehouse->id)->sole();
         $this->assertEqualsWithDelta(20, $selectedStock->quantity, 0.001);
-        $this->assertEqualsWithDelta(400, $selectedStock->average_cost, 0.001);
 
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/13',
@@ -467,15 +454,13 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame($selectedWarehouse->id, (int) $sale->fresh()->warehouse_id);
         $this->assertSame($selectedWarehouse->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
         $this->assertEqualsWithDelta(20, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(200, $fallbackStock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(20, $selectedStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(380, $selectedStock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(40, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(40, $product->warehouseStocks()->sum('quantity'), 0.001);
     }
 
     #[DataProvider('sameSecondWarehouseMovementCases')]
-    public function test_void_uses_the_posted_cost_after_a_same_second_transfer_and_purchase(bool $useSelectedWarehouse): void
+    public function test_void_preserves_quantities_after_a_same_second_transfer_and_purchase(bool $useSelectedWarehouse): void
     {
         $product = $this->createProduct();
         $fallbackStock = $product->warehouseStocks()->sole();
@@ -497,10 +482,6 @@ class VoidSellInvoiceTest extends TestCase
             $this->buy([$secondPurchase], true, 7012, '2026-07-01');
         });
         $sale = $this->sell([array_replace($this->productItem($product, 4, 400), ['warehouse_id' => null])], true, 7013, '2026-07-02')['invoice'];
-        $movementStock = $product->warehouseStocks()->where('warehouse_id', $warehouse->id)->sole();
-        $postedCost = $useSelectedWarehouse ? 420 : 300;
-        $this->assertEqualsWithDelta($postedCost, $movementStock->average_cost, 0.001);
-        $saleCost = (float) $sale->items()->sole()->cog_after;
 
         $this->post(route('invoices.void', $sale), [
             'date' => '1405/04/12',
@@ -511,13 +492,10 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame($selected->id, $sale->fresh()->warehouse_id);
         $this->assertSame($selected->id, $sale->voidInvoice()->sole()->warehouse_id);
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta($useSelectedWarehouse ? 100 : 300, $fallbackStock->fresh()->average_cost, 0.001);
         $selectedStock = $product->warehouseStocks()->where('warehouse_id', $selected->id)->sole();
         $this->assertEqualsWithDelta($useSelectedWarehouse ? 10 : 0, $selectedStock->quantity, 0.001);
-        $this->assertEqualsWithDelta($useSelectedWarehouse ? round((6 * $postedCost + 4 * $saleCost) / 10, 2) : 0, $selectedStock->average_cost, 0.001);
         $transferredStock = $product->warehouseStocks()->where('warehouse_id', $transferDestination->id)->sole();
         $this->assertEqualsWithDelta($transferQuantity, $transferredStock->quantity, 0.001);
-        $this->assertEqualsWithDelta($firstCost, $transferredStock->average_cost, 0.001);
     }
 
     public static function sameSecondWarehouseMovementCases(): array
@@ -545,7 +523,6 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->assertSame($fallbackStock->warehouse_id, $sale->fresh()->warehouse_id);
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta(140, $fallbackStock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(20, $product->warehouseStocks()->sum('quantity'), 0.001);
     }
 
@@ -587,11 +564,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertSame($history, $void->moadianHistories()->sole()->getAttributes());
         $stocks = $product->warehouseStocks()->get()->keyBy('warehouse_id');
         $this->assertEqualsWithDelta(8, $stocks[$fallbackWarehouseId]->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $stocks[$fallbackWarehouseId]->average_cost, 0.001);
         $this->assertEqualsWithDelta(0, $stocks[$previousWarehouse->id]->quantity, 0.001);
-        $this->assertEqualsWithDelta(0, $stocks[$previousWarehouse->id]->average_cost, 0.001);
         $this->assertEqualsWithDelta(2, $stocks[$warehouse->id]->quantity, 0.001);
-        $this->assertEqualsWithDelta(100, $stocks[$warehouse->id]->average_cost, 0.001);
     }
 
     public function test_void_invoice_edit_rejects_invalid_metadata_and_moadian_invoices(): void
@@ -1424,7 +1398,6 @@ class VoidSellInvoiceTest extends TestCase
             'from_warehouse_id' => $main->id,
             'to_warehouse_id' => $other->id,
             'quantity' => 3,
-            'unit_cost' => 100,
             'transferred_at' => '2026-07-02',
         ]);
 

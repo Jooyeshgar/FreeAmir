@@ -13,6 +13,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\Warehouse;
+use App\Services\CostOfGoodsService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Database\Eloquent\Builder;
@@ -127,16 +128,15 @@ class InventoryAdjustmentController extends Controller
 
     private function products(): Builder
     {
-        return Product::query()->with(['productGroup', 'warehouseStocks'])->orderBy('name');
+        return Product::query()->with('productGroup')->orderBy('name');
     }
 
     private function productPrices(Product $product): array
     {
         return [
             'average' => (float) $product->average_cost,
-            'warehouses' => $product->warehouseStocks->mapWithKeys(fn ($stock) => [
-                $stock->warehouse_id => (float) $stock->average_cost,
-            ])->all(),
+            'history' => collect(CostOfGoodsService::averageCostHistory($product))
+                ->mapWithKeys(fn (float $cost, string $date) => [convertToJalali($date, true) => $cost])->all(),
         ];
     }
 

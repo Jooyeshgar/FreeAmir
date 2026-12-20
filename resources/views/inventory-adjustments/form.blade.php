@@ -6,12 +6,13 @@
     <div>
         <form method="POST" action="{{ $adjustment ? route('inventory_adjustment.update', $adjustment) : route('inventory_adjustment.store') }}" enctype="multipart/form-data"
             class="card-body min-w-0 gap-4 p-4 sm:p-6 lg:p-8" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
+                date: @js(old('date') ?? convertToJalali($invoice->date ?? $date, true)),
                 warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
                 destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustmentReason::LOSS->value)),
                 lossDestination: @js(\App\Enums\InventoryAdjustmentReason::LOSS->value),
                 transferDestination: @js(\App\Enums\InventoryAdjustmentReason::TRANSFER->value),
                 targetWarehouse: @js((string) old('destination_warehouse_id', $adjustment?->destination_warehouse_id ?? ''))
-            })" @change="if ($event.target.id === 'warehouse_id') changeWarehouse($event.target.value)">
+            })" @change="if ($event.target.id === 'warehouse_id') changeWarehouse($event.target.value); if ($event.target.name === 'date') date = $event.target.value">
             @csrf
             @if ($adjustment)
                 @method('PUT')
@@ -137,7 +138,6 @@
                         if (this.warehouse !== id) {
                             this.warehouse = id;
                             if (this.targetWarehouse === id) this.targetWarehouse = '';
-                            this.rows.forEach(row => row.unit_cost = null);
                         }
                     },
                     unitCost(row) {
@@ -145,7 +145,11 @@
                         const price = this.prices[row.product_id];
                         if (!price) return 0;
 
-                        return price.warehouses[this.warehouse] ?? price.average;
+                        const dates = Object.keys(price.history).sort().reverse();
+                        const date = this.$store.utils.convertToEnglish(this.date).split(/[-/]/)
+                            .map((part, index) => index === 0 ? part : part.padStart(2, '0')).join('/');
+                        const matching = dates.find(day => day.replaceAll('-', '/') <= date);
+                        return matching ? price.history[matching] : (dates.length ? 0 : price.average);
                     },
                     amount(row) {
                         const quantity = Number(this.$store.utils.convertToEnglish(String(row.quantity ?? ''))) || 0;

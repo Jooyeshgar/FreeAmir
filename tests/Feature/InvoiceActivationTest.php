@@ -324,7 +324,7 @@ class InvoiceActivationTest extends TestCase
         $this->grantMoadianInvoiceEditPermission();
         $updateUrl = route('invoices.update', $return);
         $quantityAt = $return->items()->sole()->quantity_at;
-        $warehouseCost = $product->warehouseStocks()->sole()->average_cost;
+        $productCost = $product->fresh()->average_cost;
         $this->assertEquals(0, $product->fresh()->quantity);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 2, 150))
@@ -332,14 +332,13 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame('Updated Moadian invoice', $return->fresh()->title);
         $this->assertEquals(0, $product->fresh()->quantity);
         $this->assertEquals(0, $product->warehouseStocks()->sole()->quantity);
-        $this->assertSame($warehouseCost, $product->warehouseStocks()->sole()->average_cost);
+        $this->assertSame($productCost, $product->fresh()->average_cost);
         $this->assertSame($quantityAt, $return->items()->sole()->quantity_at);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 3, 150))
             ->assertSessionHas('success');
         $this->assertEquals(1, $product->fresh()->quantity);
         $this->assertEquals(1, $product->warehouseStocks()->sole()->quantity);
-        $this->assertEquals(80, $product->warehouseStocks()->sole()->average_cost);
         $this->assertEquals(0, $return->fresh()->document->transactions()->sum('value'));
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($return, $product, 1, 150))
@@ -809,7 +808,6 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta($quantity, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta($averageCost, $product->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta($stock->quantity, $stock->fresh()->quantity, 0.001);
-        $this->assertEqualsWithDelta($stock->average_cost, $stock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta($cogAfter, $invoice->items()->firstOrFail()->cog_after, 0.001);
     }
 
@@ -1011,7 +1009,6 @@ class InvoiceActivationTest extends TestCase
         }
         $this->assertLessThan($lateCost->fresh()->document_id, $earlyCost->fresh()->document_id);
         $this->assertEqualsWithDelta(120, $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(120, $product->warehouseStocks()->firstOrFail()->average_cost, 0.001);
     }
 
     public function test_inactive_purchase_reverses_multiple_costs_and_restores_prior_inventory_value(): void
@@ -1032,7 +1029,6 @@ class InvoiceActivationTest extends TestCase
         $documents = $costs->pluck('document_id')->push($invoice->document_id);
         $stock = $product->warehouseStocks()->firstOrFail();
         $this->assertEqualsWithDelta(180, $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(180, $stock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(180, $invoice->items()->firstOrFail()->cog_after, 0.001);
 
         $this->post(route('invoices.approve', $invoice))->assertSessionHas('success');
@@ -1050,7 +1046,6 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(10, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(10, $stock->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(110, $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(110, $stock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(110, $invoice->items()->firstOrFail()->cog_after, 0.001);
         $this->assertEqualsWithDelta(110, $prior->items()->firstOrFail()->cog_after, 0.001);
 
@@ -1058,7 +1053,6 @@ class InvoiceActivationTest extends TestCase
         $this->assertEqualsWithDelta(30, $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(30, $stock->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(180, $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(180, $stock->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(180, $invoice->items()->firstOrFail()->cog_after, 0.001);
     }
 

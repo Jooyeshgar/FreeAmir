@@ -23,7 +23,7 @@ class WarehouseController extends Controller
         $inventory = $request->input('Warehouse_inventory', $request->input('warehouse_inventory'));
         $warehouseCount = Warehouse::count();
 
-        $query = Warehouse::query()->withSum('stocks', 'quantity')->withSum('stocks', 'average_cost')->withCount([
+        $query = Warehouse::query()->withSum('stocks', 'quantity')->withCount([
             'stocks as positive_stock_count' => fn ($query) => $query->where('quantity', '>', 0),
             'transfersFrom as outgoing_transfer_count',
             'transfersTo as incoming_transfer_count',

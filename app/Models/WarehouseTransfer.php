@@ -14,7 +14,6 @@ class WarehouseTransfer extends Model
         'from_warehouse_id',
         'to_warehouse_id',
         'quantity',
-        'unit_cost',
         'description',
         'transferred_by',
         'transferred_at',
@@ -22,7 +21,6 @@ class WarehouseTransfer extends Model
 
     protected $casts = [
         'quantity' => 'decimal:2',
-        'unit_cost' => 'decimal:2',
         'transferred_at' => 'date',
     ];
 

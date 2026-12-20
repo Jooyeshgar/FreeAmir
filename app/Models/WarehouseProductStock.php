@@ -11,12 +11,10 @@ class WarehouseProductStock extends Model
         'warehouse_id',
         'product_id',
         'quantity',
-        'average_cost',
     ];
 
     protected $casts = [
         'quantity' => 'decimal:2',
-        'average_cost' => 'decimal:2',
     ];
 
     public function warehouse(): BelongsTo

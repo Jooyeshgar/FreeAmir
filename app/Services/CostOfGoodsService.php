@@ -12,6 +12,51 @@ use App\Models\Scopes\FiscalYearScope;
 
 class CostOfGoodsService
 {
+    public static function averageCostOnDate(Product $product, string $date): float
+    {
+        $history = self::averageCostHistory($product);
+        foreach (array_reverse($history, true) as $movementDate => $cost) {
+            if ($movementDate <= $date) {
+                return $cost;
+            }
+        }
+
+        return $history === [] ? (float) $product->average_cost : 0.0;
+    }
+
+    public static function averageCostHistory(Product $product): array
+    {
+        $items = InvoiceItem::query()
+            ->where('itemable_type', Product::class)
+            ->where('itemable_id', $product->id)
+            ->whereHas('invoice', fn ($query) => $query
+                ->where('fiscal_year_id', $product->fiscal_year_id)
+                ->where('status', InvoiceStatus::APPROVED)
+                ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT))
+            ->with('invoice')
+            ->get();
+
+        $losses = InventoryAdjustment::query()->approvedLosses()
+            ->where('product_id', $product->id)
+            ->where('fiscal_year_id', $product->fiscal_year_id)
+            ->with('invoice.items')
+            ->get();
+
+        $events = $items->map(fn (InvoiceItem $item) => [
+            'date' => $item->invoice->date->toDateString(),
+            'document' => $item->invoice->document_id ?? $item->invoice_id,
+            'id' => $item->id,
+            'cost' => (float) $item->cog_after,
+        ])->concat($losses->map(fn (InventoryAdjustment $loss) => [
+            'date' => $loss->invoice->date->toDateString(),
+            'document' => $loss->invoice->document_id ?? $loss->invoice_id,
+            'id' => $loss->id,
+            'cost' => round($loss->productAverageAfterLoss(), 2),
+        ]))->sortBy([['date', 'asc'], ['document', 'asc'], ['id', 'asc']]);
+
+        return $events->pluck('cost', 'date')->all();
+    }
+
     /**
      * Update the average cost of products based on invoice items and ancillary costs.
      *

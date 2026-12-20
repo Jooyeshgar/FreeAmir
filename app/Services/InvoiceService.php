@@ -266,7 +266,6 @@ class InvoiceService
 
                     $createdInvoice->refresh();
                     CostOfGoodsService::updateProductsAverageCost($createdInvoice);
-                    ProductService::updateWarehouseAverageCosts($createdInvoice);
 
                     self::syncCOGAfterForInvoiceItems($createdInvoice);
                 });
@@ -447,7 +446,6 @@ class InvoiceService
                     ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
                     $invoice->status = InvoiceStatus::UNAPPROVED;
                     CostOfGoodsService::updateProductsAverageCost($invoice);
-                    ProductService::updateWarehouseAverageCosts($invoice);
                 }
 
                 $existingDocument = $canEditSentToMoadian ? $invoice->document : null;
@@ -483,9 +481,6 @@ class InvoiceService
                 $invoice->refresh();
                 if ($originalReturn === null || self::returnCostInputsChanged($originalReturn, $invoice)) {
                     CostOfGoodsService::updateProductsAverageCost($invoice);
-                }
-                if ($originalReturn === null) {
-                    ProductService::updateWarehouseAverageCosts($invoice);
                 }
                 self::syncCOGAfterForInvoiceItems($invoice);
 
@@ -535,7 +530,6 @@ class InvoiceService
                 $invoice->refresh();
 
                 CostOfGoodsService::updateProductsAverageCost($invoice);
-                ProductService::updateWarehouseAverageCosts($invoice);
                 self::syncCOGAfterForInvoiceItems($invoice);
             });
         }
@@ -672,7 +666,6 @@ class InvoiceService
                 ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
                 $invoice->status = InvoiceStatus::UNAPPROVED;
                 CostOfGoodsService::updateProductsAverageCost($invoice);
-                ProductService::updateWarehouseAverageCosts($invoice);
 
                 if ($invoice->document_id) {
                     DocumentService::deleteDocument($invoice->document_id);
@@ -1105,9 +1098,7 @@ class InvoiceService
         self::syncInvoiceItems($invoice, self::itemsFormatterForSyncingInvoiceItems($invoice));
         $invoice->load('items.itemable');
         CostOfGoodsService::updateProductsAverageCost($invoice);
-        if ($legacySale === null) {
-            ProductService::updateWarehouseAverageCosts($invoice);
-        } else {
+        if ($legacySale !== null) {
             // Reconcile the sale and cancellation together, including when the selected warehouse is empty.
             ProductService::assignWarehouseToLegacySale($legacySale, $invoice);
         }
@@ -1134,7 +1125,6 @@ class InvoiceService
         }
         ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
         CostOfGoodsService::updateProductsAverageCost($invoice, $reversedDocumentId);
-        ProductService::updateWarehouseAverageCosts($invoice);
         self::shiftLaterSellSnapshots($invoice, false);
     }
 

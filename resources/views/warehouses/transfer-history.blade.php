@@ -70,7 +70,6 @@
                             <th>{{ __('From warehouse') }}</th>
                             <th>{{ __('To warehouse') }}</th>
                             <th>{{ __('Quantity') }}</th>
-                            <th>{{ __('Unit') }}</th>
                             <th>{{ __('User') }}</th>
                             <th>{{ __('Description') }}</th>
                             <th>{{ __('Actions') }}</th>
@@ -90,7 +89,6 @@
                                 <td>{{ $transfer->fromWarehouse?->name ?: '—' }}</td>
                                 <td>{{ $transfer->toWarehouse?->name ?: '—' }}</td>
                                 <td>{{ formatNumber($transfer->quantity) }}</td>
-                                <td>{{ formatNumber($transfer->unit_cost) }}</td>
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
                                 <td>
@@ -105,7 +103,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
+                                <td colspan="8" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
                             </tr>
                         @endforelse
                     </tbody>

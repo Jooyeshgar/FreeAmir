@@ -4278,7 +4278,7 @@
     "This invoice cannot be unapproved after subsequent stock movements for this product.": "به دلیل گردش بعدی این کالا در انبار، لغو تأیید این فاکتور ممکن نیست.",
     "The unit cost must preserve the value of the remaining stock.": "بهای واحد باید ارزش موجودی باقیمانده را حفظ کند.",
     "Average cost rounding may cause a small difference in inventory value.": "گرد کردن بهای میانگین ممکن است اختلاف اندکی در ارزش موجودی ایجاد کند.",
-    "Edit this draft to confirm its unit cost because the warehouse average has changed.": "به دلیل تغییر بهای میانگین انبار، پیش‌نویس را ویرایش و بهای واحد را تأیید کنید.",
+    "Edit this draft to confirm its unit cost because the product average has changed.": "به دلیل تغییر بهای میانگین کالا، پیش‌نویس را ویرایش و بهای واحد را تأیید کنید.",
     "The original warehouse costs are unavailable for this transfer.": "بهای اولیه موجودی انبارها برای این انتقال در دسترس نیست.",
     "Broken": "خراب شده",
     "Defective": "معیوب شدن",

@@ -75,8 +75,8 @@ class InventoryTurnoverReportTest extends TestCase
             'name' => 'Widget',
         ]);
         $this->product->warehouses()->attach([
-            $this->mainWarehouse->id => ['quantity' => 0, 'average_cost' => 0],
-            $this->otherWarehouse->id => ['quantity' => 0, 'average_cost' => 0],
+            $this->mainWarehouse->id => ['quantity' => 0],
+            $this->otherWarehouse->id => ['quantity' => 0],
         ]);
     }
 

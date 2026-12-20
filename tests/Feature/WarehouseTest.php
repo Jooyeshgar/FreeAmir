@@ -20,6 +20,7 @@ use App\Services\WarehouseService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -104,7 +105,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $warehouse->id,
             'product_id' => $product->id,
             'quantity' => 12,
-            'average_cost' => 100,
         ]);
 
         $this->get(route('warehouses.index', ['name' => 'Central']))->assertOk()->assertSee('Central Warehouse')->assertDontSee('Branch Warehouse');
@@ -122,7 +122,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $warehouse->id,
             'product_id' => $product->id,
             'quantity' => 1,
-            'average_cost' => 100,
         ]);
 
         $this->get(route('warehouses.index'))->assertOk()->assertSee(__('A warehouse with stock cannot be deleted.'));
@@ -140,7 +139,6 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $source->id,
             'to_warehouse_id' => $destination->id,
             'quantity' => 1,
-            'unit_cost' => 100,
             'transferred_by' => $this->user->id,
             'transferred_at' => now()->toDateString(),
         ]);
@@ -160,7 +158,6 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $source->id,
             'to_warehouse_id' => $destination->id,
             'quantity' => 1,
-            'unit_cost' => 100,
             'transferred_by' => $this->user->id,
             'transferred_at' => now()->toDateString(),
         ]);
@@ -184,7 +181,6 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $source->id,
             'to_warehouse_id' => $destination->id,
             'quantity' => 2,
-            'unit_cost' => 100,
             'transferred_by' => $this->user->id,
             'transferred_at' => Carbon::yesterday()->toDateString(),
         ]);
@@ -194,7 +190,6 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $otherSource->id,
             'to_warehouse_id' => $otherDestination->id,
             'quantity' => 3,
-            'unit_cost' => 200,
             'transferred_by' => $this->user->id,
             'transferred_at' => Carbon::yesterday()->toDateString(),
         ]);
@@ -223,7 +218,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 10,
-            'average_cost' => 125,
         ]);
 
         $this->post(route('warehouses.transfer.store'), [
@@ -243,7 +237,7 @@ class WarehouseTest extends TestCase
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee('Transferred Product')->assertSee($this->user->name);
     }
 
-    public function test_delete_transfer_restores_both_warehouse_quantities_and_costs(): void
+    public function test_delete_transfer_restores_both_warehouse_quantities(): void
     {
         $this->user->revokePermissionTo('warehouses.destroy');
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
@@ -255,7 +249,7 @@ class WarehouseTest extends TestCase
         $destinationStock = $this->recordOpeningStock($product, $destination, 1, 80);
         $productCost = $product->fresh()->average_cost;
         $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
-        $this->assertEquals([3, 93.33], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+        $this->assertEquals(3, $destinationStock->fresh()->quantity);
         $this->assertDatabaseCount('inventory_adjustments', 0);
         $this->assertDatabaseCount('invoices', 2);
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee(route('warehouses.transfer-destroy', $transfer));
@@ -263,8 +257,8 @@ class WarehouseTest extends TestCase
         $this->from(route('warehouses.transfer-history'))->delete(route('warehouses.transfer-destroy', $transfer))
             ->assertRedirect(route('warehouses.transfer-history'))->assertSessionHasNoErrors();
         $this->assertModelMissing($transfer);
-        $this->assertEquals([5, 100], [$sourceStock->fresh()->quantity, $sourceStock->fresh()->average_cost]);
-        $this->assertEquals([1, 80], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+        $this->assertEquals(5, $sourceStock->fresh()->quantity);
+        $this->assertEquals(1, $destinationStock->fresh()->quantity);
         $this->assertEquals(6, $product->fresh()->quantity);
         $this->assertEquals($productCost, $product->fresh()->average_cost);
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertNotFound();
@@ -275,7 +269,7 @@ class WarehouseTest extends TestCase
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 5, 'average_cost' => 100]);
-        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5, 'average_cost' => 100]);
+        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5]);
         $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertDontSee(route('warehouses.transfer-destroy', $transfer));
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertForbidden();
@@ -312,7 +306,7 @@ class WarehouseTest extends TestCase
         $this->assertEquals(4, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
     }
 
-    public function test_legacy_transfer_can_be_deleted_using_its_recorded_unit_cost(): void
+    public function test_legacy_transfer_can_be_deleted_using_its_recorded_quantity(): void
     {
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
 
@@ -322,15 +316,15 @@ class WarehouseTest extends TestCase
         $sourceStock = $this->recordOpeningStock($product, $source, 5, 100);
         $destinationStock = $this->recordOpeningStock($product, $destination, 2, 200);
         $sourceStock->update(['quantity' => 3]);
-        $destinationStock->update(['quantity' => 4, 'average_cost' => 150]);
+        $destinationStock->update(['quantity' => 4]);
         $transfer = WarehouseTransfer::create([
             'product_id' => $product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
-            'quantity' => 2, 'unit_cost' => 100, 'transferred_at' => now()->toDateString(),
+            'quantity' => 2, 'transferred_at' => now()->toDateString(),
         ]);
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
         $this->assertModelMissing($transfer);
-        $this->assertEquals([5, 100], [$sourceStock->fresh()->quantity, $sourceStock->fresh()->average_cost]);
-        $this->assertEquals([2, 200], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
+        $this->assertEquals(5, $sourceStock->fresh()->quantity);
+        $this->assertEquals(2, $destinationStock->fresh()->quantity);
     }
 
     public function test_transfer_form_can_save_and_start_another_transfer(): void
@@ -346,7 +340,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 10,
-            'average_cost' => 125,
         ]);
 
         $this->get(route('warehouses.transfer'))
@@ -447,13 +440,11 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 7,
-            'average_cost' => 90,
         ]);
         WarehouseProductStock::create([
             'warehouse_id' => $newDefault->id,
             'product_id' => $product->id,
             'quantity' => 5,
-            'average_cost' => 110,
         ]);
 
         app(ProductService::class)->update($product, [
@@ -482,7 +473,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 5,
-            'average_cost' => 100,
         ]);
 
         $queries = [];
@@ -525,7 +515,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $warehouse->id,
             'product_id' => $product->id,
             'quantity' => 3,
-            'average_cost' => 100,
         ]);
         WarehouseTransfer::create([
             'fiscal_year_id' => $this->fiscalYearId,
@@ -533,7 +522,6 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $warehouse->id,
             'to_warehouse_id' => $destination->id,
             'quantity' => 1,
-            'unit_cost' => 100,
             'transferred_at' => now()->toDateString(),
         ]);
 
@@ -562,7 +550,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 5,
-            'average_cost' => 100,
         ]);
 
         $this->get(route('warehouses.show', $source))
@@ -585,7 +572,7 @@ class WarehouseTest extends TestCase
             ->assertSee('disabled: true', false);
     }
 
-    public function test_transfer_falls_back_to_product_average_cost_when_source_stock_average_cost_is_zero(): void
+    public function test_transfer_moves_only_quantities(): void
     {
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
@@ -598,7 +585,6 @@ class WarehouseTest extends TestCase
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 10,
-            'average_cost' => 0,
         ]);
 
         $this->post(route('warehouses.transfer.store'), [
@@ -613,22 +599,26 @@ class WarehouseTest extends TestCase
             'from_warehouse_id' => $source->id,
             'to_warehouse_id' => $destination->id,
             'quantity' => 4,
-            'unit_cost' => 150,
         ]);
 
         $this->assertDatabaseHas('warehouse_product_stocks', [
             'warehouse_id' => $source->id,
             'product_id' => $product->id,
             'quantity' => 6,
-            'average_cost' => 150,
         ]);
 
         $this->assertDatabaseHas('warehouse_product_stocks', [
             'warehouse_id' => $destination->id,
             'product_id' => $product->id,
             'quantity' => 4,
-            'average_cost' => 150,
         ]);
+        $this->assertEquals(150, $product->fresh()->average_cost);
+        $this->assertFalse(Schema::hasColumn('warehouse_product_stocks', 'average_cost'));
+        $this->assertFalse(Schema::hasColumn('warehouse_transfers', 'unit_cost'));
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.show']));
+        $this->get(route('warehouses.index'))->assertOk()->assertDontSee(__('Sum Warehouse products average cost'));
+        $this->get(route('warehouses.show', $destination))->assertOk()->assertDontSee(__('Average Cost'));
+        $this->get(route('warehouses.transfer-history'))->assertOk()->assertDontSee('<th>'.e(__('Unit')).'</th>', false);
     }
 
     public function test_assign_warehouse_links_unlinked_product_with_zero_stock(): void
@@ -670,7 +660,7 @@ class WarehouseTest extends TestCase
         $linked = $this->makeWarehouse();
         $other = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId]);
-        WarehouseProductStock::create(['warehouse_id' => $linked->id, 'product_id' => $product->id, 'quantity' => 5, 'average_cost' => 10]);
+        WarehouseProductStock::create(['warehouse_id' => $linked->id, 'product_id' => $product->id, 'quantity' => 5]);
 
         $this->post(route('products.assign-warehouse', $product), ['warehouse_id' => $other->id])
             ->assertSessionHasErrors('warehouse_id');

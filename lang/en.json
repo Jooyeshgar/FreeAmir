@@ -4282,7 +4282,7 @@
     "This invoice cannot be unapproved after subsequent stock movements for this product.": "This invoice cannot be unapproved after subsequent stock movements for this product.",
     "The unit cost must preserve the value of the remaining stock.": "The unit cost must preserve the value of the remaining stock.",
     "Average cost rounding may cause a small difference in inventory value.": "Average cost rounding may cause a small difference in inventory value.",
-    "Edit this draft to confirm its unit cost because the warehouse average has changed.": "Edit this draft to confirm its unit cost because the warehouse average has changed.",
+    "Edit this draft to confirm its unit cost because the product average has changed.": "Edit this draft to confirm its unit cost because the product average has changed.",
     "The original warehouse costs are unavailable for this transfer.": "The original warehouse costs are unavailable for this transfer.",
     "The adjustment date must follow subsequent warehouse transfers.": "The adjustment date must follow subsequent warehouse transfers.",
     "Defective": "Defective",
