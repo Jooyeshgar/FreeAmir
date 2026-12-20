@@ -189,6 +189,39 @@ class InvoiceActivationTest extends TestCase
         $this->assertEquals(6, $product->fresh()->quantity);
     }
 
+    public function test_approved_invoice_document_number_can_be_changed_without_reposting(): void
+    {
+        $product = $this->createProduct(['quantity' => 10, 'average_cost' => 100]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $document = $invoice->document;
+        $transactions = $document->transactions()->get()->modelKeys();
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 2, 150);
+        $payload['title'] = $invoice->title;
+        $payload['document_number'] = 99999;
+
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->assertSame($document->id, $invoice->fresh()->document_id);
+        $this->assertEquals(99999, $document->fresh()->number);
+        $this->assertSame($transactions, $document->transactions()->get()->modelKeys());
+        $this->assertEquals(8, $product->fresh()->quantity);
+        $this->assertEquals(100, $product->fresh()->average_cost);
+
+        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasErrors('invoice');
+    }
+
+    public function test_web_invoice_edit_requires_a_version(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 2, 150);
+        unset($payload['edit_version']);
+        $before = $invoice->fresh()->getRawOriginal();
+
+        $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), $payload)->assertSessionHasErrors('edit_version');
+        $this->assertSame($before, $invoice->fresh()->getRawOriginal());
+        $this->get(route('invoices.edit', $invoice))->assertOk()->assertSee('name="edit_version" value=""', false);
+    }
+
     public function test_approved_financial_edit_warns_when_oversell_is_allowed(): void
     {
         $product = $this->createProduct(['quantity' => 5, 'average_cost' => 100, 'oversell' => true]);
@@ -1455,6 +1488,7 @@ class InvoiceActivationTest extends TestCase
             'invoice_type' => $invoice->invoice_type->valueName(),
             'customer_id' => $invoice->customer_id,
             'invoice_id' => $invoice->id,
+            'edit_version' => InvoiceService::editVersion($invoice->fresh()),
             'document_number' => $invoice->document?->number,
             'invoice_number' => $invoice->number,
             'returned_invoice_id' => $invoice->returned_invoice_id,

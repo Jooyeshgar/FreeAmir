@@ -17,12 +17,14 @@ use App\Models\User;
 use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
 use App\Services\InvoiceService;
+use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Helpers\InvoiceTestHelper;
@@ -215,6 +217,61 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertNotNull($postedDocumentId);
         $this->assertSame($postedDocumentId, $invoice->fresh()->document_id);
         $this->assertEqualsWithDelta(73, $this->product->fresh()->quantity, 0.001);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_mcp_approval_observes_an_overlapping_web_posting(bool $sameInvoice): void
+    {
+        $firstInvoice = $this->buy([$this->productItem($this->product, 5, 200)], false)['invoice'];
+        $secondInvoice = $sameInvoice ? $firstInvoice : $this->buy([$this->productItem($this->product, 7, 300)], false)['invoice'];
+        $this->user->givePermissionTo(Permission::findOrCreate('api.access'), Permission::findOrCreate('invoices.approve'));
+        $token = $this->user->createToken('Approver', ['invoices.approve'])->plainTextToken;
+        $first = DB::connection();
+        $second = DB::connection('conflicts');
+        $first->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        $second->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $documentCount = Document::count();
+        $postedDocumentId = null;
+
+        // The web posting commits just as MCP attempts to acquire its first scope lock.
+        // If MCP has already locked the invoice or opened a read snapshot, this exposes the inversion or stale read.
+        $second->beforeExecuting(function (string $query, array $bindings, Connection $connection) use ($first, $firstInvoice, &$postedDocumentId): void {
+            if ($postedDocumentId !== null || ! in_array('operation_lock_external_reference', $bindings, true)) {
+                return;
+            }
+            DB::usingConnection($first->getName(), function () use ($firstInvoice, &$postedDocumentId): void {
+                app(InvoiceService::class)->changeInvoiceStatus($firstInvoice->fresh(), 'approved', $this->user);
+                $postedDocumentId = $firstInvoice->fresh()->document_id;
+            });
+        });
+
+        $response = DB::usingConnection('conflicts', fn () => $this->withToken($token)->postJson('/api/mcp', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => ['name' => 'approve_invoice', 'arguments' => [
+                'fiscal_year_id' => $this->fiscalYearId,
+                'invoice_id' => $secondInvoice->id,
+                'confirm' => true,
+            ]],
+        ])->assertOk());
+
+        $this->assertNotNull($postedDocumentId);
+        $this->assertSame($postedDocumentId, $firstInvoice->fresh()->document_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $secondInvoice->fresh()->status);
+        if ($sameInvoice) {
+            $response->assertJsonPath('result.isError', true);
+            $this->assertSame($documentCount + 1, Document::count());
+            $this->assertEqualsWithDelta(73, $this->product->fresh()->quantity, 0.001);
+            $this->assertEqualsWithDelta((68 * 100 + 5 * 200) / 73, $this->product->fresh()->average_cost, 0.01);
+        } else {
+            $this->assertNotSame(true, $response->json('result.isError'));
+            $this->assertSame($documentCount + 2, Document::count());
+            $this->assertEqualsWithDelta(80, $this->product->fresh()->quantity, 0.001);
+            $this->assertEqualsWithDelta((68 * 100 + 5 * 200 + 7 * 300) / 80, $this->product->fresh()->average_cost, 0.01);
+        }
+        $this->assertEqualsWithDelta($this->product->fresh()->quantity, $this->product->warehouseStocks()->sole()->quantity, 0.001);
     }
 
     public function test_posting_lock_blocks_same_year_but_allows_another_fiscal_year(): void

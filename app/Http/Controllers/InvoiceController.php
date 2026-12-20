@@ -29,6 +29,7 @@ use App\Services\GroupActionService;
 use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use App\Services\MoadianService;
+use App\Services\OnboardingService;
 use App\Services\PaymentService;
 use App\Services\ReportExportService;
 use Closure;
@@ -334,7 +335,7 @@ class InvoiceController extends Controller
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
             : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
 
-        if ($returnTo = \App\Services\OnboardingService::safeReturnUrl($request->input('return_to'))) {
+        if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
             return redirect($returnTo)->with($msgType, $msg);
         }
 
@@ -579,7 +580,10 @@ class InvoiceController extends Controller
                 $validated['title'] ?? null,
                 $confirmed,
                 (int) $validated['warehouse_id'],
-                $request->validate(['edit_version' => ['nullable', 'string', 'size:64']])['edit_version'] ?? null,
+                $request->validate(
+                    ['edit_version' => ['required', 'string', 'size:64']],
+                    ['edit_version.required' => __('The invoice has changed. Reload it before editing.')],
+                )['edit_version'],
             );
 
             if ($warning !== null) {
@@ -613,7 +617,10 @@ class InvoiceController extends Controller
         $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
         $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApproved());
 
-        $editVersion = $request->validate(['edit_version' => ['nullable', 'string', 'size:64']])['edit_version'] ?? null;
+        $editVersion = $request->validate(
+            ['edit_version' => ['required', 'string', 'size:64']],
+            ['edit_version.required' => __('The invoice has changed. Reload it before editing.')],
+        )['edit_version'];
         $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian, $editVersion, $request->user()->can('invoices.approve') || $canEditSentToMoadian);
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
@@ -628,7 +635,7 @@ class InvoiceController extends Controller
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
             : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
 
-        if ($returnTo = \App\Services\OnboardingService::safeReturnUrl($request->input('return_to'))) {
+        if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
             return redirect($returnTo)->with($msgType, $msg);
         }
 

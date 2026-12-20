@@ -409,9 +409,13 @@ class InvoiceService
 
     public static function editVersion(Invoice $invoice): string
     {
+        // Hash the same data displayed by the edit form when its relations are already loaded.
+        $invoice->loadMissing('document', 'items');
+
         return hash('sha256', json_encode([
             $invoice->getRawOriginal(),
-            $invoice->items()->orderBy('id')->get()->map(fn (InvoiceItem $item) => $item->getRawOriginal())->all(),
+            $invoice->document?->getRawOriginal('number'),
+            $invoice->items->sortBy('id')->values()->map(fn (InvoiceItem $item) => $item->getRawOriginal())->all(),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -449,6 +453,9 @@ class InvoiceService
             $invoice->load('items');
             $replacement = clone $invoice;
             $replacement->fill($invoiceData);
+            $documentNumber = $invoiceData['document_number'] ?? null;
+            $documentNumberChanged = $documentNumber !== null
+                && InvoiceNumberService::decimalNumber($documentNumber) !== InvoiceNumberService::decimalNumber($invoice->document?->number ?? 0);
             $financialChange = $replacement->date->ne($invoice->date)
                 || (float) $replacement->number !== (float) $invoice->number
                 || (int) $replacement->customer_id !== (int) $invoice->customer_id
@@ -457,12 +464,25 @@ class InvoiceService
                 || (float) $replacement->subtraction !== (float) $invoice->subtraction
                 || self::financialItems(self::itemsFormatterForSyncingInvoiceItems($invoice)) !== self::financialItems($items);
 
-            if (! $financialChange) {
-                return self::updateInvoiceMetadata($invoice, $invoiceData, $items, $extensionPersister);
+            if (($financialChange || $documentNumberChanged) && ! $allowApprovedFinancialEdit) {
+                throw ValidationException::withMessages(['invoice' => __('Financial edits to approved invoices require approval permission.')]);
             }
 
-            if (! $allowApprovedFinancialEdit) {
-                throw ValidationException::withMessages(['invoice' => __('Financial edits to approved invoices require approval permission.')]);
+            if ($documentNumberChanged) {
+                if (Document::where('number', $documentNumber)->whereKeyNot($invoice->document_id)->exists()) {
+                    throw ValidationException::withMessages(['document_number' => trans('validation.unique', ['attribute' => __('Document Number')])]);
+                }
+                if ($invoice->document === null) {
+                    throw ValidationException::withMessages(['document_number' => __('The invoice has changed. Reload it before editing.')]);
+                }
+            }
+
+            if (! $financialChange) {
+                if ($documentNumberChanged) {
+                    $invoice->document->update(['number' => $documentNumber]);
+                }
+
+                return self::updateInvoiceMetadata($invoice, $invoiceData, $items, $extensionPersister);
             }
 
             if ($invoice->ancillaryCosts()->where('status', InvoiceStatus::APPROVED)->exists()) {
@@ -537,6 +557,9 @@ class InvoiceService
             }
 
             $existingDocument = $canEditSentToMoadian ? $invoice->document : null;
+            if ($existingDocument !== null && $documentNumberChanged) {
+                $existingDocument->update(['number' => $documentNumber]);
+            }
             if ($invoice->document_id && $existingDocument === null) {
                 DocumentService::deleteDocument($invoice->document_id);
                 $invoice->document_id = null;
@@ -555,7 +578,7 @@ class InvoiceService
                 ProductService::replaceSalesReturnStock($originalReturn, $invoice);
             }
 
-            $createdDocument = self::createDocumentFromInvoiceItems(auth()->user(), $invoice, existingDocument: $existingDocument);
+            $createdDocument = self::createDocumentFromInvoiceItems(auth()->user(), $invoice, existingDocument: $existingDocument, documentNumber: $invoiceData['document_number'] ?? null);
             $invoice->update([
                 ...$invoiceData,
                 'status' => $originalStatus,

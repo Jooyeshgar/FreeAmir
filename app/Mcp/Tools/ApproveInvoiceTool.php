@@ -52,8 +52,13 @@ class ApproveInvoiceTool extends AccountingTool
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
 
-        // Keep the invoice locked from the eligibility checks through posting.
-        return DB::transaction(fn (): Response => $this->approve($arguments, $fiscalYear));
+        // Match the posting lock order before any invoice or inventory reads.
+        return DB::transaction(function () use ($arguments, $fiscalYear): Response {
+            InvoiceService::lockExternalReferenceScope($fiscalYear->id);
+            InvoiceService::lockInventoryPostingScope($fiscalYear->id);
+
+            return $this->approve($arguments, $fiscalYear);
+        }, 5);
     }
 
     private function approve(array $arguments, FiscalYear $fiscalYear): Response

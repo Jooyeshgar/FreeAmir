@@ -291,7 +291,7 @@ class InvoicePaymentTest extends TestCase
             ]],
         ];
 
-        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', $invoice), ['edit_version' => InvoiceService::editVersion($invoice->fresh())] + $payload)->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
         $this->assertSame($original, $payment->fresh()->getRawOriginal());
@@ -317,7 +317,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::PARTIALLY_PAID->value.'"', false);
 
-        $this->put(route('invoices.update', $invoice), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', $invoice), [...$payload, 'edit_version' => InvoiceService::editVersion($invoice->fresh()), 'approve' => 1])->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->fresh()->status);
         $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
         $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
@@ -368,7 +368,7 @@ class InvoicePaymentTest extends TestCase
                 'title' => 'Edited void invoice',
             ];
 
-            $this->put(route('invoices.update', $invoice), $voidEdit)
+            $this->put(route('invoices.update', $invoice), ['edit_version' => InvoiceService::editVersion($invoice->fresh())] + $voidEdit)
                 ->assertRedirect(route('invoices.show', $invoice))
                 ->assertSessionHasNoErrors();
             $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
@@ -376,7 +376,7 @@ class InvoicePaymentTest extends TestCase
             $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
             $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
 
-            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
+            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'edit_version' => InvoiceService::editVersion($invoice->fresh()), 'title' => 'Approved void invoice', 'approve' => '1'])
                 ->assertRedirect(route('invoices.show', $invoice));
             if (! $invoice->fresh()->status->isApproved()) {
                 $approvalResponse->assertSessionHas('confirm_invoice_status_change', true);

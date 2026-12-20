@@ -15,6 +15,7 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\InvoiceNumberService;
+use App\Services\InvoiceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -372,7 +373,10 @@ class InvoiceNumberSortingTest extends TestCase
         }
         $invoice = $this->invoice(InvoiceType::BUY, 8, '2026-06-05');
         $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
-        $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
+        $payload = $this->servicePurchasePayload() + [
+            'invoice_id' => $invoice->id,
+            'edit_version' => InvoiceService::editVersion($invoice->fresh()),
+        ];
         $editUrl = route('invoices.edit', $invoice);
 
         $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), $payload)
@@ -428,6 +432,7 @@ class InvoiceNumberSortingTest extends TestCase
         $editUrl = route('invoices.edit', $invoice);
 
         $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), [
+            'edit_version' => InvoiceService::editVersion($invoice->fresh()),
             'invoice_id' => $invoice->id,
             'invoice_type' => 'sell',
             'invoice_number' => 8,

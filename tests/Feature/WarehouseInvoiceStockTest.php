@@ -565,7 +565,7 @@ class WarehouseInvoiceStockTest extends TestCase
             $invoice->update(['warehouse_id' => $this->mainWarehouse->id]);
             $payload['invoice_id'] = $invoice->id;
             $payload['title'] = 'Updated service invoice';
-            $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+            $this->put(route('invoices.update', $invoice), ['edit_version' => InvoiceService::editVersion($invoice->fresh())] + $payload)->assertSessionHasNoErrors();
 
             $invoice->refresh();
             $this->assertSame('Updated service invoice', $invoice->title);
