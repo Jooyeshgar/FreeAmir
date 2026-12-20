@@ -235,12 +235,14 @@ class FiscalYearOverviewService
 
             $balance = (float) Transaction::query()
                 ->join('documents', 'documents.id', '=', 'transactions.document_id')
+                ->where('documents.fiscal_year_id', getActiveFiscalYear())
+                ->whereNotNull('documents.approved_at')
                 ->whereIn('transactions.subject_id', $subjectIds)
                 ->when($startDate, fn ($query, string $date) => $query->where('documents.date', '>=', $date))
                 ->when($endDate, fn ($query, string $date) => $query->where('documents.date', '<=', $date))
                 ->sum('transactions.value');
 
-            if ($balance === 0) {
+            if ($balance === 0.0) {
                 continue;
             }
 

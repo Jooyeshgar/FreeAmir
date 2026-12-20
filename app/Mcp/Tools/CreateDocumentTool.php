@@ -87,7 +87,6 @@ class CreateDocumentTool extends AccountingTool
                 'debit' => $row['debit'],
                 'credit' => $row['credit'],
                 'desc' => $row['desc'],
-                'transaction_id' => 0,
             ], $rows),
         ]);
 

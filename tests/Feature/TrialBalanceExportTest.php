@@ -235,7 +235,7 @@ class TrialBalanceExportTest extends TestCase
         $this->transaction($subjectId, 1, $fiscalStart->copy()->subDay()->toDateString(), -11);
         $this->transaction($subjectId, 4, $fiscalStart->copy()->subDay()->toDateString(), -111);
         $this->transaction($subjectId, 2, $fiscalStart->copy()->addDay()->toDateString(), -22);
-        $this->transaction($subjectId, 5, $fiscalStart->copy()->addDay()->toDateString(), -222);
+        $this->transaction($subjectId, 5, $fiscalEnd->toDateString(), -222);
         $this->transaction($subjectId, 6, $fiscalEnd->copy()->addDay()->toDateString(), -333);
 
         $html = $this->get(route('reports.trial-balance'));

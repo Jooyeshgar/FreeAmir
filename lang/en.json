@@ -651,6 +651,8 @@
     "Cannot delete subject with children": "Cannot delete subject with children",
     "Cannot delete subject with monthly budgets": "Cannot delete subject with monthly budgets",
     "Cannot delete subject with relationships": "Cannot delete subject with relationships",
+    "Cannot delete a bank with bank accounts.": "Cannot delete a bank with bank accounts.",
+    "Cannot delete a bank account with related records.": "Cannot delete a bank account with related records.",
     "Cannot delete subject with transactions": "Cannot delete subject with transactions",
     "Cannot delete this document because it is approved": "Cannot delete this document because it is approved",
     "Cannot delete this document because it is approved.": "Cannot delete this document because it is approved.",
