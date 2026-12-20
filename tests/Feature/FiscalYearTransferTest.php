@@ -1355,7 +1355,6 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(0, $newCost->document->transactions()->sum('value'));
         $this->assertEquals(300, $targetProduct->fresh()->average_cost);
         $this->assertEquals(300, $copy->items()->sole()->cog_after);
-        $this->assertEquals(300, $targetProduct->warehouseStocks()->where('warehouse_id', $targetWarehouse->id)->sole()->average_cost);
     }
 
     public function test_invoice_transfer_creates_missing_warehouse_and_starts_new_product_at_zero_stock_and_cost(): void
@@ -1383,7 +1382,6 @@ class FiscalYearTransferTest extends TestCase
         $this->assertSame($targetWarehouse->id, $copy->warehouse_id);
         $stock = $targetWarehouse->stocks()->sole();
         $this->assertEquals(2, $stock->quantity);
-        $this->assertEquals(50, $stock->average_cost);
         $this->assertEquals(2, $stock->product->quantity);
         $this->assertEquals(50, $stock->product->average_cost);
         $this->assertEquals(40, $product->quantity);
@@ -1440,7 +1438,6 @@ class FiscalYearTransferTest extends TestCase
         $sourceProduct = $invoice->items()->sole()->itemable;
         $sourceProduct->update(['average_cost' => 100, 'quantity' => 10]);
         $product->update(['average_cost' => 130]);
-        $product->warehouseStocks()->update(['average_cost' => 130]);
         $sourceDocument = $this->makeDocument($this->source, [
             [$this->makeSubject($this->source, 'source-cogs', 'Source cost'), -200],
             [$this->makeSubject($this->source, 'source-stock', 'Source inventory'), 200],
@@ -1496,7 +1493,6 @@ class FiscalYearTransferTest extends TestCase
         $this->assertEquals(0, Document::count());
         $this->assertEquals(30, $product->fresh()->quantity);
         $this->assertEquals(1, $warehouse->stocks()->sole()->quantity);
-        $this->assertEquals(35, $warehouse->stocks()->sole()->average_cost);
         $this->assertEquals(35, $product->fresh()->average_cost);
         $this->assertEquals(0, $copy->items()->sole()->cog_after);
         $this->assertEquals(0, app(PaymentService::class)->paidAmount($copy));
@@ -1876,8 +1872,8 @@ class FiscalYearTransferTest extends TestCase
             'quantity' => 30,
         ]);
 
-        WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $warehouse->id, 'quantity' => 10, 'average_cost' => 35]);
-        $otherStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $otherWarehouse->id, 'quantity' => 20, 'average_cost' => 35]);
+        WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $warehouse->id, 'quantity' => 10]);
+        $otherStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $otherWarehouse->id, 'quantity' => 20]);
 
         $invoice = $this->makeInvoice($this->source, [
             'number' => $number,

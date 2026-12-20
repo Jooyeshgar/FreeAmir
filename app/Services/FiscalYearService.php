@@ -2195,7 +2195,7 @@ class FiscalYearService
             }
 
             $stock = new WarehouseProductStock;
-            $stock->fill(collect($stockData)->except(['id', 'warehouse_id', 'product_id'])->toArray());
+            $stock->fill(collect($stockData)->except(['id', 'warehouse_id', 'product_id', 'average_cost'])->toArray());
             $stock->warehouse_id = $warehouseMapping[$oldWarehouseId];
             $stock->product_id = $productMapping[$oldProductId];
             $stock->save();
@@ -2213,7 +2213,7 @@ class FiscalYearService
             }
 
             $transfer = new WarehouseTransfer;
-            $transfer->fill(collect($transferData)->except(['id', 'fiscal_year_id', 'product_id', 'from_warehouse_id', 'to_warehouse_id', 'transferred_by'])->toArray());
+            $transfer->fill(collect($transferData)->except(['id', 'fiscal_year_id', 'product_id', 'from_warehouse_id', 'to_warehouse_id', 'transferred_by', 'unit_cost'])->toArray());
             $transfer->fiscal_year_id = $targetYearId;
             $transfer->product_id = $productMapping[$oldProductId];
             $transfer->from_warehouse_id = $warehouseMapping[$oldFromWarehouseId];

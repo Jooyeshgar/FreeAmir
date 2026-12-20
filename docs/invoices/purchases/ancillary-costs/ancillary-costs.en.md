@@ -72,7 +72,7 @@ Saving without approval does not create an approved accounting document. Approva
 - Debits each product's inventory subject for its cost share.
 - Debits the purchase VAT subject for the cost's VAT, if any.
 - Credits the cost counterparty for the total including VAT.
-- Updates product average cost and related warehouse inventory cost. Approval does not record payment.
+- Updates product average cost. Approval does not record payment.
 
 Unapprove an approved cost before editing or deleting it. Unapproving removes its accounting document and reverses its effect on cost calculations; you can then correct shares and approve again.
 

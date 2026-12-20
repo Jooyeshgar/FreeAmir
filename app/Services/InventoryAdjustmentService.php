@@ -30,61 +30,19 @@ class InventoryAdjustmentService
     public function hasValuationRoundingDifference(Invoice $invoice): bool
     {
         $lines = $invoice->inventoryAdjustments()->with('product')->get();
-        $warehouseStocks = WarehouseProductStock::query()
-            ->whereIn('product_id', $lines->pluck('product_id')->unique())
-            ->get()
-            ->keyBy(fn (WarehouseProductStock $stock) => $stock->product_id.':'.$stock->warehouse_id);
-        $damagedWarehouseId = Warehouse::query()
-            ->where('fiscal_year_id', $invoice->fiscal_year_id)
-            ->where('code', 'DAMAGED')
-            ->value('id');
-
         foreach ($lines as $line) {
+            if ($line->destination !== InventoryAdjustmentReason::LOSS || ! $line->product) {
+                continue;
+            }
+
             $product = $line->product;
-            if (! $product) {
-                continue;
-            }
-
             $quantity = (float) $line->quantity;
-            $source = $warehouseStocks->get($product->id.':'.$line->warehouse_id);
-            $sourceQuantity = (float) ($source?->quantity ?? 0);
-            $sourceAverage = (float) ($source?->average_cost ?? $product->average_cost ?? 0);
+            $average = (float) $product->average_cost;
             $unitCost = $line->manual_unit_cost === true
-                ? (float) ($line->unit_cost ?? 0)
-                : $sourceAverage;
-            $sourceValueAfter = round($sourceQuantity * $sourceAverage, 2) - round($quantity * $unitCost, 2);
-
-            if (abs(WarehouseService::stockValueRoundingDifference($sourceQuantity - $quantity, $sourceValueAfter)) >= 0.005) {
-                return true;
-            }
-
-            if ($line->destination === InventoryAdjustmentReason::LOSS) {
-                $productQuantity = (float) $product->quantity;
-                $productAverage = (float) ($line->product_cost_before ?? $product->average_cost ?? 0);
-                $productValueAfter = round($productQuantity * $productAverage, 2) - round($quantity * $unitCost, 2);
-
-                if (abs(WarehouseService::stockValueRoundingDifference($productQuantity - $quantity, $productValueAfter)) >= 0.005) {
-                    return true;
-                }
-
-                continue;
-            }
-
-            $destinationId = $line->destination_warehouse_id;
-            if ($line->destination === InventoryAdjustmentReason::DAMAGED_WAREHOUSE) {
-                $destinationId = $damagedWarehouseId;
-            }
-
-            if (! $destinationId) {
-                continue;
-            }
-
-            $destination = $warehouseStocks->get($product->id.':'.$destinationId);
-            $destinationQuantity = (float) ($destination?->quantity ?? 0);
-            $destinationAverage = (float) ($destination?->average_cost ?? $product->average_cost ?? 0);
-            $destinationValueAfter = round($destinationQuantity * $destinationAverage, 2) + round($quantity * $unitCost, 2);
-
-            if (abs(WarehouseService::stockValueRoundingDifference($destinationQuantity + $quantity, $destinationValueAfter)) >= 0.005) {
+                ? (float) $line->unit_cost
+                : CostOfGoodsService::averageCostOnDate($product, $invoice->date->toDateString());
+            $valueAfter = round((float) $product->quantity * $average, 2) - round($quantity * $unitCost, 2);
+            if (abs(WarehouseService::stockValueRoundingDifference((float) $product->quantity - $quantity, $valueAfter)) >= 0.005) {
                 return true;
             }
         }
@@ -121,8 +79,6 @@ class InventoryAdjustmentService
             ]);
             $rows = array_values($data['transactions']);
             $products = Product::whereKey(array_column($rows, 'product_id'))->get()->keyBy('id');
-            $warehouseCosts = WarehouseProductStock::query()->where('warehouse_id', $data['warehouse_id'])
-                ->whereIn('product_id', $products->keys())->pluck('average_cost', 'product_id');
             $invoice->fill([
                 'warehouse_id' => $data['warehouse_id'],
                 'date' => $data['date'],
@@ -150,7 +106,7 @@ class InventoryAdjustmentService
                 $line->manual_unit_cost = $line->unit_cost !== null;
                 $line->save();
                 $primary ??= $line;
-                $price = (float) ($line->unit_cost ?? $warehouseCosts->get($line->product_id) ?? $products[$line->product_id]->average_cost);
+                $price = (float) ($line->unit_cost ?? CostOfGoodsService::averageCostOnDate($products[$line->product_id], $invoice->date->toDateString()));
                 self::createItem($invoice, $line, $row['desc'] ?? null, $price);
             }
             $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
@@ -340,7 +296,7 @@ class InventoryAdjustmentService
         $stocks = $this->lockStocks($line, $destination->id);
         $source = $stocks->get($line->warehouse_id);
         $target = $stocks->get($destination->id);
-        $this->resolvePostingUnitCost($line, (float) ($source?->average_cost ?? $product->average_cost));
+        $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
 
         $quantity = (float) $line->quantity;
         if (! $source || (float) $source->quantity < $quantity) {
@@ -348,15 +304,11 @@ class InventoryAdjustmentService
         }
         $target ??= WarehouseProductStock::firstOrCreate(
             ['product_id' => $product->id, 'warehouse_id' => $destination->id],
-            ['quantity' => 0, 'average_cost' => $product->average_cost ?? 0],
+            ['quantity' => 0],
         );
-        $unitCost = (float) $line->unit_cost;
-        $source->average_cost = WarehouseService::remainingAverageCost((float) $source->quantity, (float) $source->average_cost, $quantity, $unitCost);
         $source->quantity = (float) $source->quantity - $quantity;
         $source->save();
-        $targetValue = round((float) $target->quantity * (float) $target->average_cost, 2) + round($quantity * $unitCost, 2);
         $target->quantity = (float) $target->quantity + $quantity;
-        $target->average_cost = WarehouseService::roundedAverageCost((float) $target->quantity, $targetValue);
         $target->save();
         $line->destination_warehouse_id = $destination->id;
     }
@@ -375,10 +327,9 @@ class InventoryAdjustmentService
             throw ValidationException::withMessages(['expense_subject_id' => __('Select a valid expense account for this loss.')]);
         }
 
-        $this->resolvePostingUnitCost($line, (float) $stock->average_cost);
+        $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
         $amount = self::lineAmount($line, (float) $line->unit_cost);
         $line->product_cost_before = $product->average_cost ?? 0;
-        $stock->average_cost = WarehouseService::remainingAverageCost((float) $stock->quantity, (float) $stock->average_cost, $quantity, (float) $line->unit_cost);
         $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
@@ -418,7 +369,7 @@ class InventoryAdjustmentService
     private function resolvePostingUnitCost(InventoryAdjustment $line, float $averageCost): void
     {
         if ($line->manual_unit_cost === null && $line->unit_cost !== null && (float) $line->unit_cost !== $averageCost) {
-            throw ValidationException::withMessages(['unit_cost' => __('Edit this draft to confirm its unit cost because the warehouse average has changed.')]);
+            throw ValidationException::withMessages(['unit_cost' => __('Edit this draft to confirm its unit cost because the product average has changed.')]);
         }
 
         if ($line->manual_unit_cost !== true) {

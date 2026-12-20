@@ -165,7 +165,6 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 6);
         $this->assertStock($this->emptyWarehouse, 3);
         $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(100, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
     }
 
     public function test_cost_recalculation_preserves_posting_order(): void
@@ -181,14 +180,12 @@ class WarehouseInvoiceStockTest extends TestCase
         $sell = $this->createInvoice(InvoiceType::SELL, 10, $this->emptyWarehouse, false);
         $this->approve($sell);
 
-        $this->assertEqualsWithDelta(171.43, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
         $this->product->update(['quantity' => 999, 'average_cost' => 999]);
-        $this->product->warehouseStocks()->update(['quantity' => 999, 'average_cost' => 999]);
+        $this->product->warehouseStocks()->update(['quantity' => 999]);
 
         $this->assertEquals(10, ProductService::recalculateQuantity($this->product));
         $this->assertStock($this->mainWarehouse, 6);
         $this->assertStock($this->emptyWarehouse, 4);
-        $this->assertEqualsWithDelta(171.43, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
         $this->assertEqualsWithDelta(150, (float) $this->product->fresh()->average_cost, 0.001);
     }
 
@@ -239,7 +236,7 @@ class WarehouseInvoiceStockTest extends TestCase
 
     public function test_approved_beginning_inventory_replaces_unsupported_stock_updates_cost_and_creates_accounting(): void
     {
-        $this->setStock($this->mainWarehouse, 2, 175);
+        $this->setStock($this->mainWarehouse, 2);
         $this->product->update(['quantity' => 2, 'average_cost' => 125]);
         $documentCount = Document::count();
         $transactionCount = Transaction::count();
@@ -261,7 +258,6 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 5);
         $this->assertEqualsWithDelta(0, (float) $invoice->items->first()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(900, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(900, $this->stockAverageCost($this->mainWarehouse, $this->product), 0.001);
         $this->assertEqualsWithDelta(0, (float) $invoice->document->transactions()->sum('value'), 0.001);
         $this->assertEqualsWithDelta(5, ProductService::recalculateQuantity($this->product->fresh()), 0.001);
         $this->assertStock($this->mainWarehouse, 5);
@@ -277,7 +273,7 @@ class WarehouseInvoiceStockTest extends TestCase
             'quantity' => 0,
             'average_cost' => 240,
         ]);
-        $this->setStock($this->emptyWarehouse, 0, 260, $secondProduct);
+        $this->setStock($this->emptyWarehouse, 0, $secondProduct);
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900);
 
         InvoiceService::updateInvoice(
@@ -300,7 +296,6 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStockForProduct($this->emptyWarehouse, $secondProduct, 3);
         $this->assertEqualsWithDelta(0, (float) $this->product->fresh()->average_cost, 0.001);
         $this->assertEqualsWithDelta(800, (float) $secondProduct->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(800, $this->stockAverageCost($this->emptyWarehouse, $secondProduct), 0.001);
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         $this->assertNotNull($invoice->fresh()->document_id);
     }
@@ -604,7 +599,7 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->emptyWarehouse, 0);
     }
 
-    public function test_buy_updates_selected_warehouse_cost_before_a_transfer(): void
+    public function test_buy_updates_selected_warehouse_quantity_before_a_transfer(): void
     {
         $this->product->update(['quantity' => 10, 'average_cost' => 100]);
         $this->setStock($this->mainWarehouse, 10);
@@ -615,7 +610,7 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('warehouse_id', $this->mainWarehouse->id)
             ->where('product_id', $this->product->id)
             ->firstOrFail();
-        $this->assertEqualsWithDelta(150, (float) $mainStock->average_cost, 0.01);
+        $this->assertEquals(20, $mainStock->quantity);
 
         $transfer = app(WarehouseService::class)->transfer(
             $this->product->fresh(),
@@ -628,14 +623,14 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('warehouse_id', $this->emptyWarehouse->id)
             ->where('product_id', $this->product->id)
             ->firstOrFail();
-        $this->assertEqualsWithDelta(150, (float) $transfer->unit_cost, 0.01);
-        $this->assertEqualsWithDelta(150, (float) $destinationStock->average_cost, 0.01);
+        $this->assertEquals(5, $transfer->quantity);
+        $this->assertEquals(5, $destinationStock->quantity);
     }
 
-    public function test_buy_preserves_the_selected_warehouse_cost_when_it_differs_from_the_product_cost(): void
+    public function test_buy_increases_selected_warehouse_quantity(): void
     {
         $this->product->update(['quantity' => 10, 'average_cost' => 150]);
-        $this->setStock($this->emptyWarehouse, 10, 200);
+        $this->setStock($this->emptyWarehouse, 10);
 
         $this->createInvoice(InvoiceType::BUY, 10, $this->emptyWarehouse, true, null, 300);
 
@@ -644,10 +639,10 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('product_id', $this->product->id)
             ->firstOrFail();
 
-        $this->assertEqualsWithDelta(250, (float) $stock->average_cost, 0.01);
+        $this->assertEquals(20, $stock->quantity);
     }
 
-    public function test_approving_ancillary_cost_updates_the_next_transfer_cost(): void
+    public function test_approving_ancillary_cost_updates_the_product_cost(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
 
@@ -660,10 +655,11 @@ class WarehouseInvoiceStockTest extends TestCase
             1
         );
 
-        $this->assertEqualsWithDelta(110, (float) $transfer->unit_cost, 0.01);
+        $this->assertEquals(1, $transfer->quantity);
+        $this->assertEqualsWithDelta(110, (float) $this->product->fresh()->average_cost, 0.01);
     }
 
-    public function test_unapproving_ancillary_cost_reverses_the_next_transfer_cost(): void
+    public function test_unapproving_ancillary_cost_reverses_the_product_cost(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
         $ancillaryCost = $this->createAncillaryCost($buy, true);
@@ -677,10 +673,11 @@ class WarehouseInvoiceStockTest extends TestCase
             1
         );
 
-        $this->assertEqualsWithDelta(100, (float) $transfer->unit_cost, 0.01);
+        $this->assertEquals(1, $transfer->quantity);
+        $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.01);
     }
 
-    public function test_reapproving_ancillary_cost_restores_the_next_transfer_cost(): void
+    public function test_reapproving_ancillary_cost_restores_the_product_cost(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
         $ancillaryCost = $this->createAncillaryCost($buy, true);
@@ -696,10 +693,11 @@ class WarehouseInvoiceStockTest extends TestCase
             1
         );
 
-        $this->assertEqualsWithDelta(110, (float) $transfer->unit_cost, 0.01);
+        $this->assertEquals(1, $transfer->quantity);
+        $this->assertEqualsWithDelta(110, (float) $this->product->fresh()->average_cost, 0.01);
     }
 
-    public function test_deleting_approved_ancillary_cost_reverses_the_next_transfer_cost(): void
+    public function test_deleting_approved_ancillary_cost_reverses_the_product_cost(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
         $ancillaryCost = $this->createAncillaryCost($buy, true);
@@ -713,7 +711,8 @@ class WarehouseInvoiceStockTest extends TestCase
             1
         );
 
-        $this->assertEqualsWithDelta(100, (float) $transfer->unit_cost, 0.01);
+        $this->assertEquals(1, $transfer->quantity);
+        $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.01);
     }
 
     private function createInvoice(
@@ -882,13 +881,13 @@ class WarehouseInvoiceStockTest extends TestCase
         ]);
     }
 
-    private function setStock(Warehouse $warehouse, float $quantity, float $averageCost = 100, ?Product $product = null): void
+    private function setStock(Warehouse $warehouse, float $quantity, ?Product $product = null): void
     {
         $product ??= $this->product;
 
         WarehouseProductStock::updateOrCreate(
             ['warehouse_id' => $warehouse->id, 'product_id' => $product->id],
-            ['quantity' => $quantity, 'average_cost' => $averageCost]
+            ['quantity' => $quantity]
         );
     }
 
@@ -926,13 +925,5 @@ class WarehouseInvoiceStockTest extends TestCase
             ->value('quantity');
 
         $this->assertEqualsWithDelta($quantity, (float) $actual, 0.001);
-    }
-
-    private function stockAverageCost(Warehouse $warehouse, Product $product): float
-    {
-        return (float) WarehouseProductStock::query()
-            ->where('warehouse_id', $warehouse->id)
-            ->where('product_id', $product->id)
-            ->value('average_cost');
     }
 }
