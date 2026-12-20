@@ -271,6 +271,19 @@ class WarehouseDashboardTest extends TestCase
         $this->assertSame(7.0, $data['belowReorderItems']->first()['quantity']);
     }
 
+    public function test_dashboard_uses_beginning_inventory_instead_of_stale_quantity_snapshots(): void
+    {
+        $product = $this->importProductWithStock(7);
+        $this->stockMovement($product, InvoiceType::BEGINNING_INVENTORY, 7, 31, jalali_to_gregorian(1405, 1, 1, '-'), quantityAt: 99);
+        $this->stockMovement($product, InvoiceType::SELL, 2, 32, Carbon::now()->subDays(5)->toDateString(), 200, 999);
+
+        $data = app(WarehouseDashboardService::class)->dashboard(['period' => 'month']);
+
+        $this->assertSame(1, $data['summary']['total_item_count']);
+        $this->assertSame(5.0, $data['summary']['total_stock_quantity']);
+        $this->assertSame(5.0, $data['belowReorderItems']->first()['quantity']);
+    }
+
     public function test_dashboard_excludes_other_years_and_companies_even_with_shared_product_references(): void
     {
         $year = FiscalYear::findOrFail($this->fiscalYearId);

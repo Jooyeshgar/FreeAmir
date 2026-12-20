@@ -629,6 +629,7 @@ class WarehouseDashboardService
                 'invoice_items.id',
                 'invoice_items.itemable_id as product_id',
                 'invoice_items.quantity',
+                'invoice_items.quantity_at',
                 'invoices.date',
                 'invoices.invoice_type',
                 'invoices.document_id',
@@ -636,7 +637,7 @@ class WarehouseDashboardService
 
         $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
             ->whereHas('invoice', fn ($query) => $query->whereDate('date', '>=', $fiscalStart->toDateString()))
-            ->with('invoice:id,date,document_id')->get()->sortBy([
+            ->with(['invoice:id,date,document_id', 'invoice.items' => fn ($query) => $query->where('itemable_type', Product::class)])->get()->sortBy([
                 fn ($a, $b) => $a->invoice->date <=> $b->invoice->date,
                 fn ($a, $b) => $a->invoice->document_id <=> $b->invoice->document_id,
             ])->groupBy('product_id');
@@ -647,7 +648,17 @@ class WarehouseDashboardService
             $productId = (int) $movement->product_id;
 
             if (! isset($productsWithHistory[$productId])) {
-                $quantities[$productId] = 0.0;
+                // Older CSV imports had no beginning inventory invoice. Preserve
+                // their report baseline until the product history is recalculated.
+                $firstLoss = $losses->get($productId)?->first();
+                $beforeFirstInvoice = $firstLoss && (
+                    $firstLoss->invoice->date->toDateString() < $movement->date
+                    || ($firstLoss->invoice->date->toDateString() === $movement->date
+                        && $firstLoss->invoice->document_id < $movement->document_id)
+                );
+                $quantities[$productId] = $beforeFirstInvoice
+                    ? (float) $firstLoss->invoice->items->firstWhere('itemable_id', $productId)?->quantity_at
+                    : (InvoiceType::fromName($movement->invoice_type) === InvoiceType::BEGINNING_INVENTORY ? 0.0 : (float) $movement->quantity_at);
                 $productsWithHistory[$productId] = true;
             }
 
@@ -661,7 +672,7 @@ class WarehouseDashboardService
         }
 
         foreach ($losses as $productId => $productLosses) {
-            $quantities[$productId] ??= 0.0;
+            $quantities[$productId] ??= (float) $productLosses->first()->invoice->items->firstWhere('itemable_id', $productId)?->quantity_at;
             $quantities[$productId] -= (float) $productLosses->where('invoice.date', '<=', $to)->sum('quantity');
             $productsWithHistory[$productId] = true;
         }
