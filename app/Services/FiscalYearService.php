@@ -2239,8 +2239,7 @@ class FiscalYearService
 
             $adjustment = new InventoryAdjustment;
             $adjustment->forceFill(collect($data)->only([
-                'reason', 'destination', 'quantity', 'unit_cost', 'stock_before', 'product_cost_before',
-                'source_stock_before', 'destination_stock_before', 'source_cost_before', 'destination_cost_before',
+                'reason', 'destination', 'quantity', 'unit_cost', 'product_cost_before',
                 'approved_at', 'created_at', 'updated_at',
             ])->all());
             $adjustment->manual_unit_cost = array_key_exists('manual_unit_cost', $data)
@@ -2275,6 +2274,7 @@ class FiscalYearService
             InventoryAdjustmentService::createItem(
                 $invoice, $adjustment, $sourceItem['description'] ?? null,
                 (float) ($sourceItem['unit_price'] ?? $adjustment->unit_cost ?? 0),
+                (float) ($sourceItem['quantity_at'] ?? 0),
             );
 
             $oldDocumentId = $documentsByAdjustment->get($data['id'])['id'] ?? null;
@@ -2324,6 +2324,7 @@ class FiscalYearService
         foreach ($documentsData as $docData) {
             $newDoc = new Document;
             $newDoc->fill(collect($docData)->except(['id'])->toArray());
+            $newDoc->forceFill(collect($docData)->only(['created_at', 'updated_at'])->all());
             if ($newDoc->documentable_type === InventoryAdjustment::class) {
                 $newDoc->documentable()->dissociate();
             }

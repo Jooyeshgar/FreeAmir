@@ -23,10 +23,7 @@ class InventoryAdjustment extends Model
     protected $casts = [
         'reason' => InventoryAdjustmentReason::class,
         'destination' => InventoryAdjustmentReason::class,
-        'stock_before' => 'decimal:2',
         'product_cost_before' => 'decimal:2',
-        'source_stock_before' => 'decimal:2',
-        'destination_stock_before' => 'decimal:2',
         'quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
         'manual_unit_cost' => 'boolean',
@@ -45,8 +42,9 @@ class InventoryAdjustment extends Model
 
     public function productAverageAfterLoss(): float
     {
-        $remainingQuantity = (float) $this->stock_before - (float) $this->quantity;
-        $valueBefore = (float) $this->stock_before * (float) $this->product_cost_before;
+        $quantityBefore = (float) $this->invoice->items()->where('itemable_id', $this->product_id)->where('itemable_type', Product::class)->value('quantity_at');
+        $remainingQuantity = $quantityBefore - (float) $this->quantity;
+        $valueBefore = $quantityBefore * (float) $this->product_cost_before;
         if ($this->manual_unit_cost !== null) {
             $valueBefore = round($valueBefore, 2);
         }

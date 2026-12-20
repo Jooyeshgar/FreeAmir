@@ -2,8 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
 use App\Http\Requests\StoreInvoiceRequest;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\User;
@@ -57,6 +61,37 @@ class WarehouseTest extends TestCase
             'name' => 'Warehouse '.fake()->unique()->numberBetween(1, 99999),
             'code' => 'WH-'.fake()->unique()->numberBetween(1, 99999),
         ], $overrides));
+    }
+
+    private function recordOpeningStock(Product $product, Warehouse $warehouse, float $quantity, float $unitCost): WarehouseProductStock
+    {
+        $invoice = Invoice::create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'warehouse_id' => $warehouse->id,
+            'number' => Invoice::max('number') + 1,
+            'date' => now()->subDay()->toDateString(),
+            'invoice_type' => InvoiceType::BEGINNING_INVENTORY,
+            'status' => InvoiceStatus::APPROVED,
+            'creator_id' => $this->user->id,
+            'amount' => $quantity * $unitCost,
+            'vat' => 0,
+            'subtraction' => 0,
+        ]);
+        InvoiceItem::create([
+            'invoice_id' => $invoice->id,
+            'itemable_type' => Product::class,
+            'itemable_id' => $product->id,
+            'quantity' => $quantity,
+            'unit_price' => $unitCost,
+            'amount' => $quantity * $unitCost,
+            'discount' => 0,
+            'vat' => 0,
+            'quantity_at' => 0,
+            'cog_after' => $unitCost,
+        ]);
+        ProductService::recalculateQuantity($product);
+
+        return WarehouseProductStock::where('warehouse_id', $warehouse->id)->where('product_id', $product->id)->firstOrFail();
     }
 
     public function test_index_filters_warehouses_by_name_code_and_inventory(): void
@@ -213,12 +248,13 @@ class WarehouseTest extends TestCase
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 6, 'average_cost' => 100]);
-        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5, 'average_cost' => 100]);
-        $destinationStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $destination->id, 'quantity' => 1, 'average_cost' => 80]);
+        $sourceStock = $this->recordOpeningStock($product, $source, 5, 100);
+        $destinationStock = $this->recordOpeningStock($product, $destination, 1, 80);
+        $productCost = $product->fresh()->average_cost;
         $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
         $this->assertEquals([3, 93.33], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
         $this->assertDatabaseCount('inventory_adjustments', 0);
-        $this->assertDatabaseCount('invoices', 0);
+        $this->assertDatabaseCount('invoices', 2);
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee(route('warehouses.transfer-destroy', $transfer));
 
         $this->from(route('warehouses.transfer-history'))->delete(route('warehouses.transfer-destroy', $transfer))
@@ -227,7 +263,7 @@ class WarehouseTest extends TestCase
         $this->assertEquals([5, 100], [$sourceStock->fresh()->quantity, $sourceStock->fresh()->average_cost]);
         $this->assertEquals([1, 80], [$destinationStock->fresh()->quantity, $destinationStock->fresh()->average_cost]);
         $this->assertEquals(6, $product->fresh()->quantity);
-        $this->assertEquals(100, $product->fresh()->average_cost);
+        $this->assertEquals($productCost, $product->fresh()->average_cost);
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertNotFound();
     }
 
@@ -255,7 +291,7 @@ class WarehouseTest extends TestCase
         $destination = $this->makeWarehouse();
         $third = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 10, 'average_cost' => 100]);
-        WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 10, 'average_cost' => 100]);
+        $this->recordOpeningStock($product, $source, 10, 100);
         $service = app(WarehouseService::class);
         $first = $service->transfer($product, $source, $destination, 4);
         $second = $service->transfer($product, $source, $third, 2);
@@ -275,8 +311,10 @@ class WarehouseTest extends TestCase
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 7, 'average_cost' => 100]);
-        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 3, 'average_cost' => 100]);
-        $destinationStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $destination->id, 'quantity' => 4, 'average_cost' => 150]);
+        $sourceStock = $this->recordOpeningStock($product, $source, 5, 100);
+        $destinationStock = $this->recordOpeningStock($product, $destination, 2, 200);
+        $sourceStock->update(['quantity' => 3]);
+        $destinationStock->update(['quantity' => 4, 'average_cost' => 150]);
         $transfer = WarehouseTransfer::create([
             'product_id' => $product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
             'quantity' => 2, 'unit_cost' => 100, 'transferred_at' => now()->toDateString(),

@@ -59,7 +59,7 @@ class InventoryAdjustmentService
             }
 
             if ($line->destination === InventoryAdjustmentReason::LOSS) {
-                $productQuantity = (float) ($line->stock_before ?? $product->quantity);
+                $productQuantity = (float) $product->quantity;
                 $productAverage = (float) ($line->product_cost_before ?? $product->average_cost ?? 0);
                 $productValueAfter = round($productQuantity * $productAverage, 2) - round($quantity * $unitCost, 2);
 
@@ -180,13 +180,13 @@ class InventoryAdjustmentService
         }, 5);
     }
 
-    public static function createItem(Invoice $invoice, InventoryAdjustment $line, ?string $description, float $price): void
+    public static function createItem(Invoice $invoice, InventoryAdjustment $line, ?string $description, float $price, float $quantityBefore = 0): void
     {
         $invoice->items()->create([
             'itemable_type' => Product::class,
             'itemable_id' => $line->product_id,
             'quantity' => $line->quantity,
-            'quantity_at' => $line->stock_before ?? 0,
+            'quantity_at' => $quantityBefore,
             'unit_price' => $price,
             'amount' => self::lineAmount($line, $price),
             'description' => $description,
@@ -291,7 +291,7 @@ class InventoryAdjustmentService
         foreach ($lines as $line) {
             $product = $products[$line->product_id];
             $item = $items[$line->product_id];
-            $line->stock_before = $product->quantity;
+            $quantityBefore = $product->quantity;
 
             if ($destination) {
                 $this->postTransfer($line, $product, $destination);
@@ -308,7 +308,7 @@ class InventoryAdjustmentService
             $line->approved_at = $approvedAt;
             $line->save();
             $item->update([
-                'quantity_at' => $line->stock_before,
+                'quantity_at' => $quantityBefore,
                 'unit_price' => $line->unit_cost,
                 'amount' => self::lineAmount($line, (float) $line->unit_cost),
             ]);
@@ -340,10 +340,6 @@ class InventoryAdjustmentService
         $stocks = $this->lockStocks($line, $destination->id);
         $source = $stocks->get($line->warehouse_id);
         $target = $stocks->get($destination->id);
-        $line->source_cost_before = $source?->average_cost;
-        $line->destination_cost_before = $target?->average_cost ?? $product->average_cost ?? 0;
-        $line->source_stock_before = $source?->quantity ?? 0;
-        $line->destination_stock_before = $target?->quantity ?? 0;
         $this->resolvePostingUnitCost($line, (float) ($source?->average_cost ?? $product->average_cost));
 
         $quantity = (float) $line->quantity;
@@ -379,8 +375,6 @@ class InventoryAdjustmentService
             throw ValidationException::withMessages(['expense_subject_id' => __('Select a valid expense account for this loss.')]);
         }
 
-        $line->source_stock_before = $stock->quantity;
-        $line->source_cost_before = $stock->average_cost;
         $this->resolvePostingUnitCost($line, (float) $stock->average_cost);
         $amount = self::lineAmount($line, (float) $line->unit_cost);
         $line->product_cost_before = $product->average_cost ?? 0;
@@ -388,7 +382,7 @@ class InventoryAdjustmentService
         $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
-        $product->quantity = (float) $line->stock_before - $quantity;
+        $product->quantity = (float) $product->quantity - $quantity;
         $product->average_cost = $productAverage;
         $product->save();
 
@@ -402,10 +396,20 @@ class InventoryAdjustmentService
     {
         $document = $invoice->document;
         foreach ($lines as $line) {
-            $this->reverseLine($line, $products[$line->product_id], $document);
+            if ($this->hasLaterExternalMovements($line, $document)) {
+                throw ValidationException::withMessages(['status' => __('This invoice cannot be unapproved after subsequent stock movements for this product.')]);
+            }
         }
-
         $invoice->forceFill(['status' => $status, 'approver_id' => null, 'document_id' => null])->save();
+        foreach ($lines as $line) {
+            $line->forceFill([
+                'unit_cost' => $line->manual_unit_cost === false ? null : $line->unit_cost,
+                'approved_at' => null,
+                'approver_id' => null,
+                'product_cost_before' => null,
+            ])->save();
+            ProductService::recalculateQuantity($products[$line->product_id]);
+        }
         if ($document) {
             DocumentService::deleteInventoryAdjustmentPosting($lines->firstOrFail(), $document);
         }
@@ -421,52 +425,6 @@ class InventoryAdjustmentService
             $line->manual_unit_cost = false;
             $line->unit_cost = $averageCost;
         }
-    }
-
-    private function reverseLine(InventoryAdjustment $line, Product $product, ?Document $document): void
-    {
-        $isTransfer = $line->destination !== InventoryAdjustmentReason::LOSS;
-        $stocks = $this->lockStocks($line, $isTransfer ? $line->destination_warehouse_id : null);
-        $source = $stocks->get($line->warehouse_id);
-        $destination = $stocks->get($line->destination_warehouse_id);
-        $quantity = (float) $line->quantity;
-
-        if (! $source || $this->hasLaterExternalMovements($line, $document)
-            || (float) $source->quantity !== round((float) $line->source_stock_before - $quantity, 2)
-            || (float) $product->quantity !== round((float) $line->stock_before - ($isTransfer ? 0 : $quantity), 2)
-            || ($isTransfer && (! $destination || (float) $destination->quantity !== round((float) $line->destination_stock_before + $quantity, 2)))) {
-            throw ValidationException::withMessages(['status' => __('This invoice cannot be unapproved after subsequent stock movements for this product.')]);
-        }
-
-        $source->quantity = $line->source_stock_before;
-        $source->average_cost = $line->source_cost_before ?? $source->average_cost;
-        if ($isTransfer) {
-            if ($line->source_cost_before === null || $line->destination_cost_before === null) {
-                throw ValidationException::withMessages(['status' => __('The original warehouse costs are unavailable for this transfer.')]);
-            }
-
-            $destination->quantity = $line->destination_stock_before;
-            $destination->average_cost = $line->destination_cost_before;
-            $destination->save();
-        } else {
-            $product->quantity = $line->stock_before;
-            // Older postings never changed the product average.
-            $product->average_cost = $line->product_cost_before ?? $product->average_cost;
-            $product->save();
-        }
-        $source->save();
-
-        $line->forceFill([
-            'unit_cost' => $line->manual_unit_cost === false ? null : $line->unit_cost,
-            'approved_at' => null,
-            'approver_id' => null,
-            'stock_before' => null,
-            'source_stock_before' => null,
-            'destination_stock_before' => null,
-            'product_cost_before' => null,
-            'source_cost_before' => null,
-            'destination_cost_before' => null,
-        ])->save();
     }
 
     private function lockStocks(InventoryAdjustment $line, ?int $destinationId): Collection

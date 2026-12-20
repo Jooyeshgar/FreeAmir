@@ -629,7 +629,6 @@ class WarehouseDashboardService
                 'invoice_items.id',
                 'invoice_items.itemable_id as product_id',
                 'invoice_items.quantity',
-                'invoice_items.quantity_at',
                 'invoices.date',
                 'invoices.invoice_type',
                 'invoices.document_id',
@@ -648,13 +647,7 @@ class WarehouseDashboardService
             $productId = (int) $movement->product_id;
 
             if (! isset($productsWithHistory[$productId])) {
-                $firstLoss = $losses->get($productId)?->first();
-                $beforeFirstInvoice = $firstLoss && (
-                    $firstLoss->invoice->date->toDateString() < $movement->date
-                    || ($firstLoss->invoice->date->toDateString() === $movement->date
-                        && $firstLoss->invoice->document_id < $movement->document_id)
-                );
-                $quantities[$productId] = $beforeFirstInvoice ? (float) $firstLoss->stock_before : (float) $movement->quantity_at;
+                $quantities[$productId] = 0.0;
                 $productsWithHistory[$productId] = true;
             }
 
@@ -668,7 +661,7 @@ class WarehouseDashboardService
         }
 
         foreach ($losses as $productId => $productLosses) {
-            $quantities[$productId] ??= (float) $productLosses->first()->stock_before;
+            $quantities[$productId] ??= 0.0;
             $quantities[$productId] -= (float) $productLosses->where('invoice.date', '<=', $to)->sum('quantity');
             $productsWithHistory[$productId] = true;
         }

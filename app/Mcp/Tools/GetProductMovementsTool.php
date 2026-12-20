@@ -109,7 +109,8 @@ class GetProductMovementsTool extends AccountingTool
         $netSales = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
-                $before = $event['ambiguous'] ? $balance : ($event['stock_before'] ?? $balance);
+                $reconstructed = true;
+                $before = $balance;
                 $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
                 $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
@@ -118,9 +119,9 @@ class GetProductMovementsTool extends AccountingTool
             }
 
             if ($event['kind'] === 'adjustment') {
+                $reconstructed = true;
                 $adjustment = $event['adjustment'];
-                // A snapshot on an unordered day may already include other movements from that day.
-                $before = $event['ambiguous'] ? $balance : ($event['stock_before'] ?? $balance);
+                $before = $balance;
                 $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
                 $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
@@ -145,7 +146,7 @@ class GetProductMovementsTool extends AccountingTool
                         'amount' => round((float) $adjustment->unit_cost * (float) $adjustment->quantity, 2),
                         'stock_before' => $event['ambiguous'] ? null : $before,
                         'stock_after' => $event['ambiguous'] ? null : $after,
-                        'stock_source' => $event['ambiguous'] ? 'ambiguous' : ($event['stock_before'] === null ? 'reconstructed' : 'recorded'),
+                        'stock_source' => $event['ambiguous'] ? 'ambiguous' : 'reconstructed',
                     ];
                 }
 
@@ -328,11 +329,6 @@ class GetProductMovementsTool extends AccountingTool
                 $warehouseId === $destinationId => (float) $adjustment->quantity,
                 default => -(float) $adjustment->quantity,
             };
-            $before = match (true) {
-                $warehouseId === null => $adjustment->stock_before,
-                $warehouseId === $destinationId => $adjustment->destination_stock_before,
-                default => $adjustment->source_stock_before,
-            };
             $date = $adjustment->invoice->date->toDateString();
             $events[$date][] = [
                 'kind' => 'adjustment',
@@ -342,7 +338,6 @@ class GetProductMovementsTool extends AccountingTool
                 'id' => $adjustment->id,
                 'item_id' => 0,
                 'delta' => $delta,
-                'stock_before' => $before === null ? null : (float) $before,
                 'adjustment' => $adjustment,
             ];
         }
@@ -356,7 +351,6 @@ class GetProductMovementsTool extends AccountingTool
                 $date = $transfer->transferred_at->toDateString();
                 $postedAt = $transfer->created_at;
                 $isDestination = (int) $transfer->to_warehouse_id === $warehouseId;
-                $before = $isDestination ? $transfer->destination_stock_before : $transfer->source_stock_before;
                 $events[$date][] = [
                     'kind' => 'transfer',
                     'date' => $date,
@@ -365,7 +359,6 @@ class GetProductMovementsTool extends AccountingTool
                     'id' => (int) $transfer->id,
                     'item_id' => 0,
                     'delta' => ($isDestination ? 1 : -1) * (float) $transfer->quantity,
-                    'stock_before' => $before === null ? null : (float) $before,
                 ];
             }
         }

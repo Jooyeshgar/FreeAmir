@@ -58,14 +58,6 @@ class WarehouseService
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
-            $stockSnapshot = [
-                'stock_before' => $product->quantity,
-                'source_stock_before' => $source->quantity,
-                'destination_stock_before' => $destination->quantity,
-                'source_cost_before' => $source->average_cost,
-                'destination_cost_before' => $destination->average_cost,
-            ];
-
             if ((float) $source->quantity < $quantity) {
                 throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
             }
@@ -99,7 +91,6 @@ class WarehouseService
                 'description' => $description,
                 'transferred_by' => auth()->id(),
                 'transferred_at' => $date ?? now()->toDateString(),
-                ...$stockSnapshot,
             ]);
 
             return $transfer;
@@ -114,10 +105,8 @@ class WarehouseService
             $product = Product::query()->whereKey($transfer->product_id)->lockForUpdate()->firstOrFail();
             $transfer = WarehouseTransfer::query()->whereKey($transfer->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
-            $source = $stocks->get($transfer->from_warehouse_id);
             $destination = $stocks->get($transfer->to_warehouse_id);
             $quantity = (float) $transfer->quantity;
-            $unitCost = (float) $transfer->unit_cost;
 
             if ((float) $destination->quantity < $quantity) {
                 throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
@@ -127,25 +116,8 @@ class WarehouseService
                 throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
             }
 
-            $sourceQuantity = round((float) $source->quantity + $quantity, 2);
-            $destinationQuantity = round((float) $destination->quantity - $quantity, 2);
-            $sourceCost = self::roundedAverageCost($sourceQuantity, (float) $source->quantity * (float) $source->average_cost + $quantity * $unitCost);
-            // The original averages also recover the cents lost when the transfer's weighted average was rounded.
-            if ($transfer->source_stock_before !== null && $sourceQuantity === (float) $transfer->source_stock_before
-                && (float) $source->average_cost === $unitCost) {
-                $sourceCost = (float) $transfer->source_cost_before;
-            }
-            if ($transfer->destination_stock_before !== null && $destinationQuantity === (float) $transfer->destination_stock_before
-                && (float) $destination->quantity > 0
-                && (float) $destination->average_cost === round(($destinationQuantity * (float) $transfer->destination_cost_before + $quantity * $unitCost) / (float) $destination->quantity, 2)) {
-                $destinationCost = (float) $transfer->destination_cost_before;
-            } else {
-                $destinationCost = self::roundedAverageCost($destinationQuantity, (float) $destination->quantity * (float) $destination->average_cost - $quantity * $unitCost);
-            }
-
-            $source->update(['quantity' => $sourceQuantity, 'average_cost' => $sourceCost]);
-            $destination->update(['quantity' => $destinationQuantity, 'average_cost' => $destinationCost]);
             $transfer->delete();
+            ProductService::recalculateQuantity($product);
         }, 5);
     }
 
@@ -155,7 +127,7 @@ class WarehouseService
         $at = $transfer->created_at ?? $transfer->transferred_at;
 
         // Later postings can use the transferred stock and its valuation. Reversing the
-        // earlier transfer would invalidate those postings and recorded stock snapshots.
+        // earlier transfer would invalidate those postings.
         return WarehouseTransfer::query()->where('product_id', $transfer->product_id)
             ->where(fn ($query) => $query->whereIn('from_warehouse_id', $warehouseIds)->orWhereIn('to_warehouse_id', $warehouseIds))
             ->where(fn ($query) => $query->where('created_at', '>', $at)

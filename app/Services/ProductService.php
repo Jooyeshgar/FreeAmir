@@ -776,10 +776,6 @@ class ProductService
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('warehouse_id');
-            $storedWarehouseQuantities = $stocks->mapWithKeys(fn (WarehouseProductStock $stock) => [
-                $stock->warehouse_id => (float) $stock->quantity,
-            ]);
-
             $invoices = Invoice::withoutGlobalScopes()
                 ->where('status', InvoiceStatus::APPROVED)
                 ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT)
@@ -788,7 +784,7 @@ class ProductService
                 })
                 ->with(['items' => function ($query) use ($product) {
                     $query->where('itemable_type', Product::class)->where('itemable_id', $product->id);
-                }, 'document' => fn ($query) => $query->withoutGlobalScopes()->select('id', 'created_at')])
+                }, 'document' => fn ($query) => $query->withoutGlobalScopes()->select('id', 'created_at'), 'ancillaryCosts.items', 'ancillaryCosts.document'])
                 ->orderBy('date')
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -840,226 +836,164 @@ class ProductService
                 'transfer' => $transfer,
             ]))->sortBy('key')->values();
 
-            $invoiceItemSign = fn (Invoice $invoice): int => match ($invoice->invoice_type) {
-                InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY => 1,
-                InvoiceType::SELL, InvoiceType::RETURN_BUY => -1,
-            };
-            $eventQuantityDeltas = [];
-            $eventWarehouseDeltas = [];
-            $warehouseAnchors = [];
-
-            foreach ($events as $eventIndex => $event) {
-                $quantityDelta = 0.0;
-                $warehouseDeltas = [];
-                $adjustment = $event['adjustment'];
-                $transfer = $event['transfer'];
-
-                if ($adjustment) {
-                    if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
-                        $quantityDelta = -(float) $adjustment->quantity;
-                        $warehouseDeltas[$adjustment->warehouse_id] = $quantityDelta;
-                        if ($adjustment->source_stock_before !== null
-                            && (! isset($warehouseAnchors[$adjustment->warehouse_id]) || $warehouseAnchors[$adjustment->warehouse_id]['kind'] === 'transfer')) {
-                            $warehouseAnchors[$adjustment->warehouse_id] = [
-                                'index' => $eventIndex,
-                                'quantity' => (float) $adjustment->source_stock_before,
-                                'kind' => 'loss',
-                            ];
-                        }
-                    } else {
-                        $warehouseDeltas[$adjustment->warehouse_id] = -(float) $adjustment->quantity;
-                        $warehouseDeltas[$adjustment->destination_warehouse_id] = (float) $adjustment->quantity;
-                        if ($adjustment->source_stock_before !== null) {
-                            $warehouseAnchors[$adjustment->warehouse_id] ??= [
-                                'index' => $eventIndex,
-                                'quantity' => (float) $adjustment->source_stock_before,
-                                'kind' => 'transfer',
-                            ];
-                        }
-                        if ($adjustment->destination_stock_before !== null) {
-                            $warehouseAnchors[$adjustment->destination_warehouse_id] ??= [
-                                'index' => $eventIndex,
-                                'quantity' => (float) $adjustment->destination_stock_before,
-                                'kind' => 'transfer',
-                            ];
-                        }
-                    }
-                } elseif ($event['invoice']) {
-                    $invoice = $event['invoice'];
-                    $warehouseId = $invoice->warehouse_id ?? self::fallbackWarehouseId($product->fiscal_year_id);
-                    foreach ($invoice->items as $item) {
-                        $delta = $invoiceItemSign($invoice) * (float) $item->quantity;
-                        $quantityDelta += $delta;
-                        if ($warehouseId) {
-                            $warehouseDeltas[$warehouseId] = ($warehouseDeltas[$warehouseId] ?? 0.0) + $delta;
-                        }
-                    }
-                } elseif ($transfer) {
-                    $warehouseDeltas[$transfer->from_warehouse_id] = -(float) $transfer->quantity;
-                    $warehouseDeltas[$transfer->to_warehouse_id] = (float) $transfer->quantity;
-                    if ($transfer->source_stock_before !== null) {
-                        $warehouseAnchors[$transfer->from_warehouse_id] ??= [
-                            'index' => $eventIndex,
-                            'quantity' => (float) $transfer->source_stock_before,
-                            'kind' => 'transfer',
-                        ];
-                    }
-                    if ($transfer->destination_stock_before !== null) {
-                        $warehouseAnchors[$transfer->to_warehouse_id] ??= [
-                            'index' => $eventIndex,
-                            'quantity' => (float) $transfer->destination_stock_before,
-                            'kind' => 'transfer',
-                        ];
-                    }
-                }
-
-                $eventQuantityDeltas[$eventIndex] = $quantityDelta;
-                $eventWarehouseDeltas[$eventIndex] = $warehouseDeltas;
-            }
-
-            $anchorIndex = $events->search(fn (array $event) => $event['adjustment']?->destination === InventoryAdjustmentReason::LOSS
-                    && $event['adjustment']->stock_before !== null
-            );
-            if ($anchorIndex === false) {
-                $transferAnchorIndex = $events->search(fn (array $event) => ($event['transfer']?->stock_before ?? $event['adjustment']?->stock_before) !== null
-                );
-                if ($transferAnchorIndex !== false) {
-                    $anchorDate = $events[$transferAnchorIndex]['key'][0];
-                    // A legacy transfer may have been recorded with an effective date that
-                    // differs from its posting time. A same-day quantity movement makes
-                    // its global opening balance ambiguous.
-                    $hasAmbiguousQuantityMovement = collect($eventQuantityDeltas)->contains(
-                        fn (float $delta, int $eventIndex) => $eventIndex !== $transferAnchorIndex
-                            && $events[$eventIndex]['key'][0] === $anchorDate
-                            && $delta !== 0.0
-                    );
-                    if (! $hasAmbiguousQuantityMovement) {
-                        $anchorIndex = $transferAnchorIndex;
-                    }
+            // Apply warehouse ancillary costs when they were posted, so transfers
+            // retain the unit cost recorded at their own posting.
+            foreach ($invoices as $invoice) {
+                foreach ($invoice->ancillaryCosts->where('status', InvoiceStatus::APPROVED) as $cost) {
+                    $events->push([
+                        'key' => [max($invoice->date->toDateString(), $cost->date->toDateString()), ($cost->document?->created_at ?? $cost->date)->getTimestamp(), 0, $cost->document_id ?? $cost->id],
+                        'invoice' => $invoice,
+                        'adjustment' => null,
+                        'transfer' => null,
+                        'ancillary' => $cost,
+                    ]);
                 }
             }
+            $events = $events->sortBy('key')->values();
+
             $quantity = 0.0;
-            if ($anchorIndex !== false) {
-                $quantity = (float) ($events[$anchorIndex]['adjustment']?->stock_before ?? $events[$anchorIndex]['transfer']->stock_before);
-                foreach ($events->keys()->takeUntil(fn ($index) => $index === $anchorIndex) as $eventIndex) {
-                    $quantity -= $eventQuantityDeltas[$eventIndex];
-                }
-            }
-
-            $warehouseIds = collect(array_keys($eventWarehouseDeltas))
-                ->flatMap(fn ($eventIndex) => array_keys($eventWarehouseDeltas[$eventIndex]))
-                ->merge($storedWarehouseQuantities->keys())
-                ->unique();
-            $warehouseQuantities = [];
-            $unresolvedWarehouses = [];
-            $openingQuantity = round($quantity, 2);
-            foreach ($warehouseIds as $warehouseId) {
-                // Complete movement history establishes a zero opening balance in every warehouse.
-                if ($openingQuantity === 0.0) {
-                    $warehouseQuantities[$warehouseId] = 0.0;
-
+            $averageCost = 0.0;
+            // Product history is presented in effective invoice/document order.
+            foreach ($events as $event) {
+                if ($event['transfer'] || isset($event['ancillary'])) {
                     continue;
                 }
-
-                $anchor = $warehouseAnchors[$warehouseId] ?? null;
-                if ($anchor) {
-                    $anchorKey = $events[$anchor['index']]['key'];
-                    $ambiguousOrder = collect($eventWarehouseDeltas)->contains(
-                        fn (array $deltas, int $eventIndex) => $eventIndex !== $anchor['index']
-                            && array_slice($events[$eventIndex]['key'], 0, 2) === array_slice($anchorKey, 0, 2)
-                            && $events[$eventIndex]['key'][2] !== $anchorKey[2]
-                            && ($deltas[$warehouseId] ?? 0.0) !== 0.0
-                    );
-                    if ($ambiguousOrder) {
-                        $anchor = null;
-                    }
-                }
-
-                if ($anchor) {
-                    $priorDelta = collect($eventWarehouseDeltas)->take($anchor['index'])->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0);
-                    $warehouseQuantities[$warehouseId] = round($anchor['quantity'] - $priorDelta, 2);
-                } else {
-                    $totalDelta = collect($eventWarehouseDeltas)->sum(fn (array $deltas) => $deltas[$warehouseId] ?? 0.0);
-                    $unresolvedWarehouses[$warehouseId] = round(($storedWarehouseQuantities[$warehouseId] ?? 0.0) - $totalDelta, 2);
-                }
-            }
-
-            // Legacy stock may predate the first invoice.
-            // Only retain an unrecorded opening balance when the product's independently reconstructed opening quantity supports it.
-            $remainingOpening = round($openingQuantity - array_sum($warehouseQuantities), 2);
-            if ($remainingOpening === 0.0) {
-                $warehouseQuantities += array_fill_keys(array_keys($unresolvedWarehouses), 0.0);
-            } elseif (count($unresolvedWarehouses) === 1 && $remainingOpening > 0) {
-                $warehouseQuantities[array_key_first($unresolvedWarehouses)] = $remainingOpening;
-            } elseif ($remainingOpening > 0 && round(array_sum($unresolvedWarehouses), 2) === $remainingOpening && min($unresolvedWarehouses) >= 0) {
-                $warehouseQuantities += $unresolvedWarehouses;
-            } else {
-                throw ValidationException::withMessages(['quantity' => __('The opening warehouse quantities cannot be reconciled with product history.')]);
-            }
-
-            if ($warehouseQuantities !== [] && min($warehouseQuantities) < 0) {
-                throw ValidationException::withMessages(['quantity' => __('The opening warehouse quantities cannot be reconciled with product history.')]);
-            }
-
-            $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
-            foreach ($events as $eventIndex => $event) {
-                if ($event['invoice'] && ! $event['adjustment']) {
-                    $invoice = $event['invoice'];
-                    $sign = $invoiceItemSign($invoice);
-                    $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
-                    foreach ($invoice->items as $item) {
-                        $item->quantity_at = $quantity;
-                        $item->save();
-
-                        $delta = $sign * (float) $item->quantity;
-                        $quantity += $delta;
-                        if ($warehouseId) {
-                            $warehouseQuantities[$warehouseId] = ($warehouseQuantities[$warehouseId] ?? 0.0) + $delta;
-                        }
-                    }
-
-                    continue;
-                }
-
                 $adjustment = $event['adjustment'];
-                if (! $adjustment) {
-                    continue;
-                }
-                $quantityBeforeAdjustment = $adjustment->stock_before ?? $quantity;
-                $adjustment->invoice->items->each(function ($item) use ($quantityBeforeAdjustment): void {
-                    $item->quantity_at = $quantityBeforeAdjustment;
-                    $item->save();
-                });
+                $invoice = $event['invoice'];
+                foreach ($invoice->items as $item) {
+                    $item->update(['quantity_at' => $quantity]);
+                    if ($adjustment) {
+                        if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
+                            $averageCost = WarehouseService::remainingAverageCost($quantity, $averageCost, (float) $adjustment->quantity, (float) $adjustment->unit_cost);
+                            $quantity = round($quantity - (float) $adjustment->quantity, 2);
+                        }
 
-                $quantity += $eventQuantityDeltas[$eventIndex];
-                foreach ($eventWarehouseDeltas[$eventIndex] as $warehouseId => $delta) {
-                    $warehouseQuantities[$warehouseId] = ($warehouseQuantities[$warehouseId] ?? 0.0) + $delta;
+                        continue;
+                    }
+                    $itemQuantity = (float) $item->quantity;
+                    $incoming = in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY], true);
+                    $delta = $incoming ? $itemQuantity : -$itemQuantity;
+                    if ($invoice->invoice_type !== InvoiceType::SELL) {
+                        $unitCost = self::invoiceItemIncomingUnitCost($invoice, $item);
+                        $productUnitCost = in_array($invoice->invoice_type, [InvoiceType::RETURN_SELL, InvoiceType::RETURN_BUY], true)
+                            ? ($itemQuantity > 0 ? ((float) $item->amount - (float) $item->vat) / $itemQuantity : 0.0)
+                            : $unitCost;
+                        if ($invoice->invoice_type === InvoiceType::RETURN_BUY) {
+                            $ancillaryCost = (float) $invoice->getReturnedInvoice()?->ancillaryCosts
+                                ?->where('status', InvoiceStatus::APPROVED)->flatMap->items->where('product_id', $product->id)->sum('amount');
+                            $productUnitCost += $quantity > 0 ? $ancillaryCost / $quantity : 0.0;
+                        }
+                        $productValue = $quantity * $averageCost + $delta * $productUnitCost;
+                        $averageCost = $quantity + $delta > 0 ? round(max(0.0, $productValue / ($quantity + $delta)), 2) : 0.0;
+                    }
+                    $quantity = round($quantity + $delta, 2);
                 }
             }
 
-            foreach ($events as $eventIndex => $event) {
-                if (! $event['invoice'] && ! $event['adjustment']) {
-                    foreach ($eventWarehouseDeltas[$eventIndex] as $warehouseId => $delta) {
-                        $warehouseQuantities[$warehouseId] = ($warehouseQuantities[$warehouseId] ?? 0.0) + $delta;
+            // Replay effective movement dates and use posting time to order
+            // movements on the same day for weighted average valuation.
+            $warehouseQuantities = array_fill_keys($stocks->keys()->all(), 0.0);
+            $warehouseCosts = $warehouseQuantities;
+            $fallbackWarehouseId = self::fallbackWarehouseId($product->fiscal_year_id);
+            $warehouseIds = Warehouse::where('fiscal_year_id', $product->fiscal_year_id)->pluck('id');
+            foreach ($events->groupBy(fn (array $event) => $event['key'][0].' '.$event['key'][1]) as $pending) {
+                // When movements share a posting second, satisfy stock
+                // dependencies before applying the weighted average.
+                while ($pending->isNotEmpty()) {
+                    $index = $pending->search(function (array $candidate) use (&$warehouseQuantities, $fallbackWarehouseId): bool {
+                        if ($candidate['transfer'] || $candidate['adjustment']) {
+                            $movement = $candidate['adjustment'] ?? $candidate['transfer'];
+                            $sourceId = $candidate['adjustment'] ? $movement->warehouse_id : $movement->from_warehouse_id;
+
+                            return ($warehouseQuantities[$sourceId] ?? 0.0) >= (float) $movement->quantity;
+                        }
+                        $invoice = $candidate['invoice'];
+                        if (isset($candidate['ancillary']) || ! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true)) {
+                            return true;
+                        }
+                        $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
+
+                        return ($warehouseQuantities[$warehouseId] ?? 0.0) >= (float) $invoice->items->sum('quantity');
+                    });
+                    $event = $pending->pull($index === false ? $pending->keys()->first() : $index);
+                    $adjustment = $event['adjustment'];
+                    $transfer = $event['transfer'];
+                    if ($adjustment || $transfer) {
+                        $sourceId = $adjustment?->warehouse_id ?? $transfer->from_warehouse_id;
+                        $destinationId = $adjustment ? $adjustment->destination_warehouse_id : $transfer->to_warehouse_id;
+                        $loss = $adjustment && $adjustment->destination === InventoryAdjustmentReason::LOSS;
+                        $movementQuantity = (float) ($adjustment?->quantity ?? $transfer->quantity);
+                        $unitCost = (float) ($adjustment?->unit_cost ?? $transfer->unit_cost);
+                        $sourceQuantity = $warehouseQuantities[$sourceId] ?? 0.0;
+                        $sourceCost = $warehouseCosts[$sourceId] ?? 0.0;
+                        if ($sourceQuantity < $movementQuantity) {
+                            throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
+                        }
+
+                        $warehouseCosts[$sourceId] = $adjustment
+                            ? WarehouseService::remainingAverageCost($sourceQuantity, $sourceCost, $movementQuantity, $unitCost)
+                            : ($sourceCost > 0 ? $sourceCost : $unitCost);
+                        $warehouseQuantities[$sourceId] = round($sourceQuantity - $movementQuantity, 2);
+                        if (! $loss) {
+                            $destinationQuantity = $warehouseQuantities[$destinationId] ?? 0.0;
+                            $destinationCost = $warehouseCosts[$destinationId] ?? 0.0;
+                            $warehouseQuantities[$destinationId] = round($destinationQuantity + $movementQuantity, 2);
+                            $destinationValue = $destinationQuantity * $destinationCost + $movementQuantity * $unitCost;
+                            $warehouseCosts[$destinationId] = $adjustment
+                                ? WarehouseService::roundedAverageCost($warehouseQuantities[$destinationId], round($destinationQuantity * $destinationCost, 2) + round($movementQuantity * $unitCost, 2))
+                                : ($warehouseQuantities[$destinationId] > 0 ? round($destinationValue / $warehouseQuantities[$destinationId], 2) : 0.0);
+                        }
+
+                        continue;
+                    }
+
+                    $invoice = $event['invoice'];
+                    $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
+                    if (! $warehouseIds->contains($warehouseId)) {
+                        throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
+                    }
+                    if (isset($event['ancillary'])) {
+                        $stockQuantity = $warehouseQuantities[$warehouseId] ?? 0.0;
+                        if ($stockQuantity > 0) {
+                            $allocation = (float) $event['ancillary']->items->where('product_id', $product->id)->sum('amount');
+                            $warehouseCosts[$warehouseId] = round(max(0.0, $warehouseCosts[$warehouseId] + $allocation / $stockQuantity), 2);
+                        }
+
+                        continue;
+                    }
+                    $incoming = in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY], true);
+                    foreach ($invoice->items as $item) {
+                        $itemQuantity = (float) $item->quantity;
+                        $delta = $incoming ? $itemQuantity : -$itemQuantity;
+                        $warehouseUnitCost = in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::BEGINNING_INVENTORY], true) && $itemQuantity > 0
+                            ? ((float) $item->amount - (float) $item->vat) / $itemQuantity
+                            : self::invoiceItemIncomingUnitCost($invoice, $item);
+                        $warehouseQuantity = $warehouseQuantities[$warehouseId] ?? 0.0;
+                        $warehouseCost = $warehouseCosts[$warehouseId] ?? 0.0;
+                        $warehouseQuantities[$warehouseId] = round($warehouseQuantity + $delta, 2);
+                        if ($incoming) {
+                            $warehouseCosts[$warehouseId] = $warehouseQuantities[$warehouseId] > 0
+                                ? round((max(0.0, $warehouseQuantity) * $warehouseCost + $itemQuantity * $warehouseUnitCost) / $warehouseQuantities[$warehouseId], 2)
+                                : 0.0;
+                        } else {
+                            $warehouseCosts[$warehouseId] = $warehouseQuantities[$warehouseId] > 0 ? $warehouseCost : 0.0;
+                        }
                     }
                 }
             }
 
             foreach ($warehouseQuantities as $warehouseId => $warehouseQuantity) {
-                $stock = $stocks->get($warehouseId);
-                if (! $stock) {
-                    $stock = WarehouseProductStock::query()->firstOrCreate(
-                        ['warehouse_id' => $warehouseId, 'product_id' => $product->id],
-                        ['quantity' => 0, 'average_cost' => $product->average_cost ?? 0]
-                    );
-                    $stocks->put($warehouseId, $stock);
-                }
-
+                $stock = $stocks->get($warehouseId) ?? new WarehouseProductStock([
+                    'warehouse_id' => $warehouseId,
+                    'product_id' => $product->id,
+                ]);
                 $stock->quantity = $warehouseQuantity;
+                $stock->average_cost = $warehouseCosts[$warehouseId];
                 $stock->save();
             }
 
             $product->quantity = $quantity;
+            $product->average_cost = $averageCost;
             $product->save();
 
             return $quantity;

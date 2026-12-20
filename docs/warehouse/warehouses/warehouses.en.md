@@ -69,9 +69,9 @@ History records product, source, destination, quantity, unit cost, user, date, a
 4. Review transfer history and the latest imported CSV.
 5. Consider direct product-stock edits as well.
 
-**Recalculate Stock** on the product detail page recomputes product and warehouse stock from confirmed or settled invoice lines, ordered by date and number. Purchases, sales returns, voids, and opening stock are receipts; sales and purchase returns are issues.
+**Recalculate Stock** on the product detail page rebuilds product and warehouse quantities and average costs from approved invoice lines, warehouse transfers, and approved inventory adjustments. Purchases, sales returns, voids, and beginning inventory are receipts. Sales, purchase returns, and inventory losses are issues. Transfers move quantities and their recorded unit cost between warehouses.
 
-Recalculation does **not** account for transfer history. For a product that has been transferred, using this button can restore warehouse distribution to what invoices alone imply. Record and review transfer history and correct per-warehouse quantities before running it.
+Record opening balances using beginning inventory invoices for each warehouse. Recalculation starts from zero and uses the recorded movement history.
 
 ## Purchase, transfer, and sale example
 
@@ -88,7 +88,7 @@ Recalculation does **not** account for transfer history. For a product that has 
 | Insufficient source stock | Transfer quantity exceeds stock in that warehouse | Select the right warehouse or first record a receipt |
 | Sale rejected despite stock | Stock is in another warehouse | Transfer it or change the invoice's selected warehouse |
 | Source/destination rejected | Same warehouse or different fiscal years | Select two different warehouses in the active year |
-| Warehouse sum differs from product stock | CSV import, direct edit, or recalculation without transfer history | Reconcile invoice movements, CSV, and transfers together |
+| Warehouse sum differs from product stock | Opening stock or movements missing from invoice history | Record beginning inventory and verify recorded movements |
 | Warehouse cannot be deleted | Only warehouse, positive stock, or transfer history | Move stock and retain warehouses with history |
 
 </div>

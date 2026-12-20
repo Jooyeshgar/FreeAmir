@@ -31,6 +31,7 @@ use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -72,6 +73,17 @@ class InventoryAdjustmentTest extends TestCase
         (new InvoiceService)->changeInvoiceStatus($opening, 'approved');
         $this->assertEquals(5, $this->product->refresh()->quantity);
         $this->assertEquals(100, $this->product->average_cost);
+    }
+
+    public function test_inventory_movements_do_not_store_balance_snapshots(): void
+    {
+        $columns = ['stock_before', 'source_stock_before', 'destination_stock_before', 'source_cost_before', 'destination_cost_before'];
+        foreach (['warehouse_transfers', 'inventory_adjustments'] as $table) {
+            foreach ($columns as $column) {
+                $this->assertFalse(Schema::hasColumn($table, $column));
+            }
+        }
+        $this->assertFalse(Schema::hasIndex('inventory_adjustments', 'inventory_adjustments_product_approval_index'));
     }
 
     public function test_empty_adjustment_index_shows_the_centered_message_and_guide(): void
@@ -753,9 +765,6 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(0, Invoice::where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->count());
         $this->assertEquals(3, $this->stock()->quantity);
         $this->assertEquals(2, $this->stock($destination)->quantity);
-        $this->assertEquals(5, $transfer->stock_before);
-        $this->assertEquals(5, $transfer->source_stock_before);
-        $this->assertEquals(0, $transfer->destination_stock_before);
         $this->assertWarehouseAndLedgerValue(500, $destination);
         $this->assertEmpty($this->movements($this->warehouse));
 
@@ -764,7 +773,6 @@ class InventoryAdjustmentTest extends TestCase
         config(['active-fiscal-year-id' => $restored->id]);
         $restoredTransfer = WarehouseTransfer::sole();
         $this->assertNotSame($transfer->id, $restoredTransfer->id);
-        $this->assertEquals(5, $restoredTransfer->stock_before);
         $this->assertEquals(0, InventoryAdjustment::count());
         $this->assertEquals(0, Invoice::where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->count());
         $this->assertEquals(5, ProductService::recalculateQuantity(Product::sole()));
@@ -773,11 +781,11 @@ class InventoryAdjustmentTest extends TestCase
     public function test_quantity_recalculation_preserves_opening_stock_and_history_across_transfers(): void
     {
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
-        $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
+        app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
         $purchaseItem = Invoice::where('invoice_type', InvoiceType::BUY)->firstOrFail()->items()->sole();
 
-        $this->product->update(['quantity' => 99]);
-        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99]);
+        $this->product->update(['quantity' => 99, 'average_cost' => 999]);
+        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99, 'average_cost' => 999]);
         InvoiceItem::query()->where('invoice_id', $purchaseItem->invoice_id)
             ->update(['quantity_at' => 99]);
 
@@ -804,86 +812,57 @@ class InventoryAdjustmentTest extends TestCase
             'status' => InvoiceStatus::UNAPPROVED,
             'date' => '2026-12-15',
         ])->save();
-        $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
+        app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
         $loss = $this->createDraft(['quantity' => 1]);
         $this->post(route('inventory_adjustment.approve', $loss), ['confirm' => 1])->assertSessionHasNoErrors();
-        $this->assertEquals(3, $loss->fresh()->source_stock_before);
 
-        $this->product->update(['quantity' => 99]);
-        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99]);
+        $this->product->update(['quantity' => 99, 'average_cost' => 999]);
+        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99, 'average_cost' => 999]);
         for ($run = 0; $run < 2; $run++) {
             $this->assertEquals(4, ProductService::recalculateQuantity($this->product));
             $this->assertEquals(2, $this->stock()->quantity);
             $this->assertEquals(2, $this->stock($destination)->quantity);
             $this->assertEquals(4, $this->stock()->quantity + $this->stock($destination)->quantity);
-            $this->assertEquals(5, $transfer->stock_before);
             $this->assertEquals(5, $loss->invoice->items()->sole()->quantity_at);
         }
     }
 
-    #[TestWith([0])]
-    #[TestWith([3])]
-    public function test_quantity_recalculation_rebuilds_warehouse_without_adjustment_snapshot(int $legacyOpening): void
+    public function test_quantity_recalculation_ignores_unrecorded_opening_stock(): void
     {
-        $this->stock()->update(['quantity' => 5 + $legacyOpening]);
-        $this->product->update(['quantity' => 5 + $legacyOpening]);
         $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
         $thirdWarehouse = Warehouse::create(['name' => 'Third', 'code' => 'THIRD']);
-        $purchase = $this->purchase('2026-12-11', 4, 100, warehouse: $thirdWarehouse);
+        $purchase = $this->purchase('2026-12-11', 4, 150, warehouse: $thirdWarehouse);
         (new InvoiceService)->changeInvoiceStatus($purchase, 'approved');
         app(WarehouseService::class)->transfer($this->product->fresh(), $this->warehouse, $destination, 2);
-        $this->product->update(['quantity' => 99]);
-        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99]);
+        $this->product->update(['quantity' => 99, 'average_cost' => 999]);
+        WarehouseProductStock::query()->where('product_id', $this->product->id)->update(['quantity' => 99, 'average_cost' => 999]);
 
         for ($run = 0; $run < 2; $run++) {
-            $this->assertEquals(9 + $legacyOpening, ProductService::recalculateQuantity($this->product));
-            $this->assertEquals(3 + $legacyOpening, $this->stock()->quantity);
-            $this->assertEquals(2, $this->stock($destination)->quantity);
-            $this->assertEquals(4, $this->stock($thirdWarehouse)->quantity);
-            $this->assertEquals(9 + $legacyOpening, WarehouseProductStock::where('product_id', $this->product->id)->sum('quantity'));
+            $this->assertEquals(9, ProductService::recalculateQuantity($this->product));
+            $this->assertEquals([3, 100], [$this->stock()->quantity, $this->stock()->average_cost]);
+            $this->assertEquals([2, 100], [$this->stock($destination)->quantity, $this->stock($destination)->average_cost]);
+            $this->assertEquals([4, 150], [$this->stock($thirdWarehouse)->quantity, $this->stock($thirdWarehouse)->average_cost]);
+            $this->assertEquals(122.22, $this->product->fresh()->average_cost);
         }
     }
 
-    public function test_quantity_recalculation_rejects_unreconciled_legacy_warehouse_openings(): void
-    {
-        $destination = Warehouse::create(['name' => 'Secondary', 'code' => 'SECONDARY']);
-        foreach (['Third', 'Fourth'] as $name) {
-            $warehouse = Warehouse::create(['name' => $name, 'code' => strtoupper($name)]);
-            WarehouseProductStock::create([
-                'product_id' => $this->product->id, 'warehouse_id' => $warehouse->id,
-                'quantity' => 3, 'average_cost' => 100,
-            ]);
-        }
-        $this->product->update(['quantity' => 11]);
-        app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
-        $this->assertEquals(11, ProductService::recalculateQuantity($this->product));
-        $this->assertEquals(11, WarehouseProductStock::where('product_id', $this->product->id)->sum('quantity'));
-
-        WarehouseProductStock::where('product_id', $this->product->id)
-            ->whereNotIn('warehouse_id', [$this->warehouse->id, $destination->id])->update(['quantity' => 99]);
-        try {
-            ProductService::recalculateQuantity($this->product);
-            $this->fail('An ambiguous legacy opening must be reported.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('quantity', $exception->errors());
-        }
-        $this->assertEquals(11, $this->product->fresh()->quantity);
-        $this->assertEquals(3, $this->stock()->quantity);
-        $this->assertEquals(2, $this->stock($destination)->quantity);
-    }
-
-    public function test_product_seed_transfer_can_be_deleted_using_its_captured_stock_snapshot(): void
+    public function test_product_seed_transfer_can_be_deleted_using_invoice_history(): void
     {
         Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
         (new ProductSeeder)->run();
         $transfer = WarehouseTransfer::firstOrFail();
         $this->assertEquals(0, InventoryAdjustment::count());
-        $this->assertEquals($transfer->stock_before, ProductService::recalculateQuantity($transfer->product));
+        $quantity = $transfer->product->quantity;
+        $sourceQuantity = WarehouseProductStock::where('product_id', $transfer->product_id)
+            ->where('warehouse_id', $transfer->from_warehouse_id)->value('quantity');
+        $destinationQuantity = WarehouseProductStock::where('product_id', $transfer->product_id)
+            ->where('warehouse_id', $transfer->to_warehouse_id)->value('quantity');
+        $this->assertEquals($quantity, ProductService::recalculateQuantity($transfer->product));
         app(WarehouseService::class)->deleteTransfer($transfer);
         $this->assertModelMissing($transfer);
-        $this->assertEquals($transfer->source_stock_before, WarehouseProductStock::where('product_id', $transfer->product_id)
+        $this->assertEquals($sourceQuantity + $transfer->quantity, WarehouseProductStock::where('product_id', $transfer->product_id)
             ->where('warehouse_id', $transfer->from_warehouse_id)->value('quantity'));
-        $this->assertEquals($transfer->destination_stock_before, WarehouseProductStock::where('product_id', $transfer->product_id)
+        $this->assertEquals($destinationQuantity - $transfer->quantity, WarehouseProductStock::where('product_id', $transfer->product_id)
             ->where('warehouse_id', $transfer->to_warehouse_id)->value('quantity'));
     }
 
@@ -1052,6 +1031,14 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertNotNull($draft->refresh()->approved_at);
         $this->assertEquals([3, 99.33], [$this->stock()->quantity, $this->stock()->average_cost]);
         $this->assertEquals(298, app(WarehouseDashboardService::class)->report()['rows']->sole()['inventory_account']);
+
+        $this->product->update(['quantity' => 999, 'average_cost' => 999]);
+        $this->stock()->update(['quantity' => 999, 'average_cost' => 999]);
+        $this->assertEquals(3, ProductService::recalculateQuantity($this->product));
+        $this->assertEquals([3, 99.33], [$this->stock()->quantity, $this->stock()->average_cost]);
+        $this->assertEquals(99.33, $this->product->fresh()->average_cost);
+        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
+        $this->assertEquals([5, 100], [$this->stock()->quantity, $this->stock()->average_cost]);
     }
 
     public function test_transfer_cost_rounding_requires_confirmation_and_uses_the_rounded_average(): void
@@ -1073,19 +1060,18 @@ class InventoryAdjustmentTest extends TestCase
     public function test_unapproving_a_damaged_warehouse_transfer_restores_both_warehouse_costs(): void
     {
         $damaged = Warehouse::create(['name' => 'Damaged', 'code' => 'DAMAGED']);
-        $this->stock()->update(['average_cost' => 0]);
-        WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $damaged->id, 'quantity' => 1, 'average_cost' => 81]);
+        (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-11', 1, 81, warehouse: $damaged), 'approved');
         $draft = $this->createDraft(['destination' => InventoryAdjustmentReason::DAMAGED_WAREHOUSE->value]);
 
-        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $this->post(route('inventory_adjustment.approve', $draft), ['confirm' => 1])->assertSessionHasNoErrors();
         $draft->refresh();
-        $this->assertEquals(27, $this->stock($damaged)->average_cost);
+        $this->assertEquals(93.67, $this->stock($damaged)->average_cost);
 
         $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $draft->invoice->status);
         $this->assertEquals(0, WarehouseTransfer::count());
         $this->assertEquals(5, $this->stock()->quantity);
-        $this->assertEquals(0, $this->stock()->average_cost);
+        $this->assertEquals(100, $this->stock()->average_cost);
         $this->assertEquals(1, $this->stock($damaged)->quantity);
         $this->assertEquals(81, $this->stock($damaged)->average_cost);
     }
