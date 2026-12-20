@@ -636,11 +636,17 @@ class VoidSellInvoiceTest extends TestCase
         $this->assertEquals(10, $laterItem->fresh()->quantity_at);
         $this->assertEquals(5, $product->fresh()->quantity);
 
-        // Moving onto the same date preserves the ordering because the void has the lower ID.
+        // A later approved sale also blocks an earlier void's financial date edit on the same day.
         $this->put(route('invoices.update', $void), [
             'date' => '1405/04/13', 'invoice_number' => '7013',
+        ])->assertSessionHasErrors('invoice');
+        $this->assertSame('2026-07-03', $void->fresh()->date->toDateString());
+
+        $this->put(route('invoices.update', $void), [
+            'date' => '1405/04/12', 'invoice_number' => '7013', 'title' => 'عنوان اصلاح‌شده',
         ])->assertRedirect(route('invoices.show', $void))->assertSessionHasNoErrors();
-        $this->assertSame('2026-07-04', $void->fresh()->date->toDateString());
+        $this->assertSame('عنوان اصلاح‌شده', $void->fresh()->title);
+        $this->assertSame($void->document_id, $void->fresh()->document_id);
     }
 
     public function test_void_invoice_date_cannot_move_backward_across_a_purchase_for_the_same_product(): void
