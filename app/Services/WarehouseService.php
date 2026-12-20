@@ -2,6 +2,10 @@
 
 namespace App\Services;
 
+use App\Enums\InvoiceStatus;
+use App\Models\AncillaryCost;
+use App\Models\InventoryAdjustment;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
@@ -27,7 +31,7 @@ class WarehouseService
         return $warehouse;
     }
 
-    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null): WarehouseTransfer
+    public function transfer(Product $product, Warehouse $from, Warehouse $to, float $quantity, ?string $description = null, ?string $date = null): WarehouseTransfer
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
@@ -46,43 +50,116 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return DB::transaction(function () use ($product, $from, $to, $quantity, $description) {
+        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date) {
             InvoiceService::lockInventoryPostingScope((int) $product->fiscal_year_id);
-            $product = Product::lockForUpdate()->findOrFail($product->id);
+            $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
             $destination = $stocks->get($to->id);
-
             if ((float) $source->quantity < $quantity) {
                 throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
             }
 
-            $unitCost = (float) $source->average_cost > 0 ? (float) $source->average_cost : (float) ($product->average_cost ?? 0);
-
-            if ((float) $source->average_cost <= 0 && $unitCost > 0) {
-                $source->average_cost = $unitCost;
-                $source->save();
-            }
-
-            $source->decrement('quantity', $quantity);
-            $destinationQuantityBefore = (float) $destination->quantity;
-            $destination->quantity = $destinationQuantityBefore + $quantity;
-            $destination->average_cost = $destination->quantity > 0
-                ? (($destinationQuantityBefore * (float) $destination->average_cost) + ($quantity * $unitCost)) / (float) $destination->quantity
-                : $unitCost;
+            $source->quantity = (float) $source->quantity - $quantity;
+            $source->save();
+            $destination->quantity = (float) $destination->quantity + $quantity;
             $destination->save();
 
-            return WarehouseTransfer::create([
+            $transfer = WarehouseTransfer::create([
+                'fiscal_year_id' => $product->fiscal_year_id,
                 'product_id' => $product->id,
                 'from_warehouse_id' => $from->id,
                 'to_warehouse_id' => $to->id,
                 'quantity' => $quantity,
-                'unit_cost' => $unitCost,
                 'description' => $description,
                 'transferred_by' => auth()->id(),
-                'transferred_at' => now()->toDateString(),
+                'transferred_at' => $date ?? now()->toDateString(),
             ]);
+
+            return $transfer;
         });
+    }
+
+    public function deleteTransfer(WarehouseTransfer $transfer): void
+    {
+        DB::transaction(function () use ($transfer): void {
+            InvoiceService::lockInventoryPostingScope((int) $transfer->fiscal_year_id);
+            $product = Product::query()->whereKey($transfer->product_id)->lockForUpdate()->firstOrFail();
+            $transfer = WarehouseTransfer::query()->whereKey($transfer->id)->lockForUpdate()->firstOrFail();
+            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
+            $source = $stocks->get($transfer->from_warehouse_id);
+            $destination = $stocks->get($transfer->to_warehouse_id);
+            $quantity = (float) $transfer->quantity;
+
+            if ((float) $destination->quantity < $quantity) {
+                throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
+            }
+
+            if ($this->hasLaterStockMovements($transfer)) {
+                throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
+            }
+
+            $source->quantity = (float) $source->quantity + $quantity;
+            $source->save();
+            $destination->quantity = (float) $destination->quantity - $quantity;
+            $destination->save();
+            $transfer->delete();
+        }, 5);
+    }
+
+    private function hasLaterStockMovements(WarehouseTransfer $transfer): bool
+    {
+        $warehouseIds = [$transfer->from_warehouse_id, $transfer->to_warehouse_id];
+        $at = $transfer->created_at ?? $transfer->transferred_at;
+
+        // Later postings can use the transferred stock and its valuation. Reversing the
+        // earlier transfer would invalidate those postings.
+        return WarehouseTransfer::query()->where('product_id', $transfer->product_id)
+            ->where(fn ($query) => $query->whereIn('from_warehouse_id', $warehouseIds)->orWhereIn('to_warehouse_id', $warehouseIds))
+            ->where(fn ($query) => $query->where('created_at', '>', $at)
+                ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $at)->where('id', '>', $transfer->id)))
+            ->exists()
+            || InventoryAdjustment::query()->where('product_id', $transfer->product_id)
+                ->whereIn('warehouse_id', $warehouseIds)
+                ->where('approved_at', '>', $at)->exists()
+            || Invoice::query()->where('status', InvoiceStatus::APPROVED)
+                ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
+                ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $transfer->product_id))
+                ->whereHas('document', fn ($query) => $query->where('created_at', '>', $at))->exists()
+            || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
+                ->whereHas('items', fn ($query) => $query->where('product_id', $transfer->product_id))
+                ->whereHas('invoice', fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
+                ->whereHas('document', fn ($query) => $query->where('updated_at', '>', $at))->exists();
+    }
+
+    public static function remainingAverageCost(float $quantityBefore, float $averageCost, float $quantity, float $unitCost): float
+    {
+        $remainingQuantity = round($quantityBefore - $quantity, 2);
+        $remainingValue = round($quantityBefore * $averageCost, 2) - round($quantity * $unitCost, 2);
+
+        return self::roundedAverageCost($remainingQuantity, $remainingValue);
+    }
+
+    public static function stockValueRoundingDifference(float $quantity, float $value): float
+    {
+        $value = round($value, 2);
+        if ($quantity <= 0 || $value < 0) {
+            return 0.0;
+        }
+
+        $average = round($value / $quantity, 2);
+
+        return round($quantity * $average, 2) - $value;
+    }
+
+    public static function roundedAverageCost(float $quantity, float $value): float
+    {
+        $value = round($value, 2);
+        if ($quantity < 0 || $value < 0 || ($quantity === 0.0 && $value !== 0.0)) {
+            throw ValidationException::withMessages(['unit_cost' => __('The unit cost must preserve the value of the remaining stock.')]);
+        }
+
+        return $quantity > 0 ? round($value / $quantity, 2) : 0.0;
     }
 
     private function lockedStocks(Product $product, Warehouse ...$warehouses)
@@ -92,7 +169,7 @@ class WarehouseService
         foreach ($warehouseIds as $warehouseId) {
             WarehouseProductStock::firstOrCreate(
                 ['product_id' => $product->id, 'warehouse_id' => $warehouseId],
-                ['quantity' => 0, 'average_cost' => $product->average_cost ?? 0]
+                ['quantity' => 0]
             );
         }
 

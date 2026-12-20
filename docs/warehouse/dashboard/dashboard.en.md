@@ -91,7 +91,7 @@ Name is always present; other columns are optional. Files can be downloaded or e
 - Summed warehouse stock equals product stock.
 - Low-stock products appear as needing reorder according to their thresholds.
 - Ancillary purchase costs were allocated to the correct product and confirmed.
-- Product stock, warehouse average, and cost of goods sold have not been confused.
+- Product stock, product average cost, and cost of goods sold have not been confused.
 - Accounting-report filters match the warehouse report's period and status scope.
 
 </div>

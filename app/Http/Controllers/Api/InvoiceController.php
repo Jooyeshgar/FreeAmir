@@ -10,6 +10,7 @@ use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -305,6 +306,10 @@ class InvoiceController extends Controller
         $invoice = Invoice::query()->findOrFail($invoiceId);
 
         auth()->setUser($request->user());
+
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status), $request->user());
+        }
 
         $invoiceService = app(InvoiceService::class);
         $decision = $invoiceService->getChangeStatusDecision($invoice, $status);

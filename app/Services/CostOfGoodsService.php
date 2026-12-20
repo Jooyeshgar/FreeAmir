@@ -4,12 +4,59 @@ namespace App\Services;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
+use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
+use App\Models\Scopes\FiscalYearScope;
 
 class CostOfGoodsService
 {
+    public static function averageCostOnDate(Product $product, string $date): float
+    {
+        $history = self::averageCostHistory($product);
+        foreach (array_reverse($history, true) as $movementDate => $cost) {
+            if ($movementDate <= $date) {
+                return $cost;
+            }
+        }
+
+        return $history === [] ? (float) $product->average_cost : 0.0;
+    }
+
+    public static function averageCostHistory(Product $product): array
+    {
+        $items = InvoiceItem::query()
+            ->where('itemable_type', Product::class)
+            ->where('itemable_id', $product->id)
+            ->whereHas('invoice', fn ($query) => $query
+                ->where('fiscal_year_id', $product->fiscal_year_id)
+                ->where('status', InvoiceStatus::APPROVED)
+                ->where('invoice_type', '!=', InvoiceType::INVENTORY_ADJUSTMENT))
+            ->with('invoice')
+            ->get();
+
+        $losses = InventoryAdjustment::query()->approvedLosses()
+            ->where('product_id', $product->id)
+            ->where('fiscal_year_id', $product->fiscal_year_id)
+            ->with('invoice.items')
+            ->get();
+
+        $events = $items->map(fn (InvoiceItem $item) => [
+            'date' => $item->invoice->date->toDateString(),
+            'invoice' => $item->invoice_id,
+            'id' => $item->id,
+            'cost' => (float) $item->cog_after,
+        ])->concat($losses->map(fn (InventoryAdjustment $loss) => [
+            'date' => $loss->invoice->date->toDateString(),
+            'invoice' => $loss->invoice_id,
+            'id' => $loss->id,
+            'cost' => round($loss->productAverageAfterLoss(), 2),
+        ]))->sortBy([['date', 'asc'], ['invoice', 'asc'], ['id', 'asc']]);
+
+        return $events->pluck('cost', 'date')->all();
+    }
+
     /**
      * Update the average cost of products based on invoice items and ancillary costs.
      *
@@ -55,6 +102,14 @@ class CostOfGoodsService
 
             $previousInvoice = $isReturnBuy ? $invoice->getReturnedInvoice() : self::getPreviousInvoice($invoice, $product->id);
 
+            $loss = $isReturnBuy ? null : self::latestLossAfter($previousInvoice, $invoice, $product->id);
+            if ($loss && ! $invoice->status->isApproved()) {
+                $product->average_cost = $loss->productAverageAfterLoss();
+                $product->save();
+
+                continue;
+            }
+
             $inputs = self::resolveCostCalculationInputs($invoice, $invoiceItem, $previousInvoice);
             if ($inputs === null) {
                 $product->average_cost = 0;
@@ -75,7 +130,9 @@ class CostOfGoodsService
 
             $totalCosts = $baseCost;
             $totalCosts += $ancillaryCostsValue;
-            $totalCosts += self::sumPreviousCogContribution($invoice, $previousInvoice, $product->id, $availableQuantity);
+            $totalCosts += $loss
+                ? round($loss->productAverageAfterLoss(), 2) * $availableQuantity
+                : self::sumPreviousCogContribution($invoice, $previousInvoice, $product->id, $availableQuantity);
 
             $denominator = $availableQuantity + $newQuantity;
             $product->average_cost = $denominator > 0 ? ($totalCosts / $denominator) : 0;
@@ -205,7 +262,38 @@ class CostOfGoodsService
         $totalIncomingQuantity = (float) $buildQuery([InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY]);
         $totalOutgoingQuantity = (float) $buildQuery([InvoiceType::SELL, InvoiceType::RETURN_BUY]);
 
-        return $totalIncomingQuantity - $totalOutgoingQuantity;
+        $lossQuantity = InventoryAdjustment::query()->approvedLosses()
+            ->where('product_id', $invoiceItem->itemable_id)
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '<', $invoice->date->toDateString())
+                ->orWhere(fn ($sameDay) => $sameDay->whereDate('date', $invoice->date->toDateString())
+                    ->where('id', '<', $invoice->id)))
+            ->sum('quantity');
+
+        return $totalIncomingQuantity - $totalOutgoingQuantity - (float) $lossQuantity;
+    }
+
+    private static function latestLossAfter(?Invoice $previousInvoice, Invoice $invoice, int $productId): ?InventoryAdjustment
+    {
+        return InventoryAdjustment::withoutGlobalScope(FiscalYearScope::class)->approvedLosses()
+            ->where('inventory_adjustments.fiscal_year_id', $invoice->fiscal_year_id)
+            ->join('invoices', 'invoices.id', '=', 'inventory_adjustments.invoice_id')
+            ->where('inventory_adjustments.product_id', $productId)
+            ->whereNotNull('inventory_adjustments.product_cost_before')
+            ->where(function ($query) use ($invoice) {
+                $date = $invoice->date->toDateString();
+                $query->whereDate('invoices.date', '<', $date)
+                    ->orWhere(fn ($sameDay) => $sameDay->whereDate('invoices.date', $date)
+                        ->where('invoices.id', '<', $invoice->id));
+            })
+            ->when($previousInvoice, function ($query, Invoice $previous) {
+                $date = $previous->date->toDateString();
+                $query->where(fn ($later) => $later->whereDate('invoices.date', '>', $date)
+                    ->orWhere(fn ($sameDay) => $sameDay->whereDate('invoices.date', $date)
+                        ->where('invoices.id', '>', $previous->id)));
+            })
+            ->orderByDesc('invoices.date')
+            ->orderByDesc('invoices.id')
+            ->first(['inventory_adjustments.*']);
     }
 
     private static function sumApprovedAncillaryCostsForProduct($ancillaryCosts, int $productId): float
@@ -244,6 +332,11 @@ class CostOfGoodsService
 
         // Unapproved calculation uses the previous one of previous invoice item's COG.
         $previousPreviousInvoice = self::getPreviousInvoice($previousInvoice, $productId);
+        $loss = self::latestLossAfter($previousPreviousInvoice, $previousInvoice, $productId);
+        if ($loss) {
+            return round($loss->productAverageAfterLoss(), 2) * $availableQuantity;
+        }
+
         if (! $previousPreviousInvoice) {
             return 0.0;
         }

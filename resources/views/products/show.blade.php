@@ -149,8 +149,8 @@
                             <th class="px-4 py-3">{{ __('Invoice Number') }}</th>
                             <th class="px-4 py-3">{{ __('Customer Name') }}</th>
                             <th class="px-4 py-3">{{ __('Warehouse') }}</th>
-                            <th class="px-4 py-3 text-center">{{ __('Buy') }}</th>
-                            <th class="px-4 py-3 text-center">{{ __('Sell') }}</th>
+                            <th class="px-4 py-3 text-center">{{ __('Inbound') }}</th>
+                            <th class="px-4 py-3 text-center">{{ __('Outbound') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Buy Unit Price') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Ancillary Cost') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Sell Unit Price') }}</th>
@@ -161,9 +161,24 @@
                     <tbody>
                         @forelse ($historyItems as $item)
                             @php
-                                $isBeginningInventory = $item->invoice->invoice_type->isBeginningInventory();
+                                $invoiceType = $item->invoice->invoice_type;
+                                $isBeginningInventory = $invoiceType->isBeginningInventory();
+                                $isAdjustment = $invoiceType === \App\Enums\InvoiceType::INVENTORY_ADJUSTMENT;
+                                $isInbound = in_array($invoiceType, [
+                                    \App\Enums\InvoiceType::BUY,
+                                    \App\Enums\InvoiceType::RETURN_SELL,
+                                    \App\Enums\InvoiceType::VOID,
+                                    \App\Enums\InvoiceType::BEGINNING_INVENTORY,
+                                ], true);
                                 $isInventoryApplied =
                                     $isBeginningInventory || $item->invoice->status?->isApproved();
+                                $unitCost = $isAdjustment ? $item->unit_price : $item->cog_after;
+                                $movementTooltip = __(':type, quantity :quantity and amount :amount (unit cost :cost)', [
+                                    'type' => $isAdjustment ? __('Inventory adjustment') : $invoiceType->label(),
+                                    'quantity' => formatNumber($item->quantity),
+                                    'amount' => formatNumber($item->quantity * $unitCost),
+                                    'cost' => formatNumber($unitCost),
+                                ]);
                             @endphp
                             <tr @class([
                                 'hover:bg-base-300' => !$isBeginningInventory,
@@ -193,12 +208,10 @@
                                 </td>
 
                                 <td class="px-4 py-3 text-center">
-                                    @if (in_array(
-                                            $item->invoice->invoice_type,
-                                            [\App\Enums\InvoiceType::BUY, \App\Enums\InvoiceType::BEGINNING_INVENTORY],
-                                            true))
+                                    @if ($isInbound)
                                         <a href="{{ route('invoices.show', $item->invoice_id) }}"
-                                            class="badge badge-success gap-2 hover:badge-success hover:brightness-110 transition-all">
+                                            class="badge badge-success gap-2 hover:badge-success hover:brightness-110 transition-all"
+                                            title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
                                                 viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -212,9 +225,21 @@
                                 </td>
 
                                 <td class="px-4 py-3 text-center">
-                                    @if ($item->invoice->invoice_type === \App\Enums\InvoiceType::SELL)
+                                    @if ($isAdjustment)
                                         <a href="{{ route('invoices.show', $item->invoice_id) }}"
-                                            class="badge badge-info gap-2 hover:badge-info hover:brightness-110 transition-all">
+                                            class="badge badge-warning gap-2"
+                                            title="{{ $movementTooltip }}">
+                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
+                                                viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                    d="M13 17h8m0 0V9m0 8l-8-8-4 4-6-6" />
+                                            </svg>
+                                            {{ formatNumber($item->quantity) }}
+                                        </a>
+                                    @elseif (!$isInbound)
+                                        <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                            class="badge badge-info gap-2 hover:badge-info hover:brightness-110 transition-all"
+                                            title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
                                                 viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -267,17 +292,7 @@
                                 <td class="px-4 py-3 text-center">
                                     @if ($isInventoryApplied)
                                         @php
-                                            $invoiceType = $item->invoice->invoice_type;
-                                            $quantityAfter = in_array(
-                                                $invoiceType,
-                                                [
-                                                    \App\Enums\InvoiceType::BUY,
-                                                    \App\Enums\InvoiceType::RETURN_SELL,
-                                                    \App\Enums\InvoiceType::VOID,
-                                                    \App\Enums\InvoiceType::BEGINNING_INVENTORY,
-                                                ],
-                                                true,
-                                            )
+                                            $quantityAfter = $isInbound
                                                 ? $item->quantity_at + $item->quantity
                                                 : $item->quantity_at - $item->quantity;
                                         @endphp

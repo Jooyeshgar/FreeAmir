@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Mcp\Support\ContextResolver;
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
@@ -20,11 +21,18 @@ class GetProductMovementsTool extends AccountingTool
 {
     protected string $name = 'get_product_movements';
 
-    protected string $description = 'List the invoice movements of one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Void invoices appear by default and include the original invoice number as returned_invoice_number when available. Type filters select the displayed movements while stock balances still account for all stock events. For company-wide stock, a zero or missing invoice_items.quantity_at that disagrees with the running balance uses the running balance and is marked as reconstructed; a zero that agrees is marked zero_snapshot. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. days_counted is the number of days evaluated (through today), not the full period length. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date, so a void of a sale from an earlier month can make the net sales of the void month negative. Amounts use the selected company currency.';
+    protected string $description = 'List invoices and approved inventory adjustments for one product (by product ID or exact product code) in a date range: per movement date, invoice number, type, quantity, unit price, discount, amount, stock before/after and cost of goods after. Only approved, partially paid and paid invoices count. Void invoices appear by default and include the original invoice number as returned_invoice_number when available. Type filters select the displayed movements while stock balances still account for all stock events. For company-wide stock, a zero or missing invoice_items.quantity_at that disagrees with the running balance uses the running balance and is marked as reconstructed; a zero that agrees is marked zero_snapshot. Stock is assumed constant between movements. With group_by=month it also returns per Jalali month purchases, sales and returns, the number of days the product was in stock, and sales per day in stock. days_counted is the number of days evaluated (through today), not the full period length. Stock days and normalized rates use dates through today. Monthly purchase/sales/return figures only cover the requested types; net sales and sales rates always use all sales and sales returns and also deduct approved voids on their void date, so a void of a sale from an earlier month can make the net sales of the void month negative. Amounts use the selected company currency.';
 
     protected array $permissionGroups = [['invoices.show']];
 
     private const MOVEMENT_TYPES = [InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID];
+
+    private const ADJUSTMENT_TYPE = 'inventory_adjustment';
+
+    private function movementTypes(): array
+    {
+        return [...array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES), self::ADJUSTMENT_TYPE];
+    }
 
     // Invoice stock snapshots, invoice quantities and transfer quantities store two decimal places.
     private const STOCK_QUANTITY_SCALE = 2;
@@ -34,7 +42,7 @@ class GetProductMovementsTool extends AccountingTool
         return [
             'product_id' => $schema->integer()->min(1)->description('Product ID (provide product_id or code).'),
             'code' => $schema->string()->max(50)->description('Exact product code (provide product_id or code).'),
-            'types' => $schema->array()->items($schema->string()->enum(array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES)))->description('Invoice types to include: buy, sell, return_buy, return_sell, void. Defaults to all five.'),
+            'types' => $schema->array()->items($schema->string()->enum($this->movementTypes()))->description('Movement types to include. Defaults to all types.'),
             'period' => $schema->string()->description('Reporting period: current_month, previous_month, or fiscal_year (default).')->enum(['current_month', 'previous_month', 'fiscal_year']),
             'month' => $schema->integer()->min(1)->max(12)->description('Jalali month number from 1 to 12 in the selected fiscal year.'),
             'jalali_from' => $schema->string()->description('Optional Jalali range start, YYYY/MM/DD. Requires jalali_to; overrides period and month. The range must overlap the selected fiscal year.'),
@@ -52,7 +60,7 @@ class GetProductMovementsTool extends AccountingTool
             'product_id' => ['required_without:arguments.code', 'integer', 'min:1'],
             'code' => ['required_without:arguments.product_id', 'string', 'max:50'],
             'types' => ['sometimes', 'array', 'min:1'],
-            'types.*' => ['string', 'in:'.implode(',', array_map(fn (InvoiceType $type) => $type->valueName(), self::MOVEMENT_TYPES))],
+            'types.*' => ['string', 'in:'.implode(',', $this->movementTypes())],
             'period' => ['sometimes', 'string', 'in:current_month,previous_month,fiscal_year'],
             'month' => ['sometimes', 'integer', 'min:1', 'max:12'],
             'jalali_from' => ['required_with:arguments.jalali_to', 'string', 'regex:#^\d{4}[/-]\d{1,2}[/-]\d{1,2}$#'],
@@ -86,9 +94,7 @@ class GetProductMovementsTool extends AccountingTool
             return $this->error(__('Warehouse not found in the selected fiscal year.'));
         }
 
-        $types = isset($arguments['types'])
-            ? array_values(array_unique(array_map(fn (string $name) => InvoiceType::fromName($name), $arguments['types']), SORT_REGULAR))
-            : self::MOVEMENT_TYPES;
+        $types = array_values(array_unique($arguments['types'] ?? $this->movementTypes()));
 
         $fiscalYearPeriod = ContextResolver::resolvePeriod([], $fiscalYear);
         [$start, $end, $periodMode] = $this->resolveRange($arguments, $fiscalYear, $fiscalYearPeriod);
@@ -102,9 +108,46 @@ class GetProductMovementsTool extends AccountingTool
         $netSales = [];
         foreach ($events as $event) {
             if ($event['kind'] === 'transfer') {
-                $after = round($balance + $event['delta'], self::STOCK_QUANTITY_SCALE);
-                $timeline[] = [$event['date'], $balance, $after, $event['delta'], $event['ambiguous']];
+                $reconstructed = true;
+                $before = $balance;
+                $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
+                $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
                 $balance = $after;
+
+                continue;
+            }
+
+            if ($event['kind'] === 'adjustment') {
+                $reconstructed = true;
+                $adjustment = $event['adjustment'];
+                $before = $balance;
+                $after = round($before + $event['delta'], self::STOCK_QUANTITY_SCALE);
+                $timeline[] = [$event['date'], $before, $after, $event['delta'], $event['ambiguous']];
+                $balance = $after;
+
+                if ($event['date'] >= $start && $event['date'] <= $end && in_array(self::ADJUSTMENT_TYPE, $types, true)) {
+                    $movements[] = [
+                        'date' => $event['date'],
+                        'jalali_date' => gregorian_to_jalali_date($event['date'], '/', '-') ?: null,
+                        'adjustment_id' => $adjustment->id,
+                        'invoice_id' => $adjustment->invoice_id,
+                        'invoice_number' => $adjustment->invoice->number,
+                        'document_id' => $adjustment->invoice->document_id,
+                        'type' => __('Inventory Adjustment'),
+                        'type_code' => self::ADJUSTMENT_TYPE,
+                        'reason' => $adjustment->reason->value,
+                        'destination' => $adjustment->destination->value,
+                        'warehouse_id' => $adjustment->warehouse_id,
+                        'quantity' => (float) $adjustment->quantity,
+                        'stock_delta' => $event['delta'],
+                        'unit_cost' => (float) $adjustment->unit_cost,
+                        'recovery_cost' => (float) $adjustment->recovery_cost,
+                        'amount' => round((float) $adjustment->unit_cost * (float) $adjustment->quantity, 2),
+                        'stock_before' => $event['ambiguous'] ? null : $before,
+                        'stock_after' => $event['ambiguous'] ? null : $after,
+                        'stock_source' => $event['ambiguous'] ? 'ambiguous' : 'reconstructed',
+                    ];
+                }
 
                 continue;
             }
@@ -114,7 +157,7 @@ class GetProductMovementsTool extends AccountingTool
             $delta = $event['delta'];
             $stored = (float) $item->quantity_at;
             // Legacy rows default to zero, so a zero value cannot establish snapshot provenance.
-            $useStored = $warehouseId === null && $stored !== 0.0;
+            $useStored = ! $event['ambiguous'] && $warehouseId === null && $stored !== 0.0;
             // A stored zero that agrees with the running balance (typical restock into empty stock) gives the
             // same value either way, so it is reliable and does not count as a reconstruction.
             $zeroSnapshot = $warehouseId === null && ! $useStored && $balance === 0.0;
@@ -134,7 +177,7 @@ class GetProductMovementsTool extends AccountingTool
                 // Net sales always use every sale and sales return, regardless of the requested types.
                 $netSales[] = ['date' => $event['date'], 'sign' => $invoice->invoice_type === InvoiceType::SELL ? 1 : -1, 'quantity' => (float) $item->quantity, 'amount' => (float) $item->amount];
             }
-            if ($event['date'] < $start || $event['date'] > $end || ! in_array($invoice->invoice_type, $types, true)) {
+            if ($event['date'] < $start || $event['date'] > $end || ! in_array($invoice->invoice_type->valueName(), $types, true)) {
                 continue;
             }
 
@@ -168,11 +211,11 @@ class GetProductMovementsTool extends AccountingTool
             'warehouse_id' => $warehouseId,
             'period' => ['mode' => $periodMode, 'start_date' => $start, 'end_date' => $end],
             'filter_applied' => [
-                'types' => array_map(fn (InvoiceType $type) => $type->valueName(), $types),
+                'types' => $types,
                 'status_codes' => [InvoiceStatus::APPROVED->valueName()],
             ],
             'stock_reconstructed' => $reconstructed,
-            'stock_note' => __('Stock is assumed constant between invoices and warehouse transfers. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for invoices and transfers on the same date.'),
+            'stock_note' => __('Stock is assumed constant between inventory movements. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for movements on the same date.'),
             'movements' => $movements,
         ];
 
@@ -244,7 +287,7 @@ class GetProductMovementsTool extends AccountingTool
                 InvoiceType::BUY, InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY,
             ]))
             ->when($warehouseId !== null, fn ($query) => $query->where('warehouse_id', $warehouseId))
-            ->when($warehouseId !== null, fn ($query) => $query->with('document:id,created_at'))
+            ->with('document:id,created_at')
             ->with(['voidedInvoice' => fn ($query) => $query->select('id', 'number')->withCasts(['number' => 'decimal:2'])])
             ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
             ->with(['items' => fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id)->orderBy('id')])
@@ -255,12 +298,13 @@ class GetProductMovementsTool extends AccountingTool
             $type = $invoice->invoice_type;
             $sign = in_array($type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true) ? -1 : 1;
             $date = $invoice->date->toDateString();
-            $postedAt = $warehouseId !== null ? $invoice->document?->created_at : null;
+            $postedAt = $invoice->document?->created_at;
             foreach ($invoice->items as $item) {
                 $events[$date][] = [
                     'kind' => 'invoice',
                     'date' => $date,
                     'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
+                    'document_id' => $invoice->document?->id,
                     'id' => (int) $invoice->id,
                     'item_id' => (int) $item->id,
                     'invoice' => $invoice,
@@ -268,6 +312,27 @@ class GetProductMovementsTool extends AccountingTool
                     'delta' => $sign * (float) $item->quantity,
                 ];
             }
+        }
+
+        $adjustments = InventoryAdjustment::query()->where('product_id', $product->id)->whereNotNull('approved_at')
+            ->with(['invoice' => fn ($query) => $query->select('id', 'number', 'date', 'document_id')->withCasts(['number' => 'decimal:2'])])->get();
+        foreach ($adjustments as $adjustment) {
+            if ($warehouseId !== null && $warehouseId !== $adjustment->warehouse_id) {
+                continue;
+            }
+
+            $delta = -(float) $adjustment->quantity;
+            $date = $adjustment->invoice->date->toDateString();
+            $events[$date][] = [
+                'kind' => 'adjustment',
+                'date' => $date,
+                'posting_time' => $adjustment->approved_at->toDateString() === $date ? $adjustment->approved_at->format('H:i:s') : null,
+                'document_id' => $adjustment->invoice->document_id,
+                'id' => $adjustment->id,
+                'item_id' => 0,
+                'delta' => $delta,
+                'adjustment' => $adjustment,
+            ];
         }
 
         if ($warehouseId !== null) {
@@ -278,13 +343,15 @@ class GetProductMovementsTool extends AccountingTool
             foreach ($transfers as $transfer) {
                 $date = $transfer->transferred_at->toDateString();
                 $postedAt = $transfer->created_at;
+                $isDestination = (int) $transfer->to_warehouse_id === $warehouseId;
                 $events[$date][] = [
                     'kind' => 'transfer',
                     'date' => $date,
                     'posting_time' => $postedAt?->toDateString() === $date ? $postedAt->format('H:i:s') : null,
+                    'document_id' => null,
                     'id' => (int) $transfer->id,
                     'item_id' => 0,
-                    'delta' => ((int) $transfer->to_warehouse_id === $warehouseId ? 1 : -1) * (float) $transfer->quantity,
+                    'delta' => ($isDestination ? 1 : -1) * (float) $transfer->quantity,
                 ];
             }
         }
@@ -293,12 +360,20 @@ class GetProductMovementsTool extends AccountingTool
         $ordered = [];
         foreach ($events as $dayEvents) {
             $dayEvents = collect($dayEvents);
-            $postingTimes = $dayEvents->groupBy('kind')->map(fn ($group) => $group->pluck('posting_time')->all());
-            // Posting timestamps can establish the order only for movements posted on their effective date.
-            $mixed = $postingTimes->count() > 1;
-            $ambiguous = $mixed && ($postingTimes->flatten()->containsStrict(null)
-                || array_intersect($postingTimes['invoice'], $postingTimes['transfer']) !== []);
-            $sort = $mixed && ! $ambiguous ? ['posting_time', 'id', 'item_id'] : ['kind', 'id', 'item_id'];
+            $mixed = $dayEvents->pluck('kind')->unique()->count() > 1;
+            $sort = ['kind', 'id', 'item_id'];
+            $ambiguous = false;
+            if ($mixed && $dayEvents->every(fn ($event) => $event['document_id'] !== null)) {
+                $sort = ['document_id', 'id', 'item_id'];
+            } elseif ($mixed) {
+                // Effective-day timestamps order transfers relative to documents unless they tie.
+                $ambiguous = $dayEvents->contains('posting_time', null)
+                    || $dayEvents->groupBy('posting_time')->contains(fn ($group) => $group->pluck('kind')->unique()->count() > 1
+                        && $group->contains('document_id', null));
+                if (! $ambiguous) {
+                    $sort = ['posting_time', 'document_id', 'id', 'item_id'];
+                }
+            }
             foreach ($dayEvents->sortBy($sort) as $event) {
                 $ordered[] = $event + ['ambiguous' => $ambiguous];
             }
@@ -370,8 +445,10 @@ class GetProductMovementsTool extends AccountingTool
                 }
 
                 $type = $movement['type_code'];
-                $sum[$type][0] += $movement['quantity'];
-                $sum[$type][1] += $movement['amount'];
+                if (isset($sum[$type])) {
+                    $sum[$type][0] += $movement['quantity'];
+                    $sum[$type][1] += $movement['amount'];
+                }
             }
             foreach ($netSales as $sale) {
                 if ($sale['date'] < $from || $sale['date'] > $to) {

@@ -22,11 +22,11 @@ class GroupActionService
         private readonly PaymentService $paymentService
     ) {}
 
-    public function approveInactiveInvoices(): void
+    public function approveInactiveInvoices(bool $confirmInventoryAdjustments = false): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        DB::transaction(function () {
+        DB::transaction(function () use ($confirmInventoryAdjustments) {
             InvoiceService::lockExternalReferenceScope((int) getActiveFiscalYear());
             InvoiceService::lockInventoryPostingScope((int) getActiveFiscalYear());
 
@@ -35,6 +35,10 @@ class GroupActionService
                 $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
                     ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
             })->orderBy('date')->orderBy('id')->get();
+
+            if ($invoices->contains(fn (Invoice $invoice) => $invoice->status->isApprovedInactive() && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::APPROVED);
+            }
 
             foreach ($invoices as $invoice) {
                 if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
@@ -49,7 +53,7 @@ class GroupActionService
                         ]);
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved');
+                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmed: $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT ? $confirmInventoryAdjustments : true);
                 }
 
                 // Restore costs before any legacy payments awaiting restoration.
@@ -117,6 +121,10 @@ class GroupActionService
                 if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
                 }
+            }
+
+            if ($lockedInvoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
             }
 
             $reversedInvoiceIds = [];
@@ -209,7 +217,7 @@ class GroupActionService
         }
 
         // Find subsequent approved invoices that reference the same products
-        $subsequentInvoices = Invoice::where('id', '!=', $invoice->id)
+        $subsequentInvoices = Invoice::query()->where('id', '!=', $invoice->id)
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {

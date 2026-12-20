@@ -381,7 +381,6 @@ class ProductImportService
                 'product_id' => $product->id,
             ]);
             $stock->quantity = $quantity;
-            $stock->average_cost ??= (float) ($product->average_cost ?? 0);
             $stock->save();
         }
 

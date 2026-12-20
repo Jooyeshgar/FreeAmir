@@ -70,9 +70,9 @@
                             <th>{{ __('From warehouse') }}</th>
                             <th>{{ __('To warehouse') }}</th>
                             <th>{{ __('Quantity') }}</th>
-                            <th>{{ __('Unit') }}</th>
                             <th>{{ __('User') }}</th>
                             <th>{{ __('Description') }}</th>
+                            <th>{{ __('Actions') }}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -89,9 +89,17 @@
                                 <td>{{ $transfer->fromWarehouse?->name ?: '—' }}</td>
                                 <td>{{ $transfer->toWarehouse?->name ?: '—' }}</td>
                                 <td>{{ formatNumber($transfer->quantity) }}</td>
-                                <td>{{ formatNumber($transfer->unit_cost) }}</td>
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
+                                <td>
+                                    @canany(['warehouses.transfer-destroy', 'warehouses.*'])
+                                        <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
+                                        </form>
+                                    @endcanany
+                                </td>
                             </tr>
                         @empty
                             <tr>

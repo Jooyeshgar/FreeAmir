@@ -162,6 +162,7 @@ class McpProductReadToolsTest extends TestCase
             'code' => 'DPS-150',
             'name' => 'FNIRSI DPS-150',
             'selling_price' => 4200000,
+            'average_cost' => 3000000,
             'vat' => 10,
             'quantity' => 7,
             'oversell' => true,
@@ -172,7 +173,6 @@ class McpProductReadToolsTest extends TestCase
             'warehouse_id' => $warehouse->id,
             'product_id' => $product->id,
             'quantity' => 7,
-            'average_cost' => 3000000,
         ]);
 
         $otherYear = FiscalYear::factory()->create(['year' => 1404]);
@@ -194,6 +194,8 @@ class McpProductReadToolsTest extends TestCase
         $this->assertTrue($byId['product']['oversell']);
         $this->assertCount(1, $byId['product']['warehouse_stocks']);
         $this->assertSame('Main Warehouse', $byId['product']['warehouse_stocks'][0]['warehouse_name']);
+        $this->assertArrayNotHasKey('average_cost', $byId['product']['warehouse_stocks'][0]);
+        $this->assertEquals(3000000, $byId['product']['average_cost']);
 
         $byCode = $this->callTool('get_product', [
             'fiscal_year_id' => $this->year->id,

@@ -90,6 +90,7 @@ class SubjectSeeder extends Seeder
 
             ['id' => 7, 'code' => '015001', 'name' => 'موجودی مواد اولیه', 'parent_id' => 69, 'type' => 'both', 'fiscal_year_id' => 1],
             ['id' => 70, 'code' => '015002', 'name' => 'موجودی مواد و کالا', 'parent_id' => 69, 'type' => 'both', 'fiscal_year_id' => 1],
+            ['id' => 107, 'code' => '015003', 'name' => 'موجودی ضایعات', 'parent_id' => 69, 'type' => 'debtor', 'fiscal_year_id' => 1],
 
             ['id' => 72, 'code' => '016001', 'name' => 'پیش پرداخت مالیات', 'parent_id' => 71, 'type' => 'both', 'fiscal_year_id' => 1],
             ['id' => 73, 'code' => '016002', 'name' => 'پیش پرداخت اجاره', 'parent_id' => 71, 'type' => 'both', 'fiscal_year_id' => 1],

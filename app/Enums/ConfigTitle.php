@@ -11,6 +11,8 @@ enum ConfigTitle: string
     case BANK_SERVICE_FEE = 'BANK_SERVICE_FEE';
     case INCOME = 'INCOME';
     case COST = 'COST';
+    case INVENTORY_ADJUSTMENT = 'INVENTORY_ADJUSTMENT';
+    case SCRAP_INVENTORY = 'SCRAP_INVENTORY';
     case SUNDRY_COST = 'SUNDRY_COST';
     case PAYROLL = 'PAYROLL';
     case SELL_DISCOUNT = 'SELL_DISCOUNT';
@@ -40,6 +42,8 @@ enum ConfigTitle: string
             self::BANK_SERVICE_FEE => __('Bank service fee'),
             self::INCOME => __('Income'),
             self::COST => __('Cost'),
+            self::INVENTORY_ADJUSTMENT => __('Inventory adjustment'),
+            self::SCRAP_INVENTORY => __('Scrap inventory'),
             self::PAYROLL => __('Payroll'),
             self::SELL_DISCOUNT => __('Sell Discount'),
             self::BUY_DISCOUNT => __('Buy Discount'),

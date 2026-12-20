@@ -219,6 +219,7 @@ class InvoiceService
 
     private static function persistInvoice(User $user, array $invoiceData, array $items, bool $approved, ?Closure $extensionPersister): array
     {
+        self::ensureCommercialInvoiceWorkflow($invoiceData['invoice_type']);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoiceData['fiscal_year_id'] ?? getActiveFiscalYear());
 
         $date = $invoiceData['date'] ?? now()->toDateString();
@@ -262,7 +263,7 @@ class InvoiceService
 
             try {
                 DB::transaction(function () use ($documentData, $user, $transactions, $invoiceData, $items, &$createdDocument, &$createdInvoice) {
-                    self::assertBeginningInventoryOrder($createdInvoice, InvoiceStatus::APPROVED);
+                    self::assertInventoryOrder($createdInvoice, InvoiceStatus::APPROVED);
                     self::assertOriginalSaleIsActive($createdInvoice);
                     $createdDocument = DocumentService::createDocument($user, $documentData, $transactions);
                     DocumentService::changeDocumentStatus($createdDocument, $user, 'approved');
@@ -279,7 +280,6 @@ class InvoiceService
 
                     $createdInvoice->refresh();
                     CostOfGoodsService::updateProductsAverageCost($createdInvoice);
-                    ProductService::updateWarehouseAverageCosts($createdInvoice);
 
                     self::syncCOGAfterForInvoiceItems($createdInvoice);
                 });
@@ -424,6 +424,7 @@ class InvoiceService
         app(FiscalYearMutationGuard::class)->ensureOpen(Invoice::withoutGlobalScopes()->findOrFail($invoiceId));
 
         $invoice = Invoice::findOrFail($invoiceId);
+        self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
         $canEditSentToMoadian = $allowSentToMoadian && self::canEditSentToMoadian($invoice, auth()->user());
         if ($invoice->isSentToMoadian() && ! $canEditSentToMoadian) {
@@ -493,8 +494,9 @@ class InvoiceService
                 ->where('itemable_type', 'product')->pluck('itemable_id')->all()));
             $replacement->setRelation('items', collect($items)->map(fn ($item) => new InvoiceItem([
                 'itemable_type' => $item['itemable_type'] === 'product' ? Product::class : Service::class,
+                'itemable_id' => $item['itemable_id'],
             ])));
-            self::assertBeginningInventoryOrder($replacement, InvoiceStatus::APPROVED);
+            self::assertInventoryOrder($replacement, InvoiceStatus::APPROVED);
 
             if (self::findConflictingInvoices($invoice, $productIds, InvoiceStatus::APPROVED)->isNotEmpty()
                 || self::findConflictingInvoices($replacement, $productIds, InvoiceStatus::APPROVED)->isNotEmpty()) {
@@ -546,14 +548,14 @@ class InvoiceService
             $replacement->fill($invoiceData);
             $replacement->setRelation('items', collect($items)->map(fn ($item) => new InvoiceItem([
                 'itemable_type' => $item['itemable_type'] === 'product' ? Product::class : Service::class,
+                'itemable_id' => $item['itemable_id'],
             ])));
-            self::assertBeginningInventoryOrder($replacement, InvoiceStatus::APPROVED);
+            self::assertInventoryOrder($replacement, InvoiceStatus::APPROVED);
 
             if ($originalReturn === null) {
                 ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
                 $invoice->status = InvoiceStatus::UNAPPROVED;
                 CostOfGoodsService::updateProductsAverageCost($invoice);
-                ProductService::updateWarehouseAverageCosts($invoice);
             }
 
             $existingDocument = $canEditSentToMoadian ? $invoice->document : null;
@@ -593,9 +595,6 @@ class InvoiceService
             if ($originalReturn === null || self::returnCostInputsChanged($originalReturn, $invoice)) {
                 CostOfGoodsService::updateProductsAverageCost($invoice);
             }
-            if ($originalReturn === null) {
-                ProductService::updateWarehouseAverageCosts($invoice);
-            }
             self::syncCOGAfterForInvoiceItems($invoice);
 
             if ($extensionPersister !== null) {
@@ -625,7 +624,7 @@ class InvoiceService
             }
 
             DB::transaction(function () use ($invoice, $invoiceData, $items, &$createdDocument) {
-                self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
+                self::assertInventoryOrder($invoice, InvoiceStatus::APPROVED);
                 $createdDocument = self::createDocumentFromInvoiceItems(auth()->user(), $invoice);
 
                 $invoiceData['status'] = InvoiceStatus::APPROVED;
@@ -642,7 +641,6 @@ class InvoiceService
                 $invoice->refresh();
 
                 CostOfGoodsService::updateProductsAverageCost($invoice);
-                ProductService::updateWarehouseAverageCosts($invoice);
                 self::syncCOGAfterForInvoiceItems($invoice);
             });
         }
@@ -756,8 +754,9 @@ class InvoiceService
             $replacement->fill($invoiceData);
             $replacement->setRelation('items', collect($items)->map(fn ($item) => new InvoiceItem([
                 'itemable_type' => $item['itemable_type'] === 'product' ? Product::class : Service::class,
+                'itemable_id' => $item['itemable_id'],
             ])));
-            self::assertBeginningInventoryOrder($replacement, InvoiceStatus::APPROVED);
+            self::assertInventoryOrder($replacement, InvoiceStatus::APPROVED);
         }
         $invoiceData['vat'] = $buildResult['totalVat'];
         $invoiceData['amount'] = $buildResult['totalAmount'];
@@ -815,11 +814,10 @@ class InvoiceService
 
         $wasApproved = $invoice->status->isApproved();
         if ($wasApproved) {
-            self::assertBeginningInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
+            self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
             ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
             $invoice->status = InvoiceStatus::UNAPPROVED;
             CostOfGoodsService::updateProductsAverageCost($invoice);
-            ProductService::updateWarehouseAverageCosts($invoice);
 
             if ($invoice->document_id) {
                 DocumentService::deleteDocument($invoice->document_id);
@@ -911,6 +909,7 @@ class InvoiceService
             self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
             $invoice = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+            self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
             if ($invoice->isSentToMoadian()) {
                 throw ValidationException::withMessages(['invoice' => __('Deleting is not allowed for invoices sent to Moadian.')]);
             }
@@ -923,7 +922,7 @@ class InvoiceService
             Cheque::whereIn('id', $chequeIds)->each(fn (Cheque $cheque) => app(ChequeService::class)->delete($cheque));
 
             if ($invoice->status->isApproved()) {
-                self::assertBeginningInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
+                self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
                 $decision = self::evaluateStatusChange($invoice, InvoiceStatus::UNAPPROVED);
                 if ($decision->hasErrors()) {
                     throw ValidationException::withMessages(['invoice' => $decision->messages->where('type', 'error')->pluck('text')->all()]);
@@ -941,6 +940,13 @@ class InvoiceService
 
             return true;
         });
+    }
+
+    private static function ensureCommercialInvoiceWorkflow(InvoiceType $type): void
+    {
+        if ($type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            throw ValidationException::withMessages(['invoice_type' => __('Use the inventory adjustment invoice screen.')]);
+        }
     }
 
     private static function normalizeInvoiceData(array $invoiceData): array
@@ -1153,7 +1159,7 @@ class InvoiceService
         return $query->first();
     }
 
-    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null, bool $confirmed = true): ?InvoiceStatusDecision
+    public function changeInvoiceStatus(Invoice $invoice, string $status, ?User $user = null, ?string $documentNumber = null, ?bool $confirmed = null): ?InvoiceStatusDecision
     {
         return $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber, $confirmed);
     }
@@ -1164,8 +1170,15 @@ class InvoiceService
         $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, bool $confirmed = true): ?InvoiceStatusDecision
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, ?bool $confirmed = null): ?InvoiceStatusDecision
     {
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmed ?? false);
+            $invoice->refresh();
+
+            return null;
+        }
+
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
@@ -1216,7 +1229,7 @@ class InvoiceService
             }
 
             if (in_array($status, ['approved', 'approved_inactive', 'unapproved'], true)) {
-                self::assertBeginningInventoryOrder($invoice, $status === 'approved' ? InvoiceStatus::APPROVED : InvoiceStatus::UNAPPROVED);
+                self::assertInventoryOrder($invoice, $status === 'approved' ? InvoiceStatus::APPROVED : InvoiceStatus::UNAPPROVED);
             }
 
             if (in_array($status, ['approved', 'approved_inactive', 'unapproved'], true) || $invoice->isSentToMoadian()) {
@@ -1226,7 +1239,7 @@ class InvoiceService
                 if ($errors->isNotEmpty()) {
                     throw ValidationException::withMessages(['invoice' => $errors->values()->all()]);
                 }
-                if (! $confirmed && $decision->needsConfirmation && ! $decision->hasErrors()) {
+                if ($confirmed === false && $decision->needsConfirmation && ! $decision->hasErrors()) {
                     return $decision;
                 }
             }
@@ -1259,7 +1272,7 @@ class InvoiceService
     {
         // Conflict resolution locks the sale before acquiring the fiscal-year lock.
         $voidedDocument = $invoice->invoice_type->isVoid() ? self::lockVoidedSaleDocument($invoice) : null;
-        self::assertBeginningInventoryOrder($invoice, InvoiceStatus::APPROVED);
+        self::assertInventoryOrder($invoice, InvoiceStatus::APPROVED);
 
         if ($invoice->invoice_type === InvoiceType::BEGINNING_INVENTORY) {
             // Rebuild the stored stock baseline from posted invoice history before
@@ -1282,9 +1295,7 @@ class InvoiceService
         self::syncInvoiceItems($invoice, self::itemsFormatterForSyncingInvoiceItems($invoice));
         $invoice->load('items.itemable');
         CostOfGoodsService::updateProductsAverageCost($invoice);
-        if ($legacySale === null) {
-            ProductService::updateWarehouseAverageCosts($invoice);
-        } else {
+        if ($legacySale !== null) {
             // Reconcile the sale and cancellation together, including when the selected warehouse is empty.
             ProductService::assignWarehouseToLegacySale($legacySale, $invoice);
         }
@@ -1297,7 +1308,7 @@ class InvoiceService
      */
     private function unapproveInvoice(Invoice $invoice): void
     {
-        self::assertBeginningInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
+        self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
         $invoice->status = InvoiceStatus::UNAPPROVED;
 
         if ($invoice->document) {
@@ -1311,7 +1322,6 @@ class InvoiceService
         }
         ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
         CostOfGoodsService::updateProductsAverageCost($invoice);
-        ProductService::updateWarehouseAverageCosts($invoice);
         self::shiftLaterSellSnapshots($invoice, false);
     }
 
@@ -1475,7 +1485,7 @@ class InvoiceService
         return $productIds;
     }
 
-    private static function assertBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus): void
+    private static function assertInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus): void
     {
         // Serialize opening changes and ordinary posting in the same fiscal year.
         self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
@@ -1485,6 +1495,13 @@ class InvoiceService
         if ($decision->hasErrors()) {
             throw ValidationException::withMessages([
                 'beginning_inventory' => $decision->messages->pluck('text')->all(),
+            ]);
+        }
+
+        $adjustments = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::INVENTORY_ADJUSTMENT]);
+        if ($adjustments->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'invoice' => __('invoices.status_change.blocked_by_subsequent', ['invoices' => $adjustments->pluck('number')->implode(', ')]),
             ]);
         }
     }
@@ -1573,23 +1590,6 @@ class InvoiceService
     }
 
     /**
-     * Invoice types whose approval recalculates product average cost from the stock before them,
-     * so an earlier SELL cannot be posted or reversed once one of them is approved after it.
-     *
-     * @return array<InvoiceType>
-     */
-    public static function averageCostChangingTypes(): array
-    {
-        return [
-            InvoiceType::BUY,
-            InvoiceType::RETURN_BUY,
-            InvoiceType::RETURN_SELL,
-            InvoiceType::VOID,
-            InvoiceType::BEGINNING_INVENTORY,
-        ];
-    }
-
-    /**
      * Keep the stock snapshots (quantity_at) right when a SELL is approved or unapproved
      * before later approved SELL invoices of the same products.
      *
@@ -1649,7 +1649,7 @@ class InvoiceService
             return collect();
         }
 
-        $query = Invoice::whereKeyNot($invoice->id)
+        $query = Invoice::query()->whereKeyNot($invoice->id)
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {
@@ -1741,6 +1741,11 @@ class InvoiceService
         }
 
         if ($nextStatus->isApproved()) {
+            if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT
+                && app(InventoryAdjustmentService::class)->hasValuationRoundingDifference($invoice)) {
+                $decision->addMessage('warning', __('Average cost rounding may cause a small difference in inventory value.'));
+            }
+
             self::checkAncillaryCostsForStatusChange($invoice, $decision);
         }
 

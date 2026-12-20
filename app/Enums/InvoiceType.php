@@ -13,6 +13,7 @@ enum InvoiceType: int
     case RETURN_SELL = 4;
     case VOID = 5;
     case BEGINNING_INVENTORY = 6;
+    case INVENTORY_ADJUSTMENT = 7;
 
     public function label(): string
     {
@@ -23,6 +24,7 @@ enum InvoiceType: int
             self::RETURN_SELL => Lang::get('Return from Sell'),
             self::VOID => Lang::get('Void'),
             self::BEGINNING_INVENTORY => Lang::get('Beginning Inventory'),
+            self::INVENTORY_ADJUSTMENT => Lang::get('Inventory Adjustment'),
         };
     }
 
@@ -35,6 +37,7 @@ enum InvoiceType: int
             self::RETURN_SELL => 'return_sell',
             self::VOID => 'void',
             self::BEGINNING_INVENTORY => 'beginning_inventory',
+            self::INVENTORY_ADJUSTMENT => 'inventory_adjustment',
         };
     }
 

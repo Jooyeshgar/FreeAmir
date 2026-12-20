@@ -8,6 +8,7 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
@@ -74,6 +75,10 @@ class ApproveInvoiceTool extends AccountingTool
 
         if ($invoice->invoice_type === InvoiceType::VOID) {
             return $this->error(__('Invalid status action.'));
+        }
+
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT && ! InventoryAdjustmentService::canChangeStatus(InvoiceStatus::APPROVED)) {
+            return $this->error(__('Unauthorized access to this tool.'));
         }
 
         if ($invoice->status->isApproved()) {

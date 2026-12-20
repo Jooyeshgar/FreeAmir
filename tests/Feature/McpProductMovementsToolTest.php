@@ -238,7 +238,7 @@ class McpProductMovementsToolTest extends TestCase
 
         $all = $this->callTool(['product_id' => $this->product->id]);
 
-        self::assertSame(['buy', 'sell', 'return_buy', 'return_sell', 'void'], $all['filter_applied']['types']);
+        self::assertSame(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'inventory_adjustment'], $all['filter_applied']['types']);
         self::assertSame(['buy', 'sell', 'void', 'sell'], array_column($all['movements'], 'type_code'));
         self::assertSame([10, 6, 10], array_column(array_slice($all['movements'], 1), 'stock_before'));
         self::assertSame([10, 6, 10, 9], array_column($all['movements'], 'stock_after'));
@@ -403,7 +403,7 @@ class McpProductMovementsToolTest extends TestCase
         config(['active-fiscal-year-id' => $this->year->id]);
         WarehouseTransfer::create([
             'product_id' => $this->product->id, 'from_warehouse_id' => $main->id, 'to_warehouse_id' => $other->id,
-            'quantity' => 3, 'unit_cost' => 800, 'transferred_at' => '2026-03-27',
+            'quantity' => 3, 'transferred_at' => '2026-03-27',
         ]);
         config(['active-fiscal-year-id' => null]);
         $this->invoice('2026-03-28', InvoiceType::SELL, 2, 15, ['warehouse_id' => $main->id]);
@@ -435,7 +435,7 @@ class McpProductMovementsToolTest extends TestCase
         $this->travelTo(now()->setTime(10, 0));
         $transfer = WarehouseTransfer::create([
             'product_id' => $this->product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
-            'quantity' => 10, 'unit_cost' => 800, 'transferred_at' => '2026-04-01',
+            'quantity' => 10, 'transferred_at' => '2026-04-01',
         ]);
         config(['active-fiscal-year-id' => null]);
         $this->invoice('2026-04-02', InvoiceType::BUY, 5, 10, ['warehouse_id' => $source->id]);
@@ -468,11 +468,11 @@ class McpProductMovementsToolTest extends TestCase
         config(['active-fiscal-year-id' => $this->year->id]);
         WarehouseTransfer::create([
             'product_id' => $this->product->id, 'from_warehouse_id' => $destination->id, 'to_warehouse_id' => $source->id,
-            'quantity' => 0.20, 'unit_cost' => 800, 'transferred_at' => '2026-03-26',
+            'quantity' => 0.20, 'transferred_at' => '2026-03-26',
         ]);
         WarehouseTransfer::create([
             'product_id' => $this->product->id, 'from_warehouse_id' => $source->id, 'to_warehouse_id' => $destination->id,
-            'quantity' => 0.30, 'unit_cost' => 800, 'transferred_at' => '2026-03-27',
+            'quantity' => 0.30, 'transferred_at' => '2026-03-27',
         ]);
         config(['active-fiscal-year-id' => null]);
 

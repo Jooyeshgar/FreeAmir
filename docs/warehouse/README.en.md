@@ -9,6 +9,7 @@ Guides follow the Warehouse menu order.
 
 - [Warehouse dashboard](dashboard/dashboard.en.md)
 - [Warehouses and transfers](warehouses/warehouses.en.md)
+- [Inventory adjustments](inventory-adjustments/inventory-adjustments.en.md)
 - [Products](products/products.en.md)
 - [Product groups](product-groups/product-groups.index.en.md)
 - [Services](services/services.index.en.md)

@@ -68,7 +68,7 @@ class BeginningInventoryTest extends TestCase
         $this->otherWarehouse = $this->warehouse('Other');
         $this->product = $this->product('P-1', 125);
         // Deliberately unsupported stock: opening approval must rebuild it from history.
-        $this->setStock($this->product, $this->mainWarehouse, 2, 175);
+        $this->setStock($this->product, $this->mainWarehouse, 2);
         $this->product->update(['quantity' => 2]);
     }
 
@@ -85,13 +85,12 @@ class BeginningInventoryTest extends TestCase
         $this->assertSame($transactionCount, Transaction::count());
         $this->assertQuantity($this->product, $this->mainWarehouse, 2);
         $this->assertEqualsWithDelta(125, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(175, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
     }
 
     public function test_approval_creates_a_balanced_document_with_the_configured_subject_and_unapproval_reverses_it(): void
     {
         $product = $this->product('P-2', 0);
-        $this->setStock($product, $this->mainWarehouse, 0, 0);
+        $this->setStock($product, $this->mainWarehouse, 0);
         $invoice = $this->createBeginningInventory($product, 5, $this->mainWarehouse, 100, false);
 
         (new InvoiceService)->changeInvoiceStatus($invoice, 'approved');
@@ -113,7 +112,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, (float) $invoice->document->transactions()->sum('value'), 0.001);
         $this->assertQuantity($product, $this->mainWarehouse, 5);
         $this->assertEqualsWithDelta(100, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(100, $this->stockCost($product, $this->mainWarehouse), 0.001);
         $this->assertEqualsWithDelta(100, (float) $invoice->items->first()->fresh()->cog_after, 0.001);
 
         $documentId = $invoice->document_id;
@@ -125,7 +123,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertDatabaseMissing('transactions', ['document_id' => $documentId]);
         $this->assertQuantity($product, $this->mainWarehouse, 0);
         $this->assertEqualsWithDelta(0, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(0, $this->stockCost($product, $this->mainWarehouse), 0.001);
     }
 
     public function test_opening_approval_and_reapproval_rebuild_unsupported_stock_and_cost(): void
@@ -138,7 +135,6 @@ class BeginningInventoryTest extends TestCase
             $this->assertQuantity($this->product, $this->mainWarehouse, 5);
             $this->assertEqualsWithDelta(0, (float) $invoice->items()->firstOrFail()->quantity_at, 0.001);
             $this->assertEqualsWithDelta(900, (float) $this->product->fresh()->average_cost, 0.001);
-            $this->assertEqualsWithDelta(900, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
             $this->assertEqualsWithDelta(900, (float) $invoice->items()->firstOrFail()->cog_after, 0.001);
             $this->assertEqualsWithDelta(0, (float) $invoice->fresh()->document->transactions()->sum('value'), 0.001);
             $this->assertEqualsWithDelta(5, ProductService::recalculateQuantity($this->product->fresh()), 0.001);
@@ -149,15 +145,12 @@ class BeginningInventoryTest extends TestCase
 
             $this->assertQuantity($this->product, $this->mainWarehouse, 0);
             $this->assertEqualsWithDelta(0, (float) $this->product->fresh()->average_cost, 0.001);
-            $this->assertEqualsWithDelta(0, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
         }
     }
 
     public function test_group_reactivation_rebuilds_stock_and_orders_opening_snapshots_by_internal_id(): void
     {
         $this->product->update(['average_cost' => 200]);
-        WarehouseProductStock::query()->where('product_id', $this->product->id)
-            ->where('warehouse_id', $this->mainWarehouse->id)->update(['average_cost' => 200]);
         $mainInventory = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 200, true, 2, '2026-01-01');
         $otherInventory = $this->createBeginningInventory($this->product, 5, $this->otherWarehouse, 440, true, 1, '2026-01-01');
 
@@ -177,19 +170,17 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, (float) $mainInventory->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(5, (float) $otherInventory->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(320, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(200, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
-        $this->assertEqualsWithDelta(440, $this->stockCost($this->product, $this->otherWarehouse), 0.001);
         $this->assertEqualsWithDelta(5, (float) WarehouseProductStock::query()
             ->where('product_id', $this->product->id)->where('warehouse_id', $this->mainWarehouse->id)->value('quantity'), 0.001);
         $this->assertEqualsWithDelta(5, (float) WarehouseProductStock::query()
             ->where('product_id', $this->product->id)->where('warehouse_id', $this->otherWarehouse->id)->value('quantity'), 0.001);
     }
 
-    public function test_approved_beginning_inventory_updates_each_warehouse_cost_independently(): void
+    public function test_approved_beginning_inventory_updates_warehouse_quantities_and_product_cost(): void
     {
         $product = $this->product('P-2', 0);
-        $this->setStock($product, $this->mainWarehouse, 0, 0);
-        $this->setStock($product, $this->otherWarehouse, 0, 0);
+        $this->setStock($product, $this->mainWarehouse, 0);
+        $this->setStock($product, $this->otherWarehouse, 0);
 
         $mainInventory = $this->createBeginningInventory($product, 5, $this->mainWarehouse, 100, true, 1);
         $otherInventory = $this->createBeginningInventory($product, 5, $this->otherWarehouse, 300, true, 2);
@@ -198,15 +189,15 @@ class BeginningInventoryTest extends TestCase
         $this->assertSame(2, Transaction::query()->where('subject_id', $this->beginningInventorySubjectId)->count());
         $this->assertEqualsWithDelta(10, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(200, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(100, $this->stockCost($product, $this->mainWarehouse), 0.001);
-        $this->assertEqualsWithDelta(300, $this->stockCost($product, $this->otherWarehouse), 0.001);
+        $this->assertEquals(5, $product->warehouseStocks()->where('warehouse_id', $this->mainWarehouse->id)->sole()->quantity);
+        $this->assertEquals(5, $product->warehouseStocks()->where('warehouse_id', $this->otherWarehouse->id)->sole()->quantity);
     }
 
     public function test_opening_rebuild_preserves_posted_stock_in_other_warehouses(): void
     {
         // Invoice numbers deliberately oppose date/internal-ID order.
         $first = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 100, true, 2, '2026-01-01');
-        $this->setStock($this->product, $this->otherWarehouse, 99, 175);
+        $this->setStock($this->product, $this->otherWarehouse, 99);
         $this->product->update(['quantity' => 104]);
         $pending = $this->createBeginningInventory($this->product, 20, $this->warehouse('Pending'), 800, false, 3, '2026-01-01');
 
@@ -216,8 +207,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, (float) $first->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(5, (float) $second->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(250, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(100, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
-        $this->assertEqualsWithDelta(500, $this->stockCost($this->product, $this->otherWarehouse), 0.001);
         $this->assertEqualsWithDelta(5, (float) WarehouseProductStock::query()
             ->where('product_id', $this->product->id)->where('warehouse_id', $this->mainWarehouse->id)->value('quantity'), 0.001);
         $this->assertEqualsWithDelta(3, (float) WarehouseProductStock::query()
@@ -230,7 +219,6 @@ class BeginningInventoryTest extends TestCase
 
         $this->assertQuantity($this->product, $this->mainWarehouse, 5);
         $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(0, $this->stockCost($this->product, $this->otherWarehouse), 0.001);
     }
 
     public function test_approved_correction_rebuilds_quantities_before_updating_cost_and_snapshots(): void
@@ -245,7 +233,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(0, (float) $invoice->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(800, (float) $invoice->items()->firstOrFail()->cog_after, 0.001);
         $this->assertEqualsWithDelta(800, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(800, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
         $this->assertEqualsWithDelta(0, (float) $invoice->fresh()->document->transactions()->sum('value'), 0.001);
         $this->assertEqualsWithDelta(3, ProductService::recalculateQuantity($this->product->fresh()), 0.001);
         $this->assertEqualsWithDelta(0, (float) $invoice->items()->firstOrFail()->quantity_at, 0.001);
@@ -273,7 +260,7 @@ class BeginningInventoryTest extends TestCase
     public function test_editing_an_approved_beginning_inventory_reverses_old_values_and_approves_replacement(): void
     {
         $replacement = $this->product('P-2', 0);
-        $this->setStock($replacement, $this->otherWarehouse, 0, 0);
+        $this->setStock($replacement, $this->otherWarehouse, 0);
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, true);
 
         InvoiceService::updateInvoice(
@@ -285,10 +272,8 @@ class BeginningInventoryTest extends TestCase
 
         $this->assertQuantity($this->product, $this->mainWarehouse, 0);
         $this->assertEqualsWithDelta(0, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(0, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
         $this->assertQuantity($replacement, $this->otherWarehouse, 3);
         $this->assertEqualsWithDelta(800, (float) $replacement->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(800, $this->stockCost($replacement, $this->otherWarehouse), 0.001);
         $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
         $this->assertNotNull($invoice->fresh()->document_id);
     }
@@ -309,14 +294,13 @@ class BeginningInventoryTest extends TestCase
         $this->assertNull($invoice->fresh()->document_id);
         $this->assertQuantity($this->product, $this->mainWarehouse, 2);
         $this->assertEqualsWithDelta(125, (float) $this->product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(175, $this->stockCost($this->product, $this->mainWarehouse), 0.001);
     }
 
     public function test_recalculation_only_includes_approved_beginning_inventory(): void
     {
         $this->createBeginningInventory($this->product, 6, $this->mainWarehouse, 900, true);
         $pendingProduct = $this->product('P-2', 0);
-        $this->setStock($pendingProduct, $this->otherWarehouse, 0, 0);
+        $this->setStock($pendingProduct, $this->otherWarehouse, 0);
         $this->createBeginningInventory($pendingProduct, 4, $this->otherWarehouse, 500, false, 2);
 
         $this->product->update(['quantity' => 0]);
@@ -331,7 +315,7 @@ class BeginningInventoryTest extends TestCase
     {
         $this->createBeginningInventory($this->product, 6, $this->mainWarehouse, 900, true);
         $pendingProduct = $this->product('P-2', 0);
-        $this->setStock($pendingProduct, $this->otherWarehouse, 0, 0);
+        $this->setStock($pendingProduct, $this->otherWarehouse, 0);
         $this->createBeginningInventory($pendingProduct, 4, $this->otherWarehouse, 500, false, 2);
 
         $this->product->update(['quantity' => 999]);
@@ -557,7 +541,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertQuantity($product, $this->mainWarehouse, 10);
         $this->assertEqualsWithDelta(0, (float) $opening->items()->firstOrFail()->quantity_at, 0.001);
         $this->assertEqualsWithDelta(300, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(300, $this->stockCost($product, $this->mainWarehouse), 0.001);
         app(GroupActionService::class)->approveInactiveInvoices();
         $this->assertRebuiltOpeningWorkflow($product, $buy, $sale, $ancillary, 215, 16);
 
@@ -579,7 +562,6 @@ class BeginningInventoryTest extends TestCase
     {
         $this->assertQuantity($product, $this->mainWarehouse, $quantity);
         $this->assertEqualsWithDelta($cost, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta($cost, $this->stockCost($product, $this->mainWarehouse), 0.001);
         $this->assertEqualsWithDelta($cost, (float) $sale->fresh('items')->items->first()->cog_after, 0.001);
         $this->assertSame(InvoiceStatus::APPROVED, $buy->fresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
@@ -610,7 +592,6 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(5, (float) $item->quantity_at, 0.001);
         $this->assertEqualsWithDelta(15, (float) $product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(233.33, (float) $product->fresh()->average_cost, 0.01);
-        $this->assertEqualsWithDelta(233.33, $this->stockCost($product, $this->mainWarehouse), 0.01);
     }
 
     public function test_purchase_reversal_restores_opening_cost_after_an_ordinary_save(): void
@@ -926,8 +907,8 @@ class BeginningInventoryTest extends TestCase
             'cogs_subject_id' => $this->subject('070001', 'COGS'),
             'income_subject_id' => $this->subject('050003', 'Sales revenue'),
         ]);
-        $this->setStock($product, $this->mainWarehouse, 0, 0);
-        $this->setStock($product, $this->otherWarehouse, 0, 0);
+        $this->setStock($product, $this->mainWarehouse, 0);
+        $this->setStock($product, $this->otherWarehouse, 0);
         $customer = Customer::create([
             'name' => 'Counterparty', 'fiscal_year_id' => $this->fiscalYear->id,
             'subject_id' => $this->subject('012001', 'Counterparty'),
@@ -942,13 +923,12 @@ class BeginningInventoryTest extends TestCase
 
         $this->assertSame(InvoiceStatus::APPROVED, $buy->status);
         $this->assertEqualsWithDelta(150, (float) $product->fresh()->average_cost, 0.001);
-        $this->assertEqualsWithDelta(150, $this->stockCost($product, $this->mainWarehouse), 0.001);
     }
 
     private function openingThenBuy(int $openingNumber, int $buyNumber): array
     {
         $product = $this->product('COST-'.$openingNumber.'-'.$buyNumber, 0);
-        $this->setStock($product, $this->mainWarehouse, 0, 0);
+        $this->setStock($product, $this->mainWarehouse, 0);
         $opening = $this->createBeginningInventory($product, 5, $this->mainWarehouse, 100, true, $openingNumber, '2026-01-01');
         $subjectId = DB::table('subjects')->insertGetId([
             'fiscal_year_id' => $this->fiscalYear->id,
@@ -1080,13 +1060,12 @@ class BeginningInventoryTest extends TestCase
         ]);
     }
 
-    private function setStock(Product $product, Warehouse $warehouse, float $quantity, float $averageCost): void
+    private function setStock(Product $product, Warehouse $warehouse, float $quantity): void
     {
         WarehouseProductStock::create([
             'product_id' => $product->id,
             'warehouse_id' => $warehouse->id,
             'quantity' => $quantity,
-            'average_cost' => $averageCost,
         ]);
     }
 
@@ -1097,13 +1076,5 @@ class BeginningInventoryTest extends TestCase
             ->where('product_id', $product->id)
             ->where('warehouse_id', $warehouse->id)
             ->value('quantity'), 0.001);
-    }
-
-    private function stockCost(Product $product, Warehouse $warehouse): float
-    {
-        return (float) WarehouseProductStock::query()
-            ->where('product_id', $product->id)
-            ->where('warehouse_id', $warehouse->id)
-            ->value('average_cost');
     }
 }

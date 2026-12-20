@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
@@ -22,7 +23,7 @@ class WarehouseController extends Controller
         $inventory = $request->input('Warehouse_inventory', $request->input('warehouse_inventory'));
         $warehouseCount = Warehouse::count();
 
-        $query = Warehouse::query()->withSum('stocks', 'quantity')->withSum('stocks', 'average_cost')->withCount([
+        $query = Warehouse::query()->withSum('stocks', 'quantity')->withCount([
             'stocks as positive_stock_count' => fn ($query) => $query->where('quantity', '>', 0),
             'transfersFrom as outgoing_transfer_count',
             'transfersTo as incoming_transfer_count',
@@ -85,6 +86,9 @@ class WarehouseController extends Controller
         }
         if ($warehouse->transfersFrom()->exists() || $warehouse->transfersTo()->exists()) {
             return back()->with('error', __('A warehouse with transfer history cannot be deleted.'));
+        }
+        if (InventoryAdjustment::query()->where('warehouse_id', $warehouse->id)->exists()) {
+            return back()->with('error', __('A warehouse with adjustments cannot be deleted.'));
         }
         $warehouse->delete();
 
@@ -179,6 +183,13 @@ class WarehouseController extends Controller
             'transfers' => $transfers,
             'warehouses' => Warehouse::orderBy('name')->get(),
         ])->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
+    }
+
+    public function deleteTransfer(WarehouseTransfer $transfer): RedirectResponse
+    {
+        $this->warehouseService->deleteTransfer($transfer);
+
+        return back()->with('success', __('Warehouse transfer deleted successfully.'));
     }
 
     public function transfer(Request $request): RedirectResponse

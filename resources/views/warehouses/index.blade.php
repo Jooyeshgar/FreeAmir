@@ -13,9 +13,9 @@
         <div class="grid w-full grid-cols-2 gap-2 md:flex md:w-auto md:justify-end">
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-primary shadow-sm" href="{{ route('warehouses.create') }}">{{ __('Create warehouse') }}</x-closed-year-action-link>
             <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-outline" href="{{ route('warehouses.transfer') }}">{{ __('Transfer Product') }}</x-closed-year-action-link>
-            @can('warehouses.transfer-history')
+            @canany(['warehouses.transfer-history', 'warehouses.*'])
                 <a class="btn btn-sm btn-info" href="{{ route('warehouses.transfer-history') }}">{{ __('Transfer History') }}</a>
-            @endcan
+            @endcanany
         </div>
     </div>
 
@@ -52,7 +52,6 @@
                             <th>{{ __('Name') }}</th>
                             <th>{{ __('Code') }}</th>
                             <th>{{ __('Warehouse inventory') }}</th>
-                            <th>{{ __('Sum Warehouse products average cost') }}</th>
                             <th>{{ __('Action') }}</th>
                         </tr>
                     </thead>
@@ -64,7 +63,6 @@
                                 </td>
                                 <td>{{ $warehouse->code ?: '—' }}</td>
                                 <td>{{ formatNumber($warehouse->stocks_sum_quantity ?? 0) }}</td>
-                                <td>{{ formatNumber($warehouse->stocks_sum_average_cost ?? 0) }}</td>
                                 <td class="flex flex-wrap gap-2">
                                     <a class="btn btn-sm btn-ghost" href="{{ route('warehouses.show', $warehouse) }}">{{ __('View') }}</a>
                                     <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-info" href="{{ route('warehouses.edit', $warehouse) }}">{{ __('Edit') }}</x-closed-year-action-link>

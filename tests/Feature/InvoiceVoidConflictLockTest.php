@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\Config;
@@ -14,9 +15,12 @@ use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\Warehouse;
 use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
+use App\Services\WarehouseService;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
@@ -336,6 +340,47 @@ class InvoiceVoidConflictLockTest extends TestCase
 
                 $this->assertEquals(7, $invoice->items()->sole()->quantity);
                 $this->assertNull($invoice->fresh()->document_id);
+            });
+        });
+
+        $this->assertEqualsWithDelta(68, $this->product->fresh()->quantity, 0.001);
+    }
+
+    public function test_adjustment_drafts_and_warehouse_transfers_share_the_posting_protocol(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('inventory_adjustment.*'));
+        $source = Warehouse::findOrFail($this->purchase->warehouse_id);
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => 'DEST']);
+        $service = app(InventoryAdjustmentService::class);
+        $data = [
+            'date' => $this->sale->date->toDateString(),
+            'warehouse_id' => $source->id,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE,
+            'transactions' => [['product_id' => $this->product->id, 'quantity' => 2]],
+        ];
+        DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        DB::transaction(function () use ($service, $data, $source, $destination): void {
+            InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+
+            DB::usingConnection('conflicts', function () use ($service, $data, $source, $destination): void {
+                [$draft] = $service->saveDraft(null, $this->user, $data);
+                [$draft] = $service->saveDraft($draft, $this->user, $data);
+                $this->assertNull($draft->invoice->document_id);
+
+                foreach ([
+                    fn () => $service->changeStatus($draft->invoice, InvoiceStatus::APPROVED, $this->user),
+                    fn () => app(WarehouseService::class)->transfer($this->product, $source, $destination, 1),
+                ] as $post) {
+                    try {
+                        $post();
+                        $this->fail('Inventory posting must wait for the fiscal-year lock.');
+                    } catch (QueryException $exception) {
+                        $this->assertSame(1205, $exception->errorInfo[1]);
+                    }
+                }
+
+                $service->deleteDraft($draft);
             });
         });
 
