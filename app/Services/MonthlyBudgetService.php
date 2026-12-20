@@ -157,12 +157,12 @@ class MonthlyBudgetService
         ]])->all();
     }
 
-    public function saveForecast(int $month, array $data): MonthlyBudget
+    public function saveForecast(int $month, array $data, bool $allowReplacement = true): MonthlyBudget
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        return DB::transaction(function () use ($month, $data) {
-            $this->validateHierarchyForecast($month, $data);
+        return DB::transaction(function () use ($month, $data, $allowReplacement) {
+            $this->validateHierarchyForecast($month, $data, $allowReplacement);
 
             return MonthlyBudget::updateOrCreate(
                 [
@@ -182,7 +182,7 @@ class MonthlyBudgetService
      * A manual root forecast is the total for its hierarchy, so its direct-child
      * breakdown must use the same direction and fit inside that total.
      */
-    private function validateHierarchyForecast(int $month, array $data): void
+    private function validateHierarchyForecast(int $month, array $data, bool $allowReplacement): void
     {
         $subject = Subject::query()->findOrFail((int) $data['subject_id']);
         $rootId = (int) ($subject->parent_id ?: $subject->id);
@@ -191,7 +191,12 @@ class MonthlyBudgetService
             ->pluck('id')->map(fn ($id) => (int) $id);
         $budgets = MonthlyBudget::query()->where('month', $month)
             ->whereIn('subject_id', [...$childIds->all(), $rootId])
-            ->get()->keyBy(fn (MonthlyBudget $budget) => (int) $budget->subject_id);
+            ->lockForUpdate()->get()->keyBy(fn (MonthlyBudget $budget) => (int) $budget->subject_id);
+
+        if (! $allowReplacement && $budgets->has((int) $subject->id)) {
+            throw ValidationException::withMessages(['subject_id' => __('The selected subject already has a forecast for this month.')]);
+        }
+
         $rootBudget = (int) $subject->id === $rootId ? null : $budgets->get($rootId);
         $rootType = (int) $subject->id === $rootId ? $data['budget_type'] : $rootBudget?->budget_type;
         $rootAmount = (int) $subject->id === $rootId ? (float) $data['forecast_amount'] : (float) ($rootBudget?->forecast_amount ?? 0);
@@ -827,7 +832,7 @@ class MonthlyBudgetService
         };
     }
 
-    private function monthIsCompleted(int $month): bool
+    public function monthIsCompleted(int $month): bool
     {
         [$currentYear, $currentMonth] = $this->currentJalaliYearMonth();
         $fiscalYear = $this->activeFiscalYear ??= (int) FiscalYear::query()->findOrFail(getActiveFiscalYear())->year;

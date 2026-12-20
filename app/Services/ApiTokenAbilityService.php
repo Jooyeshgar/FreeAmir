@@ -26,6 +26,7 @@ class ApiTokenAbilityService
             ->concat([
                 'invoices.index', 'invoices.show', 'invoices.approve', 'payments.store',
                 'reports.cost-income', 'reports.result',
+                'budgets.index', 'budgets.store',
                 'reports.company-overview', 'reports.trial-balance', 'reports.ledger',
                 'customers.index', 'customers.show',
                 'products.index', 'products.show',

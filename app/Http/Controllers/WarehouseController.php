@@ -185,6 +185,13 @@ class WarehouseController extends Controller
         ])->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
     }
 
+    public function deleteTransfer(WarehouseTransfer $transfer): RedirectResponse
+    {
+        $this->warehouseService->deleteTransfer($transfer);
+
+        return back()->with('success', __('Warehouse transfer deleted successfully.'));
+    }
+
     public function transfer(Request $request): RedirectResponse
     {
         $data = $request->validate([

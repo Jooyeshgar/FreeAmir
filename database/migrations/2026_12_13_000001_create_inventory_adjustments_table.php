@@ -18,8 +18,6 @@ return new class extends Migration
             $table->foreignId('product_id')->constrained()->restrictOnDelete();
             $table->foreignId('warehouse_id')->constrained()->restrictOnDelete();
             $table->foreignId('destination_warehouse_id')->nullable()->constrained('warehouses')->restrictOnDelete();
-            $table->foreignId('expense_subject_id')->nullable()->constrained('subjects')->restrictOnDelete();
-            $table->foreignId('warehouse_transfer_id')->nullable()->unique()->constrained()->restrictOnDelete();
             $table->foreignId('approver_id')->nullable()->constrained('users')->nullOnDelete();
             $table->unsignedTinyInteger('reason');
             $table->unsignedTinyInteger('destination');
@@ -27,17 +25,11 @@ return new class extends Migration
             $table->decimal('unit_cost', 18, 2)->nullable();
             $table->boolean('manual_unit_cost')->nullable()->default(false);
             $table->decimal('product_cost_before', 18, 2)->nullable();
-            $table->decimal('stock_before', 18, 2)->nullable();
-            $table->decimal('source_stock_before', 18, 2)->nullable();
-            $table->decimal('destination_stock_before', 18, 2)->nullable();
-            $table->decimal('source_cost_before', 18, 2)->nullable();
-            $table->decimal('destination_cost_before', 18, 2)->nullable();
             $table->string('attachment_path')->nullable();
             $table->string('attachment_name')->nullable();
             $table->dateTime('approved_at')->nullable();
             $table->timestamps();
             $table->unique(['invoice_id', 'product_id']);
-            $table->index(['fiscal_year_id', 'product_id', 'approved_at'], 'inventory_adjustments_product_approval_index');
         });
 
         Permission::findOrCreate('inventory_adjustment.*', 'web');

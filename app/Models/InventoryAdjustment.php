@@ -15,7 +15,6 @@ class InventoryAdjustment extends Model
         'product_id',
         'warehouse_id',
         'destination_warehouse_id',
-        'expense_subject_id',
         'quantity',
         'reason',
         'destination',
@@ -24,10 +23,7 @@ class InventoryAdjustment extends Model
     protected $casts = [
         'reason' => InventoryAdjustmentReason::class,
         'destination' => InventoryAdjustmentReason::class,
-        'stock_before' => 'decimal:2',
         'product_cost_before' => 'decimal:2',
-        'source_stock_before' => 'decimal:2',
-        'destination_stock_before' => 'decimal:2',
         'quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
         'manual_unit_cost' => 'boolean',
@@ -44,21 +40,11 @@ class InventoryAdjustment extends Model
         return $query->where('destination', InventoryAdjustmentReason::LOSS)->whereNotNull('approved_at');
     }
 
-    // Adjustments recorded from existing transfers have no pre-transfer stock snapshot.
-    public function scopeRecordedWarehouseTransfers(Builder $query): Builder
-    {
-        return $query->whereNotNull('warehouse_transfer_id')->whereNull('stock_before');
-    }
-
-    public function isRecordedWarehouseTransfer(): bool
-    {
-        return $this->warehouse_transfer_id !== null && $this->stock_before === null;
-    }
-
     public function productAverageAfterLoss(): float
     {
-        $remainingQuantity = (float) $this->stock_before - (float) $this->quantity;
-        $valueBefore = (float) $this->stock_before * (float) $this->product_cost_before;
+        $quantityBefore = (float) $this->invoice->items()->where('itemable_id', $this->product_id)->where('itemable_type', Product::class)->value('quantity_at');
+        $remainingQuantity = $quantityBefore - (float) $this->quantity;
+        $valueBefore = $quantityBefore * (float) $this->product_cost_before;
         if ($this->manual_unit_cost !== null) {
             $valueBefore = round($valueBefore, 2);
         }
@@ -85,16 +71,6 @@ class InventoryAdjustment extends Model
     public function destinationWarehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class, 'destination_warehouse_id');
-    }
-
-    public function expenseSubject(): BelongsTo
-    {
-        return $this->belongsTo(Subject::class);
-    }
-
-    public function warehouseTransfer(): BelongsTo
-    {
-        return $this->belongsTo(WarehouseTransfer::class);
     }
 
     public function approver(): BelongsTo

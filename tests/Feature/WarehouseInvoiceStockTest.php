@@ -152,7 +152,7 @@ class WarehouseInvoiceStockTest extends TestCase
     public function test_recalculate_quantity_includes_warehouse_transfer_history(): void
     {
         $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
-        $transfer = app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4);
+        app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4);
         $sell = $this->createInvoice(InvoiceType::SELL, 1, $this->emptyWarehouse, true);
         $this->approve($sell);
 
@@ -164,7 +164,32 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEqualsWithDelta(9, $quantity, 0.001);
         $this->assertStock($this->mainWarehouse, 6);
         $this->assertStock($this->emptyWarehouse, 3);
-        $this->assertEqualsWithDelta(10, (float) $transfer->inventoryAdjustment->invoice->items()->firstOrFail()->quantity_at, 0.001);
+        $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.001);
+        $this->assertEqualsWithDelta(100, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
+    }
+
+    public function test_cost_recalculation_preserves_posting_order(): void
+    {
+        $at = now()->setTime(12, 0);
+        $this->travelTo($at->copy()->addSeconds(1));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true, null, 100);
+        $this->travelTo($at->copy()->addSeconds(2));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->emptyWarehouse, true, null, 200);
+        $this->travelTo($at->copy()->addSeconds(3));
+        app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4);
+        $this->travelTo($at->copy()->addSeconds(4));
+        $sell = $this->createInvoice(InvoiceType::SELL, 10, $this->emptyWarehouse, false);
+        $this->approve($sell);
+
+        $this->assertEqualsWithDelta(171.43, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
+        $this->product->update(['quantity' => 999, 'average_cost' => 999]);
+        $this->product->warehouseStocks()->update(['quantity' => 999, 'average_cost' => 999]);
+
+        $this->assertEquals(10, ProductService::recalculateQuantity($this->product));
+        $this->assertStock($this->mainWarehouse, 6);
+        $this->assertStock($this->emptyWarehouse, 4);
+        $this->assertEqualsWithDelta(171.43, (float) $this->product->warehouseStocks()->where('warehouse_id', $this->emptyWarehouse->id)->value('average_cost'), 0.001);
+        $this->assertEqualsWithDelta(150, (float) $this->product->fresh()->average_cost, 0.001);
     }
 
     public function test_recalculate_quantity_uses_approved_beginning_inventory_instead_of_previous_fiscal_year_stock(): void

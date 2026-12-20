@@ -56,6 +56,9 @@ php artisan mcp:serve
 |---|---|---|
 | `get_current_context` | تقویم جاری، سال مالی فعال و لیست سال‌های مالی در دسترس | یکی از دسترسی‌های خواندن (فاکتور، گزارش، مشتریان، کالاها، حساب‌های بانکی یا اسناد)، یا یکی از `customers.store`، `customers.update`، `products.store`، `invoices.store` و `invoices.approve` |
 | `get_profit_loss` | سود و زیان، درآمدها، هزینه‌ها و حاشیه سود | `reports.cost-income` یا `reports.result` یا (`reports.company-overview` + `documents.show`) |
+| `get_monthly_forecasts` | پیش‌بینی ماه جاریِ باز و ماه‌های بعدی، جمع درآمد، هزینه و سود یا زیان و تفکیک سرفصل‌ها | `budgets.index` |
+| `list_forecast_subjects` | جست‌وجوی سرفصل‌های کل و معین قابل پیش‌بینی با نام یا کد، حتی اگر پیش‌بینی دستی نداشته باشند | `budgets.index` یا `budgets.store` |
+| `save_monthly_forecast` | ثبت دستی پیش‌بینی با مبلغ علامت‌دار برای ماه و سرفصل مشخص؛ جایگزینی با `replace_existing: true` | `budgets.store` |
 | `get_financial_summary` | خلاصه وضعیت مالی کل و برترین سرفصل‌های درآمد و هزینه | `reports.trial-balance` یا `reports.ledger` یا (`reports.company-overview` + `documents.show`) |
 | `get_invoices_summary` | خلاصه فروش و خرید، تفکیک ۱۲ ماهه و فاکتورهای اخیر | `invoices.index` یا `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |
 | `list_invoices` | جستجو و فهرست صفحه‌بندی‌شده فاکتورها بر اساس شماره، عنوان، نوع، وضعیت، مشتری یا تاریخ | `invoices.index` یا `invoices.show` (مشاهده نام مشتریان نیاز به `customers.index` دارد) |

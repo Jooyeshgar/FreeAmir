@@ -50,12 +50,12 @@
                 </div>
                 <div>
                     <dt>{{ __('Destination Warehouse') }}</dt>
-                    <dd>{{ $adjustment->warehouseTransfer?->toWarehouse?->name ?? $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</dd>
+                    <dd>{{ $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</dd>
                 </div>
-                @if ($adjustment->expenseSubject)
+                @if ($expenseSubject)
                     <div>
                         <dt>{{ __('Expense account') }}</dt>
-                        <dd>{{ $adjustment->expenseSubject->name }}</dd>
+                        <dd>{{ $expenseSubject->name }}</dd>
                     </div>
                 @endif
                 @if ($adjustment->approved_at)
@@ -204,10 +204,6 @@
                         @if ($fiscalYearClosed)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                 <button type="button" class="btn btn-sm lg:btn-md btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
-                            </span>
-                        @elseif ($adjustment->isRecordedWarehouseTransfer())
-                            <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
-                                <button type="button" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                             </span>
                         @elseif ($changeStatusValidation->hasErrors())
                             @canany(['invoices.conflicts', 'invoices.*'])
