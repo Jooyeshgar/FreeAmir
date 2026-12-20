@@ -140,6 +140,7 @@ class MonthlyAttendanceTest extends TestCase
         $otherEmployee = Employee::factory()->create([
             'fiscal_year_id' => $otherFiscalYear->id,
             'work_site_id' => $otherWorkSite->id,
+            'first_name' => 'OtherFiscalYearEmployeeName',
         ]);
         MonthlyAttendance::factory()->create([
             'fiscal_year_id' => $otherFiscalYear->id,
@@ -1651,8 +1652,17 @@ class MonthlyAttendanceTest extends TestCase
         $postedAt = Carbon::parse($deploymentDate)->subWeeks(3);
         $this->travelTo($postedAt);
         FiscalYear::findOrFail($this->fiscalYearId)->update(['year' => 1405]);
-        $this->employee->workShift->update(['paid_leave' => 1200]);
-        $this->employee->update(['leave_remain' => 2100]);
+        // The employee and shift existed before the historical attendance was posted.
+        $this->employee->workShift->forceFill([
+            'paid_leave' => 1200,
+            'created_at' => $postedAt->copy()->subMonths(2),
+            'updated_at' => $postedAt->copy()->subMinute(),
+        ])->save();
+        $this->employee->forceFill([
+            'leave_remain' => 2100,
+            'created_at' => $postedAt->copy()->subMonths(2),
+            'updated_at' => $postedAt->copy()->subMinute(),
+        ])->save();
         $this->makeMonthlyAttendance(['year' => 1405, 'month' => $lastAttendanceMonth, 'paid_leave' => 300]);
         $this->makeMonthlyAttendance([
             'year' => 1405,
