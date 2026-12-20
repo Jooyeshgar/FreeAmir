@@ -1,4 +1,6 @@
 {
+    "Inventory adjustment": "Inventory adjustment",
+    ":type, quantity :quantity and amount :amount (unit cost :cost)": ":type, quantity :quantity and amount :amount (unit cost :cost)",
     " with number ": " with number ",
     "(From amount) - (To amount) : Discount amount": "(From amount) - (To amount) : Discount amount",
     "-- Select fiscal year --": "-- Select fiscal year --",

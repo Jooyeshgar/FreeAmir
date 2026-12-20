@@ -694,8 +694,12 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('>ورودی</th>', false)
             ->assertSee('>خروجی</th>', false)
             ->assertSee('class="badge badge-warning gap-2"', false)
-            ->assertSee('title="تعداد ۱ و بهای تمام شده ۶۰"', false)
-            ->assertSee('ضایعات کالا ۱');
+            ->assertSee('title="ضایعات کالا به تعداد ۱ و مبلغ ۶۰ (بهای تمام شده واحد ۶۰)"', false)
+            ->assertSee('title="خرید به تعداد ۴ و مبلغ ۲۴۰ (بهای تمام شده واحد ۶۰)"', false)
+            ->assertDontSee('ضایعات کالا ۱');
+        $this->get(route('products.show', $this->product))
+            ->assertOk()
+            ->assertSee('title="ضایعات کالا به تعداد ۲.۵ و مبلغ ۲۵۰ (بهای تمام شده واحد ۱۰۰)"', false);
         $this->assertEquals(3, ProductService::recalculateQuantity($other));
 
         $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
@@ -1021,6 +1025,11 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(140, $this->product->refresh()->average_cost);
         $this->assertEquals(3, $purchase->items()->sole()->quantity_at);
         $this->assertEquals(5, $sale->items()->sole()->quantity_at);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
+        $this->withSession(['locale' => 'fa'])->get(route('products.show', $this->product))
+            ->assertOk()
+            ->assertSee('title="فروش به تعداد ۲ و مبلغ ۲۸۰ (بهای تمام شده واحد ۱۴۰)"', false);
     }
 
     public function test_insufficient_stock_leaves_draft_and_ledger_untouched(): void

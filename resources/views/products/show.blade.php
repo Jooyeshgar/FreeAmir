@@ -172,6 +172,13 @@
                                 ], true);
                                 $isInventoryApplied =
                                     $isBeginningInventory || $item->invoice->status?->isApproved();
+                                $unitCost = $isAdjustment ? $item->unit_price : $item->cog_after;
+                                $movementTooltip = __(':type, quantity :quantity and amount :amount (unit cost :cost)', [
+                                    'type' => $isAdjustment ? __('Inventory adjustment') : $invoiceType->label(),
+                                    'quantity' => formatNumber($item->quantity),
+                                    'amount' => formatNumber($item->quantity * $unitCost),
+                                    'cost' => formatNumber($unitCost),
+                                ]);
                             @endphp
                             <tr @class([
                                 'hover:bg-base-300' => !$isBeginningInventory,
@@ -203,7 +210,8 @@
                                 <td class="px-4 py-3 text-center">
                                     @if ($isInbound)
                                         <a href="{{ route('invoices.show', $item->invoice_id) }}"
-                                            class="badge badge-success gap-2 hover:badge-success hover:brightness-110 transition-all">
+                                            class="badge badge-success gap-2 hover:badge-success hover:brightness-110 transition-all"
+                                            title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
                                                 viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -220,12 +228,13 @@
                                     @if ($isAdjustment)
                                         <a href="{{ route('invoices.show', $item->invoice_id) }}"
                                             class="badge badge-warning gap-2"
-                                            title="{{ __('Quantity') }} {{ formatNumber($item->quantity) }} {{ __('and') }} {{ __('Cost of Goods') }} {{ formatNumber($item->unit_price) }}">
-                                            {{ __('Inventory adjustment') }} {{ formatNumber($item->quantity) }}
+                                            title="{{ $movementTooltip }}">
+                                            {{ formatNumber($item->quantity) }}
                                         </a>
                                     @elseif (!$isInbound)
                                         <a href="{{ route('invoices.show', $item->invoice_id) }}"
-                                            class="badge badge-info gap-2 hover:badge-info hover:brightness-110 transition-all">
+                                            class="badge badge-info gap-2 hover:badge-info hover:brightness-110 transition-all"
+                                            title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
                                                 viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

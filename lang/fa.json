@@ -1,4 +1,5 @@
 {
+    ":type, quantity :quantity and amount :amount (unit cost :cost)": ":type به تعداد :quantity و مبلغ :amount (بهای تمام شده واحد :cost)",
     "Inventory adjustment": "ضایعات کالا",
     "Inventory loss \":product\" due to \":reason\"": "ضایعات کالا \":product\" به دلیل \":reason\"",
     " with number ": "شماره",
