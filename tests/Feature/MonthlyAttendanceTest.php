@@ -1651,8 +1651,11 @@ class MonthlyAttendanceTest extends TestCase
         $postedAt = Carbon::parse($deploymentDate)->subWeeks(3);
         $this->travelTo($postedAt);
         FiscalYear::findOrFail($this->fiscalYearId)->update(['year' => 1405]);
-        $this->employee->workShift->update(['paid_leave' => 1200]);
-        $this->employee->update(['leave_remain' => 2100]);
+        $workShift = WorkShift::factory()->create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'paid_leave' => 1200,
+        ]);
+        $this->employee->update(['work_shift_id' => $workShift->id, 'leave_remain' => 2100]);
         $this->makeMonthlyAttendance(['year' => 1405, 'month' => $lastAttendanceMonth, 'paid_leave' => 300]);
         $this->makeMonthlyAttendance([
             'year' => 1405,
