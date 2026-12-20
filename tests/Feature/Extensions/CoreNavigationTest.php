@@ -24,8 +24,8 @@ class CoreNavigationTest extends TestCase
         $nodes = $this->flatten($tree);
         $coreNodes = array_values(array_filter($nodes, static fn (MenuItem $item): bool => str_starts_with($item->id, 'core.')));
 
-        self::assertCount(87, $coreNodes);
-        self::assertCount(73, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route !== null));
+        self::assertCount(88, $coreNodes);
+        self::assertCount(74, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route !== null));
         self::assertCount(14, array_filter($coreNodes, static fn (MenuItem $item): bool => $item->route === null));
         foreach ($coreNodes as $item) {
             if ($item->route !== null) {
@@ -47,6 +47,10 @@ class CoreNavigationTest extends TestCase
 
         self::assertSame('core.management.hr-organization', $this->find($nodes, 'core.management.hr-organization.payrolls')->parent);
         self::assertSame('core.hr', $this->find($nodes, 'core.hr.payrolls')->parent);
+        $adjustments = $this->find($nodes, 'core.inventory-adjustments');
+        self::assertSame('core.invoices', $adjustments->parent);
+        self::assertSame('inventory_adjustment.index', $adjustments->route);
+
         $invoiceChildren = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->parent === 'core.invoices'));
         $invoiceChildIds = array_column($invoiceChildren, 'id');
         $payments = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->route === 'payments.index'));
@@ -68,6 +72,17 @@ class CoreNavigationTest extends TestCase
         self::assertStringContainsString(__('Invoices'), $html);
         self::assertStringContainsString(route('payments.index'), $html);
         self::assertStringNotContainsString(__('Accounting'), $html);
+    }
+
+    public function test_invoice_wildcard_does_not_show_inventory_adjustment_navigation(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('invoices.*', 'web'));
+        $this->actingAs($user);
+
+        $html = Blade::render('<ul><x-menu /></ul>');
+
+        self::assertStringNotContainsString(route('inventory_adjustment.index'), $html);
     }
 
     public function test_portal_and_report_children_keep_the_original_menu_order(): void

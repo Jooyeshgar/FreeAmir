@@ -10,6 +10,7 @@ use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -300,6 +301,10 @@ class InvoiceController extends Controller
 
         auth()->setUser($request->user());
 
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status), $request->user());
+        }
+
         $invoiceService = app(InvoiceService::class);
         $decision = $invoiceService->getChangeStatusDecision($invoice, $status);
 
@@ -322,7 +327,7 @@ class InvoiceController extends Controller
         }
 
         $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
-            $invoiceService->changeInvoiceStatus($invoice, $status);
+            $invoiceService->changeInvoiceStatus($invoice, $status, confirmInventoryAdjustment: $request->boolean('confirm'));
 
             // The approver is read after the locked status change: a concurrent
             // approval that already posted the document keeps its original approver.

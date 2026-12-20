@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\InvoiceType;
 use App\Models\Invoice;
 use App\Models\MoadianHistory;
 use App\Services\MoadianService;
@@ -42,6 +43,8 @@ class MoadianHistoryController extends Controller
 
     public function show(Request $request, Invoice $invoice): View
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $latestHistory = $invoice->moadianHistories()->latest()->first();
         $latestHistoryStatus = $latestHistory ? strtoupper($latestHistory->data['status'] ?? 'UNKNOWN') : null;
 
@@ -67,6 +70,8 @@ class MoadianHistoryController extends Controller
 
     public function checkStatus(Invoice $invoice): RedirectResponse
     {
+        abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
+
         $hasAccess = auth()->user()->fiscalYears()->whereKey($invoice->fiscal_year_id)->exists();
         abort_unless($hasAccess, 403);
         $referenceNumber = $invoice->moadianReferenceNumber();

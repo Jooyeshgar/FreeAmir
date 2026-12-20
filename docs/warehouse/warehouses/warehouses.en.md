@@ -26,7 +26,7 @@ The sum across warehouses should equal product stock. A transfer changes neither
 
 Warehouse name is required, at most 100 characters, and unique in the active fiscal year. Code is optional, at most 30 characters, and unique in that year. Description accepts up to 1,000 characters.
 
-The warehouse list can be filtered by name, code, and exact stock quantity. A warehouse detail page shows products with stock and that warehouse's average cost.
+The warehouse list can be filtered by name, code, and exact stock quantity. A warehouse detail page shows products with their stock quantities.
 
 Deletion is not permitted when the warehouse is the only one left in the fiscal year, has any positive stock, or appears as a source or destination in transfer history.
 
@@ -46,20 +46,11 @@ Under **Warehouse → Transfer Goods**, select the product, source and destinati
 
 The transfer is recorded only if the product and both warehouses belong to the same fiscal year, the warehouses differ, the quantity is greater than zero, and source stock covers it. **Sell Beyond Stock** does not affect transfers; sufficient source stock is always required.
 
-Transfer unit cost comes from the source warehouse's average cost. The destination recalculates its weighted average after receiving the goods:
-
-```text
-destination average =
-((previous destination quantity × previous destination average)
- + (transfer quantity × source average))
-÷ new destination quantity
-```
-
-A transfer creates no accounting document, changes neither product-wide stock nor its moving-average cost, and only changes distribution and average costs among warehouses.
+A transfer moves quantity from the source warehouse to the destination. It creates no accounting document and preserves the product's total stock and moving average cost.
 
 ## Transfer history
 
-History records product, source, destination, quantity, unit cost, user, date, and description. Filter by product name/ID, source, destination, and a Jalali date range. The interface does not offer edit or delete for a saved transfer. Correct a mistake with a reverse transfer of the appropriate quantity and describe the correction.
+History records product, source, destination, quantity, user, date, and description. Filter by product name/ID, source, destination, and a Jalali date range. To delete a selected transfer, choose **Delete** in the history. The quantity of the transferred goods returns to the source warehouse. Deletion requires sufficient destination stock and an open fiscal year. Later stock movements in either warehouse can prevent deletion.
 
 ## Product/warehouse quantity differences
 
@@ -69,9 +60,9 @@ History records product, source, destination, quantity, unit cost, user, date, a
 4. Review transfer history and the latest imported CSV.
 5. Consider direct product-stock edits as well.
 
-**Recalculate Stock** on the product detail page recomputes product and warehouse stock from confirmed or settled invoice lines, ordered by date and number. Purchases, sales returns, voids, and opening stock are receipts; sales and purchase returns are issues.
+**Recalculate Stock** on the product detail page rebuilds product and warehouse quantities and the product average cost from approved invoice lines, warehouse transfers, and approved inventory adjustments. Purchases, sales returns, voids, and beginning inventory are receipts. Sales, purchase returns, and inventory losses are issues. Transfers move quantities between warehouses.
 
-Recalculation does **not** account for transfer history. For a product that has been transferred, using this button can restore warehouse distribution to what invoices alone imply. Record and review transfer history and correct per-warehouse quantities before running it.
+Record opening balances using beginning inventory invoices for each warehouse. Recalculation starts from zero and uses the recorded movement history.
 
 ## Purchase, transfer, and sale example
 
@@ -88,7 +79,7 @@ Recalculation does **not** account for transfer history. For a product that has 
 | Insufficient source stock | Transfer quantity exceeds stock in that warehouse | Select the right warehouse or first record a receipt |
 | Sale rejected despite stock | Stock is in another warehouse | Transfer it or change the invoice's selected warehouse |
 | Source/destination rejected | Same warehouse or different fiscal years | Select two different warehouses in the active year |
-| Warehouse sum differs from product stock | CSV import, direct edit, or recalculation without transfer history | Reconcile invoice movements, CSV, and transfers together |
+| Warehouse sum differs from product stock | Opening stock or movements missing from invoice history | Record beginning inventory and verify recorded movements |
 | Warehouse cannot be deleted | Only warehouse, positive stock, or transfer history | Move stock and retain warehouses with history |
 
 </div>

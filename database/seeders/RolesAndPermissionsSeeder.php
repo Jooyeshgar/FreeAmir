@@ -69,6 +69,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'cheques',
             'chequebooks',
             'invoices',
+            'inventory_adjustment',
             'ancillary-costs',
             'invoices.ancillary-costs',
             'payments',
@@ -124,7 +125,7 @@ class RolesAndPermissionsSeeder extends Seeder
         // where legacy action grants or unrelated wildcard records still exist.
         $permissions = Permission::query()
             ->where('guard_name', 'web')
-            ->where('name', '!=', 'ai.use')
+            ->whereNotIn('name', ['ai.use', 'inventory_adjustment.*'])
             ->whereIn('name', $this->definePermissions());
 
         $superAdmin = Role::firstOrCreate(['name' => 'Super-Admin', 'guard_name' => 'web']);
@@ -199,9 +200,7 @@ class RolesAndPermissionsSeeder extends Seeder
     {
         $permissionNames = $permissions->pluck('name');
 
-        if ($role->permissions()->where('name', 'ai.use')->exists()) {
-            $permissionNames->push('ai.use');
-        }
+        $permissionNames = $permissionNames->merge($role->permissions()->whereIn('name', ['ai.use', 'inventory_adjustment.*'])->pluck('name'));
 
         $role->syncPermissions($permissionNames->all());
     }

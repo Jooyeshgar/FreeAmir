@@ -94,7 +94,7 @@ class Product extends Model
 
     public function warehouses(): BelongsToMany
     {
-        return $this->belongsToMany(Warehouse::class, 'warehouse_product_stocks')->withPivot(['quantity', 'average_cost'])->withTimestamps();
+        return $this->belongsToMany(Warehouse::class, 'warehouse_product_stocks')->withPivot(['quantity'])->withTimestamps();
     }
 
     public function warehouseStocks(): HasMany

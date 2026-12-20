@@ -49,7 +49,6 @@
                         <th>{{ __('Product') }}</th>
                         <th>{{ __('Product group') }}</th>
                         <th>{{ __('Stock') }}</th>
-                        <th>{{ __('Average Cost') }}</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -61,7 +60,6 @@
                             </td>
                             <td>{{ $stock->product->productGroup?->name ?: '—' }}</td>
                             <td>{{ formatNumber($stock->quantity) }}</td>
-                            <td>{{ formatNumber($stock->average_cost) }}</td>
                             <td>
                                 <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-sm btn-outline" :href="route('warehouses.transfer', ['from_warehouse_id' => $warehouse->id, 'product_id' => $stock->product_id])">{{ __('Transfer') }}</x-closed-year-action-link>
                                 <a class="btn btn-sm btn-ghost" href="{{ route('products.show', $stock->product) }}">{{ __('View') }}</a>
@@ -69,7 +67,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" class="py-12 text-center text-base-content/50">{{ __('No products found') }}</td>
+                            <td colspan="4" class="py-12 text-center text-base-content/50">{{ __('No products found') }}</td>
                         </tr>
                     @endforelse
                 </tbody>
