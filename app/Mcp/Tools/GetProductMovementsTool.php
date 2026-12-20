@@ -142,7 +142,7 @@ class GetProductMovementsTool extends AccountingTool
                         'stock_delta' => $event['delta'],
                         'unit_cost' => (float) $adjustment->unit_cost,
                         'recovery_cost' => (float) $adjustment->recovery_cost,
-                        'amount' => round($adjustment->inventoryUnitCost() * (float) $adjustment->quantity, 2),
+                        'amount' => round((float) $adjustment->unit_cost * (float) $adjustment->quantity, 2),
                         'stock_before' => $event['ambiguous'] ? null : $before,
                         'stock_after' => $event['ambiguous'] ? null : $after,
                         'stock_source' => $event['ambiguous'] ? 'ambiguous' : 'reconstructed',

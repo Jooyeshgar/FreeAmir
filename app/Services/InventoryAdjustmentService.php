@@ -40,7 +40,7 @@ class InventoryAdjustmentService
             $unitCost = $line->manual_unit_cost === true
                 ? (float) $line->unit_cost
                 : CostOfGoodsService::averageCostOnDate($product, $invoice->date->toDateString());
-            $valueAfter = round((float) $product->quantity * $average, 2) - round($quantity * $line->inventoryUnitCost($unitCost), 2);
+            $valueAfter = round((float) $product->quantity * $average, 2) - round($quantity * $unitCost, 2);
             if (abs(WarehouseService::stockValueRoundingDifference((float) $product->quantity - $quantity, $valueAfter)) >= 0.005) {
                 return true;
             }
@@ -107,6 +107,7 @@ class InventoryAdjustmentService
                 $line->save();
                 $primary ??= $line;
                 $price = (float) ($line->unit_cost ?? CostOfGoodsService::averageCostOnDate($products[$line->product_id], $invoice->date->toDateString()));
+                self::ensureRecoveryWithinCost($line, $price, "transactions.{$index}.recovery_cost");
                 self::createItem($invoice, $line, $row['desc'] ?? null, $price);
             }
             $invoice->update(['amount' => $this->invoiceAmount($invoice)]);
@@ -161,9 +162,16 @@ class InventoryAdjustmentService
         return $amount;
     }
 
+    private static function ensureRecoveryWithinCost(InventoryAdjustment $line, float $unitCost, string $field): void
+    {
+        if (round((float) $line->recovery_cost, 2) > round($unitCost, 2)) {
+            throw ValidationException::withMessages([$field => __('The recovery cost cannot exceed the unit cost.')]);
+        }
+    }
+
     private static function expenseAmount(InventoryAdjustment $line, float $unitCost): float
     {
-        $inventoryAmount = self::lineAmount($line, $line->inventoryUnitCost($unitCost));
+        $inventoryAmount = self::lineAmount($line, $unitCost);
         $recoveryAmount = self::lineAmount($line, (float) $line->recovery_cost);
 
         return round($inventoryAmount - $recoveryAmount, 2);
@@ -295,7 +303,8 @@ class InventoryAdjustmentService
         }
 
         $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
-        $amount = self::lineAmount($line, $line->inventoryUnitCost());
+        self::ensureRecoveryWithinCost($line, (float) $line->unit_cost, 'recovery_cost');
+        $amount = self::lineAmount($line, (float) $line->unit_cost);
         $recoveryAmount = self::lineAmount($line, (float) $line->recovery_cost);
         $expenseAmount = round($amount - $recoveryAmount, 2);
 
@@ -310,7 +319,7 @@ class InventoryAdjustmentService
         }
 
         $line->product_cost_before = $product->average_cost ?? 0;
-        $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, $line->inventoryUnitCost());
+        $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
         $product->quantity = (float) $product->quantity - $quantity;

@@ -625,7 +625,7 @@ class ProductService
                     $item->update(['quantity_at' => $quantity]);
                     if ($adjustment) {
                         if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
-                            $averageCost = WarehouseService::remainingAverageCost($quantity, $averageCost, (float) $adjustment->quantity, $adjustment->inventoryUnitCost());
+                            $averageCost = WarehouseService::remainingAverageCost($quantity, $averageCost, (float) $adjustment->quantity, (float) $adjustment->unit_cost);
                             $quantity = round($quantity - (float) $adjustment->quantity, 2);
                         }
 

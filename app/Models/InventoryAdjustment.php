@@ -40,11 +40,6 @@ class InventoryAdjustment extends Model
         return $query->where('destination', InventoryAdjustmentReason::LOSS)->whereNotNull('approved_at');
     }
 
-    public function inventoryUnitCost(?float $unitCost = null): float
-    {
-        return max($unitCost ?? (float) $this->unit_cost, (float) $this->recovery_cost);
-    }
-
     public function productAverageAfterLoss(): float
     {
         $quantityBefore = (float) $this->invoice->items()->where('itemable_id', $this->product_id)->where('itemable_type', Product::class)->value('quantity_at');
@@ -53,7 +48,7 @@ class InventoryAdjustment extends Model
         if ($this->manual_unit_cost !== null) {
             $valueBefore = round($valueBefore, 2);
         }
-        $lossValue = round((float) $this->quantity * $this->inventoryUnitCost(), 2);
+        $lossValue = round((float) $this->quantity * (float) $this->unit_cost, 2);
 
         return $remainingQuantity > 0 ? ($valueBefore - $lossValue) / $remainingQuantity : 0;
     }

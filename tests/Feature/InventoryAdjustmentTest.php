@@ -332,7 +332,6 @@ class InventoryAdjustmentTest extends TestCase
 
     #[TestWith([40, 120, 200, 100])]
     #[TestWith([100, 0, 200, 100])]
-    #[TestWith([130, 0, 260, 80])]
     public function test_recovery_cost_splits_approved_posting_and_keeps_inventory_balanced(int $recoveryCost, int $expenseAmount, int $inventoryAmount, int $remainingAverage): void
     {
         $scrap = $this->configureScrapInventory();
@@ -368,6 +367,23 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
         $this->assertEquals($recoveryCost, $draft->refresh()->recovery_cost);
         $this->assertNull($draft->document);
+    }
+
+    public function test_recovery_cost_cannot_exceed_unit_cost(): void
+    {
+        $this->configureScrapInventory();
+
+        $this->post(route('inventory_adjustment.store'), $this->draftData(['recovery_cost' => 101]))
+            ->assertSessionHasErrors('transactions.0.recovery_cost');
+        $this->post(route('inventory_adjustment.store'), $this->draftData(['unit_cost' => 50, 'recovery_cost' => 51]))
+            ->assertSessionHasErrors('transactions.0.recovery_cost');
+        $this->assertSame(0, InventoryAdjustment::count());
+
+        $draft = $this->createDraft(['unit_cost' => 100, 'recovery_cost' => 100]);
+        $draft->forceFill(['unit_cost' => 80])->save();
+        $this->post(route('inventory_adjustment.approve', $draft), ['confirm' => 1])->assertSessionHasErrors('recovery_cost');
+        $this->assertNull($draft->refresh()->approved_at);
+        $this->assertEquals(5, $this->stock()->quantity);
     }
 
     public function test_recovery_requires_a_valid_scrap_inventory_account_at_approval(): void

@@ -4275,6 +4275,7 @@
     "Recovery cost": "Recovery cost",
     "Scrap inventory": "Scrap inventory",
     "Select a valid scrap inventory account for the recovery cost.": "Select a valid scrap inventory account for the recovery cost.",
+    "The recovery cost cannot exceed the unit cost.": "The recovery cost cannot exceed the unit cost.",
     "Attachment": "Attachment",
     "Stock is assumed constant between inventory movements. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for movements on the same date.": "Stock is assumed constant between inventory movements. Rows with stock_source=reconstructed use the cumulative stock history. Rows with stock_source=zero_snapshot have a stored zero that agrees with the cumulative history. Rows with stock_source=ambiguous have no reliable order for movements on the same date.",
     "معیوب": "Defective",
