@@ -688,7 +688,14 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('Count shortage')
             ->assertSee('Stock count');
         $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
-        $this->get(route('products.show', $other))->assertOk()->assertSee(route('invoices.show', $invoice));
+        $this->withSession(['locale' => 'fa'])->get(route('products.show', $other))
+            ->assertOk()
+            ->assertSee(route('invoices.show', $invoice))
+            ->assertSee('>ورودی</th>', false)
+            ->assertSee('>خروجی</th>', false)
+            ->assertSee('class="badge badge-warning gap-2"', false)
+            ->assertSee('title="تعداد ۱ و بهای تمام شده ۶۰"', false)
+            ->assertSee('ضایعات کالا ۱');
         $this->assertEquals(3, ProductService::recalculateQuantity($other));
 
         $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasNoErrors();
