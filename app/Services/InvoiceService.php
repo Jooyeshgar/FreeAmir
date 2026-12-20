@@ -2317,10 +2317,22 @@ class InvoiceService
 
     public function updateVoidMetadata(Invoice $invoice, string $date, string $number, ?string $title, bool $numberOrderConfirmed, ?int $warehouseId = null, ?string $editVersion = null): ?string
     {
-        return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed, $warehouseId, $editVersion): ?string {
-            self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
-            $fiscalYear = app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
+        $requiresPostingLock = $invoice->status->isApproved()
+            || $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->whereNull('warehouse_id')->exists();
+
+        return DB::transaction(function () use ($invoice, $date, $number, $title, $numberOrderConfirmed, $warehouseId, $editVersion, $requiresPostingLock): ?string {
+            $fiscalYear = FiscalYear::withoutGlobalScopes()->whereKey($invoice->fiscal_year_id)->sharedLock()->firstOrFail();
+            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+            if ($requiresPostingLock) {
+                self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+            }
+            // Approval also locks the original sale before the void.
+            $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
             $invoice = Invoice::query()->where('invoice_type', InvoiceType::VOID)->lockForUpdate()->findOrFail($invoice->id);
+            // A draft may have been approved while waiting for its row lock. Reload rather than acquire the posting lock out of order.
+            if (! $requiresPostingLock && ($invoice->status->isApproved() || ($sale !== null && $sale->warehouse_id === null))) {
+                throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
+            }
             if ($editVersion !== null && ! hash_equals($editVersion, self::editVersion($invoice))) {
                 throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
             }
@@ -2346,7 +2358,6 @@ class InvoiceService
             }
 
             if ($dateChanged || $numberChanged) {
-                $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->first();
                 if ($sale === null || $date < $sale->date->toDateString()) {
                     throw ValidationException::withMessages([
                         'date' => $sale === null ? __('Voided invoice is not approved') : __('Void invoice date cannot be earlier than the invoice date.'),
@@ -2379,7 +2390,6 @@ class InvoiceService
                 throw ValidationException::withMessages(['invoice' => __('invoices.status_change.blocked_by_subsequent', ['invoices' => ''])]);
             }
 
-            $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
             $originalVoid = clone $invoice;
             $invoice->fill(['date' => $date, 'title' => $title, 'warehouse_id' => $warehouseId]);
             if ($numberChanged) {

@@ -342,6 +342,82 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertEqualsWithDelta(68, $this->product->fresh()->quantity, 0.001);
     }
 
+    public function test_unapproved_void_edit_does_not_wait_for_posting_lock(): void
+    {
+        $service = app(InvoiceService::class);
+        $void = $service->voidInvoice($this->sale, $this->user, $this->sale->date->addDay()->toDateString(), ++$this->nextInvoiceNumber)['invoice'];
+        $service->changeInvoiceStatus($void, 'unapproved', $this->user);
+        $void->refresh();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->status);
+        $this->assertNotNull($this->sale->fresh()->warehouse_id);
+        $documentCount = Document::count();
+        $stock = $this->product->fresh()->warehouseStocks()->sole();
+        DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        DB::transaction(function () use ($void, $service): void {
+            InvoiceService::lockInventoryPostingScope($this->fiscalYearId);
+
+            DB::usingConnection('conflicts', function () use ($void, $service): void {
+                $draft = Invoice::findOrFail($void->id);
+                $this->assertNull($service->updateVoidMetadata(
+                    $draft,
+                    $draft->date->toDateString(),
+                    (string) $draft->number,
+                    'Draft void edit',
+                    true,
+                    editVersion: InvoiceService::editVersion($draft),
+                ));
+                $this->assertSame('Draft void edit', $draft->fresh()->title);
+            });
+        });
+
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
+        $this->assertNull($void->fresh()->document_id);
+        $this->assertSame($documentCount, Document::count());
+        $this->assertEqualsWithDelta(68, $this->product->fresh()->quantity, 0.001);
+        $this->assertEquals($stock->quantity, $stock->fresh()->quantity);
+        $this->assertEquals($stock->average_cost, $stock->fresh()->average_cost);
+    }
+
+    public function test_void_edit_rechecks_approval_before_writing_without_posting_lock(): void
+    {
+        $service = app(InvoiceService::class);
+        $void = $service->voidInvoice($this->sale, $this->user, $this->sale->date->addDay()->toDateString(), ++$this->nextInvoiceNumber)['invoice'];
+        $service->changeInvoiceStatus($void, 'unapproved', $this->user);
+        $void->refresh();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $void->status);
+        $first = DB::connection();
+        $postedDocumentId = null;
+        DB::connection('conflicts')->beforeStartingTransaction(function () use ($first, $service, $void, &$postedDocumentId): void {
+            if ($postedDocumentId !== null) {
+                return;
+            }
+
+            DB::usingConnection($first->getName(), function () use ($service, $void, &$postedDocumentId): void {
+                $service->changeInvoiceStatus($void->fresh(), 'approved', $this->user);
+                $postedDocumentId = $void->fresh()->document_id;
+            });
+        });
+
+        $this->assertThrows(
+            fn () => DB::usingConnection('conflicts', fn () => $service->updateVoidMetadata(
+                $void,
+                $void->date->toDateString(),
+                (string) $void->number,
+                'Stale draft edit',
+                true,
+            )),
+            ValidationException::class,
+            'The invoice has changed. Reload it before editing.',
+        );
+
+        $this->assertNotNull($postedDocumentId);
+        $this->assertSame(InvoiceStatus::APPROVED, $void->fresh()->status);
+        $this->assertSame($postedDocumentId, $void->fresh()->document_id);
+        $this->assertSame($void->title, $void->fresh()->title);
+        $this->assertEqualsWithDelta(70, $this->product->fresh()->quantity, 0.001);
+    }
+
     private function resolveConflicts(): void
     {
         DB::usingConnection('conflicts', fn () => $this->post(route('invoices.group-action', $this->purchase))
