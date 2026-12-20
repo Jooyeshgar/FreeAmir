@@ -14,7 +14,6 @@ class InventoryAdjustment extends Model
     protected $fillable = [
         'product_id',
         'warehouse_id',
-        'destination_warehouse_id',
         'quantity',
         'reason',
         'destination',
@@ -66,11 +65,6 @@ class InventoryAdjustment extends Model
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class);
-    }
-
-    public function destinationWarehouse(): BelongsTo
-    {
-        return $this->belongsTo(Warehouse::class, 'destination_warehouse_id');
     }
 
     public function approver(): BelongsTo

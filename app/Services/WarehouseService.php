@@ -119,7 +119,7 @@ class WarehouseService
                 ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $at)->where('id', '>', $transfer->id)))
             ->exists()
             || InventoryAdjustment::query()->where('product_id', $transfer->product_id)
-                ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereIn('destination_warehouse_id', $warehouseIds))
+                ->whereIn('warehouse_id', $warehouseIds)
                 ->where('approved_at', '>', $at)->exists()
             || Invoice::query()->where('status', InvoiceStatus::APPROVED)
                 ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))

@@ -402,9 +402,6 @@ class ProductService
             if (isset($quantities[$adjustment->warehouse_id])) {
                 $quantities[$adjustment->warehouse_id] -= (float) $adjustment->quantity;
             }
-            if ($adjustment->destination !== InventoryAdjustmentReason::LOSS && isset($quantities[$adjustment->destination_warehouse_id])) {
-                $quantities[$adjustment->destination_warehouse_id] += (float) $adjustment->quantity;
-            }
         }
 
         $saleItems = $sale->items->where('itemable_type', Product::class)->where('itemable_id', $product->id);
@@ -683,8 +680,8 @@ class ProductService
                     $transfer = $event['transfer'];
                     if ($adjustment || $transfer) {
                         $sourceId = $adjustment?->warehouse_id ?? $transfer->from_warehouse_id;
-                        $destinationId = $adjustment ? $adjustment->destination_warehouse_id : $transfer->to_warehouse_id;
-                        $loss = $adjustment && $adjustment->destination === InventoryAdjustmentReason::LOSS;
+                        $destinationId = $transfer?->to_warehouse_id;
+                        $loss = $adjustment !== null;
                         $movementQuantity = (float) ($adjustment?->quantity ?? $transfer->quantity);
                         $sourceQuantity = $warehouseQuantities[$sourceId] ?? 0.0;
                         if ($sourceQuantity < $movementQuantity) {

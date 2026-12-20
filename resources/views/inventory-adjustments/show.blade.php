@@ -48,10 +48,6 @@
                     <dt>{{ __('Adjustment reason') }}</dt>
                     <dd>{{ $adjustment->reason->label() }}</dd>
                 </div>
-                <div>
-                    <dt>{{ __('Destination Warehouse') }}</dt>
-                    <dd>{{ $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</dd>
-                </div>
                 @if ($expenseSubject)
                     <div>
                         <dt>{{ __('Expense account') }}</dt>

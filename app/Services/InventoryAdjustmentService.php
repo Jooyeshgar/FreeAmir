@@ -15,7 +15,6 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
-use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use Carbon\Carbon;
@@ -31,7 +30,7 @@ class InventoryAdjustmentService
     {
         $lines = $invoice->inventoryAdjustments()->with('product')->get();
         foreach ($lines as $line) {
-            if ($line->destination !== InventoryAdjustmentReason::LOSS || ! $line->product) {
+            if (! $line->product) {
                 continue;
             }
 
@@ -66,8 +65,8 @@ class InventoryAdjustmentService
             }
 
             $replacedPath = isset($data['attachment_path']) ? $primary?->attachment_path : null;
-            $details = collect($data)->only(['warehouse_id', 'reason', 'destination', 'destination_warehouse_id'])->all()
-                + ['destination_warehouse_id' => null];
+            $details = collect($data)->only(['warehouse_id', 'reason'])->all()
+                + ['destination' => InventoryAdjustmentReason::LOSS];
 
             $invoice ??= new Invoice([
                 'number' => app(InvoiceNumberService::class)->nextNumber(InvoiceType::INVENTORY_ADJUSTMENT, $fiscalYear->id),
@@ -229,18 +228,6 @@ class InventoryAdjustmentService
             throw ValidationException::withMessages(['status' => __('The adjustment date must follow subsequent warehouse transfers.')]);
         }
         $approvedAt = now();
-        $isLoss = $primary->destination === InventoryAdjustmentReason::LOSS;
-        $destination = match ($primary->destination) {
-            InventoryAdjustmentReason::LOSS => null,
-            InventoryAdjustmentReason::TRANSFER => Warehouse::find($primary->destination_warehouse_id),
-            InventoryAdjustmentReason::DAMAGED_WAREHOUSE => Warehouse::query()->where('code', 'DAMAGED')->first(),
-        };
-        if (! $isLoss && $destination === null) {
-            throw ValidationException::withMessages(['destination' => $primary->destination === InventoryAdjustmentReason::TRANSFER
-                ? __('Select a destination warehouse for the transfer.')
-                : __('The damaged warehouse is missing in this fiscal year.')]);
-        }
-
         $items = $invoice->items()->get()->keyBy('itemable_id');
         $transactions = [];
         $lossDescriptions = [];
@@ -249,17 +236,14 @@ class InventoryAdjustmentService
             $item = $items[$line->product_id];
             $quantityBefore = $product->quantity;
 
-            if ($destination) {
-                $this->postTransfer($line, $product, $destination);
-            } else {
-                $lossDescription = __('Inventory loss ":product" due to ":reason"', [
-                    'product' => $product->name,
-                    'reason' => $line->reason->label(),
-                ]);
-                $lossDescriptions[] = $lossDescription;
-                array_push($transactions, ...$this->postLoss($line, $product, $user, $lossDescription));
-            }
+            $lossDescription = __('Inventory loss ":product" due to ":reason"', [
+                'product' => $product->name,
+                'reason' => $line->reason->label(),
+            ]);
+            $lossDescriptions[] = $lossDescription;
+            array_push($transactions, ...$this->postLoss($line, $product, $user, $lossDescription));
 
+            $line->destination = InventoryAdjustmentReason::LOSS;
             $line->approver()->associate($user);
             $line->approved_at = $approvedAt;
             $line->save();
@@ -270,52 +254,26 @@ class InventoryAdjustmentService
             ]);
         }
 
-        $document = $isLoss ? DocumentService::createDocument($user, [
+        $document = DocumentService::createDocument($user, [
             'title' => mb_substr(implode(' · ', $lossDescriptions), 0, 255),
             'date' => $date,
             'fiscal_year_id' => $invoice->fiscal_year_id,
             'documentable' => $primary,
             'approved_at' => $approvedAt,
             'approver_id' => $user->id,
-        ], $transactions) : null;
+        ], $transactions);
 
         $invoice->forceFill([
             'status' => InvoiceStatus::APPROVED,
             'approver_id' => $user->id,
-            'document_id' => $document?->id,
+            'document_id' => $document->id,
             'amount' => $this->invoiceAmount($invoice),
         ])->save();
     }
 
-    private function postTransfer(InventoryAdjustment $line, Product $product, Warehouse $destination): void
-    {
-        if ((int) $line->warehouse_id === (int) $destination->id) {
-            throw ValidationException::withMessages(['destination_warehouse_id' => __('The source and destination warehouses must be different.')]);
-        }
-
-        $stocks = $this->lockStocks($line, $destination->id);
-        $source = $stocks->get($line->warehouse_id);
-        $target = $stocks->get($destination->id);
-        $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
-
-        $quantity = (float) $line->quantity;
-        if (! $source || (float) $source->quantity < $quantity) {
-            throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
-        }
-        $target ??= WarehouseProductStock::firstOrCreate(
-            ['product_id' => $product->id, 'warehouse_id' => $destination->id],
-            ['quantity' => 0],
-        );
-        $source->quantity = (float) $source->quantity - $quantity;
-        $source->save();
-        $target->quantity = (float) $target->quantity + $quantity;
-        $target->save();
-        $line->destination_warehouse_id = $destination->id;
-    }
-
     private function postLoss(InventoryAdjustment $line, Product $product, User $user, string $description): array
     {
-        $stock = $this->lockStocks($line, null)->get($line->warehouse_id);
+        $stock = $this->lockStocks($line)->get($line->warehouse_id);
         $quantity = (float) $line->quantity;
         if ($stock === null || (float) $stock->quantity < $quantity || (float) $product->quantity < $quantity) {
             throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
@@ -378,11 +336,11 @@ class InventoryAdjustmentService
         }
     }
 
-    private function lockStocks(InventoryAdjustment $line, ?int $destinationId): Collection
+    private function lockStocks(InventoryAdjustment $line): Collection
     {
         return WarehouseProductStock::query()
             ->where('product_id', $line->product_id)
-            ->whereIn('warehouse_id', array_filter([$line->warehouse_id, $destinationId]))
+            ->where('warehouse_id', $line->warehouse_id)
             ->orderBy('warehouse_id')->lockForUpdate()->get()->keyBy('warehouse_id');
     }
 

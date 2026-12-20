@@ -1,6 +1,6 @@
 ---
 title: "Inventory adjustments"
-description: "Create and approve an inventory adjustment to write off goods or transfer them to the damaged warehouse."
+description: "Create and approve an inventory adjustment to write off goods."
 ---
 
 # Inventory adjustments
@@ -12,8 +12,8 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 ## Create a draft
 
 1. Open **Inventory Adjustment** from the **Invoices** menu, then select **New inventory adjustment**.
-2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss or transfer on the row. The **Unit Cost** defaults to the product average cost on the selected invoice date. If the calculated average cost is incorrect, you can enter the corrected unit cost. The form recalculates the row total as you type.
-3. Choose a **Destination**. For **Recognize final loss**, all reasons use the expense account configured in the active fiscal year’s **Inventory adjustment** setting. Choose **Damaged warehouse** to move the goods to the warehouse with code `DAMAGED` in the active fiscal year, or choose **Transfer** and select another destination warehouse.
+2. Enter the **Date**, then choose the **Warehouse** and **Adjustment reason** for the invoice. Add a row for each product, enter its **Quantity**, and optionally describe the loss on the row. The **Unit Cost** defaults to the product average cost on the selected invoice date. If the calculated average cost is incorrect, you can enter the corrected unit cost. The form recalculates the row total as you type.
+3. All adjustments recognize final loss using the expense account configured in the active fiscal year’s **Inventory adjustment** setting.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
 ## Approve the adjustment
@@ -21,11 +21,10 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the product average on the invoice date for an untouched unit cost and the entered cost for a manual correction. Clear an entered unit cost to return to the automatic average. If rounding the average cost to two decimal places causes a small inventory value difference, the app shows a warning before posting and proceeds after confirmation.
 
 - **Recognize final loss** reduces both warehouse stock and the product's total stock. The accounting document debits the configured expense account and credits the product's inventory account using the entered unit cost. For example, writing off two of five units at a cost of 100 each leaves three units and records an expense of 200.
-- **Damaged warehouse** and **Transfer** move the quantity and its value to the selected destination warehouse. Total product stock and value stay the same, and the transfer creates no expense entry.
 
 **Average cost rounding warning.** Permanent losses can cause a small rounding difference in product inventory value. The app warns before posting and proceeds after confirmation. Insufficient stock, a negative remaining product value, or nonzero product value with zero quantity blocks approval.
 
-Open the approved adjustment to see the approval details, accounting document for a loss, or destination warehouse. Ordinary warehouse transfers have their own history. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
+Open the approved adjustment to see the approval details, and accounting document. Ordinary warehouse transfers have their own history. Adjustments appear in each product’s transaction history. Approved adjustments also appear in the warehouse report and the product movement tool.
 
 ## Editing and unapproval
 

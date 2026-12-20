@@ -2247,7 +2247,6 @@ class FiscalYearService
             $adjustment->fiscal_year_id = $targetYearId;
             $adjustment->product_id = $product;
             $adjustment->warehouse_id = $warehouse;
-            $adjustment->destination_warehouse_id = $mappings['warehouses'][$data['destination_warehouse_id'] ?? null] ?? null;
 
             $source = $data['invoice'] ?? [];
             $invoiceKey = isset($source['id']) ? 'invoice:'.$source['id'] : 'adjustment:'.$data['id'];

@@ -101,7 +101,7 @@
                         <td>{{ formatDate($adjustment->invoice->date) }}</td>
                         <td>{{ $adjustment->product->name }}</td>
                         <td>{{ $adjustment->warehouse->name }}</td>
-                        <td>{{ $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}
+                        <td>{{ $adjustment->destination->label() }}
                         </td>
                         <td>{{ $adjustment->reason->label() }}</td>
                         <td>{{ localizeNumber($adjustment->quantity) }}</td>

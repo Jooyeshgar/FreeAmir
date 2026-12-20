@@ -17,7 +17,6 @@ return new class extends Migration
             $table->foreignId('fiscal_year_id')->constrained()->cascadeOnDelete();
             $table->foreignId('product_id')->constrained()->restrictOnDelete();
             $table->foreignId('warehouse_id')->constrained()->restrictOnDelete();
-            $table->foreignId('destination_warehouse_id')->nullable()->constrained('warehouses')->restrictOnDelete();
             $table->foreignId('approver_id')->nullable()->constrained('users')->nullOnDelete();
             $table->unsignedTinyInteger('reason');
             $table->unsignedTinyInteger('destination');

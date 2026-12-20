@@ -2,7 +2,6 @@
 
 namespace App\Mcp\Tools;
 
-use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Mcp\Support\ContextResolver;
@@ -139,7 +138,6 @@ class GetProductMovementsTool extends AccountingTool
                         'reason' => $adjustment->reason->value,
                         'destination' => $adjustment->destination->value,
                         'warehouse_id' => $adjustment->warehouse_id,
-                        'destination_warehouse_id' => $adjustment->destination_warehouse_id,
                         'quantity' => (float) $adjustment->quantity,
                         'stock_delta' => $event['delta'],
                         'unit_cost' => (float) $adjustment->unit_cost,
@@ -318,17 +316,11 @@ class GetProductMovementsTool extends AccountingTool
         $adjustments = InventoryAdjustment::query()->where('product_id', $product->id)->whereNotNull('approved_at')
             ->with(['invoice' => fn ($query) => $query->select('id', 'number', 'date', 'document_id')->withCasts(['number' => 'decimal:2'])])->get();
         foreach ($adjustments as $adjustment) {
-            $destinationId = $adjustment->destination_warehouse_id;
-            if ($warehouseId !== null && $warehouseId !== $adjustment->warehouse_id && $warehouseId !== $destinationId) {
+            if ($warehouseId !== null && $warehouseId !== $adjustment->warehouse_id) {
                 continue;
             }
 
-            $isLoss = $adjustment->destination === InventoryAdjustmentReason::LOSS;
-            $delta = match (true) {
-                $warehouseId === null => $isLoss ? -(float) $adjustment->quantity : 0.0,
-                $warehouseId === $destinationId => (float) $adjustment->quantity,
-                default => -(float) $adjustment->quantity,
-            };
+            $delta = -(float) $adjustment->quantity;
             $date = $adjustment->invoice->date->toDateString();
             $events[$date][] = [
                 'kind' => 'adjustment',

@@ -10,16 +10,10 @@ enum InventoryAdjustmentReason: int
     case COUNT_SHORTAGE = 4;
     case LOSS = 5;
     case DAMAGED_WAREHOUSE = 6;
-    case TRANSFER = 7;
 
     public static function reasons(): array
     {
-        return [self::DEFECTIVE, self::BROKEN, self::LOST, self::COUNT_SHORTAGE, self::TRANSFER];
-    }
-
-    public static function destinations(): array
-    {
-        return [self::LOSS, self::DAMAGED_WAREHOUSE, self::TRANSFER];
+        return [self::DEFECTIVE, self::BROKEN, self::LOST, self::COUNT_SHORTAGE];
     }
 
     public function label(): string
@@ -31,7 +25,6 @@ enum InventoryAdjustmentReason: int
             self::COUNT_SHORTAGE => __('Count Shortage'),
             self::LOSS => __('Recognize final loss'),
             self::DAMAGED_WAREHOUSE => __('Damaged Warehouse'),
-            self::TRANSFER => __('Transfer'),
         };
     }
 }

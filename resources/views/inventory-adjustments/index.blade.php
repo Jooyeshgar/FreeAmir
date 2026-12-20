@@ -143,7 +143,6 @@
                         <th class="px-4 py-2">{{ __('Date') }}</th>
                         <th class="px-4 py-2">{{ __('Document') }}</th>
                         <th class="px-4 py-2">{{ __('Source Warehouse') }}</th>
-                        <th class="px-4 py-2">{{ __('Destination Warehouse') }}</th>
                         <th class="px-4 py-2">{{ __('Price') }} ({{ config('amir.currency') ?? __('Rial') }})</th>
                         <th class="px-4 py-2">{{ __('Adjustment reason') }}</th>
                         <th class="px-4 py-2">{{ __('Status') }}</th>
@@ -178,7 +177,6 @@
                                 @endif
                             </td>
                             <td class="px-4 py-2">{{ $invoice->warehouse?->name }}</td>
-                            <td class="px-4 py-2">{{ $adjustment->destinationWarehouse?->name ?? $adjustment->destination->label() }}</td>
                             <td class="px-4 py-2">{{ formatNumber($invoice->amount) }}</td>
                             <td class="px-4 py-2">{{ $invoice->inventoryAdjustment->reason->label() }}</td>
                             <td class="px-4 py-2">
@@ -262,7 +260,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="10" class="px-4 py-6 text-center text-base-content/50">
+                            <td colspan="9" class="px-4 py-6 text-center text-base-content/50">
                                 {{ __('No inventory adjustments found.') }}
                             </td>
                         </tr>

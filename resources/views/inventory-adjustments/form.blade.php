@@ -7,11 +7,7 @@
         <form method="POST" action="{{ $adjustment ? route('inventory_adjustment.update', $adjustment) : route('inventory_adjustment.store') }}" enctype="multipart/form-data"
             class="card-body min-w-0 gap-4 p-4 sm:p-6 lg:p-8" x-data="inventoryAdjustmentForm(@js($rows), @js($prices), {
                 date: @js(old('date') ?? convertToJalali($invoice->date ?? $date, true)),
-                warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id))),
-                destination: @js((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustmentReason::LOSS->value)),
-                lossDestination: @js(\App\Enums\InventoryAdjustmentReason::LOSS->value),
-                transferDestination: @js(\App\Enums\InventoryAdjustmentReason::TRANSFER->value),
-                targetWarehouse: @js((string) old('destination_warehouse_id', $adjustment?->destination_warehouse_id ?? ''))
+                warehouse: @js((string) old('warehouse_id', $invoice?->warehouse_id ?? request('warehouse_id', $warehouses->first()?->id)))
             })" @change="if ($event.target.id === 'warehouse_id') changeWarehouse($event.target.value); if ($event.target.name === 'date') date = $event.target.value">
             @csrf
             @if ($adjustment)
@@ -44,31 +40,10 @@
                     </div>
                     <div>
                         <label class="label" for="adjustment-reason">{{ __('Adjustment reason') }}</label>
-                        <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required
-                            @change="if (Number($event.target.value) === transferDestination && destination === lossDestination) destination = transferDestination">
+                        <select class="select select-bordered w-full" id="adjustment-reason" name="reason" required>
                             @foreach (\App\Enums\InventoryAdjustmentReason::reasons() as $reason)
                                 <option value="{{ $reason->value }}" @selected((int) old('reason', $adjustment?->reason->value) === $reason->value)>{{ $reason->label() }}
                                 </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label class="label" for="adjustment-destination">{{ __('Destination') }}</label>
-                        <select class="select select-bordered w-full" id="adjustment-destination" name="destination"
-                            x-model.number="destination">
-                            @foreach (\App\Enums\InventoryAdjustmentReason::destinations() as $destination)
-                                <option value="{{ $destination->value }}" @selected((int) old('destination', $adjustment?->destination->value ?? \App\Enums\InventoryAdjustmentReason::LOSS->value) === $destination->value)>
-                                    {{ $destination->label() }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div x-cloak x-show="destination === transferDestination">
-                        <label class="label" for="destination-warehouse">{{ __('Destination Warehouse') }}</label>
-                        <select class="select select-bordered w-full" id="destination-warehouse" name="destination_warehouse_id"
-                            x-model="targetWarehouse" :required="destination === transferDestination" :disabled="destination !== transferDestination">
-                            <option value="">{{ __('Select Warehouse') }}</option>
-                            @foreach ($warehouses as $warehouse)
-                                <option value="{{ $warehouse->id }}" :disabled="String(warehouse) === @js((string) $warehouse->id)">{{ $warehouse->name }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -137,7 +112,6 @@
                     changeWarehouse(id) {
                         if (this.warehouse !== id) {
                             this.warehouse = id;
-                            if (this.targetWarehouse === id) this.targetWarehouse = '';
                         }
                     },
                     unitCost(row) {

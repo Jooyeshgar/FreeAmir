@@ -43,7 +43,7 @@ class InventoryAdjustmentController extends Controller
         }
 
         $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment.destinationWarehouse', 'document'])
+            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment', 'document'])
             ->when($startDate, fn ($query) => $query->whereDate('date', '>=', $startDate))
             ->when($endDate, fn ($query) => $query->whereDate('date', '<=', $endDate));
         $statusFilter = $request->query('status');
@@ -186,7 +186,7 @@ class InventoryAdjustmentController extends Controller
 
     public function show(InventoryAdjustment $adjustment): View
     {
-        $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments.destinationWarehouse', 'document', 'warehouse']);
+        $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments', 'document', 'warehouse']);
         $adjustment = $invoice->inventoryAdjustment->load(['approver']);
         $expenseSubject = null;
         if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
