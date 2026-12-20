@@ -37,6 +37,7 @@
                                 <label class="flex items-center gap-2"><input type="checkbox" name="tables_to_copy[]" value="{{ $key }}" class="checkbox checkbox-sm" @checked(in_array($key, old('tables_to_copy', array_column(FiscalYearSection::cases(), 'value'))))>{{ $label }}</label>
                             @endforeach
                         </div>
+                        @error('tables_to_copy') <p class="text-error text-sm">{{ $message }}</p> @enderror
                         @error('tables_to_copy.*') <p class="text-error text-sm">{{ $message }}</p> @enderror
                     </fieldset>
                 </fieldset>

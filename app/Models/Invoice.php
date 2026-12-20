@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Invoice extends Model
 {
@@ -66,6 +67,11 @@ class Invoice extends Model
         return $this->belongsTo(Document::class, 'document_id');
     }
 
+    public function inventoryAdjustment(): HasOne
+    {
+        return $this->hasOne(InventoryAdjustment::class)->oldestOfMany();
+    }
+
     public function customer()
     {
         return $this->belongsTo(Customer::class, 'customer_id');
@@ -81,6 +87,11 @@ class Invoice extends Model
         return $this->belongsTo(Warehouse::class);
     }
 
+    public function inventoryAdjustments(): HasMany
+    {
+        return $this->hasMany(InventoryAdjustment::class)->orderBy('id');
+    }
+
     public function items()
     {
         return $this->hasMany(InvoiceItem::class, 'invoice_id');
@@ -88,8 +99,13 @@ class Invoice extends Model
 
     public function scopeNormalInventoryMovements(Builder $query): void
     {
-        $query->where('invoice_type', '!=', InvoiceType::BEGINNING_INVENTORY)
+        $query->withoutRecordedWarehouseTransfers()->where('invoice_type', '!=', InvoiceType::BEGINNING_INVENTORY)
             ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class));
+    }
+
+    public function scopeWithoutRecordedWarehouseTransfers(Builder $query): void
+    {
+        $query->whereDoesntHave('inventoryAdjustments', fn ($lines) => $lines->recordedWarehouseTransfers());
     }
 
     public function ancillaryCosts()

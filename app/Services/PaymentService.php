@@ -55,6 +55,11 @@ class PaymentService
     public function validateInvoicePayment(Invoice $invoice, array $data = [], ?Payment $except = null, bool $allowOverpayment = false, bool $editing = false): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
+        if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            $decision->addMessage('error', __('Inventory adjustments cannot have payments.'));
+
+            return $decision;
+        }
 
         $editingExistingPayment = $editing && $except !== null;
         $canEditExistingPayment = $editingExistingPayment && ($invoice->status->isUnapproved() || $invoice->status->isApprovedInactive());

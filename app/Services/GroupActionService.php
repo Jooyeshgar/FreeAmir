@@ -22,7 +22,7 @@ class GroupActionService
         private readonly PaymentService $paymentService
     ) {}
 
-    public function approveInactiveInvoices(): void
+    public function approveInactiveInvoices(bool $confirmInventoryAdjustments = false): void
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
@@ -32,7 +32,11 @@ class GroupActionService
                 ->orWhereHas('ancillaryCosts', fn ($costs) => $costs->where('status', InvoiceStatus::APPROVED_INACTIVE));
         })->orderBy('date')->orderBy('id')->get();
 
-        DB::transaction(function () use ($invoices) {
+        if ($invoices->contains(fn (Invoice $invoice) => $invoice->status->isApprovedInactive() && $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT)) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::APPROVED);
+        }
+
+        DB::transaction(function () use ($invoices, $confirmInventoryAdjustments) {
             foreach ($invoices as $invoice) {
                 if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
                     $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
@@ -46,7 +50,7 @@ class GroupActionService
                         ]);
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved');
+                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmInventoryAdjustment: $confirmInventoryAdjustments);
                 }
 
                 // Restore costs before any legacy payments awaiting restoration.
@@ -104,6 +108,9 @@ class GroupActionService
             ])->values()->all();
 
         DB::transaction(function () use ($invoice, $sortedInvoices) {
+            if (collect($sortedInvoices)->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+            }
             $lockedInvoices = collect();
             foreach ($sortedInvoices as $candidate) {
                 // Match the status change's fiscal-year-before-invoice lock order for external references.
@@ -115,6 +122,10 @@ class GroupActionService
                 if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
                 }
+            }
+
+            if ($lockedInvoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
             }
 
             $reversedInvoiceIds = [];
@@ -211,7 +222,7 @@ class GroupActionService
         }
 
         // Find subsequent approved invoices that reference the same products
-        $subsequentInvoices = Invoice::where('id', '!=', $invoice->id)
+        $subsequentInvoices = Invoice::withoutRecordedWarehouseTransfers()->where('id', '!=', $invoice->id)
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {
@@ -223,9 +234,7 @@ class GroupActionService
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
-            // Match InvoiceService status rules: a SELL depends only on later cost-changing invoices.
-            // Later sales after one of those are still found through it recursively.
-            ->when($invoice->invoice_type === InvoiceType::SELL, fn ($q) => $q->whereIn('invoice_type', InvoiceService::averageCostChangingTypes()))
+            ->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {

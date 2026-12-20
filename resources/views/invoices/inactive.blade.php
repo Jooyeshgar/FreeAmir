@@ -73,6 +73,11 @@
                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">
                         <span id="toggle-text">{{ __('Approve All') }}</span>
                     </button>
+                    @if (session('confirm_inventory_adjustments'))
+                        <button type="submit" name="confirm_inventory_adjustments" value="1" class="btn btn-warning btn-sm" @disabled($fiscalYearClosed)>
+                            {{ __('Confirm and approve all') }}
+                        </button>
+                    @endif
 
                 </div>
 

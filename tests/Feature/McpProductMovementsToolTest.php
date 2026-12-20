@@ -238,7 +238,7 @@ class McpProductMovementsToolTest extends TestCase
 
         $all = $this->callTool(['product_id' => $this->product->id]);
 
-        self::assertSame(['buy', 'sell', 'return_buy', 'return_sell', 'void'], $all['filter_applied']['types']);
+        self::assertSame(['buy', 'sell', 'return_buy', 'return_sell', 'void', 'inventory_adjustment'], $all['filter_applied']['types']);
         self::assertSame(['buy', 'sell', 'void', 'sell'], array_column($all['movements'], 'type_code'));
         self::assertSame([10, 6, 10], array_column(array_slice($all['movements'], 1), 'stock_before'));
         self::assertSame([10, 6, 10, 9], array_column($all['movements'], 'stock_after'));

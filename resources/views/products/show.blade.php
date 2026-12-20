@@ -151,6 +151,7 @@
                             <th class="px-4 py-3">{{ __('Warehouse') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Buy') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Sell') }}</th>
+                            <th class="px-4 py-3 text-center">{{ __('Inventory Adjustment') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Buy Unit Price') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Ancillary Cost') }}</th>
                             <th class="px-4 py-3 text-center">{{ __('Sell Unit Price') }}</th>
@@ -162,6 +163,12 @@
                         @forelse ($historyItems as $item)
                             @php
                                 $isBeginningInventory = $item->invoice->invoice_type->isBeginningInventory();
+                                $isAdjustment = $item->invoice->invoice_type === \App\Enums\InvoiceType::INVENTORY_ADJUSTMENT;
+                                $isAdjustmentTransfer = $isAdjustment
+                                    && in_array($item->invoice->inventoryAdjustment?->destination, [
+                                        \App\Enums\InventoryAdjustmentReason::DAMAGED_WAREHOUSE,
+                                        \App\Enums\InventoryAdjustmentReason::TRANSFER,
+                                    ], true);
                                 $isInventoryApplied =
                                     $isBeginningInventory || $item->invoice->status?->isApproved();
                             @endphp
@@ -226,6 +233,17 @@
                                         <span class="text-gray-400">-</span>
                                     @endif
                                 </td>
+                                <td class="px-4 py-3 text-center">
+                                    @if ($isAdjustment)
+                                        <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                            class="badge badge-warning gap-2" title="{{ $item->invoice->status->label() }}">
+                                            {{ formatNumber($item->quantity) }}
+                                        </a>
+                                        <div class="mt-1 text-xs text-base-content/65">{{ __('Unit Cost') }} {{ formatNumber($item->unit_price) }}</div>
+                                    @else
+                                        <span class="text-gray-400">-</span>
+                                    @endif
+                                </td>
                                 <td class="px-4 py-3 text-center font-semibold">
                                     @if ($item->invoice->invoice_type === \App\Enums\InvoiceType::BUY)
                                         {{ formatNumber($item->unit_price) }}
@@ -268,7 +286,7 @@
                                     @if ($isInventoryApplied)
                                         @php
                                             $invoiceType = $item->invoice->invoice_type;
-                                            $quantityAfter = in_array(
+                                            $quantityAfter = $isAdjustmentTransfer ? $item->quantity_at : (in_array(
                                                 $invoiceType,
                                                 [
                                                     \App\Enums\InvoiceType::BUY,
@@ -279,7 +297,7 @@
                                                 true,
                                             )
                                                 ? $item->quantity_at + $item->quantity
-                                                : $item->quantity_at - $item->quantity;
+                                                : $item->quantity_at - $item->quantity);
                                         @endphp
                                         <span
                                             class="badge {{ $quantityAfter < 0 ? 'badge-error' : ($quantityAfter < $product->quantity_warning ? 'badge-warning' : 'badge-success') }} font-bold">
@@ -292,7 +310,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="11" class="text-center py-8 text-gray-500">
+                                <td colspan="12" class="text-center py-8 text-gray-500">
                                     {{ __('No transactions found') }}
                                 </td>
                             </tr>

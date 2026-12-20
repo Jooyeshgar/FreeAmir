@@ -5,12 +5,14 @@ namespace App\Services;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
+use App\Models\InventoryAdjustment;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\ProductGroup;
 use App\Models\Transaction;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -79,6 +81,16 @@ class WarehouseDashboardService
         $itemsInPeriod = $this->invoiceItemsBetween($from, $to, $filters['category_id']);
         $movementMap = $this->aggregateMovement($itemsInPeriod);
         $lastMovementByProduct = $this->lastMovementDates($fiscalStart, $to, $filters['category_id']);
+        foreach ($this->adjustmentsBetween($fiscalStart, $to, $products->modelKeys())->approvedLosses()->get() as $loss) {
+            $productId = $loss->product_id;
+            $date = $loss->invoice->date->toDateString();
+            $lastMovementByProduct[$productId] = max($lastMovementByProduct[$productId] ?? $date, $date);
+
+            if ($date >= $from->toDateString()) {
+                $movementMap[$productId] ??= ['in' => 0.0, 'out' => 0.0, 'cogs' => 0.0, 'revenue' => 0.0];
+                $movementMap[$productId]['out'] += (float) $loss->quantity;
+            }
+        }
 
         $categoryBuckets = $this->bucketByCategory($periodProducts, $movementMap, $productGroups, $inventoryBalances, $stockQuantities);
 
@@ -619,8 +631,15 @@ class WarehouseDashboardService
                 'invoice_items.quantity_at',
                 'invoices.date',
                 'invoices.invoice_type',
+                'invoices.document_id',
             ]);
 
+        $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '>=', $fiscalStart->toDateString()))
+            ->with('invoice:id,date,document_id')->get()->sortBy([
+                fn ($a, $b) => $a->invoice->date <=> $b->invoice->date,
+                fn ($a, $b) => $a->invoice->document_id <=> $b->invoice->document_id,
+            ])->groupBy('product_id');
         $quantities = [];
         $productsWithHistory = [];
 
@@ -628,7 +647,13 @@ class WarehouseDashboardService
             $productId = (int) $movement->product_id;
 
             if (! isset($productsWithHistory[$productId])) {
-                $quantities[$productId] = (float) $movement->quantity_at;
+                $firstLoss = $losses->get($productId)?->first();
+                $beforeFirstInvoice = $firstLoss && (
+                    $firstLoss->invoice->date->toDateString() < $movement->date
+                    || ($firstLoss->invoice->date->toDateString() === $movement->date
+                        && $firstLoss->invoice->document_id < $movement->document_id)
+                );
+                $quantities[$productId] = $beforeFirstInvoice ? (float) $firstLoss->stock_before : (float) $movement->quantity_at;
                 $productsWithHistory[$productId] = true;
             }
 
@@ -639,6 +664,12 @@ class WarehouseDashboardService
             $type = InvoiceType::fromName($movement->invoice_type);
             $sign = in_array($type, $incomingTypes, true) ? 1 : -1;
             $quantities[$productId] += $sign * (float) $movement->quantity;
+        }
+
+        foreach ($losses as $productId => $productLosses) {
+            $quantities[$productId] ??= (float) $productLosses->first()->stock_before;
+            $quantities[$productId] -= (float) $productLosses->where('invoice.date', '<=', $to)->sum('quantity');
+            $productsWithHistory[$productId] = true;
         }
 
         $storedQuantities = WarehouseProductStock::query()
@@ -696,29 +727,44 @@ class WarehouseDashboardService
         $minQuantity = is_numeric($rawFilters['min_quantity'] ?? null) ? (float) $rawFilters['min_quantity'] : null;
         $needOrder = filter_var($rawFilters['need_order'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $columns = $this->normalizeColumns($rawFilters);
+        [$fyStart, $now] = $this->fiscalYearToDate();
 
         $products = Product::query()->orderBy('code')->when($name !== '', fn (Builder $q) => $q->where('name', 'like', '%'.$name.'%'))
             ->when($groupName !== '', fn (Builder $q) => $q->whereHas(
                 'productGroup',
                 fn (Builder $g) => $g->where('name', 'like', '%'.$groupName.'%')
             ))
-            ->when($minQuantity !== null, fn (Builder $q) => $q->where('quantity', '>=', $minQuantity))
-            ->when($needOrder, fn (Builder $q) => $q->where('quantity_warning', '>', 0)->whereColumn('quantity', '<=', 'quantity_warning'))
+            ->when($needOrder, fn (Builder $q) => $q->where('quantity_warning', '>', 0))
             ->with(['productGroup:id,name', 'incomeSubject:id', 'cogsSubject:id', 'inventorySubject:id', 'salesReturnsSubject:id'])
             ->get();
 
         $warehouses = Warehouse::query()->orderBy('name')->get();
+        [$laterStock, $laterWarehouseStock] = $this->stockChangesAfter($products->modelKeys(), $now, $warehouses->min('id'));
+        $stock = $products->mapWithKeys(fn (Product $product) => [
+            $product->id => round((float) $product->quantity - ($laterStock[$product->id] ?? 0), 2),
+        ]);
+        $products = $products->filter(fn (Product $product) => ($minQuantity === null || $stock[$product->id] >= $minQuantity)
+            && (! $needOrder || $stock[$product->id] <= (float) $product->quantity_warning));
+
         $warehouseStocks = WarehouseProductStock::query()
             ->whereIn('product_id', $products->pluck('id'))
             ->get()
             ->groupBy('product_id');
 
-        [$fyStart, $now] = $this->fiscalYearToDate();
-        $movement = $this->fiscalYearMovement($fyStart, $now, $products->pluck('id')->all());
+        $movement = $this->fiscalYearMovement($fyStart, $now, $products->modelKeys());
+        $adjustments = $this->adjustmentsBetween($fyStart, $now, $products->modelKeys())
+            ->with(['product:id,name', 'warehouse:id,name', 'warehouseTransfer.toWarehouse:id,name'])
+            ->get()->sortBy(fn ($line) => [$line->invoice->date, $line->invoice_id, $line->id])->values();
+        foreach ($adjustments as $adjustment) {
+            if ($adjustment->warehouse_transfer_id === null) {
+                $movement[$adjustment->product_id] ??= ['in' => 0.0, 'out' => 0.0];
+                $movement[$adjustment->product_id]['out'] += (float) $adjustment->quantity;
+            }
+        }
         $subjectTotals = $this->subjectTransactionTotals($products, $fyStart, $now);
         $needsLastCost = in_array('last_item_cost', $columns, true);
 
-        $rows = $products->map(function (Product $p) use ($movement, $subjectTotals, $needsLastCost, $warehouses, $warehouseStocks) {
+        $rows = $products->map(function (Product $p) use ($movement, $subjectTotals, $needsLastCost, $warehouses, $warehouseStocks, $stock, $laterWarehouseStock) {
             $m = $movement[$p->id] ?? ['in' => 0.0, 'out' => 0.0];
             $revenue = abs($subjectTotals[$p->income_subject_id] ?? 0.0);
             $cogs = abs($subjectTotals[$p->cogs_subject_id] ?? 0.0);
@@ -730,7 +776,7 @@ class WarehouseDashboardService
                 'name' => $p->name,
                 'inbound' => $m['in'],
                 'outbound' => $m['out'],
-                'stock' => (float) $p->quantity,
+                'stock' => $stock[$p->id],
                 'category' => $p->productGroup?->name ?? '-',
                 'code' => $p->code,
                 'selling_price' => (float) $p->selling_price,
@@ -744,7 +790,8 @@ class WarehouseDashboardService
             ];
 
             foreach ($warehouses as $warehouse) {
-                $row['warehouse_'.$warehouse->id] = (float) ($warehouseStocks->get($p->id)?->firstWhere('warehouse_id', $warehouse->id)?->quantity ?? 0);
+                $current = (float) ($warehouseStocks->get($p->id)?->firstWhere('warehouse_id', $warehouse->id)?->quantity ?? 0);
+                $row['warehouse_'.$warehouse->id] = round($current - ($laterWarehouseStock[$p->id][$warehouse->id] ?? 0), 2);
             }
 
             return $row;
@@ -759,6 +806,7 @@ class WarehouseDashboardService
                 ...$warehouses->mapWithKeys(fn (Warehouse $warehouse) => ['warehouse_'.$warehouse->id => $warehouse->name])->all(),
             ],
             'rows' => $rows,
+            'adjustments' => $adjustments,
             'filterSummary' => $this->reportFilterSummary($name, $groupName, $minQuantity, $needOrder, $fyStart, $now),
             'fiscalYear' => $fiscalYear,
             'company' => $fiscalYear?->company,
@@ -773,6 +821,56 @@ class WarehouseDashboardService
         $data['totalRow'] = $this->reportTotalRow($layout['visible'], $totals, $layout['addDesc']);
 
         return $data;
+    }
+
+    private function stockChangesAfter(array $productIds, Carbon $cutoff, ?int $fallbackWarehouseId): array
+    {
+        if ($productIds === []) {
+            return [[], []];
+        }
+
+        // Current stock includes approved movements even when their effective date is after the report cutoff.
+        $date = $cutoff->toDateString();
+        $incoming = [InvoiceType::BEGINNING_INVENTORY, ...self::STOCK_IN_TYPES];
+        $items = InvoiceItem::query()->where('itemable_type', Product::class)->whereIn('itemable_id', $productIds)
+            ->whereHas('invoice', fn (Builder $query) => $query->where('status', InvoiceStatus::APPROVED)
+                ->whereIn('invoice_type', [...$incoming, ...self::STOCK_OUT_TYPES])->whereDate('date', '>', $date))
+            ->with('invoice:id,invoice_type,warehouse_id')->get(['invoice_id', 'itemable_id', 'quantity']);
+
+        $productChanges = [];
+        $warehouseChanges = [];
+        foreach ($items as $item) {
+            $direction = in_array($item->invoice->invoice_type, $incoming, true) ? 1 : -1;
+            $delta = $direction * (float) $item->quantity;
+            $productId = $item->itemable_id;
+            $warehouseId = $item->invoice->warehouse_id ?? $fallbackWarehouseId;
+            $productChanges[$productId] = ($productChanges[$productId] ?? 0) + $delta;
+            if ($warehouseId !== null) {
+                $warehouseChanges[$productId][$warehouseId] = ($warehouseChanges[$productId][$warehouseId] ?? 0) + $delta;
+            }
+        }
+
+        $losses = InventoryAdjustment::query()->approvedLosses()->whereIn('product_id', $productIds)
+            ->whereHas('invoice', fn (Builder $query) => $query->whereDate('date', '>', $date))
+            ->get(['product_id', 'warehouse_id', 'quantity']);
+        foreach ($losses as $loss) {
+            $productId = $loss->product_id;
+            $warehouseId = $loss->warehouse_id;
+            $productChanges[$productId] = ($productChanges[$productId] ?? 0) - (float) $loss->quantity;
+            $warehouseChanges[$productId][$warehouseId] = ($warehouseChanges[$productId][$warehouseId] ?? 0) - (float) $loss->quantity;
+        }
+
+        $transfers = WarehouseTransfer::query()->whereIn('product_id', $productIds)
+            ->whereDate('transferred_at', '>', $date)->get(['product_id', 'from_warehouse_id', 'to_warehouse_id', 'quantity']);
+        foreach ($transfers as $transfer) {
+            $productId = $transfer->product_id;
+            $from = $transfer->from_warehouse_id;
+            $to = $transfer->to_warehouse_id;
+            $warehouseChanges[$productId][$from] = ($warehouseChanges[$productId][$from] ?? 0) - (float) $transfer->quantity;
+            $warehouseChanges[$productId][$to] = ($warehouseChanges[$productId][$to] ?? 0) + (float) $transfer->quantity;
+        }
+
+        return [$productChanges, $warehouseChanges];
     }
 
     private function reportColumnLayout(array $columns, array $warehouseIds = []): array
@@ -913,6 +1011,14 @@ class WarehouseDashboardService
         return [$from, $to];
     }
 
+    private function adjustmentsBetween(Carbon $from, Carbon $to, array $productIds): Builder
+    {
+        return InventoryAdjustment::query()->whereIn('product_id', $productIds)
+            ->whereNotNull('approved_at')->with('invoice:id,date,number')
+            ->whereHas('invoice', fn ($query) => $query->whereDate('date', '>=', $from->toDateString())
+                ->whereDate('date', '<=', $to->toDateString()));
+    }
+
     private function fiscalYearMovement(Carbon $from, Carbon $to, array $productIds): array
     {
         if (empty($productIds)) {
@@ -963,7 +1069,8 @@ class WarehouseDashboardService
             ->whereIn('subject_id', $subjectIds)
             ->join('documents', 'documents.id', '=', 'transactions.document_id')
             ->where('documents.fiscal_year_id', getActiveFiscalYear())
-            ->whereBetween('documents.date', [$from->toDateString(), $to->toDateString()])
+            ->whereDate('documents.date', '>=', $from->toDateString())
+            ->whereDate('documents.date', '<=', $to->toDateString())
             ->selectRaw('subject_id, SUM(value) as total')
             ->groupBy('subject_id')->pluck('total', 'subject_id')->map(fn ($value) => (float) $value)->all();
     }

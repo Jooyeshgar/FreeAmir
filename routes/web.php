@@ -172,6 +172,21 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::get('payments', [Controllers\PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/{payment}/change-status/{action}', [Controllers\PaymentController::class, 'changeStatus'])->whereIn('action', ['approve', 'reject', 'unapprove'])->name('payments.change-status');
 
+    Route::prefix('inventory-adjustments')->name('inventory_adjustment.')->controller(Controllers\InventoryAdjustmentController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/create', 'create')->name('create');
+        Route::get('/search-products', 'searchProducts')->name('search-products');
+        Route::get('/edit/search-products', 'searchProducts')->name('edit-search-products');
+        Route::post('/', 'store')->name('store');
+        Route::get('/{adjustment}', 'show')->name('show');
+        Route::get('/{adjustment}/edit', 'edit')->name('edit');
+        Route::put('/{adjustment}', 'update')->name('update');
+        Route::delete('/{adjustment}', 'destroy')->name('destroy');
+        Route::post('/{adjustment}/approve', 'approve')->name('approve');
+        Route::post('/{adjustment}/unapprove', 'unapprove')->name('unapprove');
+        Route::get('/{adjustment}/attachment', 'download')->name('attachment');
+    });
+
     Route::get('invoices/all', [Controllers\InvoiceController::class, 'all'])->name('invoices.all');
     Route::get('invoices/dashboard', [Controllers\InvoiceDashboardController::class, 'index'])->name('invoices.dashboard');
     Route::get('invoices/search/{invoice_type}', [Controllers\InvoiceController::class, 'search'])->name('invoices.search');
