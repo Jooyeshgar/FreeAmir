@@ -34,11 +34,9 @@ class AncillaryCostService
     public static function createAncillaryCost(User $user, array $data, bool $approved = false)
     {
         if ($approved) {
-            return DB::transaction(function () use ($user, $data, $approved) {
-                InvoiceService::lockInventoryPostingScope((int) $data['fiscal_year_id']);
-
+            return FiscalYearOperationLock::transaction((int) $data['fiscal_year_id'], function () use ($user, $data, $approved) {
                 return self::persistCreateAncillaryCost($user, $data, $approved);
-            }, 5);
+            }, attempts: 5);
         }
 
         return self::persistCreateAncillaryCost($user, $data, $approved);
@@ -151,11 +149,9 @@ class AncillaryCostService
     public static function updateAncillaryCost(User $user, AncillaryCost $ancillaryCost, array $data, bool $approve = false)
     {
         if ($approve || $ancillaryCost->status->isApproved()) {
-            return DB::transaction(function () use ($user, $ancillaryCost, $data, $approve) {
-                InvoiceService::lockInventoryPostingScope((int) $ancillaryCost->fiscal_year_id);
-
+            return FiscalYearOperationLock::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($user, $ancillaryCost, $data, $approve) {
                 return self::persistUpdateAncillaryCost($user, $ancillaryCost, $data, $approve);
-            }, 5);
+            }, attempts: 5);
         }
 
         return self::persistUpdateAncillaryCost($user, $ancillaryCost, $data, $approve);
@@ -239,8 +235,7 @@ class AncillaryCostService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost) {
-            InvoiceService::lockInventoryPostingScope((int) $ancillaryCost->fiscal_year_id);
+        FiscalYearOperationLock::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($ancillaryCost) {
             $ancillaryCost = AncillaryCost::lockForUpdate()->findOrFail($ancillaryCost->id);
             $invoice = $ancillaryCost->invoice;
             $wasApproved = $ancillaryCost->status->isApproved();
@@ -342,8 +337,7 @@ class AncillaryCostService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost, $status, $user) {
-            InvoiceService::lockInventoryPostingScope((int) $ancillaryCost->fiscal_year_id);
+        FiscalYearOperationLock::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($ancillaryCost, $status, $user) {
             $locked = AncillaryCost::lockForUpdate()->findOrFail($ancillaryCost->id);
             $ancillaryCost->setRawAttributes($locked->getAttributes(), true);
             $ancillaryCost->unsetRelations();

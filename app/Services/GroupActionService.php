@@ -11,7 +11,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class GroupActionService
@@ -26,10 +25,7 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        DB::transaction(function () use ($confirmInventoryAdjustments) {
-            InvoiceService::lockExternalReferenceScope((int) getActiveFiscalYear());
-            InvoiceService::lockInventoryPostingScope((int) getActiveFiscalYear());
-
+        FiscalYearOperationLock::transaction(null, function () use ($confirmInventoryAdjustments) {
             // Match status validation and inventory costing: date, then internal ID.
             $invoices = Invoice::where(function ($query) {
                 $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
@@ -88,7 +84,7 @@ class GroupActionService
                     }
                 }
             }
-        });
+        }, externalReference: true);
     }
 
     /**
@@ -105,9 +101,7 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        DB::transaction(function () use ($invoice) {
-            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
-            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice) {
             $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
             if ($invoice->isSentToMoadian()) {
                 throw ValidationException::withMessages(['invoice' => __('The status of invoices sent to Moadian cannot be changed here.')]);
@@ -158,7 +152,7 @@ class GroupActionService
                 $conflictInvoice->save();
                 $reversedInvoiceIds[] = $conflictInvoice->id;
             }
-        }, 5);
+        }, externalReference: true, attempts: 5);
     }
 
     /**

@@ -8,10 +8,10 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\FiscalYearOperationLock;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Response;
 
 class ApproveInvoiceTool extends AccountingTool
@@ -54,12 +54,9 @@ class ApproveInvoiceTool extends AccountingTool
         app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
 
         // Match the posting lock order before any invoice or inventory reads.
-        return DB::transaction(function () use ($arguments, $fiscalYear): Response {
-            InvoiceService::lockExternalReferenceScope($fiscalYear->id);
-            InvoiceService::lockInventoryPostingScope($fiscalYear->id);
-
+        return FiscalYearOperationLock::transaction($fiscalYear->id, function () use ($arguments, $fiscalYear): Response {
             return $this->approve($arguments, $fiscalYear);
-        }, 5);
+        }, externalReference: true, attempts: 5);
     }
 
     private function approve(array $arguments, FiscalYear $fiscalYear): Response

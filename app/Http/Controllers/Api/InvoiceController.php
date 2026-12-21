@@ -11,13 +11,13 @@ use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Services\FiscalYearOperationLock;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -25,7 +25,7 @@ class InvoiceController extends Controller
 {
     use NormalizesDates;
 
-    public function show(int $id): JsonResponse
+    public function show(int $fiscalYearId, int $id): JsonResponse
     {
         $invoice = Invoice::query()
             ->with([
@@ -179,12 +179,9 @@ class InvoiceController extends Controller
         $approveAtCreation = $shouldApprove && $invoiceType !== null
             && in_array($invoiceType, [InvoiceType::SELL, InvoiceType::BEGINNING_INVENTORY], true);
 
-        $result = DB::transaction(function () use ($request, $validated, $fiscalYearId, $approveAtCreation, $shouldApprove) {
-            $externalReferenceId = trim((string) ($validated['external_reference_id'] ?? ''));
-
+        $externalReferenceId = trim((string) ($validated['external_reference_id'] ?? ''));
+        $result = FiscalYearOperationLock::transaction($fiscalYearId, function () use ($request, $validated, $fiscalYearId, $approveAtCreation, $shouldApprove, $externalReferenceId) {
             if ($externalReferenceId !== '') {
-                InvoiceService::lockExternalReferenceScope($fiscalYearId);
-
                 if (InvoiceService::findActiveInvoiceByExternalReference($fiscalYearId, $externalReferenceId, lockForUpdate: true) !== null) {
                     throw ValidationException::withMessages([
                         'external_reference_id' => __('An invoice with this external reference ID already exists in the selected fiscal year.'),
@@ -204,7 +201,7 @@ class InvoiceController extends Controller
                 && InvoiceService::getChangeStatusDecision($result['invoice'], 'approved')->hasErrors();
 
             return $result;
-        });
+        }, inventoryPosting: false, externalReference: $externalReferenceId !== '');
 
         $invoice = $result['invoice'];
 
@@ -252,9 +249,7 @@ class InvoiceController extends Controller
 
     private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber, bool $hadDraftErrors): ?InvoiceStatusDecision
     {
-        $decision = DB::transaction(function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
-            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
-            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        $decision = FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
             $decision = app(InvoiceService::class)->approveCreatedInvoice($invoice, $documentNumber, $request->boolean('confirm'), $hadDraftErrors);
             if ($decision === null && $invoice->approver_id === null) {
                 $invoice->approver_id = $request->user()->id;
@@ -262,7 +257,7 @@ class InvoiceController extends Controller
             }
 
             return $decision;
-        }, 5);
+        }, externalReference: true, attempts: 5);
 
         if ($decision?->needsConfirmation && ! $decision->hasErrors()) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
@@ -281,12 +276,12 @@ class InvoiceController extends Controller
         return $decision;
     }
 
-    public function approve(Request $request, int $invoiceId): JsonResponse
+    public function approve(Request $request, int $fiscalYearId, int $invoiceId): JsonResponse
     {
         return $this->applyStatusChange($request, $invoiceId, 'approved');
     }
 
-    public function unapprove(Request $request, int $invoiceId): JsonResponse
+    public function unapprove(Request $request, int $fiscalYearId, int $invoiceId): JsonResponse
     {
         return $this->applyStatusChange($request, $invoiceId, 'unapproved');
     }
@@ -323,10 +318,8 @@ class InvoiceController extends Controller
             }
         }
 
-        $confirmation = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
-            // Acquire the scopes before the service establishes a consistent-read snapshot.
-            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
-            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        // Acquire the scopes before the service establishes a consistent-read snapshot.
+        $confirmation = FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoiceService, $invoice, $status, $request) {
             try {
                 $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
             } catch (ValidationException $exception) {
@@ -351,7 +344,7 @@ class InvoiceController extends Controller
             $invoice->save();
 
             return null;
-        }, 5);
+        }, externalReference: true, attempts: 5);
 
         if ($confirmation !== null) {
             return response()->json([

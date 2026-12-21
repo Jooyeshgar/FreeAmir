@@ -9,7 +9,6 @@ use App\Enums\PaymentStatus;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\AncillaryCost;
 use App\Models\Cheque;
-use App\Models\Config;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
@@ -206,15 +205,11 @@ class InvoiceService
      */
     public static function createInvoice(User $user, array $invoiceData, array $items = [], bool $approved = false, ?Closure $extensionPersister = null): array
     {
-        return DB::transaction(function () use ($user, $invoiceData, $items, $approved, $extensionPersister) {
-            if ($approved && $invoiceData['invoice_type'] !== InvoiceType::SELL) {
-                self::lockInventoryPostingScope((int) getActiveFiscalYear());
-            }
-
+        return FiscalYearOperationLock::transaction(null, function () use ($user, $invoiceData, $items, $approved, $extensionPersister) {
             $result = self::persistInvoice($user, $invoiceData, $items, $approved, $extensionPersister);
 
             return self::withOversellWarning($result);
-        }, 5);
+        }, inventoryPosting: $approved && $invoiceData['invoice_type'] !== InvoiceType::SELL, attempts: 5);
     }
 
     private static function persistInvoice(User $user, array $invoiceData, array $items, bool $approved, ?Closure $extensionPersister): array
@@ -375,11 +370,7 @@ class InvoiceService
         app(FiscalYearMutationGuard::class)->ensureOpen($original);
         $editVersion ??= self::editVersion($original);
 
-        return DB::transaction(function () use ($original, $invoiceData, $items, $approved, $extensionPersister, $allowSentToMoadian, $editVersion, $allowApprovedFinancialEdit) {
-            if (($approved && $original->invoice_type !== InvoiceType::SELL) || $original->status->isApproved()) {
-                self::lockInventoryPostingScope((int) $original->fiscal_year_id);
-            }
-
+        return FiscalYearOperationLock::transaction((int) $original->fiscal_year_id, function () use ($original, $invoiceData, $items, $approved, $extensionPersister, $allowSentToMoadian, $editVersion, $allowApprovedFinancialEdit) {
             $invoice = Invoice::lockForUpdate()->findOrFail($original->id);
             if (! hash_equals($editVersion, self::editVersion($invoice))) {
                 throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
@@ -388,7 +379,7 @@ class InvoiceService
             $result = self::persistInvoiceUpdate($invoice->id, $invoiceData, $items, $approved || $invoice->status->isApproved(), $extensionPersister, $allowSentToMoadian, $allowApprovedFinancialEdit);
 
             return self::withOversellWarning($result);
-        }, 5);
+        }, inventoryPosting: ($approved && $original->invoice_type !== InvoiceType::SELL) || $original->status->isApproved(), attempts: 5);
     }
 
     private static function withOversellWarning(array $result): array
@@ -905,8 +896,7 @@ class InvoiceService
         $invoice = Invoice::withoutGlobalScopes()->findOrFail($invoiceId);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        return DB::transaction(function () use ($invoiceId, $confirmed, $invoice) {
-            self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        return FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoiceId, $confirmed, $invoice) {
             $invoice = Invoice::withoutGlobalScopes()->whereKey($invoiceId)->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
             self::ensureCommercialInvoiceWorkflow($invoice->invoice_type);
@@ -1090,37 +1080,14 @@ class InvoiceService
         app(ActivityLogService::class)->deleteModels($invoice->items()->whereNotIn('id', $itemId)->getQuery());
     }
 
-    /**
-     * Serialize external_reference_id checks and writes within a fiscal year.
-     */
     public static function lockExternalReferenceScope(int $fiscalYearId): void
     {
-        self::lockFiscalYearOperation($fiscalYearId, 'external_reference');
+        FiscalYearOperationLock::lockExternalReferenceScope($fiscalYearId);
     }
 
     public static function lockInventoryPostingScope(int $fiscalYearId): void
     {
-        self::lockFiscalYearOperation($fiscalYearId, 'inventory_posting');
-    }
-
-    private static function lockFiscalYearOperation(int $fiscalYearId, string $scope): void
-    {
-        // Keep fiscal-year closure serialized without blocking foreign-key checks on draft inserts.
-        $fiscalYear = FiscalYear::withoutGlobalScopes()->whereKey($fiscalYearId)->sharedLock()->firstOrFail();
-        app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
-
-        // Reserved config rows provide transaction-scoped write locks even in an empty fiscal year.
-        DB::table('configs')->upsert(
-            [
-                'fiscal_year_id' => $fiscalYearId,
-                'key' => 'operation_lock_'.$scope,
-                'value' => '',
-                'type' => 'internal',
-                'category' => Config::OPERATION_LOCK_CATEGORY,
-            ],
-            ['key', 'fiscal_year_id'],
-            ['key'],
-        );
+        FiscalYearOperationLock::lockInventoryPostingScope($fiscalYearId);
     }
 
     /**
@@ -1189,13 +1156,7 @@ class InvoiceService
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        $confirmation = DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber, $confirmed, $hadDraftErrors) {
-            // External-reference uniqueness precedes inventory posting, which precedes invoice locks.
-            self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
-            if (in_array($status, ['approved', 'approved_inactive', 'unapproved'], true)) {
-                self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
-            }
-
+        $confirmation = FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber, $confirmed, $hadDraftErrors) {
             if ($status === 'approved') {
                 // Conflict resolution locks an original invoice before its linked returns.
                 self::lockOriginalInvoiceBeforeReturn($invoice);
@@ -1278,7 +1239,7 @@ class InvoiceService
             if ($status === 'approved') {
                 $this->restoreInvoiceRelations($invoice, $user ?? auth()->user());
             }
-        }, 5);
+        }, inventoryPosting: in_array($status, ['approved', 'approved_inactive', 'unapproved'], true), externalReference: true, attempts: 5);
 
         $invoice->refresh();
 
@@ -1508,7 +1469,7 @@ class InvoiceService
     private static function assertInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus): void
     {
         // Serialize opening changes and ordinary posting in the same fiscal year.
-        self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        FiscalYearOperationLock::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
         $decision = new InvoiceStatusDecision;
         self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision);
 
@@ -2353,7 +2314,7 @@ class InvoiceService
             $fiscalYear = FiscalYear::withoutGlobalScopes()->whereKey($invoice->fiscal_year_id)->sharedLock()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             if ($requiresPostingLock) {
-                self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+                FiscalYearOperationLock::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
             }
             // Approval also locks the original sale before the void.
             $sale = $invoice->voidedInvoice()->where('invoice_type', InvoiceType::SELL)->lockForUpdate()->first();
@@ -2497,8 +2458,7 @@ class InvoiceService
 
         $voidInvoice = null;
 
-        DB::transaction(function () use ($invoice, $user, $date, $number, $warehouseId, &$voidInvoice) {
-            self::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $user, $date, $number, $warehouseId, &$voidInvoice) {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
             $warehouseId ??= (int) $invoice->warehouse_id;
             Warehouse::query()->whereKey($warehouseId)->where('fiscal_year_id', $invoice->fiscal_year_id)->firstOrFail();
@@ -2546,7 +2506,7 @@ class InvoiceService
                 throw ValidationException::withMessages(['invoice' => __('invoices.status_change.blocked_by_subsequent', ['invoices' => $conflicts->pluck('number')->implode(', ')])]);
             }
             $this->approveInvoice($voidInvoice, $user, $invoice->warehouse_id === null ? $invoice : null);
-        }, 5);
+        }, attempts: 5);
 
         return [
             'invoice' => $voidInvoice,

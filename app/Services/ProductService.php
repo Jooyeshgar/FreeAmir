@@ -548,8 +548,7 @@ class ProductService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return DB::transaction(function () use ($product, &$ambiguous): float {
-            InvoiceService::lockInventoryPostingScope((int) $product->fiscal_year_id);
+        return FiscalYearOperationLock::transaction((int) $product->fiscal_year_id, function () use ($product, &$ambiguous): float {
             $product = Product::lockForUpdate()->findOrFail($product->id);
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)

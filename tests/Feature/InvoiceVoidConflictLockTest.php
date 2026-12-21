@@ -18,6 +18,7 @@ use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\FiscalYearOperationLock;
 use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
 use App\Services\InventoryAdjustmentService;
@@ -544,6 +545,26 @@ class InvoiceVoidConflictLockTest extends TestCase
         });
 
         DB::usingConnection('conflicts', fn () => $second->transaction(fn () => InvoiceService::lockInventoryPostingScope($this->fiscalYearId)));
+    }
+
+    public function test_operation_transaction_acquires_both_scopes_before_the_callback_and_rolls_back(): void
+    {
+        $year = FiscalYear::factory()->create(['year' => 1404]);
+        $locks = DB::table('configs')->where('fiscal_year_id', $year->id)
+            ->where('category', Config::OPERATION_LOCK_CATEGORY);
+
+        $this->assertThrows(function () use ($year, $locks): void {
+            FiscalYearOperationLock::transaction($year->id, function () use ($locks): void {
+                $this->assertSame(['operation_lock_external_reference', 'operation_lock_inventory_posting'], (clone $locks)->orderBy('id')->pluck('key')->all());
+                $this->assertGreaterThan(0, DB::transactionLevel());
+
+                throw new \RuntimeException('Posting failed');
+            }, externalReference: true);
+        }, \RuntimeException::class, 'Posting failed');
+
+        $this->assertSame(0, $locks->count());
+        $this->assertSame('posted', FiscalYearOperationLock::transaction($year->id, fn () => 'posted', externalReference: true));
+        $this->assertSame(2, $locks->count());
     }
 
     public function test_lock_records_are_excluded_from_fiscal_year_configuration(): void

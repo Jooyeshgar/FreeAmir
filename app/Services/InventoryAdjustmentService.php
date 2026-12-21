@@ -212,9 +212,7 @@ class InventoryAdjustmentService
     {
         self::authorizeStatusChange($status, $user);
 
-        return DB::transaction(function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
-            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
-            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
+        return FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
             $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail($invoice->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
@@ -255,7 +253,7 @@ class InventoryAdjustmentService
             }
 
             return null;
-        }, 5);
+        }, externalReference: true, attempts: 5);
     }
 
     private function post(Invoice $invoice, Collection $lines, Collection $products, User $user): void
