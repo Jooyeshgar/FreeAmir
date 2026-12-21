@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\CustomerType;
 use App\Models\Customer;
+use App\Models\CustomerGroup;
 use App\Models\Subject;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,33 @@ use Illuminate\Validation\ValidationException;
 class CustomerService
 {
     public function __construct(private readonly SubjectService $subjectService) {}
+
+    public static function searchSelectOptions(string $query, int $limit): array
+    {
+        $pattern = "%{$query}%";
+        $customers = Customer::with('group:id,name')->select(['id', 'name', 'group_id'])->limit($limit);
+        $byName = (clone $customers)->where('name', 'like', $pattern)->get();
+        $byGroup = $customers->whereIn('group_id', CustomerGroup::select('id')->where('name', 'like', $pattern))->get();
+
+        $options = [];
+        foreach ($byName->merge($byGroup) as $customer) {
+            $groupId = $customer->group?->id ?? 0;
+            $options[$groupId][] = [
+                'id' => $customer->id,
+                'groupId' => $groupId,
+                'groupName' => $customer->group?->name ?? __('Customers'),
+                'text' => $customer->name,
+                'type' => 'customer',
+                'raw_data' => $customer->toArray(),
+            ];
+        }
+
+        return $options ? [[
+            'id' => 'group_customers',
+            'headerGroup' => 'customer',
+            'options' => (object) $options,
+        ]] : [];
+    }
 
     /**
      * Shared customer search/filter used by both the REST API and the MCP read tools.

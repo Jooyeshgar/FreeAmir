@@ -98,7 +98,7 @@ class SelectBox extends Component
             } elseif (isset($optObj->group)) {
                 $group = $optObj->group;
             } else {
-                $group = (object) ['id' => 0, 'name' => 'General'];
+                $group = (object) ['id' => 0, 'name' => $headerGroupOptions === 'customer' ? __('Customers') : 'General'];
             }
 
             if (! isset($groupedOptions[$group->id])) {
