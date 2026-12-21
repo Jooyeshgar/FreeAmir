@@ -278,6 +278,79 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertEqualsWithDelta($this->product->fresh()->quantity, $this->product->warehouseStocks()->sole()->quantity, 0.001);
     }
 
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    public function test_rest_approval_observes_an_overlapping_posting(bool $approveAtCreation, bool $laterMovement): void
+    {
+        $date = $this->sale->date;
+        $firstInvoice = $this->buy(
+            [$this->productItem($this->product, 5, 200)],
+            false,
+            number: $laterMovement ? $this->nextInvoiceNumber + 100 : null,
+            date: ($laterMovement ? $date->copy()->addDay() : $date)->toDateString(),
+        )['invoice'];
+        $secondInvoice = $approveAtCreation ? null : $this->buy([$this->productItem($this->product, 7, 300)], false, date: $date->toDateString())['invoice'];
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        foreach ($permissions as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $token = $this->user->createToken('Approver', $permissions)->plainTextToken;
+        // Fixtures use a web session; REST requests must authenticate the bearer token.
+        config(['sanctum.guard' => []]);
+        $first = DB::connection();
+        $second = DB::connection('conflicts');
+        $second->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $documentCount = Document::count();
+        $postedDocumentId = null;
+
+        $second->beforeExecuting(function (string $query, array $bindings) use ($first, $firstInvoice, &$postedDocumentId): void {
+            if ($postedDocumentId !== null || ! in_array('operation_lock_external_reference', $bindings, true)) {
+                return;
+            }
+            DB::usingConnection($first->getName(), function () use ($firstInvoice, &$postedDocumentId): void {
+                app(InvoiceService::class)->changeInvoiceStatus($firstInvoice->fresh(), 'approved', $this->user);
+                $postedDocumentId = $firstInvoice->fresh()->document_id;
+            });
+        });
+
+        $response = DB::usingConnection('conflicts', fn () => $approveAtCreation
+            ? $this->withToken($token)->postJson(route('api.invoices.store', $this->fiscalYearId), [
+                'invoice_type' => 'buy',
+                'invoice_number' => ++$this->nextInvoiceNumber,
+                'document_number' => $this->nextInvoiceNumber,
+                'title' => 'Concurrent REST purchase',
+                'date' => $date->toDateString(),
+                'customer_id' => $this->customer->id,
+                'warehouse_id' => $this->purchase->warehouse_id,
+                'approve' => true,
+                'confirm' => true,
+                'items' => [['item_type' => 'product', 'item_id' => $this->product->id, 'quantity' => 7, 'unit_price' => 300, 'unit_discount' => 0, 'vat' => 0]],
+            ])
+            : $this->withToken($token)->postJson(route('api.invoices.approve', [$this->fiscalYearId, $secondInvoice->id]), ['confirm' => true]));
+
+        $this->assertNotNull($postedDocumentId, $response->getContent());
+        $this->assertSame($postedDocumentId, $firstInvoice->fresh()->document_id);
+        if ($laterMovement) {
+            $response->assertUnprocessable()->assertJsonValidationErrors('invoice');
+            $secondInvoice ??= Invoice::where('number', $this->nextInvoiceNumber)->where('invoice_type', $firstInvoice->invoice_type)->sole();
+            $this->assertFalse($secondInvoice->fresh()->status->isApproved());
+            $this->assertNull($secondInvoice->fresh()->document_id);
+            $this->assertSame($documentCount + 1, Document::count());
+            $this->assertEqualsWithDelta(73, $this->product->fresh()->quantity, 0.001);
+            $this->assertEqualsWithDelta((68 * 100 + 5 * 200) / 73, $this->product->fresh()->average_cost, 0.01);
+        } else {
+            $response->assertStatus($approveAtCreation ? 201 : 200);
+            $secondInvoice ??= Invoice::findOrFail($response->json('data.id'));
+            $this->assertSame(InvoiceStatus::APPROVED, $secondInvoice->fresh()->status);
+            $this->assertSame($documentCount + 2, Document::count());
+            $this->assertEqualsWithDelta(80, $this->product->fresh()->quantity, 0.001);
+            $this->assertEqualsWithDelta((68 * 100 + 5 * 200 + 7 * 300) / 80, $this->product->fresh()->average_cost, 0.01);
+        }
+        $this->assertEqualsWithDelta($this->product->fresh()->quantity, $this->product->warehouseStocks()->sole()->quantity, 0.001);
+    }
+
     public function test_posting_lock_blocks_same_year_but_allows_another_fiscal_year(): void
     {
         $otherYear = FiscalYear::factory()->create(['year' => 1404]);
@@ -365,7 +438,8 @@ class InvoiceVoidConflictLockTest extends TestCase
 
             DB::usingConnection('conflicts', function () use ($service, $data, $source, $destination): void {
                 [$draft] = $service->saveDraft(null, $this->user, $data);
-                [$draft] = $service->saveDraft($draft, $this->user, $data);
+                $version = InventoryAdjustmentService::editVersion($draft->invoice()->firstOrFail());
+                [$draft] = $service->saveDraft($draft, $this->user, $data + ['edit_version' => $version]);
                 $this->assertNull($draft->invoice->document_id);
 
                 foreach ([

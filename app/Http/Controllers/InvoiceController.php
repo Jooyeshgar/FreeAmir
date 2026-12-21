@@ -601,10 +601,7 @@ class InvoiceController extends Controller
                 $validated['title'] ?? null,
                 $confirmed,
                 (int) $validated['warehouse_id'],
-                $request->validate(
-                    ['edit_version' => ['required', 'string', 'size:64']],
-                    ['edit_version.required' => __('The invoice has changed. Reload it before editing.')],
-                )['edit_version'],
+                $request->validate(['edit_version' => ['required', 'string', 'size:64']])['edit_version'],
             );
 
             if ($warning !== null) {
@@ -638,10 +635,7 @@ class InvoiceController extends Controller
         $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
         $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApproved());
 
-        $editVersion = $request->validate(
-            ['edit_version' => ['required', 'string', 'size:64']],
-            ['edit_version.required' => __('The invoice has changed. Reload it before editing.')],
-        )['edit_version'];
+        $editVersion = $request->validate(['edit_version' => ['required', 'string', 'size:64']])['edit_version'];
         $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian, $editVersion, $request->user()->can('invoices.approve') || $canEditSentToMoadian);
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);

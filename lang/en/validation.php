@@ -252,6 +252,9 @@ return [
         'contract_end_date' => [
             'after_or_equal' => 'The end date of the contract must be after or equal to the start date of the contract.',
         ],
+        'edit_version' => [
+            'required' => 'The invoice has changed. Reload it before editing.',
+        ],
         'end_date' => [
             'after_or_equal' => 'The end date must be after or equal to the start date.',
         ],

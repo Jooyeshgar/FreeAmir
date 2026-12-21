@@ -12,6 +12,7 @@
             @csrf
             @if ($adjustment)
                 @method('PUT')
+                <input type="hidden" name="edit_version" value="{{ session()->hasOldInput() ? old('edit_version', '') : $editVersion }}">
             @endif
             <div class="flex flex-wrap items-center">
                 <h1 class="card-title">{{ $title }}</h1>

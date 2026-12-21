@@ -44,6 +44,7 @@ class StoreInventoryAdjustmentRequest extends FormRequest
         $year = getActiveFiscalYear();
 
         return [
+            'edit_version' => [Rule::requiredIf($this->route('adjustment') !== null), 'string', 'size:64'],
             'date' => ['required', 'string'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
             'reason' => ['required', Rule::enum(InventoryAdjustmentReason::class)->only(InventoryAdjustmentReason::reasons())],

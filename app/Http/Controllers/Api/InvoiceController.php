@@ -262,6 +262,8 @@ class InvoiceController extends Controller
 
         if (! $decision->needsConfirmation || $request->boolean('confirm')) {
             $decision = DB::transaction(function () use ($invoice, $request, $documentNumber, $decision) {
+                InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+                InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
                 $confirmation = app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber, $request->boolean('confirm'));
                 if ($confirmation !== null) {
                     return $confirmation;
@@ -271,7 +273,7 @@ class InvoiceController extends Controller
                 $invoice->save();
 
                 return $decision;
-            });
+            }, 5);
         }
 
         if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
@@ -333,6 +335,9 @@ class InvoiceController extends Controller
         }
 
         $confirmation = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
+            // Acquire the scopes before the service establishes a consistent-read snapshot.
+            InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+            InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
             $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
             if ($confirmation !== null) {
                 return $confirmation;
@@ -346,7 +351,7 @@ class InvoiceController extends Controller
             $invoice->save();
 
             return null;
-        });
+        }, 5);
 
         if ($confirmation !== null) {
             return response()->json([

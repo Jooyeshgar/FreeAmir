@@ -49,6 +49,16 @@ class InventoryAdjustmentService
         return false;
     }
 
+    public static function editVersion(Invoice $invoice): string
+    {
+        $invoice->loadMissing('inventoryAdjustments');
+
+        return hash('sha256', json_encode([
+            InvoiceService::editVersion($invoice),
+            $invoice->inventoryAdjustments->sortBy('id')->values()->map(fn (InventoryAdjustment $line) => $line->getRawOriginal())->all(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function saveDraft(?InventoryAdjustment $adjustment, User $user, array $data): array
     {
         return DB::transaction(function () use ($adjustment, $user, $data): array {
@@ -59,7 +69,10 @@ class InventoryAdjustmentService
             }
 
             $invoice = $adjustment?->invoice()->lockForUpdate()->firstOrFail();
-            $primary = $invoice?->inventoryAdjustment()->firstOrFail();
+            if ($invoice && ! hash_equals(self::editVersion($invoice), (string) ($data['edit_version'] ?? ''))) {
+                throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
+            }
+            $primary = $invoice?->inventoryAdjustments->firstOrFail();
             if ($invoice?->status->isApproved()) {
                 throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice first to edit')]);
             }

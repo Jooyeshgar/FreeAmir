@@ -22,6 +22,7 @@ use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use App\Services\DocumentService;
 use App\Services\FiscalYearService;
+use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use App\Services\ProductService;
 use App\Services\WarehouseDashboardService;
@@ -237,9 +238,11 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('name="date" value="'.toEnglish($date).'"', false);
 
         $updateUrl = route('inventory_adjustment.update', $draft);
-        $this->put($updateUrl, $this->draftData(['date' => '۱۴۰۵/۱۲/۳۲']))->assertSessionHasErrors('date');
-        $this->put($updateUrl, $this->draftData(['date' => formatDate('2025-12-12')]))->assertSessionHasErrors('date');
+        $version = $this->editVersion($draft);
+        $this->put($updateUrl, $this->draftData(['date' => '۱۴۰۵/۱۲/۳۲', 'edit_version' => $version]))->assertSessionHasErrors('date');
+        $this->put($updateUrl, $this->draftData(['date' => formatDate('2025-12-12'), 'edit_version' => $version]))->assertSessionHasErrors('date');
         $this->put($updateUrl, $this->draftData([
+            'edit_version' => $version,
             'date' => toEnglish($editedDate),
             'quantity' => '۱.۲۵',
         ]))->assertSessionHasNoErrors();
@@ -525,7 +528,7 @@ class InventoryAdjustmentTest extends TestCase
         $draft = $this->createDraft(['date' => formatDate('2026-12-11')]);
         $this->assertEquals(100, $draft->invoice->items()->sole()->unit_price);
 
-        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['date' => formatDate('2026-12-13')]))
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['date' => formatDate('2026-12-13'), 'edit_version' => $this->editVersion($draft)]))
             ->assertSessionHasNoErrors();
         $this->assertEquals(150, $draft->invoice->items()->sole()->unit_price);
 
@@ -612,6 +615,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $updateUrl = route('inventory_adjustment.update', $draft);
         $data = [
+            'edit_version' => $this->editVersion($draft),
             'date' => formatDate(now()),
             'product_id' => $this->product->id,
             'warehouse_id' => $this->warehouse->id,
@@ -645,6 +649,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEmpty(app(WarehouseDashboardService::class)->report()['adjustments']);
 
         $data['quantity'] = 1;
+        $data['edit_version'] = $this->editVersion($draft);
         $this->put($updateUrl, $data + ['attachment' => UploadedFile::fake()->create('replacement.pdf', 5, 'application/pdf')])
             ->assertSessionHasNoErrors();
         Storage::disk('local')->assertMissing($originalPath);
@@ -652,6 +657,41 @@ class InventoryAdjustmentTest extends TestCase
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $this->assertEquals(100, $invoice->refresh()->amount);
         $this->assertEquals(4, $this->stock()->quantity);
+    }
+
+    public function test_stale_adjustment_draft_cannot_overwrite_a_newer_edit_or_posting(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 100]);
+        $url = route('inventory_adjustment.update', $draft);
+        $editUrl = route('inventory_adjustment.edit', $draft);
+        $version = $this->editVersion($draft);
+        $this->get($editUrl)->assertOk()->assertSee('name="edit_version" value="'.$version.'"', false);
+
+        $this->put($url, $this->draftData(['unit_cost' => 130]))->assertSessionHasErrors(['edit_version' => __('The invoice has changed. Reload it before editing.')]);
+        $this->put($url, $this->draftData(['edit_version' => $version, 'unit_cost' => 130]))->assertSessionHasNoErrors();
+        $current = $this->editVersion($draft);
+        $this->assertNotSame($version, $current);
+
+        $this->from($editUrl)->put($url, $this->draftData(['edit_version' => $version, 'unit_cost' => 140]))
+            ->assertRedirect($editUrl)->assertSessionHasErrors('invoice');
+        $this->get($editUrl)->assertOk()->assertSee('name="edit_version" value="'.$version.'"', false);
+        $this->assertEquals(130, $draft->fresh()->unit_cost);
+        $this->assertEquals(130, $draft->invoice->items()->sole()->unit_price);
+
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $documentId = $draft->invoice->fresh()->document_id;
+        $this->assertNotNull($documentId);
+        $this->put($url, $this->draftData(['edit_version' => $current, 'unit_cost' => 140]))->assertForbidden();
+        $this->assertThrows(fn () => app(InventoryAdjustmentService::class)->saveDraft($draft, $this->user, [
+            'edit_version' => $current,
+            'date' => now()->toDateString(),
+            'warehouse_id' => $this->warehouse->id,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE,
+            'transactions' => [['product_id' => $this->product->id, 'quantity' => 2, 'unit_cost' => 140]],
+        ]), ValidationException::class, __('The invoice has changed. Reload it before editing.'));
+        $this->assertEquals($documentId, $draft->invoice->fresh()->document_id);
+        $this->assertEquals(130, $draft->fresh()->unit_cost);
+        $this->assertEquals(3, $this->stock()->quantity);
     }
 
     public function test_multiple_products_post_to_one_document_and_appear_in_product_history(): void
@@ -675,6 +715,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $rows[1]['quantity'] = '1';
         $this->put(route('inventory_adjustment.update', $draft), [
+            'edit_version' => $this->editVersion($draft),
             'date' => formatDate(now()),
             'transactions' => $rows,
             'description' => 'Stock count',
@@ -914,7 +955,7 @@ class InventoryAdjustmentTest extends TestCase
         $draft = $this->createDraft(['unit_cost' => '۱۲۰']);
         $this->assertEquals(120, $draft->invoice->items()->sole()->unit_price);
         $this->get(route('inventory_adjustment.edit', $draft))->assertOk()->assertSee('120');
-        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['unit_cost' => 130]))->assertSessionHasNoErrors();
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['unit_cost' => 130, 'edit_version' => $this->editVersion($draft)]))->assertSessionHasNoErrors();
         $this->assertEquals(260, $draft->invoice->fresh()->amount);
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $this->assertEquals(130, $draft->refresh()->unit_cost);
@@ -962,7 +1003,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertNull($draft->refresh()->approved_at);
         $this->assertEquals(10, $this->stock()->quantity);
 
-        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['unit_cost' => 130]))->assertSessionHasNoErrors();
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['unit_cost' => 130, 'edit_version' => $this->editVersion($draft)]))->assertSessionHasNoErrors();
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
         $this->assertTrue($draft->refresh()->manual_unit_cost);
         $this->assertEquals(130, $draft->unit_cost);
@@ -1406,6 +1447,11 @@ class InventoryAdjustmentTest extends TestCase
         $this->post(route('inventory_adjustment.store'), $this->draftData($overrides))->assertRedirect()->assertSessionHasNoErrors();
 
         return InventoryAdjustment::latest('id')->firstOrFail();
+    }
+
+    private function editVersion(InventoryAdjustment $draft): string
+    {
+        return $this->get(route('inventory_adjustment.edit', $draft))->assertOk()->viewData('editVersion');
     }
 
     private function draftData(array $overrides): array
