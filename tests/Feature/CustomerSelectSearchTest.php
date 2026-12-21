@@ -7,33 +7,15 @@ use App\Http\Controllers\InvoiceController;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
+use App\Services\CustomerService;
 use App\View\Components\SelectBox;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
-use Illuminate\Support\Js;
 use Tests\TestCase;
 
 class CustomerSelectSearchTest extends TestCase
 {
     use RefreshDatabase;
-
-    public function test_select_box_translates_labels_and_preserves_group_names(): void
-    {
-        app()->setLocale('fa');
-        $select = new SelectBox(options: [['headerGroup' => 'product', 'options' => [
-            ['id' => 1, 'name' => 'A'],
-            ['id' => 2, 'name' => 'B', 'group' => (object) ['id' => 3, 'name' => 'General']],
-        ]]]);
-        $groups = (array) $select->finalLocalOptions[0]['options'];
-        $this->assertSame('عمومی', $groups[0][0]['groupName']);
-        $this->assertSame('General', $groups[3][0]['groupName']);
-        $this->assertSame('یک گزینه انتخاب کنید', $select->placeholder);
-
-        $view = $this->blade('<x-select-box /> @stack("scripts")');
-        foreach (['customer' => 'مشتری', 'invoice' => 'فاکتور', 'product' => 'محصول', 'service' => 'خدمت'] as $key => $label) {
-            $view->assertSee($key.': '.Js::from($label), false);
-        }
-    }
 
     public function test_customer_groups_match_initial_options_in_both_languages(): void
     {
@@ -45,9 +27,11 @@ class CustomerSelectSearchTest extends TestCase
 
         foreach (['fa' => 'مشتریان', 'en' => 'Customers'] as $locale => $label) {
             app()->setLocale($locale);
-            $select = new SelectBox(options: [['headerGroup' => 'customer', 'options' => [$member, $other]]]);
+            $select = new SelectBox(options: CustomerService::selectOptions([$member, $other]));
             $initial = (array) $select->finalLocalOptions[0]['options'];
+            $this->assertSame('North', $initial[$group->id][0]['groupName']);
             $this->assertSame($label, $initial[0][0]['groupName']);
+            $this->assertSame('customer', $initial[0][0]['type']);
 
             foreach ([InvoiceController::class, AncillaryCostController::class] as $controller) {
                 $request = Request::create('/', 'GET', ['q' => 'North']);

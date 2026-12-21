@@ -14,6 +14,21 @@ class CustomerService
 {
     public function __construct(private readonly SubjectService $subjectService) {}
 
+    public static function selectOptions(iterable $customers): array
+    {
+        $options = [];
+        $ungrouped = (object) ['id' => 0, 'name' => __('Customers')];
+        foreach ($customers as $customer) {
+            $options[] = [
+                'id' => $customer->id,
+                'name' => $customer->name,
+                'group' => $customer->group ?? $ungrouped,
+            ];
+        }
+
+        return [['headerGroup' => 'customer', 'options' => $options]];
+    }
+
     public static function searchSelectOptions(string $query, int $limit): array
     {
         $pattern = "%{$query}%";
