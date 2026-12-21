@@ -19,11 +19,47 @@ use App\Services\SelectOptionService;
 use App\View\Components\SelectBox;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class SelectBoxTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_group_search_merges_remote_members_even_when_a_local_member_matches(): void
+    {
+        $node = (new ExecutableFinder)->find('node');
+        if (! $node) {
+            $this->markTestSkipped('Node.js is required to exercise the Alpine selector.');
+        }
+
+        $blade = file_get_contents(resource_path('views/components/select-box.blade.php'));
+        $script = str($blade)->after('<script>')->before('</script>');
+        $process = new Process([$node]);
+        $process->setInput($script.<<<'JS'
+
+            const block = (type, ids) => ({
+                id: 'group_' + type,
+                headerGroup: type,
+                options: { 7: ids.map(id => ({ type, id, groupId: 7, groupName: 'لبنیات', text: type + id })) },
+            });
+            const select = searchSelect({ url: '/search', options: [block('product', [1, 2])] });
+            global.fetch = async () => ({
+                json: async () => [block('product', [1, 31]), block('service', [1])],
+            });
+
+            (async () => {
+                select.search = 'لبنیات';
+                await select.handleSearch();
+                const keys = select.filteredOptions.flatMap(block => block.options[7].map(item => item.type + item.id));
+                console.log(JSON.stringify(keys.sort()));
+            })();
+            JS);
+        $process->mustRun();
+
+        $this->assertSame(['product1', 'product2', 'product31', 'service1'], json_decode($process->getOutput(), true));
+    }
 
     public function test_initial_and_remote_groups_match_in_both_languages(): void
     {

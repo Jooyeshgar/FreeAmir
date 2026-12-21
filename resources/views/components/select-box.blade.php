@@ -222,126 +222,65 @@
                     this.focusedOptionId = null;
                 },
 
-                handleSearch() {
-                    const q = this.search.trim().toLowerCase();
+                async handleSearch() {
+                    const query = this.search.trim().toLowerCase();
+                    this.isLoading = false;
+                    if (!query) {
+                        this.filteredOptions = this.initialOptions;
+                        return;
+                    }
 
-                    clearTimeout(this.searchTimeout);
-                    this.searchTimeout = setTimeout(() => {
-                        if (q === "") {
-                            this.filteredOptions = this.initialOptions;
-                            this.isLoading = false;
-                            return;
-                        }
+                    const local = this.matchingOptions(this.initialOptions, query);
+                    this.filteredOptions = local;
 
-                        const local = this.searchLocal(q);
-                        if (local.found) {
-                            this.filteredOptions = local.options;
-                            this.isLoading = false;
-                        } else if (this.url) {
-                            this.searchRemote(q);
-                        } else {
-                            this.filteredOptions = [];
-                            this.isLoading = false;
-                        }
-                    }, 300);
-                },
+                    // A local name match can also hide a group outside the initial page.
+                    const grouped = local.some(block => Object.values(block.options).some(items => items[0].groupName));
+                    if (!this.url || (local.length && !grouped)) return;
 
-                searchLocal(query) {
-                    let resultBlocks = [];
-
-                    this.initialOptions.forEach(block => {
-                        let resultGroups = {};
-
-                        for (let gid in block.options) {
-                            const items = block.options[gid];
-                            if (!items.length) continue;
-
-                            const groupName = items[0].groupName.toLowerCase();
-                            const isGroupMatch = groupName.includes(query);
-
-                            // If group matches, include ALL items
-                            let itemMatches = [];
-                            if (!isGroupMatch) {
-                                itemMatches = items.filter(i =>
-                                    i.text.toLowerCase().includes(query)
-                                );
-                            }
-
-                            // Skip group if no match in this group
-                            if (!isGroupMatch && itemMatches.length === 0) continue;
-
-                            // Final items assigned based on match type
-                            const finalItems = (isGroupMatch ? items : itemMatches).map(i => ({
-                                ...i,
-                                groupNameHighlighted: isGroupMatch ?
-                                    this.highlight(i.groupName, query) : null,
-                                highlighted: !isGroupMatch ?
-                                    this.highlight(i.text, query) : null
-                            }));
-
-                            resultGroups[gid] = finalItems;
-                        }
-
-                        if (Object.keys(resultGroups).length > 0) {
-                            resultBlocks.push({
-                                ...block,
-                                options: resultGroups
-                            });
-                        }
-                    });
-
-                    return {
-                        found: resultBlocks.length > 0,
-                        options: resultBlocks
-                    };
-                },
-
-                searchRemote(q) {
                     this.isLoading = true;
+                    try {
+                        const response = await fetch(`${this.url}?q=${encodeURIComponent(query)}`);
+                        const remote = await response.json();
+                        if (this.search.trim().toLowerCase() === query) {
+                            this.filteredOptions = this.matchingOptions([...this.initialOptions, ...remote], query);
+                        }
+                    } catch {
+                        // Keep local matches available if the request fails.
+                    } finally {
+                        if (this.search.trim().toLowerCase() === query) this.isLoading = false;
+                    }
+                },
 
-                    fetch(`${this.url}?q=${encodeURIComponent(q)}`)
-                        .then(r => r.json())
-                        .then(data => {
-                            const query = q.toLowerCase();
+                matchingOptions(blocks, query) {
+                    const results = new Map();
+                    const seen = new Set();
 
-                            data.forEach(block => {
-                                let newGroups = {};
+                    for (const block of blocks) {
+                        for (const [groupId, items] of Object.entries(block.options)) {
+                            if (!items.length) continue;
+                            const groupMatch = items[0].groupName.toLowerCase().includes(query);
 
-                                for (let gid in block.options) {
-                                    const items = block.options[gid];
-                                    if (!items.length) continue;
+                            for (const item of items) {
+                                if (!groupMatch && !item.text.toLowerCase().includes(query)) continue;
+                                const key = `${item.type}-${item.id}`;
+                                if (seen.has(key)) continue;
+                                seen.add(key);
 
-                                    const groupName = items[0].groupName.toLowerCase();
-                                    const isGroupMatch = groupName.includes(query);
-
-                                    let itemMatches = [];
-                                    if (!isGroupMatch) {
-                                        itemMatches = items.filter(i =>
-                                            i.text.toLowerCase().includes(query)
-                                        );
-                                    }
-
-                                    if (!isGroupMatch && itemMatches.length === 0) continue;
-
-                                    newGroups[gid] = (isGroupMatch ? items : itemMatches).map(i => ({
-                                        ...i,
-                                        groupNameHighlighted: isGroupMatch ?
-                                            this.highlight(i.groupName, query) : null,
-                                        highlighted: !isGroupMatch ?
-                                            this.highlight(i.text, query) : null
-                                    }));
+                                if (!results.has(item.type)) {
+                                    results.set(item.type, { ...block, options: {} });
                                 }
+                                const groups = results.get(item.type).options;
+                                groups[groupId] ??= [];
+                                groups[groupId].push({
+                                    ...item,
+                                    groupNameHighlighted: groupMatch ? this.highlight(item.groupName, query) : null,
+                                    highlighted: groupMatch ? null : this.highlight(item.text, query)
+                                });
+                            }
+                        }
+                    }
 
-                                block.options = newGroups;
-                            });
-
-                            this.filteredOptions = data.filter(b => Object.keys(b.options).length);
-                            this.isLoading = false;
-                        })
-                        .catch(() => {
-                            this.filteredOptions = [];
-                            this.isLoading = false;
-                        });
+                    return [...results.values()];
                 },
 
                 highlight(text, query) {
@@ -355,6 +294,7 @@
                     this.selectedValue = compositeId;
                     this.selectedLabel = opt.text;
                     this.open = false;
+                    this.isLoading = false;
                     this.search = '';
                     this.filteredOptions = this.initialOptions;
 
