@@ -1080,16 +1080,6 @@ class InvoiceService
         app(ActivityLogService::class)->deleteModels($invoice->items()->whereNotIn('id', $itemId)->getQuery());
     }
 
-    public static function lockExternalReferenceScope(int $fiscalYearId): void
-    {
-        FiscalYearOperationLock::lockExternalReferenceScope($fiscalYearId);
-    }
-
-    public static function lockInventoryPostingScope(int $fiscalYearId): void
-    {
-        FiscalYearOperationLock::lockInventoryPostingScope($fiscalYearId);
-    }
-
     /**
      * Find an active (non-rejected, non-void, and not effectively voided) invoice
      * using the given external_reference_id within a fiscal year.
