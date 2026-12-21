@@ -25,7 +25,7 @@ class InvoiceController extends Controller
 {
     use NormalizesDates;
 
-    public function show(int $company, int $id): JsonResponse
+    public function show(int $id): JsonResponse
     {
         $invoice = Invoice::query()
             ->with([
@@ -112,7 +112,7 @@ class InvoiceController extends Controller
         ]);
     }
 
-    public function index(Request $request, $company): JsonResponse
+    public function index(Request $request): JsonResponse
     {
         $dateFilterRule = $this->apiDateFilterRule();
 
@@ -252,8 +252,6 @@ class InvoiceController extends Controller
 
     private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber, bool $hadDraftErrors): ?InvoiceStatusDecision
     {
-        auth()->setUser($request->user());
-
         $decision = DB::transaction(function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
             InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
@@ -283,21 +281,19 @@ class InvoiceController extends Controller
         return $decision;
     }
 
-    public function approve(Request $request, int $company, int $invoice): JsonResponse
+    public function approve(Request $request, int $invoiceId): JsonResponse
     {
-        return $this->applyStatusChange($request, $invoice, 'approved');
+        return $this->applyStatusChange($request, $invoiceId, 'approved');
     }
 
-    public function unapprove(Request $request, int $company, int $invoice): JsonResponse
+    public function unapprove(Request $request, int $invoiceId): JsonResponse
     {
-        return $this->applyStatusChange($request, $invoice, 'unapproved');
+        return $this->applyStatusChange($request, $invoiceId, 'unapproved');
     }
 
     private function applyStatusChange(Request $request, int $invoiceId, string $status): JsonResponse
     {
         $invoice = Invoice::query()->findOrFail($invoiceId);
-
-        auth()->setUser($request->user());
 
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status), $request->user());
