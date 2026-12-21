@@ -8,6 +8,7 @@ use App\Models\Bank;
 use App\Models\FiscalYear;
 use App\Services\BankAccountService;
 use App\Services\OnboardingService;
+use App\Services\SelectOptionService;
 use Illuminate\Http\Request;
 
 class BankAccountController extends Controller
@@ -73,29 +74,6 @@ class BankAccountController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        $q = $validated['q'];
-        $banks = Bank::where('name', 'like', "%{$q}%")->select('id', 'name')->limit(20)->get();
-
-        if ($banks->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $options = (object) [
-            0 => $banks->map(fn (Bank $bank) => [
-                'id' => $bank->id,
-                'groupId' => 0,
-                'groupName' => 'General',
-                'text' => $bank->name,
-                'type' => 'bank',
-            ])->all(),
-        ];
-
-        return response()->json([
-            [
-                'id' => 'group_banks',
-                'headerGroup' => 'bank',
-                'options' => $options,
-            ],
-        ]);
+        return response()->json(SelectOptionService::searchBanks($validated['q']));
     }
 }

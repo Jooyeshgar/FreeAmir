@@ -9,7 +9,7 @@
         <div class="h-full flex flex-wrap items-end" x-data="{ group_id: '{{ $initialGroupId }}', selectedValue: '{{ $initialSelectedValue }}' }">
             <span class="label">{{ __('Service group') }}</span>
 
-            <x-select-box url="{{ route('services.search-service-group') }}" :options="[['headerGroup' => 'group', 'options' => $groups]]" x-model="selectedValue"
+            <x-select-box :header-label="__('Service group')" url="{{ route('services.search-service-group') }}" :options="[['headerGroup' => 'group', 'options' => $groups]]" x-model="selectedValue"
                 x-init="if (!selectedValue && group_id) { selectedValue = 'group-' + group_id; }" placeholder="{{ __('Select Service group') }}" hint='{!! $hint !!}'
                 @selected="group_id = $event.detail.id;" />
 

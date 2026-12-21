@@ -16,6 +16,7 @@ use App\Models\Warehouse;
 use App\Services\CostOfGoodsService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
+use App\Services\SelectOptionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -112,20 +113,10 @@ class InventoryAdjustmentController extends Controller
     public function searchProducts(Request $request): JsonResponse
     {
         $validated = $request->validate(['q' => 'required|string|max:100']);
-        $products = $this->products()->where('name', 'like', '%'.$validated['q'].'%')->limit(30)->get();
 
-        return response()->json($products->isEmpty() ? [] : [[
-            'id' => 'group_products',
-            'headerGroup' => 'product',
-            'options' => $products->map(fn (Product $product) => [
-                'id' => $product->id,
-                'groupId' => $product->productGroup?->id ?? 0,
-                'groupName' => $product->productGroup?->name ?? __('General'),
-                'text' => $product->name,
-                'type' => 'product',
-                'prices' => $this->productPrices($product),
-            ])->groupBy('groupId'),
-        ]]);
+        return response()->json(SelectOptionService::searchProducts($validated['q'], fn (Product $product) => [
+            'prices' => $this->productPrices($product),
+        ]));
     }
 
     private function products(): Builder

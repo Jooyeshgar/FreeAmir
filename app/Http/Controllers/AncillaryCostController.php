@@ -9,7 +9,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\AncillaryCostService;
-use App\Services\CustomerService;
+use App\Services\SelectOptionService;
 use Exception;
 use Illuminate\Http\Request;
 
@@ -271,7 +271,7 @@ class AncillaryCostController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        return response()->json(CustomerService::searchSelectOptions($validated['q'], 50));
+        return response()->json(SelectOptionService::searchCustomers($validated['q']));
     }
 
     public function searchInvoice(Request $request)
@@ -280,29 +280,6 @@ class AncillaryCostController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        $q = $validated['q'];
-        $invoices = Invoice::where('number', 'like', "%{$q}%")->select('id', 'number', 'date')->limit(20)->get();
-
-        if ($invoices->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $options = (object) [
-            0 => $invoices->map(fn ($invoice) => [
-                'id' => $invoice->id,
-                'groupId' => 0,
-                'groupName' => 'General',
-                'text' => $invoice->number,
-                'type' => 'invoice',
-            ])->all(),
-        ];
-
-        return response()->json([
-            [
-                'id' => 'group_invoices',
-                'headerGroup' => 'invoice',
-                'options' => $options,
-            ],
-        ]);
+        return response()->json(SelectOptionService::searchInvoices($validated['q']));
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\SelectOptionService;
 use App\Services\WarehouseService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -126,27 +127,8 @@ class WarehouseController extends Controller
     public function searchProducts(Request $request)
     {
         $validated = $request->validate(['q' => 'required|string|max:100']);
-        $products = Product::with('productGroup')
-            ->where('name', 'like', '%'.$validated['q'].'%')
-            ->orderBy('name')
-            ->limit(30)
-            ->get();
 
-        return response()->json($products->isEmpty() ? [] : [[
-            'id' => 'group_products',
-            'headerGroup' => 'product',
-            'options' => $products->map(function (Product $product) {
-                $group = $product->productGroup ?? (object) ['id' => 0, 'name' => 'General'];
-
-                return [
-                    'id' => $product->id,
-                    'groupId' => $group->id,
-                    'groupName' => $group->name,
-                    'text' => $product->name,
-                    'type' => 'product',
-                ];
-            })->groupBy('groupId'),
-        ]]);
+        return response()->json(SelectOptionService::searchProducts($validated['q']));
     }
 
     public function transferHistory(Request $request): View

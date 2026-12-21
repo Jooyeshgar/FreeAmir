@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\CustomerType;
 use App\Models\Customer;
-use App\Models\CustomerGroup;
 use App\Models\Subject;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -16,44 +15,7 @@ class CustomerService
 
     public static function selectOptions(iterable $customers): array
     {
-        $options = [];
-        $ungrouped = (object) ['id' => 0, 'name' => __('Customers')];
-        foreach ($customers as $customer) {
-            $options[] = [
-                'id' => $customer->id,
-                'name' => $customer->name,
-                'group' => $customer->group ?? $ungrouped,
-            ];
-        }
-
-        return [['headerGroup' => 'customer', 'options' => $options]];
-    }
-
-    public static function searchSelectOptions(string $query, int $limit): array
-    {
-        $pattern = "%{$query}%";
-        $customers = Customer::with('group:id,name')->select(['id', 'name', 'group_id'])->limit($limit);
-        $byName = (clone $customers)->where('name', 'like', $pattern)->get();
-        $byGroup = $customers->whereIn('group_id', CustomerGroup::select('id')->where('name', 'like', $pattern))->get();
-
-        $options = [];
-        foreach ($byName->merge($byGroup) as $customer) {
-            $groupId = $customer->group?->id ?? 0;
-            $options[$groupId][] = [
-                'id' => $customer->id,
-                'groupId' => $groupId,
-                'groupName' => $customer->group?->name ?? __('Customers'),
-                'text' => $customer->name,
-                'type' => 'customer',
-                'raw_data' => $customer->toArray(),
-            ];
-        }
-
-        return $options ? [[
-            'id' => 'group_customers',
-            'headerGroup' => 'customer',
-            'options' => (object) $options,
-        ]] : [];
+        return [['headerGroup' => 'customer', 'options' => $customers]];
     }
 
     /**

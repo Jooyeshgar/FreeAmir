@@ -16,14 +16,11 @@ use App\Models\Customer;
 use App\Models\Document;
 use App\Models\Invoice;
 use App\Models\Product;
-use App\Models\ProductGroup;
 use App\Models\Service;
-use App\Models\ServiceGroup;
 use App\Models\Subject;
 use App\Models\Warehouse;
 use App\Services\AncillaryCostService;
 use App\Services\ChequeService;
-use App\Services\CustomerService;
 use App\Services\FiscalYearMutationGuard;
 use App\Services\FiscalYearTransferService;
 use App\Services\GroupActionService;
@@ -34,6 +31,7 @@ use App\Services\MoadianService;
 use App\Services\OnboardingService;
 use App\Services\PaymentService;
 use App\Services\ReportExportService;
+use App\Services\SelectOptionService;
 use Closure;
 use DB;
 use Illuminate\Contracts\View\Factory;
@@ -279,7 +277,7 @@ class InvoiceController extends Controller
             return [
                 'id' => $invoice->id,
                 'groupId' => 0,
-                'groupName' => 'General',
+                'groupName' => '',
                 'text' => trim(($invoice->title ?? '').' - '.$invoice->number, ' -'),
                 'type' => 'invoice',
                 'customer_id' => $invoice->customer_id,
@@ -506,7 +504,7 @@ class InvoiceController extends Controller
                 $returnInvoices = [[
                     'id' => $returnedInvoice->id,
                     'groupId' => 0,
-                    'groupName' => 'General',
+                    'groupName' => '',
                     'text' => trim(($returnedInvoice->title ?? '').' - '.$returnedInvoice->number, ' -'),
                     'type' => 'invoice',
                     'customer_id' => $returnedInvoice->customer_id,
@@ -753,45 +751,7 @@ class InvoiceController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        $invoice_type = InvoiceType::fromName($invoice_type);
-
-        if (in_array($invoice_type, [InvoiceType::RETURN_BUY, InvoiceType::RETURN_SELL])) {
-            $baseType = str_replace('return_', '', $invoice_type->valueName());
-            $invoice_type = InvoiceType::fromName($baseType);
-        }
-
-        $q = $validated['q'];
-
-        $invoices = Invoice::where('status', InvoiceStatus::APPROVED)->where('invoice_type', $invoice_type)
-            ->where(function ($query) use ($q) {
-                $query->where('number', 'like', "%{$q}%")
-                    ->orWhere('title', 'like', "%{$q}%");
-            })->select('id', 'number', 'date', 'title', 'customer_id')->limit(20)->get();
-
-        if ($invoices->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $options = (object) [
-            0 => $invoices->map(fn ($invoice) => [
-                'id' => $invoice->id,
-                'groupId' => 0,
-                'groupName' => 'General',
-                'text' => trim(($invoice->title ?? '').' - '.$invoice->number, ' -'),
-                'title' => $invoice->title,
-                'number' => $invoice->number,
-                'customer_id' => $invoice->customer_id,
-                'type' => 'invoice',
-            ])->all(),
-        ];
-
-        return response()->json([
-            [
-                'id' => 'group_invoices',
-                'headerGroup' => 'invoice',
-                'options' => $options,
-            ],
-        ]);
+        return response()->json(SelectOptionService::searchInvoices($validated['q'], InvoiceType::fromName($invoice_type)));
     }
 
     /**
@@ -828,7 +788,7 @@ class InvoiceController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        return response()->json(CustomerService::searchSelectOptions($validated['q'], 50));
+        return response()->json(SelectOptionService::searchCustomers($validated['q']));
     }
 
     public function searchProductService(Request $request)
@@ -837,69 +797,7 @@ class InvoiceController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        $q = $validated['q'];
-        $results = [];
-
-        $searches = [
-            ['group' => ProductGroup::class, 'model' => Product::class, 'relation' => 'productGroup', 'id' => 'group_products', 'header' => 'product'],
-            ['group' => ServiceGroup::class, 'model' => Service::class, 'relation' => 'serviceGroup', 'id' => 'group_services', 'header' => 'service'],
-        ];
-
-        foreach ($searches as $search) {
-            $items = $this->searchWithGroup($q, $search['group'], $search['model'], $search['relation']);
-
-            if ($items->isNotEmpty()) {
-                $results[] = [
-                    'id' => $search['id'],
-                    'headerGroup' => $search['header'],
-                    'options' => $this->groupItems($items, $search['relation']),
-                ];
-            }
-        }
-
-        return response()->json($results);
-    }
-
-    private function searchWithGroup(string $q, string $groupModel, string $itemModel, string $relation)
-    {
-        $fields = ['id', 'name', 'group'];
-
-        $groupMatches = $groupModel::where('name', 'like', "%{$q}%")->pluck('id');
-
-        $fromGroups = $groupMatches->isNotEmpty()
-            ? $itemModel::with($relation)->whereIn('group', $groupMatches)->limit(30)->get($fields)
-            : collect();
-
-        $fromName = $itemModel::with($relation)->where('name', 'like', "%{$q}%")->limit(30)->get($fields);
-
-        return $fromName->merge($fromGroups)->unique('id');
-    }
-
-    private function groupItems($items, $relationName)
-    {
-        $grouped = [];
-
-        foreach ($items as $item) {
-            // Get group or default
-            $group = $item->$relationName ?? (object) ['id' => 0, 'name' => 'General'];
-            $groupId = $group->id;
-
-            if (! isset($grouped[$groupId])) {
-                $grouped[$groupId] = [];
-            }
-
-            $grouped[$groupId][] = [
-                'id' => $item->id,
-                'groupId' => $groupId,
-                'groupName' => $group->name,
-                'text' => $item->name,
-                'type' => $relationName === 'productGroup' ? 'product' : 'service',
-                'raw_data' => $item->toArray(),
-            ];
-        }
-
-        // Return as object so JSON encodes it as a Map/Object
-        return (object) $grouped;
+        return response()->json(SelectOptionService::searchProductsAndServices($validated['q']));
     }
 
     public function changeStatus(Invoice $invoice, string $status)

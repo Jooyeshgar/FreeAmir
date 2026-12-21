@@ -13,6 +13,7 @@ use App\Services\OnboardingService;
 use App\Services\ProductImportService;
 use App\Services\ProductService;
 use App\Services\ReportExportService;
+use App\Services\SelectOptionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -213,31 +214,7 @@ class ProductController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        $q = $validated['q'];
-        $productGroups = ProductGroup::where('name', 'like', "%{$q}%")->select('id', 'name')->limit(20)->get();
-
-        if ($productGroups->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $grouped = [
-            0 => $productGroups->map(fn ($pg) => [
-                'id' => $pg->id,
-                'groupId' => 0,
-                'groupName' => 'General',
-                'text' => $pg->name,
-                'type' => 'product group',
-                'raw_data' => $pg->toArray(),
-            ])->values()->all(),
-        ];
-
-        return response()->json([
-            [
-                'id' => 'group_product_groups',
-                'headerGroup' => 'product group',
-                'options' => (object) $grouped,
-            ],
-        ]);
+        return response()->json(SelectOptionService::searchProductGroups($validated['q']));
     }
 
     private function exportColumnMapping(): array

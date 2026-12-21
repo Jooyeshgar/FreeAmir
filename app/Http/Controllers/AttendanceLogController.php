@@ -14,6 +14,7 @@ use App\Models\PublicHoliday;
 use App\Services\AttendanceLogImportService;
 use App\Services\AttendanceService;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\SelectOptionService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -341,34 +342,7 @@ class AttendanceLogController extends Controller
             'q' => ['required', 'string', 'max:100'],
         ]);
 
-        $q = $validated['q'];
-
-        $employees = Employee::where('is_active', true)
-            ->where(function ($query) use ($q) {
-                $query->where('first_name', 'like', "%{$q}%")
-                    ->orWhere('last_name', 'like', "%{$q}%");
-            })
-            ->orderBy('first_name')
-            ->limit(30)
-            ->get();
-
-        if ($employees->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $options = $employees->map(fn (Employee $e) => [
-            'id' => $e->id,
-            'groupId' => 0,
-            'groupName' => 'General',
-            'text' => trim($e->first_name.' '.$e->last_name),
-            'type' => 'employee',
-        ])->all();
-
-        return response()->json([[
-            'id' => 'group_employees',
-            'headerGroup' => 'employee',
-            'options' => (object) [0 => $options],
-        ]]);
+        return response()->json(SelectOptionService::searchEmployees($validated['q']));
     }
 
     public function bulkStore(Request $request): RedirectResponse
