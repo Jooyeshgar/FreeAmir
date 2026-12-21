@@ -29,7 +29,7 @@
                         </a>
                     </span>
 
-                    <x-select-box :header-label="__('Customer')" url="{{ route('ancillary-costs.search-customer') }}" :options="\App\Services\CustomerService::selectOptions($customers)"
+                    <x-select-box url="{{ route('ancillary-costs.search-customer') }}" :options="\App\Services\CustomerService::selectOptions($customers)"
                         x-model="selectedValue" x-init="if (!selectedValue && customer_id) {
                             selectedValue = 'customer-' + customer_id;
                         }" placeholder="{{ __('Select Customer') }}"

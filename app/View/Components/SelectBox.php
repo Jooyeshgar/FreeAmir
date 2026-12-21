@@ -2,6 +2,7 @@
 
 namespace App\View\Components;
 
+use App\Services\SelectOptionService;
 use Illuminate\Contracts\View\View;
 use Illuminate\View\Component;
 
@@ -59,63 +60,15 @@ class SelectBox extends Component
         $finalLocalOptions = [];
 
         foreach ($this->options as $index => $option) {
-            $headerGroupOptions = $option['headerGroup'] ?? '';
-
-            if (is_array($option)) {
-                $groupedOptions = $this->groupOptionsByHeader($option, $headerGroupOptions);
-            } else {
-                $groupedOptions = [];
-            }
-
+            $type = $option['headerGroup'] ?? '';
             $finalLocalOptions[] = [
                 'id' => 'local_'.$index,
-                'headerGroup' => $headerGroupOptions,
-                'options' => $groupedOptions,
+                'headerGroup' => $this->headerLabel ?? SelectOptionService::header($type),
+                'options' => SelectOptionService::grouped($option['options'] ?? [], $type),
             ];
         }
 
         return $finalLocalOptions;
-    }
-
-    /**
-     * Group options by their header group.
-     */
-    protected function groupOptionsByHeader(array $option, string $headerGroupOptions): object
-    {
-        $groupedOptions = [];
-        $items = $option['options'] ?? [];
-
-        foreach ($items as $opt) {
-            // Handle Eloquent model or Array
-            $optObj = is_array($opt) ? (object) $opt : $opt;
-
-            // Determine Group
-            $property = $headerGroupOptions ? "{$headerGroupOptions}Group" : '';
-
-            // Logic to find the group object
-            if ($property && isset($optObj->$property)) {
-                $group = $optObj->$property;
-            } elseif (isset($optObj->group)) {
-                $group = $optObj->group;
-            } else {
-                $group = (object) ['id' => 0, 'name' => 'General'];
-            }
-
-            if (! isset($groupedOptions[$group->id])) {
-                $groupedOptions[$group->id] = [];
-            }
-
-            $groupedOptions[$group->id][] = [
-                'id' => $optObj->id,
-                'groupId' => $group->id,
-                'groupName' => $group->name,
-                'text' => $optObj->name ?? ($optObj->text ?? ''),
-                'type' => $headerGroupOptions,
-            ];
-        }
-
-        // Return object to preserve keys in JS
-        return (object) $groupedOptions;
     }
 
     /**

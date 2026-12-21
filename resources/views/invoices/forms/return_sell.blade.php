@@ -17,7 +17,7 @@
                 [
                     'id' => 'lastYearsInvoices',
                     'groupId' => 0,
-                    'groupName' => 'General',
+                    'groupName' => '',
                     'text' => __('Include last years invoices'),
                     'type' => 'invoice',
                 ],
@@ -116,7 +116,7 @@
                 <span class="flex flex-wrap text-gray-500 w-full">{{ __('Customer') }}</span>
 
                 <template x-if="customerSelectRender">
-                    <x-select-box :header-label="__('Customer')" url="{{ route('invoices.search-customer') }}" :options="\App\Services\CustomerService::selectOptions($customers)"
+                    <x-select-box url="{{ route('invoices.search-customer') }}" :options="\App\Services\CustomerService::selectOptions($customers)"
                         x-model="selectedValue" x-init="if (!selectedValue && customer_id) {
                             selectedValue = 'customer-' + customer_id;
                         }

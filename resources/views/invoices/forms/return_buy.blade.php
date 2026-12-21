@@ -17,7 +17,7 @@
                 [
                     'id' => 'lastYearsInvoices',
                     'groupId' => 0,
-                    'groupName' => 'General',
+                    'groupName' => '',
                     'text' => __('Include last years invoices'),
                     'type' => 'invoice',
                 ],

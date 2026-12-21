@@ -9,6 +9,7 @@ use App\Models\Service;
 use App\Models\ServiceGroup;
 use App\Services\OnboardingService;
 use App\Services\ReportExportService;
+use App\Services\SelectOptionService;
 use App\Services\ServiceImportService;
 use App\Services\ServiceService;
 use Illuminate\Http\RedirectResponse;
@@ -128,31 +129,7 @@ class ServiceController extends Controller
             'q' => 'required|string|max:50',
         ]);
 
-        $q = $validated['q'];
-        $serviceGroups = ServiceGroup::where('name', 'like', "%{$q}%")->select('id', 'name')->limit(20)->get();
-
-        if ($serviceGroups->isEmpty()) {
-            return response()->json([]);
-        }
-
-        $grouped = [
-            0 => $serviceGroups->map(fn ($sg) => [
-                'id' => $sg->id,
-                'groupId' => 0,
-                'groupName' => 'General',
-                'text' => $sg->name,
-                'type' => 'service group',
-                'raw_data' => $sg->toArray(),
-            ])->values()->all(),
-        ];
-
-        return response()->json([
-            [
-                'id' => 'group_service_groups',
-                'headerGroup' => 'service group',
-                'options' => (object) $grouped,
-            ],
-        ]);
+        return response()->json(SelectOptionService::searchServiceGroups($validated['q']));
     }
 
     private function exportColumnMapping(): array
