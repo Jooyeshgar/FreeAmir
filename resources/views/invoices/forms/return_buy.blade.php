@@ -118,7 +118,7 @@
                 <span class="flex flex-wrap text-gray-500 w-full">{{ __('Supplier') }}</span>
 
                 <template x-if="customerSelectRender">
-                    <x-select-box :header-label="__('Supplier')" url="{{ route('invoices.search-customer') }}" :options="[['headerGroup' => 'customer', 'options' => $customers]]"
+                    <x-select-box :header-label="__('Supplier')" url="{{ route('invoices.search-customer') }}" :options="\App\Services\CustomerService::selectOptions($customers)"
                         x-model="selectedValue" x-init="if (!selectedValue && customer_id) {
                             selectedValue = 'customer-' + customer_id;
                         }
