@@ -32,7 +32,7 @@ class SelectBox extends Component
         ?string $url = null,
         array $options = [],
         string $class = '',
-        string $placeholder = 'Select an option',
+        ?string $placeholder = null,
         bool $selectableGroups = false,
         bool $disabled = false,
         ?string $hint = null,
@@ -42,7 +42,7 @@ class SelectBox extends Component
         $this->url = $url;
         $this->options = $options;
         $this->class = $class;
-        $this->placeholder = $placeholder;
+        $this->placeholder = $placeholder ?? __('Select an option');
         $this->selectableGroups = $selectableGroups;
         $this->disabled = $disabled;
         $this->hint = $hint;
@@ -98,7 +98,7 @@ class SelectBox extends Component
             } elseif (isset($optObj->group)) {
                 $group = $optObj->group;
             } else {
-                $group = (object) ['id' => 0, 'name' => $headerGroupOptions === 'customer' ? __('Customers') : 'General'];
+                $group = (object) ['id' => 0, 'name' => $headerGroupOptions === 'customer' ? __('Customers') : __('General')];
             }
 
             if (! isset($groupedOptions[$group->id])) {

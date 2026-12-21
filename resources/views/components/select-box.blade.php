@@ -2,7 +2,7 @@
     x-data="searchSelect({
         url: '{{ $url }}',
         options: @js($finalLocalOptions),
-        placeholder: '{{ $placeholder }}',
+        placeholder: @js($placeholder),
         selectableGroups: @js($selectableGroups),
         disabled: @js($disabled)
     })" @click.outside="close()">
@@ -42,7 +42,7 @@
 
             {{-- No Results State --}}
             <li x-show="!isLoading && isEmpty" class="pointer-events-none p-4 text-center">
-                <span class="text-gray-500 italic text-sm" x-text="emptyText"></span>
+                <span class="text-gray-500 italic text-sm">{{ __('No results found') }}</span>
             </li>
 
             {{-- Results --}}
@@ -52,7 +52,7 @@
                     <template x-if="groupBlock.headerGroup && hasOptionsInBlock(groupBlock)">
                         <li class="mt-2 first:mt-0 bg-base-200/50">
                             <span class="menu-title text-xs font-bold uppercase tracking-wider opacity-70 px-4 py-1"
-                                x-text="@js($headerLabel) || groupBlock.headerGroup"></span>
+                                x-text="@js($headerLabel) || headerLabels[groupBlock.headerGroup] || groupBlock.headerGroup"></span>
                         </li>
                     </template>
 
@@ -99,6 +99,18 @@
             disabled
         }) {
             return {
+                headerLabels: {
+                    bank: @js(__('Bank')),
+                    customer: @js(__('Customer')),
+                    employee: @js(__('Employee')),
+                    group: @js(__('Group')),
+                    invoice: @js(__('Invoice')),
+                    product: @js(__('Product')),
+                    'product group': @js(__('Product group')),
+                    service: @js(__('Service')),
+                    'service group': @js(__('Service group')),
+                    warehouse: @js(__('Warehouse')),
+                },
                 open: false,
                 search: '',
                 initialOptions: options,
@@ -107,7 +119,6 @@
                 selectedLabel: '',
                 focusedOptionId: null,
                 isLoading: false,
-                emptyText: 'نتیجه‌ای یافت نشد',
                 placeholder,
                 selectableGroups,
                 disabled,
@@ -311,8 +322,9 @@
                                     const items = block.options[gid];
                                     if (!items.length) continue;
 
-                                    const groupName = items[0].groupName.toLowerCase();
-                                    const isGroupMatch = groupName.includes(query);
+                                    const groupName = items[0].groupId === 0 && items[0].groupName === 'General'
+                                        ? @js(__('General')) : items[0].groupName;
+                                    const isGroupMatch = groupName.toLowerCase().includes(query);
 
                                     let itemMatches = [];
                                     if (!isGroupMatch) {
@@ -325,8 +337,9 @@
 
                                     newGroups[gid] = (isGroupMatch ? items : itemMatches).map(i => ({
                                         ...i,
+                                        groupName,
                                         groupNameHighlighted: isGroupMatch ?
-                                            this.highlight(i.groupName, query) : null,
+                                            this.highlight(groupName, query) : null,
                                         highlighted: !isGroupMatch ?
                                             this.highlight(i.text, query) : null
                                     }));

@@ -10,11 +10,30 @@ use App\Models\FiscalYear;
 use App\View\Components\SelectBox;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Js;
 use Tests\TestCase;
 
 class CustomerSelectSearchTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_select_box_translates_labels_and_preserves_group_names(): void
+    {
+        app()->setLocale('fa');
+        $select = new SelectBox(options: [['headerGroup' => 'product', 'options' => [
+            ['id' => 1, 'name' => 'A'],
+            ['id' => 2, 'name' => 'B', 'group' => (object) ['id' => 3, 'name' => 'General']],
+        ]]]);
+        $groups = (array) $select->finalLocalOptions[0]['options'];
+        $this->assertSame('عمومی', $groups[0][0]['groupName']);
+        $this->assertSame('General', $groups[3][0]['groupName']);
+        $this->assertSame('یک گزینه انتخاب کنید', $select->placeholder);
+
+        $view = $this->blade('<x-select-box /> @stack("scripts")');
+        foreach (['customer' => 'مشتری', 'invoice' => 'فاکتور', 'product' => 'محصول', 'service' => 'خدمت'] as $key => $label) {
+            $view->assertSee($key.': '.Js::from($label), false);
+        }
+    }
 
     public function test_customer_groups_match_initial_options_in_both_languages(): void
     {
