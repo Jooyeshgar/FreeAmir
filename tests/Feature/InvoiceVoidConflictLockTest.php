@@ -18,7 +18,7 @@ use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Warehouse;
-use App\Services\FiscalYearOperationLock;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
 use App\Services\InventoryAdjustmentService;
@@ -526,16 +526,16 @@ class InvoiceVoidConflictLockTest extends TestCase
         $second->statement('SET SESSION innodb_lock_wait_timeout = 1');
 
         DB::transaction(function () use ($otherYear, $second): void {
-            FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
 
             DB::usingConnection('conflicts', function () use ($otherYear, $second): void {
                 $second->transaction(function () use ($otherYear): void {
-                    FiscalYearOperationLock::lockInventoryPostingScope($otherYear->id);
+                    FiscalYearOperationLockService::lockInventoryPostingScope($otherYear->id);
                 });
 
                 try {
                     $second->transaction(function (): void {
-                        FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+                        FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
                     });
                     $this->fail('A posting in the same fiscal year must wait.');
                 } catch (QueryException $exception) {
@@ -544,7 +544,7 @@ class InvoiceVoidConflictLockTest extends TestCase
             });
         });
 
-        DB::usingConnection('conflicts', fn () => $second->transaction(fn () => FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId)));
+        DB::usingConnection('conflicts', fn () => $second->transaction(fn () => FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId)));
     }
 
     public function test_operation_transaction_acquires_both_scopes_before_the_callback_and_rolls_back(): void
@@ -554,7 +554,7 @@ class InvoiceVoidConflictLockTest extends TestCase
             ->where('category', Config::OPERATION_LOCK_CATEGORY);
 
         $this->assertThrows(function () use ($year, $locks): void {
-            FiscalYearOperationLock::transaction($year->id, function () use ($locks): void {
+            FiscalYearOperationLockService::transaction($year->id, function () use ($locks): void {
                 $this->assertSame(['operation_lock_external_reference', 'operation_lock_inventory_posting'], (clone $locks)->orderBy('id')->pluck('key')->all());
                 $this->assertGreaterThan(0, DB::transactionLevel());
 
@@ -563,15 +563,15 @@ class InvoiceVoidConflictLockTest extends TestCase
         }, \RuntimeException::class, 'Posting failed');
 
         $this->assertSame(0, $locks->count());
-        $this->assertSame('posted', FiscalYearOperationLock::transaction($year->id, fn () => 'posted', externalReference: true));
+        $this->assertSame('posted', FiscalYearOperationLockService::transaction($year->id, fn () => 'posted', externalReference: true));
         $this->assertSame(2, $locks->count());
     }
 
     public function test_lock_records_are_excluded_from_fiscal_year_configuration(): void
     {
         DB::transaction(function (): void {
-            FiscalYearOperationLock::lockExternalReferenceScope($this->fiscalYearId);
-            FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockExternalReferenceScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
         });
 
         $this->assertSame(2, DB::table('configs')->where('fiscal_year_id', $this->fiscalYearId)
@@ -586,7 +586,7 @@ class InvoiceVoidConflictLockTest extends TestCase
         DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
 
         DB::transaction(function (): void {
-            FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
 
             DB::usingConnection('conflicts', function (): void {
                 $invoice = $this->buy([$this->productItem($this->product, 5, 120)], false)['invoice'];
@@ -622,7 +622,7 @@ class InvoiceVoidConflictLockTest extends TestCase
         DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
 
         DB::transaction(function () use ($service, $data, $source, $destination): void {
-            FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
 
             DB::usingConnection('conflicts', function () use ($service, $data, $source, $destination): void {
                 [$draft] = $service->saveDraft(null, $this->user, $data);
@@ -662,7 +662,7 @@ class InvoiceVoidConflictLockTest extends TestCase
         DB::connection('conflicts')->statement('SET SESSION innodb_lock_wait_timeout = 1');
 
         DB::transaction(function () use ($void, $service): void {
-            FiscalYearOperationLock::lockInventoryPostingScope($this->fiscalYearId);
+            FiscalYearOperationLockService::lockInventoryPostingScope($this->fiscalYearId);
 
             DB::usingConnection('conflicts', function () use ($void, $service): void {
                 $draft = Invoice::findOrFail($void->id);

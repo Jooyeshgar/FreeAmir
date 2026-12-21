@@ -8,7 +8,7 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\FiscalYearMutationGuard;
-use App\Services\FiscalYearOperationLock;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -54,7 +54,7 @@ class ApproveInvoiceTool extends AccountingTool
         app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
 
         // Match the posting lock order before any invoice or inventory reads.
-        return FiscalYearOperationLock::transaction($fiscalYear->id, function () use ($arguments, $fiscalYear): Response {
+        return FiscalYearOperationLockService::transaction($fiscalYear->id, function () use ($arguments, $fiscalYear): Response {
             return $this->approve($arguments, $fiscalYear);
         }, externalReference: true, attempts: 5);
     }

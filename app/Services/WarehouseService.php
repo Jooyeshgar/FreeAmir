@@ -49,7 +49,7 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return FiscalYearOperationLock::transaction((int) $product->fiscal_year_id, function () use ($product, $from, $to, $quantity, $description, $date) {
+        return FiscalYearOperationLockService::transaction((int) $product->fiscal_year_id, function () use ($product, $from, $to, $quantity, $description, $date) {
             $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
@@ -80,7 +80,7 @@ class WarehouseService
 
     public function deleteTransfer(WarehouseTransfer $transfer): void
     {
-        FiscalYearOperationLock::transaction((int) $transfer->fiscal_year_id, function () use ($transfer): void {
+        FiscalYearOperationLockService::transaction((int) $transfer->fiscal_year_id, function () use ($transfer): void {
             $product = Product::query()->whereKey($transfer->product_id)->lockForUpdate()->firstOrFail();
             $transfer = WarehouseTransfer::query()->whereKey($transfer->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);

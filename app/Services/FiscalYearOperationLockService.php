@@ -7,7 +7,7 @@ use App\Models\FiscalYear;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
-class FiscalYearOperationLock
+class FiscalYearOperationLockService
 {
     /**
      * Acquire the requested scopes before the operation reads or locks its records.

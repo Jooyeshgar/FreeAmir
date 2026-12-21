@@ -7,7 +7,6 @@ use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Services\FiscalYearMutationGuard;
-use App\Services\FiscalYearOperationLock;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
@@ -48,7 +47,7 @@ class UpdateInvoiceTool extends AccountingTool
         $reference = trim((string) ($arguments['external_reference_id'] ?? ''));
         $reference = $reference === '' ? null : $reference;
 
-        return FiscalYearOperationLock::transaction((int) $fiscalYear->id, function () use ($arguments, $fiscalYear, $reference): Response {
+        return FiscalYearOperationLockService::transaction((int) $fiscalYear->id, function () use ($arguments, $fiscalYear, $reference): Response {
             $invoice = Invoice::query()
                 ->where('fiscal_year_id', $fiscalYear->id)
                 ->lockForUpdate()

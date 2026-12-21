@@ -12,7 +12,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\Warehouse;
-use App\Services\FiscalYearOperationLock;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InvoiceNumberService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -192,7 +192,7 @@ class CreateInvoiceTool extends AccountingTool
                 app(InvoiceExtensionRegistry::class)->persist($invoice, $extensionPayloads);
             };
 
-        return FiscalYearOperationLock::transaction($yearId, function () use ($yearId, $externalReferenceId, $validated, $extensionPersister, $fiscalYear): Response {
+        return FiscalYearOperationLockService::transaction($yearId, function () use ($yearId, $externalReferenceId, $validated, $extensionPersister, $fiscalYear): Response {
             if ($externalReferenceId !== null) {
                 $existing = InvoiceService::findActiveInvoiceByExternalReference($yearId, $externalReferenceId, lockForUpdate: true);
 

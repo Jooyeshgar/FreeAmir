@@ -212,7 +212,7 @@ class InventoryAdjustmentService
     {
         self::authorizeStatusChange($status, $user);
 
-        return FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
+        return FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
             $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail($invoice->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);

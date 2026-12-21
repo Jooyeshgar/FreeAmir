@@ -11,7 +11,7 @@ use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
-use App\Services\FiscalYearOperationLock;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -180,7 +180,7 @@ class InvoiceController extends Controller
             && in_array($invoiceType, [InvoiceType::SELL, InvoiceType::BEGINNING_INVENTORY], true);
 
         $externalReferenceId = trim((string) ($validated['external_reference_id'] ?? ''));
-        $result = FiscalYearOperationLock::transaction($fiscalYearId, function () use ($request, $validated, $fiscalYearId, $approveAtCreation, $shouldApprove, $externalReferenceId) {
+        $result = FiscalYearOperationLockService::transaction($fiscalYearId, function () use ($request, $validated, $fiscalYearId, $approveAtCreation, $shouldApprove, $externalReferenceId) {
             if ($externalReferenceId !== '') {
                 if (InvoiceService::findActiveInvoiceByExternalReference($fiscalYearId, $externalReferenceId, lockForUpdate: true) !== null) {
                     throw ValidationException::withMessages([
@@ -249,7 +249,7 @@ class InvoiceController extends Controller
 
     private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber, bool $hadDraftErrors): ?InvoiceStatusDecision
     {
-        $decision = FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
+        $decision = FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
             $decision = app(InvoiceService::class)->approveCreatedInvoice($invoice, $documentNumber, $request->boolean('confirm'), $hadDraftErrors);
             if ($decision === null && $invoice->approver_id === null) {
                 $invoice->approver_id = $request->user()->id;
@@ -319,7 +319,7 @@ class InvoiceController extends Controller
         }
 
         // Acquire the scopes before the service establishes a consistent-read snapshot.
-        $confirmation = FiscalYearOperationLock::transaction((int) $invoice->fiscal_year_id, function () use ($invoiceService, $invoice, $status, $request) {
+        $confirmation = FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoiceService, $invoice, $status, $request) {
             try {
                 $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
             } catch (ValidationException $exception) {
