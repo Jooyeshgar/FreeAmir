@@ -271,7 +271,7 @@ class AncillaryCostController extends Controller
             'q' => 'required|string|max:100',
         ]);
 
-        return response()->json(CustomerService::searchSelectOptions($validated['q'], 30));
+        return response()->json(CustomerService::searchSelectOptions($validated['q'], 50));
     }
 
     public function searchInvoice(Request $request)
