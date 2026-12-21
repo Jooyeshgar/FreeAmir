@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
+use App\Enums\SubjectType;
 use App\Extensions\Events\VoidInvoiceCreated;
 use App\Models\Config;
 use App\Models\Customer;
@@ -13,6 +14,7 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\ProductGroup;
+use App\Models\Subject;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Warehouse;
@@ -23,6 +25,7 @@ use App\Services\InvoiceService;
 use App\Services\WarehouseService;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -263,11 +266,27 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertEqualsWithDelta(100, $this->product->fresh()->average_cost, 0.001);
     }
 
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function test_public_approval_observes_concurrent_approval_and_a_later_movement(bool $rest): void
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    public function test_public_approval_observes_concurrent_approval_and_a_later_movement(bool $rest, bool $adjustment): void
     {
-        $invoice = $this->sell([$this->productItem($this->product, 5, 150)], false)['invoice'];
+        if ($adjustment) {
+            $this->user->givePermissionTo(Permission::findOrCreate('inventory_adjustment.*'));
+            $expense = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => false]);
+            Config::updateOrCreate(['fiscal_year_id' => $this->fiscalYearId, 'key' => 'inventory_adjustment'],
+                ['value' => $expense->id, 'type' => 3, 'category' => 1, 'desc' => 'ضایعات کالا']);
+            [$draft] = app(InventoryAdjustmentService::class)->saveDraft(null, $this->user, [
+                'date' => $this->sale->date->toDateString(),
+                'warehouse_id' => $this->purchase->warehouse_id,
+                'reason' => InventoryAdjustmentReason::DEFECTIVE,
+                'transactions' => [['product_id' => $this->product->id, 'quantity' => 5]],
+            ]);
+            $invoice = $draft->invoice;
+        } else {
+            $invoice = $this->sell([$this->productItem($this->product, 5, 150)], false)['invoice'];
+        }
         $later = $this->sell([$this->productItem($this->product, 3, 150)], false)['invoice'];
         $permissions = ['api.access', 'invoices.change-status', 'invoices.approve'];
         foreach ($permissions as $permission) {
@@ -292,7 +311,7 @@ class InvoiceVoidConflictLockTest extends TestCase
             // it can make its approval decision.
             DB::usingConnection($first->getName(), function () use ($invoice, $later, &$postedDocumentId): void {
                 $service = app(InvoiceService::class);
-                $service->changeInvoiceStatus($invoice->fresh(), 'approved');
+                $service->changeInvoiceStatus($invoice->fresh(), 'approved', $this->user);
                 $postedDocumentId = $invoice->fresh()->document_id;
                 $service->changeInvoiceStatus($later->fresh(), 'approved');
             });
@@ -302,7 +321,7 @@ class InvoiceVoidConflictLockTest extends TestCase
             ? $this->withToken($token)->postJson(route('api.invoices.approve', [$this->fiscalYearId, $invoice->id]))
             : $this->post(route('invoices.change-status', [$invoice, 'approved'])));
 
-        $this->assertNotNull($postedDocumentId);
+        $this->assertNotNull($postedDocumentId, $response->getContent());
         if ($rest) {
             $response->assertOk()->assertJsonPath('data.document_id', $postedDocumentId);
         } else {
@@ -314,6 +333,58 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertSame($documentCount + 2, Document::count());
         $this->assertEqualsWithDelta(60, $this->product->fresh()->quantity, 0.001);
         $this->assertEqualsWithDelta(60, $this->product->warehouseStocks()->sole()->quantity, 0.001);
+    }
+
+    public function test_rest_create_reports_concurrent_approval_after_the_draft_commits(): void
+    {
+        $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
+        foreach ($permissions as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $token = $this->user->createToken('Approver', $permissions)->plainTextToken;
+        config(['sanctum.guard' => []]);
+        $number = ++$this->nextInvoiceNumber;
+        $first = DB::connection()->getName();
+        $documentCount = Document::count();
+        $posted = null;
+        Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use ($first, $number, &$posted): void {
+            if ($posted || $event->connectionName !== 'conflicts' || $event->connection->transactionLevel() !== 0) {
+                return;
+            }
+
+            DB::usingConnection($first, function () use ($number, &$posted): void {
+                $posted = Invoice::where('number', $number)->where('invoice_type', $this->purchase->invoice_type)->first();
+                if ($posted) {
+                    app(InvoiceService::class)->changeInvoiceStatus($posted, 'approved', $this->user);
+                    $this->buy([$this->productItem($this->product, 5, 200)]);
+                }
+            });
+        });
+
+        $response = DB::usingConnection('conflicts', fn () => $this->withToken($token)->postJson(route('api.invoices.store', $this->fiscalYearId), [
+            'invoice_type' => 'buy',
+            'invoice_number' => $number,
+            'document_number' => $number,
+            'title' => 'Concurrent REST purchase',
+            'date' => $this->sale->date->toDateString(),
+            'customer_id' => $this->customer->id,
+            'warehouse_id' => $this->purchase->warehouse_id,
+            'approve' => true,
+            'items' => [['item_type' => 'product', 'item_id' => $this->product->id, 'quantity' => 7, 'unit_price' => 300, 'unit_discount' => 0, 'vat' => 0]],
+        ]));
+
+        $this->assertNotNull($posted?->document_id, $response->getContent());
+        $response->assertCreated()
+            ->assertJsonPath('data.id', $posted->id)
+            ->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.document_id', $posted->document_id)
+            ->assertJsonPath('meta.approved', true)
+            ->assertJsonPath('meta.document_id', $posted->document_id)
+            ->assertJsonPath('meta.approval_errors', []);
+        $this->assertSame($posted->document_id, $posted->fresh()->document_id);
+        $this->assertSame($documentCount + 2, Document::count());
+        $this->assertEqualsWithDelta(80, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(80, $this->product->warehouseStocks()->sole()->quantity, 0.001);
     }
 
     #[TestWith([true])]

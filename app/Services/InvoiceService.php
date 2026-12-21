@@ -1164,19 +1164,24 @@ class InvoiceService
         return $this->applyInvoiceStatusChange($invoice, $status, $user, null, $documentNumber, $confirmed);
     }
 
+    public function approveCreatedInvoice(Invoice $invoice, ?string $documentNumber, bool $confirmed, bool $hadDraftErrors): ?InvoiceStatusDecision
+    {
+        return $this->applyInvoiceStatusChange($invoice, 'approved', null, null, $documentNumber, $confirmed, $hadDraftErrors);
+    }
+
     /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
     public function unapproveConflictDependent(Invoice $invoice, array $reversedConflictInvoiceIds): void
     {
         $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, ?bool $confirmed = null): ?InvoiceStatusDecision
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, ?bool $confirmed = null, bool $hadDraftErrors = false): ?InvoiceStatusDecision
     {
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmed ?? false);
+            $confirmation = app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmed);
             $invoice->refresh();
 
-            return null;
+            return $confirmation;
         }
 
         // Fail fast for closed years before opening a transaction or waiting on the invoice row lock.
@@ -1184,7 +1189,7 @@ class InvoiceService
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        $confirmation = DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber, $confirmed) {
+        $confirmation = DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber, $confirmed, $hadDraftErrors) {
             // External-reference uniqueness precedes inventory posting, which precedes invoice locks.
             self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             if (in_array($status, ['approved', 'approved_inactive', 'unapproved'], true)) {
@@ -1203,6 +1208,14 @@ class InvoiceService
             // A repeated or concurrent approval must not post another accounting document for an invoice that is already approved.
             if ($status === 'approved' && $invoice->status->isApproved() && $invoice->document_id !== null) {
                 return;
+            }
+
+            // Creation reports draft validation errors in the 201 response. New posting failures still throw 422.
+            if ($hadDraftErrors) {
+                $decision = self::evaluateStatusChange($invoice, $status);
+                if ($decision->hasErrors()) {
+                    return $decision;
+                }
             }
 
             if (in_array($status, ['ready_to_approve', 'rejected'], true)

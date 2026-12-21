@@ -1187,6 +1187,23 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(5, $this->stock()->quantity);
     }
 
+    public function test_web_invoice_approval_preserves_adjustment_rounding_confirmation(): void
+    {
+        $draft = $this->createDraft(['unit_cost' => 101]);
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.change-status'));
+        $url = route('invoices.change-status', [$draft->invoice, 'approved']);
+
+        $this->post($url)
+            ->assertSessionHas('confirm_invoice_status_change', true)
+            ->assertSessionHas('warning', __('Average cost rounding may cause a small difference in inventory value.'));
+        $this->assertNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(5, $this->stock()->quantity);
+
+        $this->post($url, ['confirm' => true])->assertSessionHas('success');
+        $this->assertNotNull($draft->invoice->fresh()->document_id);
+        $this->assertEquals(3, $this->stock()->quantity);
+    }
+
     public function test_api_adjustment_approval_requires_permission_and_rounding_confirmation(): void
     {
         $draft = $this->createDraft(['unit_cost' => 101]);

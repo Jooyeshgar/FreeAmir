@@ -53,7 +53,12 @@ class GroupActionService
                         ]);
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmed: $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT ? $confirmInventoryAdjustments : true);
+                    $confirmation = $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmed: $invoice->invoice_type !== InvoiceType::INVENTORY_ADJUSTMENT || $confirmInventoryAdjustments);
+                    if ($confirmation !== null) {
+                        throw ValidationException::withMessages([
+                            'inventory_adjustment_confirmation' => $confirmation->messages->firstWhere('type', 'warning')->text,
+                        ]);
+                    }
                 }
 
                 // Restore costs before any legacy payments awaiting restoration.

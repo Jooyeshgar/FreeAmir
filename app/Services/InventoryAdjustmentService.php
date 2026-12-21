@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\DTO\InvoiceStatusDecision;
 use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
@@ -207,11 +208,11 @@ class InventoryAdjustmentService
         abort_unless(self::canChangeStatus($status, $user), 403);
     }
 
-    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user, bool $confirm = false): void
+    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user, ?bool $confirm = null): ?InvoiceStatusDecision
     {
         self::authorizeStatusChange($status, $user);
 
-        DB::transaction(function () use ($invoice, $status, $user, $confirm): void {
+        return DB::transaction(function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
             InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
             $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail($invoice->fiscal_year_id);
@@ -220,7 +221,7 @@ class InventoryAdjustmentService
             $currentlyPosted = $invoice->status->isApproved();
 
             if ($invoice->status === $status || ($status->isUnapproved() && ! $currentlyPosted)) {
-                return;
+                return null;
             }
 
             if (! in_array($status, [InvoiceStatus::APPROVED, InvoiceStatus::UNAPPROVED, InvoiceStatus::APPROVED_INACTIVE], true)
@@ -237,7 +238,10 @@ class InventoryAdjustmentService
             }
 
             if ($status->isApproved()) {
-                if (! $confirm && $this->hasValuationRoundingDifference($invoice)) {
+                if ($confirm === false && $decision->needsConfirmation) {
+                    return $decision;
+                }
+                if ($confirm === null && $this->hasValuationRoundingDifference($invoice)) {
                     throw ValidationException::withMessages([
                         'inventory_adjustment_confirmation' => __('Average cost rounding may cause a small difference in inventory value.'),
                     ]);
@@ -249,6 +253,8 @@ class InventoryAdjustmentService
             } else {
                 $this->reverse($invoice, $lines, $products, $status);
             }
+
+            return null;
         }, 5);
     }
 

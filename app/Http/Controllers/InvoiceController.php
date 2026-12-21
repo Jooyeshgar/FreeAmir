@@ -944,8 +944,8 @@ class InvoiceController extends Controller
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status));
         }
         $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
-        // Commercial approvals are validated after the posting and invoice locks, so an already completed approval can return before checking conflicts.
-        if ($status !== 'approved' || $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+        // Approval decisions must use the freshly locked invoice.
+        if ($status !== 'approved') {
             $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
             if ($decision->hasErrors()) {
                 $error = $decision->messages->first(fn ($m) => $m->type === 'error');
