@@ -542,7 +542,7 @@ class InvoiceApiTest extends TestCase
         $this->assertDatabaseHas('documents', ['id' => $documentId]);
     }
 
-    public function test_repeated_approval_keeps_the_original_approver(): void
+    public function test_repeated_approval_after_later_movement_keeps_the_original_approver_and_document(): void
     {
         $permissions = ['api.access', 'invoices.store', 'invoices.approve'];
         $this->grant($this->user, $permissions);
@@ -557,16 +557,29 @@ class InvoiceApiTest extends TestCase
             ->assertCreated()
             ->json('data.id');
 
-        $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $firstHeaders)
+        $documentId = $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $firstHeaders)
             ->assertOk()
-            ->assertJsonPath('data.approver_id', $this->user->id);
+            ->assertJsonPath('data.approver_id', $this->user->id)
+            ->json('data.document_id');
+
+        $laterId = $this->postJson($this->apiUrl('/invoices'), $this->invoicePayload([
+            'invoice_number' => 1002,
+            'document_number' => 1002,
+        ]), $firstHeaders)->assertCreated()->json('data.id');
+        $laterDocumentId = $this->postJson($this->apiUrl("/invoices/{$laterId}/approve"), [], $firstHeaders)
+            ->assertOk()->json('data.document_id');
 
         $this->postJson($this->apiUrl("/invoices/{$invoiceId}/approve"), [], $secondHeaders)
             ->assertOk()
-            ->assertJsonPath('data.approver_id', $this->user->id);
+            ->assertJsonPath('data.approver_id', $this->user->id)
+            ->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.document_id', $documentId);
 
         $this->assertSame($this->user->id, (int) DB::table('invoices')->find($invoiceId)->approver_id);
-        $this->assertDatabaseCount('documents', 1);
+        $this->assertEquals($laterDocumentId, Invoice::findOrFail($laterId)->document_id);
+        $this->assertDatabaseCount('documents', 2);
+        $this->assertEqualsWithDelta(4, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(4, $this->product->warehouseStocks()->sole()->quantity, 0.001);
     }
 
     public function test_store_with_approve_requires_confirmation_for_prior_unapproved_buy(): void

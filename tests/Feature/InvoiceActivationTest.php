@@ -927,6 +927,50 @@ class InvoiceActivationTest extends TestCase
         $this->assertSame(1, Document::where('documentable_type', Invoice::class)->where('documentable_id', $invoice->id)->count());
     }
 
+    public function test_web_repeated_approval_after_a_later_movement_preserves_inventory_and_document(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
+        $later = $this->sell([$this->productItem($product, 3, 150)])['invoice'];
+        $documentId = $invoice->document_id;
+        $laterDocumentId = $later->document_id;
+        $documentCount = Document::count();
+
+        $this->assertFalse(InvoiceService::getChangeStatusDecision($invoice->fresh(), 'approved')->hasErrors());
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))
+            ->assertSessionHas('success', 'Invoice approved successfully.');
+
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($documentId, $invoice->fresh()->document_id);
+        $this->assertSame($laterDocumentId, $later->fresh()->document_id);
+        $this->assertSame($documentCount, Document::count());
+        $this->assertEqualsWithDelta(5, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(5, $product->warehouseStocks()->sole()->quantity, 0.001);
+    }
+
+    public function test_stale_web_sales_status_actions_cannot_change_an_approved_invoice(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 2, 150)], false)['invoice'];
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
+        $documentId = $invoice->fresh()->document_id;
+        $documentCount = Document::count();
+
+        foreach (['ready_to_approve', 'rejected'] as $status) {
+            $this->post(route('invoices.change-status', [$invoice, $status]))
+                ->assertSessionHas('error', 'Invalid status action.');
+
+            $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+            $this->assertSame($documentId, $invoice->fresh()->document_id);
+        }
+
+        $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
+        $this->assertSame($documentId, $invoice->fresh()->document_id);
+        $this->assertSame($documentCount, Document::count());
+        $this->assertEqualsWithDelta(8, $product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(8, $product->warehouseStocks()->sole()->quantity, 0.001);
+    }
+
     private function detailActionsRoundTripAccountingAndInventory(InvoiceType $type): void
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);

@@ -314,31 +314,45 @@ class InvoiceController extends Controller
         }
 
         $invoiceService = app(InvoiceService::class);
-        $decision = $invoiceService->getChangeStatusDecision($invoice, $status);
+        // A commercial approval's decision belongs to the locked posting transaction.
+        if ($status !== 'approved' || $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            $decision = $invoiceService->getChangeStatusDecision($invoice, $status);
 
-        if ($decision->hasErrors()) {
-            $error = $decision->messages->first(fn ($m) => $m->type === 'error');
+            if ($decision->hasErrors()) {
+                $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            throw ValidationException::withMessages([
-                'status' => $error?->text ?? __('The status change is not possible.'),
-            ]);
-        }
+                throw ValidationException::withMessages([
+                    'status' => $error?->text ?? __('The status change is not possible.'),
+                ]);
+            }
 
-        if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
-            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+            if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
+                $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            return response()->json([
-                'message' => $warning?->text ?? __('Please confirm your action.'),
-                'needs_confirmation' => true,
-                'conflicts' => $this->conflictPayload($decision->conflicts),
-            ], 409);
+                return response()->json([
+                    'message' => $warning?->text ?? __('Please confirm your action.'),
+                    'needs_confirmation' => true,
+                    'conflicts' => $this->conflictPayload($decision->conflicts),
+                ], 409);
+            }
         }
 
         $confirmation = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
             // Acquire the scopes before the service establishes a consistent-read snapshot.
             InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             InvoiceService::lockInventoryPostingScope((int) $invoice->fiscal_year_id);
-            $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
+            try {
+                $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
+            } catch (ValidationException $exception) {
+                // Keep the approval endpoint's status error alongside the locked validation details.
+                $errors = $exception->errors();
+                $statusErrors = $errors['invoice'] ?? $errors['quantity'] ?? null;
+                if ($status === 'approved' && $statusErrors !== null) {
+                    throw ValidationException::withMessages(['status' => $statusErrors] + $errors);
+                }
+
+                throw $exception;
+            }
             if ($confirmation !== null) {
                 return $confirmation;
             }

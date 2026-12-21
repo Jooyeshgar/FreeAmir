@@ -944,21 +944,32 @@ class InvoiceController extends Controller
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status));
         }
         $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
-        $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
-        if ($decision->hasErrors()) {
-            $error = $decision->messages->first(fn ($m) => $m->type === 'error');
+        // Commercial approvals are validated after the posting and invoice locks, so an already completed approval can return before checking conflicts.
+        if ($status !== 'approved' || $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+            $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
+            if ($decision->hasErrors()) {
+                $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
-        }
+                return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
+            }
 
-        if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
-            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+            if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
+                $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+                return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+            }
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-        $confirmation = $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmed: request()->boolean('confirm'));
+        try {
+            $confirmation = $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmed: request()->boolean('confirm'));
+        } catch (ValidationException $exception) {
+            if (request()->expectsJson()) {
+                throw $exception;
+            }
+
+            return $redirect()->withErrors($exception->errors())->with('error', $exception->validator->errors()->first());
+        }
         if ($confirmation !== null) {
             $warning = $confirmation->messages->first(fn ($m) => $m->type === 'warning');
 

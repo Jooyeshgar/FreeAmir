@@ -22,6 +22,7 @@ use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use App\Services\WarehouseService;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -223,6 +224,98 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertEqualsWithDelta(73, $this->product->fresh()->quantity, 0.001);
     }
 
+    #[TestWith(['ready_to_approve'])]
+    #[TestWith(['rejected'])]
+    public function test_stale_sales_status_request_cannot_overwrite_a_concurrent_approval(string $status): void
+    {
+        $invoice = $this->sell([$this->productItem($this->product, 5, 150)], false)['invoice'];
+        $this->assertSame(InvoiceStatus::PRE_INVOICE, $invoice->status);
+        $service = app(InvoiceService::class);
+        $first = DB::connection();
+        $documentCount = Document::count();
+        $postedDocumentId = null;
+
+        DB::connection('conflicts')->beforeStartingTransaction(function () use ($first, $service, $invoice, &$postedDocumentId): void {
+            if ($postedDocumentId !== null) {
+                return;
+            }
+
+            DB::usingConnection($first->getName(), function () use ($service, $invoice, &$postedDocumentId): void {
+                $service->changeInvoiceStatus($invoice->fresh(), 'approved');
+                $postedDocumentId = $invoice->fresh()->document_id;
+            });
+        });
+
+        $this->assertThrows(
+            fn () => DB::usingConnection('conflicts', fn () => $service->changeInvoiceStatus($invoice, $status)),
+            ValidationException::class,
+            'Invalid status action.',
+        );
+
+        $this->assertNotNull($postedDocumentId);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($postedDocumentId, $invoice->fresh()->document_id);
+        $service->changeInvoiceStatus($invoice->fresh(), 'approved');
+        $this->assertSame($postedDocumentId, $invoice->fresh()->document_id);
+        $this->assertSame($documentCount + 1, Document::count());
+        $this->assertEqualsWithDelta(63, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(63, $this->product->warehouseStocks()->sole()->quantity, 0.001);
+        $this->assertEqualsWithDelta(100, $this->product->fresh()->average_cost, 0.001);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_public_approval_observes_concurrent_approval_and_a_later_movement(bool $rest): void
+    {
+        $invoice = $this->sell([$this->productItem($this->product, 5, 150)], false)['invoice'];
+        $later = $this->sell([$this->productItem($this->product, 3, 150)], false)['invoice'];
+        $permissions = ['api.access', 'invoices.change-status', 'invoices.approve'];
+        foreach ($permissions as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $token = $this->user->createToken('Approver', $permissions)->plainTextToken;
+        if ($rest) {
+            config(['sanctum.guard' => []]);
+        }
+
+        $first = DB::connection();
+        $documentCount = Document::count();
+        $postedDocumentId = null;
+        DB::listen(function (QueryExecuted $query) use ($first, $invoice, $later, &$postedDocumentId): void {
+            if ($postedDocumentId !== null || $query->connectionName !== 'conflicts'
+                || ! preg_match('/\bfrom\s+`?invoices`?/i', $query->sql)
+                || ! in_array($invoice->id, $query->bindings)) {
+                return;
+            }
+
+            // The request has read the draft row; commit both movements before
+            // it can make its approval decision.
+            DB::usingConnection($first->getName(), function () use ($invoice, $later, &$postedDocumentId): void {
+                $service = app(InvoiceService::class);
+                $service->changeInvoiceStatus($invoice->fresh(), 'approved');
+                $postedDocumentId = $invoice->fresh()->document_id;
+                $service->changeInvoiceStatus($later->fresh(), 'approved');
+            });
+        });
+
+        $response = DB::usingConnection('conflicts', fn () => $rest
+            ? $this->withToken($token)->postJson(route('api.invoices.approve', [$this->fiscalYearId, $invoice->id]))
+            : $this->post(route('invoices.change-status', [$invoice, 'approved'])));
+
+        $this->assertNotNull($postedDocumentId);
+        if ($rest) {
+            $response->assertOk()->assertJsonPath('data.document_id', $postedDocumentId);
+        } else {
+            $response->assertSessionHas('success', 'Invoice approved successfully.');
+        }
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
+        $this->assertSame($postedDocumentId, $invoice->fresh()->document_id);
+        $this->assertSame(InvoiceStatus::APPROVED, $later->fresh()->status);
+        $this->assertSame($documentCount + 2, Document::count());
+        $this->assertEqualsWithDelta(60, $this->product->fresh()->quantity, 0.001);
+        $this->assertEqualsWithDelta(60, $this->product->warehouseStocks()->sole()->quantity, 0.001);
+    }
+
     #[TestWith([true])]
     #[TestWith([false])]
     public function test_mcp_approval_observes_an_overlapping_web_posting(bool $sameInvoice): void
@@ -334,6 +427,9 @@ class InvoiceVoidConflictLockTest extends TestCase
         $this->assertSame($postedDocumentId, $firstInvoice->fresh()->document_id);
         if ($laterMovement) {
             $response->assertUnprocessable()->assertJsonValidationErrors('invoice');
+            if (! $approveAtCreation) {
+                $response->assertJsonValidationErrors('status');
+            }
             $secondInvoice ??= Invoice::where('number', $this->nextInvoiceNumber)->where('invoice_type', $firstInvoice->invoice_type)->sole();
             $this->assertFalse($secondInvoice->fresh()->status->isApproved());
             $this->assertNull($secondInvoice->fresh()->document_id);

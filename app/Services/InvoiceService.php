@@ -1205,6 +1205,13 @@ class InvoiceService
                 return;
             }
 
+            if (in_array($status, ['ready_to_approve', 'rejected'], true)
+                && ($invoice->invoice_type !== InvoiceType::SELL
+                    || $invoice->document_id !== null
+                    || ! in_array($invoice->status, [InvoiceStatus::PRE_INVOICE, InvoiceStatus::READY_TO_APPROVE, InvoiceStatus::REJECTED], true))) {
+                throw ValidationException::withMessages(['invoice' => __('Invalid status action.')]);
+            }
+
             if (
                 $enforcesExternalReferenceUniqueness
                 && $invoice->invoice_type !== InvoiceType::VOID
@@ -1911,9 +1918,13 @@ class InvoiceService
 
     private static function evaluateStatusChange(Invoice $invoice, InvoiceStatus|string $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
     {
-        $productIds = self::getProductIdsFromInvoice($invoice);
-
         $nextStatus = $nextStatus instanceof InvoiceStatus ? $nextStatus : InvoiceStatus::fromName($nextStatus);
+
+        if ($nextStatus->isApproved() && $invoice->status->isApproved() && $invoice->document_id !== null) {
+            return new InvoiceStatusDecision;
+        }
+
+        $productIds = self::getProductIdsFromInvoice($invoice);
 
         if ($reversedConflictInvoiceIds === null && $invoice->isSentToMoadian() && ! $nextStatus->isApproved()) {
             $decision = new InvoiceStatusDecision;
