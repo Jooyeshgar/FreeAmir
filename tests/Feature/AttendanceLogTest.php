@@ -17,9 +17,11 @@ use App\Models\WorkSite;
 use App\Services\AttendanceLogImportService;
 use App\Services\AttendanceService;
 use Carbon\Carbon;
+use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class AttendanceLogTest extends TestCase
@@ -1992,5 +1994,54 @@ class AttendanceLogTest extends TestCase
         $monthly = app(AttendanceService::class)->calculateAndStore($this->employee->id, Carbon::parse('2026-02-07'), 28, 1404, 11);
         $this->assertSame(30, $monthly->auto_overtime);
         $this->assertSame(60, $monthly->paid_leave);
+    }
+
+    public function test_seeded_employee_role_can_only_view_own_attendance_logs(): void
+    {
+        $seeder = app(RolesAndPermissionsSeeder::class);
+        $seeder->seedPermissionsAndRoles();
+
+        // An installation seeded with the old wildcard grant must lose it on reseed.
+        $role = Role::findByName(__('Employee'), 'web');
+        $role->givePermissionTo('attendance.attendance-logs.*');
+        $seeder->seedPermissionsAndRoles();
+
+        $user = User::factory()->create();
+        FiscalYear::find($this->fiscalYearId)->users()->attach($user);
+        $user->assignRole($role);
+        $this->employee->update(['user_id' => $user->id]);
+        $this->actingAs($user);
+
+        $ownLog = $this->makeAttendanceLog();
+        $otherLog = $this->makeAttendanceLog([
+            'employee_id' => Employee::factory()->create([
+                'fiscal_year_id' => $this->fiscalYearId,
+                'work_site_id' => $this->employee->work_site_id,
+            ])->id,
+        ]);
+
+        $this->get(route('attendance.attendance-logs.show', $ownLog))->assertOk();
+        $this->get(route('attendance.attendance-logs.show', $otherLog))->assertForbidden();
+        $this->get(route('attendance.attendance-logs.index'))->assertForbidden();
+        $this->post(route('attendance.attendance-logs.store'), $this->validPayload())->assertForbidden();
+        $this->put(route('attendance.attendance-logs.update', $otherLog), $this->validPayload())->assertForbidden();
+        $this->delete(route('attendance.attendance-logs.destroy', $otherLog))->assertForbidden();
+        $this->post(route('attendance.attendance-logs.recalculate', $otherLog))->assertForbidden();
+        $this->get(route('attendance.attendance-logs.import'))->assertForbidden();
+        $this->get(route('attendance.attendance-logs.bulk-create'))->assertForbidden();
+    }
+
+    public function test_migration_limits_an_existing_employee_role_without_touching_other_roles(): void
+    {
+        Permission::firstOrCreate(['name' => 'attendance.attendance-logs.*']);
+        $employeeRole = Role::create(['name' => 'کارمند']);
+        $managerRole = Role::create(['name' => 'مدیر']);
+        $employeeRole->givePermissionTo('attendance.attendance-logs.*');
+        $managerRole->givePermissionTo('attendance.attendance-logs.*');
+
+        (require database_path('migrations/2026_12_22_000000_limit_employee_attendance_log_permission.php'))->up();
+
+        $this->assertSame(['attendance.attendance-logs.show'], $employeeRole->fresh()->permissions->pluck('name')->all());
+        $this->assertSame(['attendance.attendance-logs.*'], $managerRole->fresh()->permissions->pluck('name')->all());
     }
 }
