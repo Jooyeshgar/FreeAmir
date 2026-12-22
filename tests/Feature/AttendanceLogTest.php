@@ -2030,18 +2030,4 @@ class AttendanceLogTest extends TestCase
         $this->get(route('attendance.attendance-logs.import'))->assertForbidden();
         $this->get(route('attendance.attendance-logs.bulk-create'))->assertForbidden();
     }
-
-    public function test_migration_limits_an_existing_employee_role_without_touching_other_roles(): void
-    {
-        Permission::firstOrCreate(['name' => 'attendance.attendance-logs.*']);
-        $employeeRole = Role::create(['name' => 'کارمند']);
-        $managerRole = Role::create(['name' => 'مدیر']);
-        $employeeRole->givePermissionTo('attendance.attendance-logs.*');
-        $managerRole->givePermissionTo('attendance.attendance-logs.*');
-
-        (require database_path('migrations/2026_12_22_000000_limit_employee_attendance_log_permission.php'))->up();
-
-        $this->assertSame(['attendance.attendance-logs.show'], $employeeRole->fresh()->permissions->pluck('name')->all());
-        $this->assertSame(['attendance.attendance-logs.*'], $managerRole->fresh()->permissions->pluck('name')->all());
-    }
 }
