@@ -40,25 +40,36 @@ class SelectBoxTest extends TestCase
         $process->setInput($script.<<<'JS'
 
             const block = (type, ids) => ({
+                type,
                 id: 'group_' + type,
                 headerGroup: type,
                 options: { 7: ids.map(id => ({ type, id, groupId: 7, groupName: 'لبنیات', text: type + id })) },
             });
-            const select = searchSelect({ url: '/search', options: [block('product', [1, 2])] });
+
             global.fetch = async () => ({
                 json: async () => [block('product', [1, 31]), block('service', [1])],
             });
 
-            (async () => {
+            async function search(options) {
+                const select = searchSelect({ url: '/search', options });
                 select.search = 'لبنیات';
                 await select.handleSearch();
-                const keys = select.filteredOptions.flatMap(block => block.options[7].map(item => item.type + item.id));
-                console.log(JSON.stringify(keys.sort()));
-            })();
+                return select.filteredOptions.flatMap(block => block.options[7].map(item => item.type + item.id)).sort();
+            }
+
+            Promise.all([
+                search([block('product', [1, 2])]),
+                search([block('service', [])]),
+                search([block('product', [1, 2]), block('service', [])]),
+            ]).then(results => console.log(JSON.stringify(results)));
             JS);
         $process->mustRun();
 
-        $this->assertSame(['product1', 'product2', 'product31', 'service1'], json_decode($process->getOutput(), true));
+        $this->assertSame([
+            ['product1', 'product2', 'product31'],
+            ['service1'],
+            ['product1', 'product2', 'product31', 'service1'],
+        ], json_decode($process->getOutput(), true));
     }
 
     public function test_initial_and_remote_groups_match_in_both_languages(): void
@@ -72,6 +83,7 @@ class SelectBoxTest extends TestCase
             foreach (['fa' => ['product' => 'کالاها', 'service' => 'خدمات'], 'en' => ['product' => 'Products', 'service' => 'Services']] as $locale => $labels) {
                 app()->setLocale($locale);
                 $select = new SelectBox(options: [['headerGroup' => $type, 'options' => [$member, $other]]]);
+                $this->assertSame($type, $select->finalLocalOptions[0]['type']);
                 $initial = (array) $select->finalLocalOptions[0]['options'];
                 $this->assertSame('لبنیات', $initial[$group->id][0]['groupName']);
                 $this->assertSame($labels[$type], $initial[0][0]['groupName']);

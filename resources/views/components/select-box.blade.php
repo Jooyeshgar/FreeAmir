@@ -98,6 +98,8 @@
             selectableGroups,
             disabled
         }) {
+            const allowedTypes = new Set(options.map(block => block.type));
+
             return {
                 open: false,
                 search: '',
@@ -261,6 +263,7 @@
                             const groupMatch = items[0].groupName.toLowerCase().includes(query);
 
                             for (const item of items) {
+                                if (!allowedTypes.has(item.type)) continue;
                                 if (!groupMatch && !item.text.toLowerCase().includes(query)) continue;
                                 const key = `${item.type}-${item.id}`;
                                 if (seen.has(key)) continue;

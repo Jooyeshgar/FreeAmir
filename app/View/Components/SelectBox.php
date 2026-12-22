@@ -63,6 +63,7 @@ class SelectBox extends Component
             $type = $option['headerGroup'] ?? '';
             $finalLocalOptions[] = [
                 'id' => 'local_'.$index,
+                'type' => $type,
                 'headerGroup' => $this->headerLabel ?? SelectOptionService::header($type),
                 'options' => SelectOptionService::grouped($option['options'] ?? [], $type),
             ];
