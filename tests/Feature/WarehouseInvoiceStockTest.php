@@ -528,6 +528,36 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 6);
     }
 
+    public function test_return_buy_reference_search_stays_within_the_filtered_purchases(): void
+    {
+        $this->withoutVite();
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.create'));
+        $service = Service::factory()->create();
+        $purchases = [];
+        foreach ([$this->product, $service] as $index => $item) {
+            $invoice = Invoice::factory()->make([
+                'invoice_type' => InvoiceType::BUY,
+                'status' => InvoiceStatus::APPROVED,
+                'number' => 7100 + $index,
+                'customer_id' => $this->customer->id,
+            ]);
+            $invoice->save();
+            $purchases[] = $invoice->id;
+            InvoiceItem::factory()->create([
+                'invoice_id' => $invoice->id,
+                'itemable_type' => $item::class,
+                'itemable_id' => $item->id,
+            ]);
+        }
+
+        foreach ([[], ['service_buy' => '1']] as $index => $params) {
+            $this->get(route('invoices.create', ['invoice_type' => 'return_buy'] + $params))
+                ->assertOk()
+                ->assertViewHas('returnInvoices', fn ($options) => array_column($options, 'id') === [$purchases[$index]])
+                ->assertDontSee(route('invoices.search', ['invoice_type' => 'return_buy']), false);
+        }
+    }
+
     public function test_service_purchases_and_returns_can_be_created_and_edited_without_a_warehouse(): void
     {
         $this->withoutVite();

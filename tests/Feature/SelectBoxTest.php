@@ -79,6 +79,24 @@ class SelectBoxTest extends TestCase
         ], $results);
     }
 
+    public function test_group_search_highlights_an_open_parenthesis_literally(): void
+    {
+        $results = $this->runSelector(<<<'JS'
+            const options = [{ type: 'product', options: {
+                1: [{ type: 'product', id: 1, groupName: 'لبنیات (تازه)', text: 'شیر' }],
+                2: [{ type: 'product', id: 2, groupName: 'کالاها', text: 'نان' }],
+            }}];
+            const select = searchSelect({ options });
+            select.search = 'لبنیات (';
+            select.handleSearch().then(() => console.log(JSON.stringify(
+                Object.values(select.filteredOptions[0].options).flat()
+            )));
+            JS);
+
+        $this->assertSame(['شیر'], array_column($results, 'text'));
+        $this->assertStringContainsString('>لبنیات (</span>', $results[0]['groupNameHighlighted']);
+    }
+
     public function test_keyboard_selects_service_when_product_shares_its_id(): void
     {
         $selection = $this->runSelector(<<<'JS'
