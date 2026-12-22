@@ -69,7 +69,7 @@
             <tr>
                 <td class="contractSection" width="33%">
                     شماره ملی: {{ localizeNumber($company?->national_code ?? '') }}<br />
-                    شماره تلفن: <bdo dir="ltr">{{ $invoice->customer->mobile ? localizeNumber($invoice->customer->mobile) : ($invoice->customer->phone ? localizeNumber($invoice->customer->phone) : '') }}</bdo>
+                    شماره تلفن: <bdo dir="ltr">{{ localizeNumber($company?->phone_number ?? '') }}</bdo>
                 </td>
                 <td class="contractSection" width="30%">
                     شماره اقتصادی: {{ localizeNumber($company?->economical_code ?? '') }}<br />
@@ -100,7 +100,7 @@
                     شماره ملی:
                     {{ isset($invoice->customer->personal_code) ? localizeNumber($invoice->customer->personal_code) : '' }}<br />
                     شماره تلفن: <bdo
-                        dir="ltr">{{ isset($invoice->customer->phone) ? localizeNumber($invoice->customer->phone) : '' }}</bdo>
+                        dir="ltr">{{ localizeNumber($invoice->customer->phone ?: ($invoice->customer->mobile ?? '')) }}</bdo>
                 </td>
                 <td class="contractSection">
                     شماره اقتصادی:
