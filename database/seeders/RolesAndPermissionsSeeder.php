@@ -108,6 +108,8 @@ class RolesAndPermissionsSeeder extends Seeder
         return [
             ...array_map(fn (string $resource) => $resource.'.*', $resources),
             ...self::INVOICE_PAYMENT_PERMISSIONS,
+            // Exact action for the Employee role, which must not receive the resource wildcard.
+            'attendance.attendance-logs.show',
             'home',
             'access-super-admin-panel',
             'api.*',
@@ -192,7 +194,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     ->where('name', 'LIKE', 'employee-portal.%')
                     ->orWhere('name', '=', 'change-company')
                     ->orWhereIn('name', ['home', 'home.*'])
-                    ->orWhere('name', '=', 'attendance.attendance-logs.*'))
+                    ->orWhere('name', '=', 'attendance.attendance-logs.show'))
         );
     }
 
