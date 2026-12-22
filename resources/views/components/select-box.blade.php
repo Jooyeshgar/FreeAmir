@@ -69,9 +69,8 @@
                             <template x-for="opt in groupItems" :key="opt.id + '-' + opt.groupId">
                                 <li @click="selectOption(opt)"
                                     :class="{
-                                        'bg-primary text-primary-content': selectedValue == opt
-                                            .id,
-                                        'bg-base-200': focusedOptionId === opt.id
+                                        'bg-primary text-primary-content': selectedValue === optionKey(opt),
+                                        'bg-base-200': focusedOptionKey === optionKey(opt)
                                     }"
                                     class="px-6 py-2 cursor-pointer hover:bg-base-200 rounded-btn transition-colors text-sm">
                                     <span x-html="opt.highlighted ? opt.highlighted : opt.text"></span>
@@ -107,7 +106,7 @@
                 filteredOptions: options,
                 selectedValue: '',
                 selectedLabel: '',
-                focusedOptionId: null,
+                focusedOptionKey: null,
                 isLoading: false,
                 emptyText: 'نتیجه‌ای یافت نشد',
                 placeholder,
@@ -221,7 +220,7 @@
 
                 close() {
                     this.open = false;
-                    this.focusedOptionId = null;
+                    this.focusedOptionKey = null;
                 },
 
                 async handleSearch() {
@@ -253,6 +252,10 @@
                     }
                 },
 
+                optionKey(item) {
+                    return `${item.type}-${item.id}`;
+                },
+
                 matchingOptions(blocks, query) {
                     const results = new Map();
                     const seen = new Set();
@@ -265,7 +268,7 @@
                             for (const item of items) {
                                 if (!allowedTypes.has(item.type)) continue;
                                 if (!groupMatch && !item.text.toLowerCase().includes(query)) continue;
-                                const key = `${item.type}-${item.id}`;
+                                const key = this.optionKey(item);
                                 if (seen.has(key)) continue;
                                 seen.add(key);
 
@@ -293,10 +296,9 @@
 
                 selectOption(opt) {
                     // Keep selectedValue format consistent with parent
-                    const compositeId = `${opt.type}-${opt.id}`;
-                    this.selectedValue = compositeId;
+                    this.selectedValue = this.optionKey(opt);
                     this.selectedLabel = opt.text;
-                    this.open = false;
+                    this.close();
                     this.isLoading = false;
                     this.search = '';
                     this.filteredOptions = this.initialOptions;
@@ -319,23 +321,22 @@
 
                     if (!all.length) return;
 
-                    let idx = all.findIndex(o => o.id === this.focusedOptionId);
+                    const idx = all.findIndex(o => this.optionKey(o) === this.focusedOptionKey);
 
                     switch (e.key) {
                         case 'ArrowDown':
                             e.preventDefault();
-                            this.focusedOptionId = all[(idx + 1) % all.length].id;
+                            this.focusedOptionKey = this.optionKey(all[(idx + 1) % all.length]);
                             break;
 
                         case 'ArrowUp':
                             e.preventDefault();
-                            this.focusedOptionId = all[(idx - 1 + all.length) % all.length].id;
+                            this.focusedOptionKey = this.optionKey(all[(idx - 1 + all.length) % all.length]);
                             break;
 
                         case 'Enter':
                             e.preventDefault();
-                            if (this.focusedOptionId !== null)
-                                this.selectOption(all.find(o => o.id === this.focusedOptionId));
+                            if (idx !== -1) this.selectOption(all[idx]);
                             break;
 
                         case 'Escape':
