@@ -37,7 +37,8 @@
                 },
             }">
                 <span class="text-gray-500">{{ __('Returned Invoice') }}</span>
-                <x-select-box url="{{ route('invoices.search', ['invoice_type' => 'return_buy']) }}" :options="[['headerGroup' => 'invoice', 'options' => $returnedInvoiceOptions]]"
+                {{-- All eligible purchases are loaded here. The general search also returns the other purchase type. --}}
+                <x-select-box :options="[['headerGroup' => 'invoice', 'options' => $returnedInvoiceOptions]]"
                     id="returned-invoice-select"
                     x-model="selectedValue" x-init="if (includeLastYearsInvoices) {
                         selectedValue = 'invoice-lastYearsInvoices';

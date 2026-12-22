@@ -290,7 +290,8 @@
                 },
 
                 highlight(text, query) {
-                    const regex = new RegExp(`(${query})`, 'ig');
+                    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    const regex = new RegExp(`(${literal})`, 'ig');
                     return text.replace(regex, '<span class="bg-yellow-200 dark:bg-blue-500">$1</span>');
                 },
 
