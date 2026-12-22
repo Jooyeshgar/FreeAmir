@@ -145,6 +145,46 @@ class AttendanceServiceCalculationTest extends TestCase
         $this->assertSame(0, $columns['auto_overtime']);
     }
 
+    public static function hourlyLeaveFromShiftStartCases(): array
+    {
+        return [
+            'leave until 11:24' => ['11:24:00', '16:34:00', 234, 310, 64],
+            'leave until 10:28' => ['10:28:00', '16:43:00', 178, 375, 73],
+        ];
+    }
+
+    #[DataProvider('hourlyLeaveFromShiftStartCases')]
+    public function test_hourly_leave_from_shift_start_counts_only_late_exit_as_auto_overtime(
+        string $entryTime, string $exitTime, int $leaveMinutes, int $workedMinutes, int $autoOvertime
+    ): void {
+        $shift = $this->makeShift([
+            'start_time' => '07:30:00', 'end_time' => '15:30:00',
+            'float' => 60, 'max_auto_overtime' => 120,
+        ]);
+        $employee = $this->makeEmployee($shift);
+        PersonnelRequest::factory()->approved()->create([
+            'fiscal_year_id' => $this->fiscalYear->id,
+            'employee_id' => $employee->id,
+            'request_type' => PersonnelRequestType::LEAVE_HOURLY,
+            'start_date' => '2025-03-03 07:30:00',
+            'end_date' => '2025-03-03 '.$entryTime,
+        ]);
+        $log = $this->insertLog($employee, '2025-03-03', [
+            'entry_time' => $entryTime,
+            'exit_time' => $exitTime,
+            'auto_overtime' => 120,
+        ], false);
+
+        $log = $this->service->recalculateLog($log);
+
+        $this->assertSame($leaveMinutes, $log->paid_leave);
+        $this->assertSame($workedMinutes, $log->worked);
+        $this->assertSame(0, $log->delay);
+        $this->assertSame(0, $log->early_leave);
+        $this->assertSame(0, $log->overtime);
+        $this->assertSame($autoOvertime, $log->auto_overtime);
+    }
+
     public function test_compute_log_columns_with_hourly_leave_around_float_cutoff_before_cutoff_with_float_made_up(): void
     {
         $this->computeLogColumnsWithHourlyLeaveAroundFloatCutoff('08:29:00', '16:29:00', 0, 0, 0);
