@@ -1300,9 +1300,9 @@ class AttendanceService
             // The same offset must extend the shift end so float is not counted as overtime.
             $endExtension = min($uncoveredBeforeCoverage, $float);
             $adjustedEnd = $shiftEnd->copy()->addMinutes($endExtension);
-        } elseif ($coverageEnd !== null && $coverageEnd->greaterThanOrEqualTo($entry)) {
-            // Coverage fills the complete entry gap. Keep the scheduled shift end so any late exit,
-            // plus attendance that overlaps the end of coverage, remains automatic overtime.
+        } elseif ($uncoveredEntryGap === 0) {
+            // Coverage fills the entry gap to minute precision. Keep the scheduled shift end
+            // even when a device records a few seconds after the approved coverage ends.
             $arrivalDelay = max(0, (int) $shiftStart->diffInMinutes($entry, false));
             $adjustedEnd = $shiftEnd;
         } elseif ($uncoveredEntryGap !== null && $uncoveredEntryGap <= $float) {

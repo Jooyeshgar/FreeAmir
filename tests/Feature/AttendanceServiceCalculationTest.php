@@ -148,14 +148,16 @@ class AttendanceServiceCalculationTest extends TestCase
     public static function hourlyLeaveFromShiftStartCases(): array
     {
         return [
-            'leave until 11:24' => ['11:24:00', '16:34:00', 234, 310, 64],
-            'leave until 10:28' => ['10:28:00', '16:43:00', 178, 375, 73],
+            'leave until 11:24' => ['11:24:00', '11:24:00', '16:34:00', 234, 310, 64],
+            'leave until 10:28' => ['10:28:00', '10:28:00', '16:43:00', 178, 375, 73],
+            'check-in one second after 11:24' => ['11:24:00', '11:24:01', '16:34:01', 234, 310, 64],
+            'check-in 59 seconds after 10:28' => ['10:28:00', '10:28:59', '16:43:59', 178, 375, 73],
         ];
     }
 
     #[DataProvider('hourlyLeaveFromShiftStartCases')]
     public function test_hourly_leave_from_shift_start_counts_only_late_exit_as_auto_overtime(
-        string $entryTime, string $exitTime, int $leaveMinutes, int $workedMinutes, int $autoOvertime
+        string $leaveEnd, string $entryTime, string $exitTime, int $leaveMinutes, int $workedMinutes, int $autoOvertime
     ): void {
         $shift = $this->makeShift([
             'start_time' => '07:30:00', 'end_time' => '15:30:00',
@@ -167,7 +169,7 @@ class AttendanceServiceCalculationTest extends TestCase
             'employee_id' => $employee->id,
             'request_type' => PersonnelRequestType::LEAVE_HOURLY,
             'start_date' => '2025-03-03 07:30:00',
-            'end_date' => '2025-03-03 '.$entryTime,
+            'end_date' => '2025-03-03 '.$leaveEnd,
         ]);
         $log = $this->insertLog($employee, '2025-03-03', [
             'entry_time' => $entryTime,
