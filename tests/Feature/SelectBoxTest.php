@@ -27,7 +27,7 @@ class SelectBoxTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_group_search_merges_remote_members_even_when_a_local_member_matches(): void
+    private function runSelector(string $scenario): array
     {
         $node = (new ExecutableFinder)->find('node');
         if (! $node) {
@@ -37,7 +37,15 @@ class SelectBoxTest extends TestCase
         $blade = file_get_contents(resource_path('views/components/select-box.blade.php'));
         $script = str($blade)->after('<script>')->before('</script>');
         $process = new Process([$node]);
-        $process->setInput($script.<<<'JS'
+        $process->setInput($script.$scenario);
+        $process->mustRun();
+
+        return json_decode($process->getOutput(), true);
+    }
+
+    public function test_group_search_merges_remote_members_even_when_a_local_member_matches(): void
+    {
+        $results = $this->runSelector(<<<'JS'
 
             const block = (type, ids) => ({
                 type,
@@ -63,13 +71,50 @@ class SelectBoxTest extends TestCase
                 search([block('product', [1, 2]), block('service', [])]),
             ]).then(results => console.log(JSON.stringify(results)));
             JS);
-        $process->mustRun();
 
         $this->assertSame([
             ['product1', 'product2', 'product31'],
             ['service1'],
             ['product1', 'product2', 'product31', 'service1'],
-        ], json_decode($process->getOutput(), true));
+        ], $results);
+    }
+
+    public function test_keyboard_selects_service_when_product_shares_its_id(): void
+    {
+        $selection = $this->runSelector(<<<'JS'
+            const options = ['product', 'service'].map(type => ({
+                type, options: { 7: [{ type, id: 1, groupName: 'لبنیات', text: type }] },
+            }));
+            const select = searchSelect({ options });
+            select.open = true;
+            select.$dispatch = (event, item) => console.log(JSON.stringify([event, item.type, item.id]));
+            for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+                select.onKeydown({ key, preventDefault() {} });
+            }
+            JS);
+
+        $this->assertSame(['selected', 'service', 1], $selection);
+    }
+
+    public function test_product_group_matches_survive_a_full_page_of_name_matches(): void
+    {
+        config(['active-fiscal-year-id' => FiscalYear::factory()->create()->id]);
+        $group = ProductGroup::factory()->create(['name' => 'Dairy']);
+        for ($i = 0; $i < 30; $i++) {
+            Product::factory()->create(['name' => "A Dairy $i", 'group' => null]);
+        }
+        $milk = Product::factory()->create(['name' => 'Z Milk', 'group' => $group->id]);
+
+        $request = Request::create('/', 'GET', ['q' => 'Dairy']);
+        foreach ([WarehouseController::class, InventoryAdjustmentController::class] as $controller) {
+            $groups = app($controller)->searchProducts($request)->getData(true)[0]['options'];
+            $this->assertCount(30, $groups[0]);
+            $this->assertArrayHasKey($group->id, $groups, $controller);
+            $this->assertSame([$milk->id], array_column($groups[$group->id], 'id'));
+            if ($controller === InventoryAdjustmentController::class) {
+                $this->assertArrayHasKey('prices', $groups[$group->id][0]);
+            }
+        }
     }
 
     public function test_initial_and_remote_groups_match_in_both_languages(): void

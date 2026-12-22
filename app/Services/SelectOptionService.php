@@ -93,11 +93,8 @@ class SelectOptionService
 
     public static function searchProducts(string $query, ?callable $extra = null): array
     {
-        $pattern = "%{$query}%";
-        $products = Product::with('productGroup')
-            ->where(fn ($items) => $items->where('name', 'like', $pattern)
-                ->orWhereHas('productGroup', fn ($groups) => $groups->where('name', 'like', $pattern)))
-            ->orderBy('name')->limit(30)->get();
+        $products = self::matchingGroups(Product::orderBy('name')->limit(30), 'productGroup', $query)
+            ->sortBy('name');
 
         return self::block($products, 'product', 'products', $extra);
     }
