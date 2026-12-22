@@ -210,16 +210,9 @@
                         <label class="sr-only">{{ __('Product/Service') }}</label>
 
                         @php
-                            $options = [
-                                [
-                                    'headerGroup' => 'product',
-                                    'options' => $isReturnServiceBuy ? [] : $products,
-                                ],
-                                [
-                                    'headerGroup' => 'service',
-                                    'options' => $isReturnServiceBuy ? $services : [],
-                                ],
-                            ];
+                            $options = $isReturnServiceBuy
+                                ? [['headerGroup' => 'service', 'options' => $services]]
+                                : [['headerGroup' => 'product', 'options' => $products]];
                         @endphp
 
                         <x-select-box url="{{ route('invoices.search-product-service') }}" :options="$options"
