@@ -1925,6 +1925,31 @@ class ChequeManagementTest extends TestCase
         $this->get(route('cheques.show', $cheque))->assertOk()->assertSee('id="cheque_fee_fee"', false);
     }
 
+    public function test_action_bar_opens_the_next_operation_and_reopens_the_one_that_failed(): void
+    {
+        $this->app->setLocale('en');
+        $this->withoutMiddleware(CheckPermission::class);
+        $this->user->givePermissionTo(Permission::findOrCreate('cheques.transition'));
+        $cheque = $this->receivedCheque();
+
+        $html = $this->get(route('cheques.show', $cheque))->assertOk()
+            ->assertSee(route('cheques.destroy', $cheque), false)
+            ->assertDontSee('$el.showModal()', false)->getContent();
+        $this->assertMatchesRegularExpression('/btn-primary"\s+onclick="document\.getElementById\(\'cheque_deposit_modal\'\)/', $html);
+        foreach (['deposit', 'endorse', 'return', 'fee'] as $action) {
+            $this->assertSame(1, substr_count($html, "getElementById('cheque_{$action}_modal')"), $action);
+            $this->assertStringContainsString('<dialog id="cheque_'.$action.'_modal"', $html);
+        }
+
+        $this->from(route('cheques.show', $cheque))->followingRedirects()
+            ->post(route('cheques.transition', [$cheque, 'fee']), ['fee_action' => 'fee', 'bank_service_fee' => '0'])
+            ->assertOk()->assertSeeInOrder(['id="cheque_fee_modal"', '$el.showModal()', 'role="alert"', 'greater than zero'], false);
+
+        $this->withSession(['locale' => 'fa'])->from(route('cheques.show', $cheque))->followingRedirects()
+            ->post(route('cheques.transition', [$cheque, 'fee']), ['fee_action' => 'fee', 'bank_service_fee' => '1', 'date' => '1405/02/03', 'description' => str_repeat('a', 1001)])
+            ->assertOk()->assertSeeInOrder(['id="cheque_fee_modal"', '$el.showModal()', 'value="1405/02/03"'], false);
+    }
+
     public function test_fee_rejects_customer_subject_from_another_fiscal_year_of_the_same_company(): void
     {
         $this->feeSubject();

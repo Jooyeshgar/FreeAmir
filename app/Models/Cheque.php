@@ -77,6 +77,7 @@ class Cheque extends Model
         return $this->hasMany(Payment::class);
     }
 
+    /** Allowed operations for the current status; the first one is offered as the cheque's next step. */
     public function availableActions(): array
     {
         if ($this->purpose === ChequeType::GUARANTEE) {

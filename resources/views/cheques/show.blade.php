@@ -60,38 +60,6 @@
                                     class="text-xs font-normal text-base-content/40">{{ config('amir.currency') ?? __('Rial') }}</span>
                             </span>
                         </div>
-
-                        @can('cheques.edit')
-                            <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-primary btn-sm gap-1.5" href="{{ route('cheques.edit', $cheque) }}">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
-                                    viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                        d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L8.582 18.07a4.5 4.5 0 0 1-1.897 1.13L3 20.25l1.05-3.685a4.5 4.5 0 0 1 1.13-1.897l11.682-11.681Z" />
-                                </svg>
-                                {{ __('Edit') }}
-                            </x-closed-year-action-link>
-                        @endcan
-                        <form method="POST" action="{{ route('cheques.destroy', $cheque) }}">
-                            @csrf
-                            @method('DELETE')
-                            <button class="btn btn-error btn-outline btn-sm gap-1.5"
-                                onclick="return confirm('{{ __('Delete this cheque and all of its accounting entries and payments?') }}')" @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
-                                    viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                        d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21L18.16 19.673A2.25 2.25 0 0 1 15.916 21H8.084a2.25 2.25 0 0 1-2.244-1.827L4.772 5.79m14.456 0H4.772m10.978 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916" />
-                                </svg>
-                                {{ __('Delete') }}
-                            </button>
-                        </form>
-                        <a class="btn btn-ghost btn-sm gap-1.5" href="{{ route('cheques.index') }}">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rtl:rotate-180" fill="none"
-                                viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="m15 19-7-7 7-7" />
-                            </svg>
-                            {{ __('Back') }}
-                        </a>
                     </div>
                 </div>
             </div>
@@ -149,76 +117,6 @@
                 </div>
             </div>
         </div>
-
-        @can('cheques.transition')
-            {{-- Lifecycle Actions --}}
-            <div class="card border border-base-200 bg-base-100 shadow-sm">
-                <div class="card-body p-5 sm:p-6">
-                    <div class="mb-1 flex items-center gap-2">
-                        <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
-                                viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                            </svg>
-                        </div>
-                        <h2 class="font-bold text-base-content">{{ __('Actions') }}</h2>
-                    </div>
-
-                    <div class="grid gap-4 lg:grid-cols-2">
-                        @foreach ([...$cheque->availableActions(), 'fee'] as $action)
-                            <form method="POST" action="{{ route('cheques.transition', [$cheque, $action]) }}"
-                                class="rounded-xl border border-base-200 bg-base-200/25 p-4 transition hover:border-primary/25 hover:shadow-sm
-                                    [&_.input]:h-10 [&_.input]:min-h-10 [&_.input]:max-h-10">
-                                @csrf
-                                <input type="hidden" name="fee_action" value="{{ $action }}">
-                                <h3 class="mb-3 font-bold">{{ $actionLabels[$action] }}</h3>
-                                @if ($action === 'deposit')
-                                    <select name="bank_account_id" class="select select-sm w-full border-slate-400"
-                                        required>
-                                        <option value="">{{ __('Destination bank account') }}</option>
-                                        @foreach ($bankAccounts as $account)
-                                            <option value="{{ $account->id }}">{{ $account->name }}</option>
-                                        @endforeach
-                                    </select>
-                                @elseif($action === 'endorse')
-                                    <div x-data="{
-                                        selectedId: @js($selectedSubject?->id),
-                                        selectedName: @js($selectedSubject?->name ?? ''),
-                                        selectedCode: @js($selectedSubject?->code ?? ''),
-                                    }">
-                                        <x-subject-select :subjects="$subjects"
-                                            placeholder="{{ __('Destination Subject') }}"
-                                            @selected="
-                                                selectedId = $event.detail.id;
-                                                selectedName = $event.detail.name;
-                                                selectedCode = $event.detail.code;
-                                            " />
-                                        <x-input name="subject_id" x-bind:value="selectedId" hidden />
-                                    </div>
-                                @endif
-                                <div class="mt-3 grid gap-2 sm:grid-cols-2" x-data="{ chequeFee: @js((string) old('bank_service_fee', 0)) }">
-                                    <x-date-picker name="date" :id="'date_' . $action" :value="toEnglish(formatDate(now()))"
-                                        title="{{ __('date') }}" :placeholder="__('Action date')" />
-                                    <x-text-input title="{{ __('Bank service fee') }}" input_name="bank_service_fee" :id_input="'cheque_' . $action . '_fee'" input_class="locale-number" :input_value="old('bank_service_fee', 0)"
-                                        inputmode="decimal" x-model="chequeFee" @input="chequeFee = $store.utils.cleanupNumber($event.target.value)" label_text_class="text-sm text-gray-500"
-                                        x-effect="$el.value = $store.utils.convertToFarsi($store.utils.formatNumber(chequeFee))" />
-                                </div>
-                                <div class="mt-3">
-                                    <x-text-input input_name="description" :input_value="old('description')" placeholder="{{ __('Note') }}" />
-                                </div>
-                                <div class="mt-3 flex justify-end">
-                                    <button class="btn btn-primary btn-sm"
-                                        onclick="return confirm('{{ __('Continue with this action?') }}')" @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">
-                                        {{ $actionLabels[$action] }}
-                                    </button>
-                                </div>
-                            </form>
-                        @endforeach
-                    </div>
-                </div>
-            </div>
-        @endcan
 
         {{-- History --}}
         <div class="card border border-base-200 bg-base-100 shadow-sm">
@@ -295,5 +193,11 @@
                 </div>
             </div>
         </div>
+
+        @include('cheques._actions')
     </div>
+
+    @can('cheques.transition')
+        @include('cheques._transition-modals')
+    @endcan
 </x-app-layout>

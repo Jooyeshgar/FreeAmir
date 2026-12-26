@@ -82,6 +82,7 @@ class ChequeController extends Controller
                 Subject::orderBy('code')->get(['id', 'name', 'code', 'parent_id']),
             ),
             'actionLabels' => $actionLabels,
+            'operations' => [...$cheque->availableActions(), 'fee'],
             'selectedSubject' => Subject::find(old('subject_id')),
             'endorsedSubject' => $cheque->histories->firstWhere('to_status', ChequeType::ENDORSED)?->payment?->settlementSubjectRelation,
         ])->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);

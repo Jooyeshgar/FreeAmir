@@ -1,5 +1,5 @@
-{{-- One row of an action menu: a link (`href`), a POST form (`action`), a plain button, or a disabled button explaining why. --}}
-@props(['href' => null, 'action' => null, 'disabledReason' => null, 'danger' => false, 'formClass' => ''])
+{{-- One row of an action menu: a link (`href`), a form (`action`, with optional `method` and `confirm`), a plain button, or a disabled button explaining why. --}}
+@props(['href' => null, 'action' => null, 'disabledReason' => null, 'danger' => false, 'formClass' => '', 'method' => null, 'confirm' => null])
 
 @php
     $itemClass = 'flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-start text-sm font-medium transition-colors hover:bg-base-200 ' . ($danger ? 'text-error' : '');
@@ -13,8 +13,11 @@
     @elseif ($href)
         <a href="{{ $href }}" {{ $attributes->class($itemClass) }}>{{ $slot }}</a>
     @elseif ($action)
-        <form action="{{ $action }}" method="POST" class="{{ $formClass }}">
+        <form action="{{ $action }}" method="POST" class="{{ $formClass }}" @if ($confirm) onsubmit="return confirm(@js($confirm))" @endif>
             @csrf
+            @if ($method)
+                @method($method)
+            @endif
             <button type="submit" {{ $attributes->class($itemClass) }}>{{ $slot }}</button>
         </form>
     @else
