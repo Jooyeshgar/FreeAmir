@@ -310,10 +310,12 @@ class InventoryAdjustmentTest extends TestCase
 
         $response->assertSee('dir="rtl" class="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto', false)
             ->assertSee('flex shrink-0 flex-nowrap items-center gap-2 ms-auto', false)
+            ->assertSee(route('inventory_adjustment.unapprove', $adjustment))
+            ->assertDontSee(route('invoices.approve', $adjustment->invoice))
             ->assertDontSee('lg:btn-md', false);
         $actions = str($response->getContent())->after('id="adjustment-actions"')->before('</section>');
         preg_match_all('/class="(btn btn-sm [^"]+)"/', (string) $actions, $matches);
-        $this->assertGreaterThanOrEqual(5, count($matches[1]));
+        $this->assertCount(4, $matches[1]);
         foreach ($matches[1] as $classes) {
             $this->assertStringContainsString('w-auto shrink-0 whitespace-nowrap', $classes);
         }

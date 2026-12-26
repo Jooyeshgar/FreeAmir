@@ -201,14 +201,13 @@
                         $locked = $fiscalYearClosed || $posted || $invoice->inventoryAdjustments->contains(fn ($line) => $line->approved_at !== null);
                         $ability = $posted ? 'inventory_adjustment.unapprove' : 'inventory_adjustment.approve';
                         $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory_adjustment.*']);
-                        $canDeactivate = $invoice->status->isApproved() && auth()->user()->can('inventory_adjustment.*');
                         $label = $posted ? __('Unapprove') : ($invoice->status->isApprovedInactive() ? __('Activate') : __('Approve'));
                         $statusColor = $posted ? 'btn-warning' : 'btn-success';
                         $statusTip = $changeStatusValidation->toText();
                         $warning = $changeStatusValidation->hasWarning();
                     @endphp
 
-                    @if ($canChangeAdjustment || $canDeactivate)
+                    @if ($canChangeAdjustment)
                         @if ($fiscalYearClosed)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
                                 <button type="button" class="{{ $actionClass }} btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
@@ -225,34 +224,18 @@
                                 </span>
                             @endif
                         @else
-                            @if ($canDeactivate)
-                                <form method="post" action="{{ route('invoices.approve', $invoice) }}"
-                                    @if ($warning)
-                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
-                                        data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
-                                    @endif>
-                                    @csrf
-                                    @if ($warning)
-                                        <input type="hidden" name="confirm" value="1">
-                                    @endif
-                                    <button type="submit" class="{{ $actionClass }} btn-warning {{ $warning ? 'btn-outline tooltip' : '' }}"
-                                        data-tip="{{ $statusTip }}">{{ __('Approve inactive') }}</button>
-                                </form>
-                            @endif
-                            @if ($canChangeAdjustment)
-                                <form method="post" action="{{ route($ability, $adjustment) }}"
-                                    @if ($warning)
-                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
-                                        data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
-                                    @endif>
-                                    @csrf
-                                    @if ($warning)
-                                        <input type="hidden" name="confirm" value="1">
-                                    @endif
-                                    <button type="submit" class="{{ $actionClass }} {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
-                                        data-tip="{{ $statusTip }}">{{ $label }}</button>
-                                </form>
-                            @endif
+                            <form method="post" action="{{ route($ability, $adjustment) }}"
+                                @if ($warning)
+                                    data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
+                                    data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
+                                @endif>
+                                @csrf
+                                @if ($warning)
+                                    <input type="hidden" name="confirm" value="1">
+                                @endif
+                                <button type="submit" class="{{ $actionClass }} {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                    data-tip="{{ $statusTip }}">{{ $label }}</button>
+                            </form>
                         @endif
                     @endif
 
