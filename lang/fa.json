@@ -4370,5 +4370,7 @@
     "Server": "سرور",
     "Server information": "اطلاعات سرور",
     "Updated at": "آخرین ویرایش",
-    "copy_mcp_grants": "انتقال دسترسی‌های MCP خارجی"
+    "copy_mcp_grants": "انتقال دسترسی‌های MCP خارجی",
+    "Enabled tools": "ابزارهای فعال",
+    "Tool": "ابزار"
 }

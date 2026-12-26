@@ -4375,5 +4375,7 @@
     "Server": "Server",
     "Server information": "Server information",
     "Updated at": "Updated at",
-    "copy_mcp_grants": "Copy external MCP access"
+    "copy_mcp_grants": "Copy external MCP access",
+    "Enabled tools": "Enabled tools",
+    "Tool": "Tool"
 }
