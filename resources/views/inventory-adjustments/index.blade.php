@@ -190,7 +190,7 @@
                                 </span>
                             </td>
                             <td class="px-4 py-2 whitespace-nowrap">
-                                <div class="flex items-center gap-2">
+                                <div class="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                                     <a class="btn btn-sm btn-info" href="{{ route('inventory_adjustment.show', $adjustment) }}"
                                         target="_blank" rel="noopener">{{ __('Show') }}</a>
 

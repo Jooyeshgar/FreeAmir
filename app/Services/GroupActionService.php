@@ -18,6 +18,8 @@ use Illuminate\Validation\ValidationException;
 
 class GroupActionService
 {
+    private const MAX_TRANSFER_BACKTRACKS = 32;
+
     public function __construct(
         private readonly InvoiceService $invoiceService,
         private readonly AncillaryCostService $ancillaryCostService,
@@ -46,7 +48,9 @@ class GroupActionService
             }
 
             $warehouse = app(WarehouseService::class);
-            $remaining = $this->restoreInvoices($invoices, 0, $transfers, $warehouse, $confirmInventoryAdjustments);
+            $failedStates = [];
+            $backtracks = 0;
+            $remaining = $this->restoreInvoices($invoices, 0, $transfers, $warehouse, $confirmInventoryAdjustments, $failedStates, $backtracks);
             if ($remaining instanceof ValidationException) {
                 throw $remaining;
             }
@@ -57,7 +61,7 @@ class GroupActionService
         });
     }
 
-    private function restoreInvoices(Collection $invoices, int $offset, Collection $transfers, WarehouseService $warehouse, bool $confirmInventoryAdjustments): Collection|ValidationException
+    private function restoreInvoices(Collection $invoices, int $offset, Collection $transfers, WarehouseService $warehouse, bool $confirmInventoryAdjustments, array &$failedStates, int &$backtracks): Collection|ValidationException
     {
         for (; $offset < $invoices->count(); $offset++) {
             // Previous attempts may have refreshed the model before their savepoint rolled back.
@@ -65,16 +69,29 @@ class GroupActionService
             if ($invoice->status->isApprovedInactive()) {
                 $failure = $this->tryApproveInvoice($invoice, $confirmInventoryAdjustments);
                 if ($failure !== null) {
-                    foreach ($this->supplyingTransfers($transfers, $invoice) as $key => $transfer) {
+                    $state = $offset.':'.$transfers->implode('id', ',');
+                    if (isset($failedStates[$state])) {
+                        return $failedStates[$state];
+                    }
+
+                    $suppliers = $this->supplyingTransfers($transfers, $invoice);
+                    if (! $this->canCoverOutgoingInvoice($invoice, $suppliers)) {
+                        return $failedStates[$state] = $failure;
+                    }
+
+                    foreach ($suppliers as $key => $transfer) {
+                        if ($backtracks >= self::MAX_TRANSFER_BACKTRACKS) {
+                            throw ValidationException::withMessages(['transfers' => __('Too many alternative warehouse transfer combinations. Activate the required transfers individually and try again.')]);
+                        }
                         $result = null;
                         try {
-                            $remaining = DB::transaction(function () use ($transfer, $transfers, $key, $warehouse, $invoices, $offset, $confirmInventoryAdjustments, &$result) {
+                            $remaining = DB::transaction(function () use ($transfer, $transfers, $key, $warehouse, $invoices, $offset, $confirmInventoryAdjustments, &$failedStates, &$backtracks, &$result) {
                                 if (! $this->tryActivateTransfer($transfer, $warehouse)) {
                                     return null;
                                 }
 
                                 // Keep this choice only if all remaining invoices can post.
-                                $result = $this->restoreInvoices($invoices, $offset, $transfers->except($key), $warehouse, $confirmInventoryAdjustments);
+                                $result = $this->restoreInvoices($invoices, $offset, $transfers->except($key), $warehouse, $confirmInventoryAdjustments, $failedStates, $backtracks);
                                 if ($result instanceof ValidationException) {
                                     throw $result;
                                 }
@@ -87,6 +104,7 @@ class GroupActionService
                             }
 
                             $failure = $exception;
+                            $backtracks++;
 
                             continue;
                         }
@@ -96,7 +114,7 @@ class GroupActionService
                         }
                     }
 
-                    return $failure;
+                    return $failedStates[$state] = $failure;
                 }
             }
 
@@ -158,6 +176,33 @@ class GroupActionService
                 ]);
             }
         }
+    }
+
+    /** Even if every eligible receipt could activate, an outgoing invoice needs enough stock. */
+    private function canCoverOutgoingInvoice(Invoice $invoice, Collection $suppliers): bool
+    {
+        if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true)) {
+            return true;
+        }
+
+        $items = $invoice->items->where('itemable_type', Product::class)->groupBy('itemable_id');
+        $products = Product::whereIn('id', $items->keys())->get()->keyBy('id');
+        $stocks = WarehouseProductStock::whereIn('product_id', $items->keys())
+            ->where('warehouse_id', $invoice->warehouse_id)->pluck('quantity', 'product_id');
+
+        foreach ($items as $productId => $lines) {
+            if ($products->get($productId)?->oversell) {
+                continue;
+            }
+
+            $receipts = $suppliers->where('product_id', $productId)
+                ->where('to_warehouse_id', $invoice->warehouse_id)->sum('quantity');
+            if (round((float) $stocks->get($productId, 0) + $receipts, 2) < round($lines->sum('quantity'), 2)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Trace potential supply chains backwards, retaining the original activation order. */

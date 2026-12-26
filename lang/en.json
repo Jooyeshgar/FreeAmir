@@ -3864,6 +3864,7 @@
     "Token name": "Token name",
     "tokens": "tokens",
     "Too many AI requests per minute. Please wait a moment and try again.": "Too many AI requests per minute. Please wait a moment and try again.",
+    "Too many alternative warehouse transfer combinations. Activate the required transfers individually and try again.": "Too many alternative warehouse transfer combinations. Activate the required transfers individually and try again.",
     "Too many failed login attempts. Please try again in :seconds seconds.": "Too many failed login attempts. Please try again in :seconds seconds.",
     "Top 10 Best Sellers": "Top 10 Best Sellers",
     "Top accounts by balance": "Top accounts by balance",

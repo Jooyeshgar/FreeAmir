@@ -3863,6 +3863,7 @@
     "Token name": "نام رمز",
     "tokens": "توکن",
     "Too many AI requests per minute. Please wait a moment and try again.": "تعداد درخواست‌های شما در دقیقه بیش از حد مجاز است. کمی صبر کنید و دوباره تلاش کنید.",
+    "Too many alternative warehouse transfer combinations. Activate the required transfers individually and try again.": "ترکیب‌های جایگزین انتقال‌های انبار بیش از حد زیاد است. انتقال‌های موردنیاز را به‌صورت تکی فعال کنید و دوباره تلاش کنید.",
     "Too many failed login attempts. Please try again in :seconds seconds.": "تلاش‌های ناموفق برای ورود بیش از حد مجاز بوده است. لطفاً پس از :seconds ثانیه دوباره تلاش کنید.",
     "Top 10 Best Sellers": "ده کالای پرفروش",
     "Top accounts by balance": "حساب های برتر بر اساس موجودی",

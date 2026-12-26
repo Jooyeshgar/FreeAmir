@@ -29,6 +29,7 @@ use App\Services\ProductService;
 use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
@@ -156,6 +157,57 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
         $this->assertModelMissing($transfer);
         $this->assertStock($this->mainWarehouse, 0);
+    }
+
+    public static function insufficientTransferSupply(): array
+    {
+        return ['insufficient current stock' => [false], 'stock arrives after the sale' => [true]];
+    }
+
+    #[DataProvider('insufficientTransferSupply')]
+    public function test_bulk_activation_fails_without_exploring_transfer_permutations_when_one_unit_short(bool $laterReceipt): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $warehouse = app(WarehouseService::class);
+        $this->createInvoice(InvoiceType::BUY, 9, $this->mainWarehouse, true);
+        $transfers = collect();
+        for ($i = 0; $i < 9; $i++) {
+            $transfers->push($warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 1));
+        }
+        $sale = $this->createInvoice(InvoiceType::SELL, 9, $this->emptyWarehouse, false);
+        $this->approve($sale);
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+        foreach ($transfers->reverse() as $transfer) {
+            $warehouse->deleteTransfer($transfer, deactivate: true);
+        }
+        $warehouse->deleteTransfer($transfers->pop());
+        if ($laterReceipt) {
+            $this->travel(1)->days();
+            $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 1);
+        }
+        $documents = Document::count();
+        $connection = DB::connection();
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+
+        try {
+            app(GroupActionService::class)->approveInactiveInvoices();
+            $this->fail('Eight transfers cannot supply a nine-unit sale.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey($laterReceipt ? 'transfers' : 'invoice', $exception->errors());
+            $this->assertLessThan($laterReceipt ? 6000 : 200, count($connection->getQueryLog()));
+        } finally {
+            $connection->disableQueryLog();
+            $connection->flushQueryLog();
+        }
+
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertNull($sale->document_id);
+        $this->assertSame($documents, Document::count());
+        $this->assertSame(8, WarehouseTransfer::where('is_active', false)->count());
+        $this->assertStock($this->mainWarehouse, $laterReceipt ? 8 : 9);
+        $this->assertStock($this->emptyWarehouse, $laterReceipt ? 1 : 0);
     }
 
     public function test_bulk_activation_only_restores_transfers_supplying_the_blocked_sale_first(): void

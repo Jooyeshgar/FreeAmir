@@ -131,7 +131,7 @@
                 $actionClass = 'btn btn-sm w-auto shrink-0 whitespace-nowrap';
                 $fiscalYearClosedMessage = __('This fiscal year is already closed.');
             @endphp
-            <div id="adjustment-actions" dir="rtl" class="card-actions flex flex-wrap items-center justify-between gap-2"
+            <div id="adjustment-actions" dir="rtl" class="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto py-1"
                 x-data="{
                     tooltipText: '',
                     tooltipStyle: {},
@@ -189,7 +189,7 @@
                         class="fixed z-[100] w-max max-w-[min(20rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-center text-sm leading-tight text-neutral-content whitespace-pre-line break-words pointer-events-none"></div>
                 </template>
                 <a class="{{ $actionClass }} btn-ghost" href="{{ route('inventory_adjustment.index') }}">{{ __('Back') }}</a>
-                <div class="flex flex-wrap items-center justify-end gap-2 ms-auto">
+                <div class="flex shrink-0 flex-nowrap items-center gap-2 ms-auto">
                     @if ($hasOtherFiscalYears)
                         <span class="tooltip" data-tip="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}" tabindex="0" aria-label="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}">
                             <button type="button" class="{{ $actionClass }} btn-disabled cursor-not-allowed" disabled>{{ __('Transfer to another Fiscal Year') }}</button>

@@ -308,8 +308,8 @@ class InventoryAdjustmentTest extends TestCase
 
         $response = $this->get(route('inventory_adjustment.show', $adjustment))->assertOk();
 
-        $response->assertSee('dir="rtl" class="card-actions flex flex-wrap items-center justify-between', false)
-            ->assertSee('justify-end gap-2 ms-auto', false)
+        $response->assertSee('dir="rtl" class="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto', false)
+            ->assertSee('flex shrink-0 flex-nowrap items-center gap-2 ms-auto', false)
             ->assertDontSee('lg:btn-md', false);
         $actions = str($response->getContent())->after('id="adjustment-actions"')->before('</section>');
         preg_match_all('/class="(btn btn-sm [^"]+)"/', (string) $actions, $matches);
