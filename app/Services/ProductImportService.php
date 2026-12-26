@@ -39,6 +39,7 @@ class ProductImportService
         'vat',
         'warehouse',
         'weight',
+        'measurement_unit',
     ];
 
     /** Translation keys used by the product CSV export for importable columns. */
@@ -61,6 +62,7 @@ class ProductImportService
         'vat' => 'VAT',
         'warehouse' => 'Warehouse',
         'weight' => 'Unit weight (kg)',
+        'measurement_unit' => 'Measurement unit',
     ];
 
     private const SUBJECT_COLUMNS = [
@@ -84,7 +86,7 @@ class ProductImportService
 
     /** Product fields copied straight from the CSV row (no special handling). */
     private const PLAIN_FIELDS = [
-        'sstid', 'location', 'discount_formula', 'description',
+        'sstid', 'location', 'discount_formula', 'description', 'measurement_unit',
     ];
 
     /** Numeric product fields normalised through convertToFloat. */

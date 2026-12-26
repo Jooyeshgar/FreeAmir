@@ -44,6 +44,7 @@ class UpdateProductRequest extends FormRequest
             'vat' => 'nullable|numeric|min:0|max:100',
             'weight' => 'required|numeric|min:0|max:999999999999999.999|decimal:0,3',
             'sstid' => 'nullable|string',
+            'measurement_unit' => 'nullable|string|max:30',
             'websites' => 'nullable|array',
             'websites.*.link' => 'required|url',
             'oversell' => ['required', 'boolean'],

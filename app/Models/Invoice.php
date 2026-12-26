@@ -159,6 +159,14 @@ class Invoice extends Model
         return $this->ancillaryCosts()->where('status', InvoiceStatus::APPROVED);
     }
 
+    /** The Moadian tax number to print, or null when the latest submission failed and the number was never accepted. */
+    public function issuedTaxId(): ?string
+    {
+        $status = MoadianStatus::fromData($this->latestMoadianHistory?->data['status'] ?? null);
+
+        return $status === MoadianStatus::FAILED ? null : ($this->taxID ?: null);
+    }
+
     public function latestMoadianHistory()
     {
         return $this->hasOne(MoadianHistory::class, 'invoice_id')->latestOfMany();

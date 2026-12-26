@@ -1,7 +1,6 @@
 <section
     x-data="{
         sessionKey: 'freeamir_onboarding_hidden_{{ (int) auth()->id() }}',
-        collapsed: false,
         menuOpen: false,
         dismissed: false,
         dismissing: false,
@@ -65,11 +64,6 @@
 >
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex min-w-0 items-center gap-2.5">
-            <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-info/15 text-info">
-                <svg xmlns="http://www.w3.org/2000/svg" class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                </svg>
-            </span>
             <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                     <h2 id="onboarding-checklist-title" class="text-sm font-bold text-base-content sm:text-base">
@@ -79,9 +73,6 @@
                         {{ __(':completed of :total steps completed', ['completed' => formatNumber($onboarding['completedCount']), 'total' => formatNumber($onboarding['totalCount'])]) }}
                     </span>
                 </div>
-                <p class="mt-0.5 text-xs text-base-content/60">
-                    {{ __('Complete these quick steps to set up your workspace.') }}
-                </p>
             </div>
         </div>
 
@@ -93,19 +84,6 @@
             >
                 <span>{{ __('Opening & setup wizard') }}</span>
             </a>
-
-            <button
-                type="button"
-                @click="collapsed = !collapsed"
-                :aria-expanded="(!collapsed).toString()"
-                :title="collapsed ? @js(__('Show checklist')) : @js(__('Hide checklist'))"
-                :aria-label="collapsed ? @js(__('Show checklist')) : @js(__('Hide checklist'))"
-                class="btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-base-content"
-            >
-                <svg xmlns="http://www.w3.org/2000/svg" class="size-4 transition-transform duration-200" :class="collapsed ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
-                </svg>
-            </button>
 
             <div class="relative" @click.outside="menuOpen = false" @keydown.escape.window="menuOpen = false">
                 <button
@@ -163,52 +141,10 @@
         </div>
     </div>
 
-    <div
-        x-show="!collapsed"
-        x-transition
-        class="mt-4 flex flex-col gap-2 md:grid md:grid-cols-[repeat(var(--onboarding-cols,5),minmax(0,1fr))] md:items-start md:gap-0"
-        style="--onboarding-cols: {{ count($onboarding['steps']) }};"
-        role="list"
-        aria-label="{{ __('Getting started') }}"
-    >
-        @foreach ($onboarding['steps'] as $step)
-            @php
-                $arrowStateClasses = $step['completed']
-                    ? 'text-emerald-700 dark:text-emerald-300 md:bg-emerald-500/16 md:dark:bg-emerald-500/20'
-                    : ($step['current']
-                        ? 'text-info md:bg-info md:text-info-content'
-                        : 'text-base-content/65 md:bg-base-200');
-
-                $arrowGeometryClasses = $loop->first
-                    ? 'md:ms-0 md:ps-3 md:rounded-s-xl md:ltr:[clip-path:polygon(0_0,calc(100%-12px)_0,100%_50%,calc(100%-12px)_100%,0_100%)] md:rtl:[clip-path:polygon(12px_0,100%_0,100%_100%,12px_100%,0_50%)]'
-                    : ($loop->last
-                        ? 'md:-ms-2 md:pe-3 md:rounded-e-xl md:ltr:[clip-path:polygon(0_0,100%_0,100%_100%,0_100%,12px_50%)] md:rtl:[clip-path:polygon(0_0,100%_0,calc(100%-12px)_50%,100%_100%,0_100%)]'
-                        : 'md:-ms-2 md:ltr:[clip-path:polygon(0_0,calc(100%-12px)_0,100%_50%,calc(100%-12px)_100%,0_100%,12px_50%)] md:rtl:[clip-path:polygon(12px_0,100%_0,calc(100%-12px)_50%,100%_100%,12px_100%,0_50%)]');
-
-                $indexBgClasses = $step['current']
-                    ? 'bg-current/14 md:bg-info-content/22'
-                    : 'bg-current/14';
-            @endphp
-            <div
-                class="flex items-center justify-between gap-3 rounded-xl border border-base-content/10 bg-base-200 px-3 py-2 md:flex-col md:items-stretch md:justify-start md:gap-2 md:rounded-none md:border-0 md:bg-transparent md:p-0"
-                role="listitem"
-                data-onboarding-step="{{ $step['key'] }}"
-                data-onboarding-state="{{ $step['completed'] ? 'completed' : ($step['skipped'] ? 'skipped' : ($step['current'] ? 'current' : 'pending')) }}"
-            >
-                <a
-                    href="{{ $step['url'] }}"
-                    class="flex min-w-0 items-center gap-1.5 text-xs font-semibold leading-tight transition-opacity hover:opacity-85 md:h-10 md:justify-center md:whitespace-nowrap md:ps-[1.125rem] md:pe-[0.875rem] md:transition-colors md:duration-250 {{ $arrowStateClasses }} {{ $arrowGeometryClasses }}"
-                >
-                    @if ($step['completed'])
-                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="m4.5 12.75 6 6 9-13.5" />
-                        </svg>
-                    @else
-                        <span class="inline-flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-bold {{ $indexBgClasses }}" aria-hidden="true">{{ formatNumber($loop->iteration) }}</span>
-                    @endif
-                    <span class="truncate">{{ $step['title'] }}</span>
-                </a>
-            </div>
-        @endforeach
-    </div>
+    <x-step-strip class="mt-3" name="onboarding" :label="__('Getting started')" :steps="array_map(fn (array $step): array => [
+        'key' => $step['key'],
+        'title' => $step['title'],
+        'url' => $step['url'],
+        'state' => $step['completed'] ? 'completed' : ($step['skipped'] ? 'skipped' : ($step['current'] ? 'current' : 'pending')),
+    ], $onboarding['steps'])" />
 </section>

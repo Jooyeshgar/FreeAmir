@@ -6,12 +6,14 @@ class NumberToWordHelper
 {
     public static function convert($number)
     {
-
-        $hyphen = '-';
-        $conjunction = ' ' . __('and') . ' ';
-        $separator = ', ';
-        $negative = __('negative');
-        $decimal = ' ' . __('point') . ' ';
+        $conjunction = ' '.__('and').' ';
+        // Persian joins every part with «و» and writes the hundreds as single words.
+        $isPersian = app()->isLocale('fa');
+        $hyphen = $isPersian ? $conjunction : '-';
+        $separator = $isPersian ? $conjunction : ', ';
+        $persianHundreds = [1 => 'صد', 'دویست', 'سیصد', 'چهارصد', 'پانصد', 'ششصد', 'هفتصد', 'هشتصد', 'نهصد'];
+        $negative = __('negative').' ';
+        $decimal = ' '.__('point').' ';
         $dictionary = [
             0 => __('zero'),
             1 => __('one'),
@@ -57,7 +59,7 @@ class NumberToWordHelper
         if (($number >= 0 && (int) $number < 0) || (int) $number < 0 - PHP_INT_MAX) {
             // overflow
             trigger_error(
-                'convert_number_to_words only accepts numbers between -' . PHP_INT_MAX . ' and ' . PHP_INT_MAX,
+                'convert_number_to_words only accepts numbers between -'.PHP_INT_MAX.' and '.PHP_INT_MAX,
                 E_USER_WARNING
             );
 
@@ -65,13 +67,14 @@ class NumberToWordHelper
         }
 
         if ($number < 0) {
-            return $negative . self::convert(abs($number));
+            return $negative.self::convert(abs($number));
         }
 
         $string = $fraction = null;
 
         if (strpos($number, '.') !== false) {
             [$number, $fraction] = explode('.', $number);
+            $fraction = rtrim($fraction, '0');
         }
 
         switch (true) {
@@ -83,22 +86,22 @@ class NumberToWordHelper
                 $units = $number % 10;
                 $string = $dictionary[$tens];
                 if ($units) {
-                    $string .= $hyphen . $dictionary[$units];
+                    $string .= $hyphen.$dictionary[$units];
                 }
                 break;
             case $number < 1000:
-                $hundreds = $number / 100;
+                $hundreds = intdiv((int) $number, 100);
                 $remainder = $number % 100;
-                $string = $dictionary[$hundreds] . ' ' . $dictionary[100];
+                $string = $isPersian ? $persianHundreds[$hundreds] : $dictionary[$hundreds].' '.$dictionary[100];
                 if ($remainder) {
-                    $string .= $conjunction . self::convert($remainder);
+                    $string .= $conjunction.self::convert($remainder);
                 }
                 break;
             default:
                 $baseUnit = pow(1000, floor(log($number, 1000)));
                 $numBaseUnits = (int) ($number / $baseUnit);
                 $remainder = $number % $baseUnit;
-                $string = self::convert($numBaseUnits) . ' ' . $dictionary[$baseUnit];
+                $string = self::convert($numBaseUnits).' '.$dictionary[$baseUnit];
                 if ($remainder) {
                     $string .= $remainder < 100 ? $conjunction : $separator;
                     $string .= self::convert($remainder);
