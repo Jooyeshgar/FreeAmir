@@ -4,7 +4,7 @@
     $paymentBlockedReason = $fiscalYearClosed ? $fiscalYearClosedMessage : $paymentDecision->messages->pluck('text')->implode(' ');
 @endphp
 
-<aside class="min-w-0 space-y-4" aria-label="{{ __('Settlement and related information') }}">
+<aside class="min-w-0 space-y-4 md:max-xl:grid md:max-xl:grid-cols-2 md:max-xl:items-start md:max-xl:gap-4 md:max-xl:space-y-0" aria-label="{{ __('Settlement and related information') }}">
     <section class="space-y-3 rounded-xl border border-base-300 p-4 lg:p-5">
         <div class="flex items-center justify-between gap-2">
             <h3 class="text-base font-bold">{{ __('Settlement') }}</h3>
