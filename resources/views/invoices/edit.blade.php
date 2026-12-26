@@ -9,6 +9,7 @@
         >
             @csrf
             @method('PUT')
+            <input type="hidden" name="edit_version" value="{{ session()->hasOldInput() ? old('edit_version', '') : \App\Services\InvoiceService::editVersion($invoice) }}">
             <div class="card-body">
                 <h2 class="card-title">
                     @if ($isBeginningInventory)

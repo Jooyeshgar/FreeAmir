@@ -343,6 +343,21 @@ class ProductImportExportTest extends TestCase
         $this->assertSame($this->productGroup->id, $product->group);
     }
 
+    public function test_legacy_import_updates_existing_product_and_warehouse_quantity_together(): void
+    {
+        $product = Product::factory()->withGroup($this->productGroup)->withSubjects()->create([
+            'fiscal_year_id' => $this->fiscalYearId,
+            'code' => '7777',
+            'quantity' => 2,
+        ]);
+        $csv = "code,name,group_name,quantity\n7777,Updated Name,{$this->productGroup->name},15\n";
+        $this->actingAs($this->user)->post(route('products.import.store'), ['file' => $this->upload($csv)])
+            ->assertSessionHas('success');
+
+        $this->assertSame(15.0, (float) $product->fresh()->quantity);
+        $this->assertSame(15.0, (float) $product->warehouseStocks()->sum('quantity'));
+    }
+
     public function test_import_updates_existing_product_when_code_matches(): void
     {
         $existing = Product::factory()->withGroup($this->productGroup)->withSubjects()->create(['fiscal_year_id' => $this->fiscalYearId, 'name' => 'Old Name', 'code' => '7777', 'selling_price' => 100]);

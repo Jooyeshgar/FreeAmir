@@ -167,6 +167,118 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEqualsWithDelta(100, (float) $this->product->fresh()->average_cost, 0.001);
     }
 
+    public function test_same_day_rebuild_uses_document_order_when_invoice_ids_differ(): void
+    {
+        $sell = $this->createInvoice(InvoiceType::SELL, 4, $this->mainWarehouse, false, date: now()->addDay()->toDateString());
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $this->approve($sell);
+        $sell->refresh();
+        $sell->updateQuietly(['date' => $buy->date]);
+
+        $this->assertLessThan($buy->id, $sell->id);
+        $this->assertLessThan($sell->document_id, $buy->document_id);
+
+        $ambiguous = false;
+        $this->assertEquals(6, ProductService::recalculateQuantity($this->product, $ambiguous));
+        $this->assertTrue($ambiguous);
+        $this->assertEquals(0, $buy->items()->sole()->quantity_at);
+        $this->assertEquals(10, $sell->items()->sole()->quantity_at);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_later_transfer_blocks_approval_and_financial_edit_but_allows_description_edit(): void
+    {
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $draft = $this->createInvoice(InvoiceType::BUY, 2, $this->mainWarehouse, false);
+        app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4, date: now()->addDay()->toDateString());
+
+        $this->assertFalse(InvoiceService::getChangeStatusValidation($draft)->canProceed);
+        try {
+            (new InvoiceService)->changeInvoiceStatus($draft, 'approved');
+            $this->fail('An earlier approval must be blocked by the later transfer.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+        }
+        $this->assertNull($draft->fresh()->document_id);
+        $data = $this->invoiceData(InvoiceType::BUY, $this->mainWarehouse);
+        $data['number'] = $buy->number;
+        $data['document_number'] = $buy->document->number;
+        $data['description'] = 'Updated notes';
+        InvoiceService::updateInvoice($buy->id, $data, [$this->item(10)]);
+        $this->assertSame('Updated notes', $buy->fresh()->description);
+
+        try {
+            InvoiceService::updateInvoice($buy->id, $data, [$this->item(10, 200)]);
+            $this->fail('A financial edit must be blocked by the later transfer.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+        }
+
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+        $this->assertStock($this->mainWarehouse, 6);
+        $this->assertStock($this->emptyWarehouse, 4);
+    }
+
+    public function test_financial_edit_cannot_move_a_purchase_before_an_existing_transfer(): void
+    {
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4);
+        $buy = $this->createInvoice(InvoiceType::BUY, 2, $this->mainWarehouse, true, date: now()->addDay()->toDateString());
+        $data = $this->invoiceData(InvoiceType::BUY, $this->mainWarehouse, date: now()->subDay()->toDateString());
+        $data['number'] = $buy->number;
+        $data['document_number'] = $buy->document->number;
+
+        try {
+            InvoiceService::updateInvoice($buy->id, $data, [$this->item(2)]);
+            $this->fail('A purchase cannot be moved before a subsequent transfer.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('invoice', $exception->errors());
+            $this->assertContains(__('The invoice has subsequent warehouse transfers.'), $exception->errors()['invoice']);
+        }
+        $this->assertEquals($buy->date, $buy->fresh()->date);
+        $this->assertStock($this->mainWarehouse, 8);
+        $this->assertStock($this->emptyWarehouse, 4);
+    }
+
+    public function test_transfer_posted_after_future_dated_purchase_blocks_reversal_and_financial_edit(): void
+    {
+        $this->product->update(['oversell' => true]);
+        $at = now()->startOfDay()->addHours(12);
+        $this->travelTo($at);
+        $date = $at->copy()->addDay()->toDateString();
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true, date: $date);
+        $documentId = $buy->document_id;
+
+        $this->travelTo($at->copy()->addSecond());
+        app(WarehouseService::class)->transfer($this->product->fresh(), $this->mainWarehouse, $this->emptyWarehouse, 4);
+
+        $this->assertFalse(InvoiceService::getChangeStatusValidation($buy)->canProceed);
+        try {
+            (new InvoiceService)->changeInvoiceStatus($buy, 'unapproved');
+            $this->fail('A purchase cannot be reversed after a transfer uses its stock.');
+        } catch (ValidationException $exception) {
+            $this->assertContains(__('The invoice has subsequent warehouse transfers.'), $exception->errors()['invoice']);
+        }
+
+        $data = $this->invoiceData(InvoiceType::BUY, $this->mainWarehouse, date: $date);
+        $data['number'] = $buy->number;
+        $data['document_number'] = $buy->document->number;
+        try {
+            InvoiceService::updateInvoice($buy->id, $data, [$this->item(2)]);
+            $this->fail('A financial edit cannot remove stock already used by a transfer.');
+        } catch (ValidationException $exception) {
+            $this->assertContains(__('The invoice has subsequent warehouse transfers.'), $exception->errors()['invoice']);
+        }
+
+        $this->assertSame(InvoiceStatus::APPROVED, $buy->fresh()->status);
+        $this->assertSame($documentId, $buy->fresh()->document_id);
+        $this->assertDatabaseHas('documents', ['id' => $documentId]);
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+        $this->assertStock($this->mainWarehouse, 6);
+        $this->assertStock($this->emptyWarehouse, 4);
+    }
+
     public function test_cost_recalculation_preserves_posting_order(): void
     {
         $at = now()->setTime(12, 0);
@@ -528,6 +640,43 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 6);
     }
 
+    public function test_web_store_rejects_duplicate_active_external_references(): void
+    {
+        $this->app->setLocale('en');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+        $payload = $this->formPayload(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $payload['external_reference_id'] = 'web:123';
+        $this->post(route('invoices.store'), $payload)->assertSessionHasNoErrors();
+
+        $duplicate = $this->formPayload(InvoiceType::BUY, 2, $this->mainWarehouse, false);
+        $duplicate['external_reference_id'] = ' web:123 ';
+        $this->post(route('invoices.store'), $duplicate)->assertSessionHasErrors('external_reference_id');
+        $this->assertSame(1, Invoice::where('external_reference_id', 'web:123')->count());
+    }
+
+    public function test_web_draft_edit_cannot_change_external_reference(): void
+    {
+        $this->app->setLocale('en');
+        foreach (['invoices.store', 'invoices.update'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $payload = $this->formPayload(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $payload['external_reference_id'] = 'web:123';
+        $this->post(route('invoices.store'), $payload)->assertSessionHasNoErrors();
+
+        $draft = $this->formPayload(InvoiceType::BUY, 2, $this->mainWarehouse, false);
+        $draft['external_reference_id'] = 'web:456';
+        $this->post(route('invoices.store'), $draft)->assertSessionHasNoErrors();
+        $invoice = Invoice::where('external_reference_id', 'web:456')->sole();
+
+        $draft['edit_version'] = InvoiceService::editVersion($invoice);
+        $draft['invoice_id'] = $invoice->id;
+        $draft['external_reference_id'] = 'web:123';
+        $this->put(route('invoices.update', $invoice), $draft)->assertSessionHasErrors('external_reference_id');
+        $this->assertSame('web:456', $invoice->fresh()->external_reference_id);
+        $this->assertSame(1, Invoice::where('external_reference_id', 'web:123')->count());
+    }
+
     public function test_service_purchases_and_returns_can_be_created_and_edited_without_a_warehouse(): void
     {
         $this->withoutVite();
@@ -586,7 +735,7 @@ class WarehouseInvoiceStockTest extends TestCase
             $invoice->update(['warehouse_id' => $this->mainWarehouse->id]);
             $payload['invoice_id'] = $invoice->id;
             $payload['title'] = 'Updated service invoice';
-            $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+            $this->put(route('invoices.update', $invoice), ['edit_version' => InvoiceService::editVersion($invoice->fresh())] + $payload)->assertSessionHasNoErrors();
 
             $invoice->refresh();
             $this->assertSame('Updated service invoice', $invoice->title);
@@ -610,6 +759,8 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('warehouse_id', $this->mainWarehouse->id)
             ->where('product_id', $this->product->id)
             ->firstOrFail();
+        $globalCost = $this->product->fresh()->average_cost;
+        $globalQuantity = $this->product->fresh()->quantity;
         $this->assertEquals(20, $mainStock->quantity);
 
         $transfer = app(WarehouseService::class)->transfer(
@@ -623,6 +774,8 @@ class WarehouseInvoiceStockTest extends TestCase
             ->where('warehouse_id', $this->emptyWarehouse->id)
             ->where('product_id', $this->product->id)
             ->firstOrFail();
+        $this->assertSame($globalCost, $this->product->fresh()->average_cost);
+        $this->assertSame($globalQuantity, $this->product->fresh()->quantity);
         $this->assertEquals(5, $transfer->quantity);
         $this->assertEquals(5, $destinationStock->quantity);
     }

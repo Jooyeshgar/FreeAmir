@@ -81,10 +81,12 @@ class InventoryAdjustmentController extends Controller
     private function form(Request $request, ?InventoryAdjustment $adjustment = null): View
     {
         $invoice = $adjustment?->invoice;
+        $invoice?->loadMissing('inventoryAdjustments', 'items', 'document');
+        $adjustment = $invoice?->inventoryAdjustments->firstOrFail();
         [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
-        $manualCosts = $invoice?->inventoryAdjustments()->where('manual_unit_cost', true)->pluck('unit_cost', 'product_id');
-        $recoveryCosts = $invoice?->inventoryAdjustments()->pluck('recovery_cost', 'product_id');
-        $savedRows = $invoice?->items()->orderBy('id')->get()->map(fn ($item) => [
+        $manualCosts = $invoice?->inventoryAdjustments->where('manual_unit_cost', true)->pluck('unit_cost', 'product_id');
+        $recoveryCosts = $invoice?->inventoryAdjustments->pluck('recovery_cost', 'product_id');
+        $savedRows = $invoice?->items->sortBy('id')->values()->map(fn ($item) => [
             'product_id' => $item->itemable_id,
             'quantity' => $item->quantity,
             'unit_cost' => $manualCosts->get($item->itemable_id),
@@ -102,6 +104,7 @@ class InventoryAdjustmentController extends Controller
             'adjustment' => $adjustment,
             'products' => $products,
             'invoice' => $invoice,
+            'editVersion' => $invoice ? InventoryAdjustmentService::editVersion($invoice) : null,
             'date' => $invoice?->date ?? today()->max($start)->min($end),
             'rows' => $rows,
             'prices' => $products->mapWithKeys(fn (Product $product) => [$product->id => $this->productPrices($product)]),

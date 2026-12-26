@@ -264,6 +264,23 @@ class WarehouseTest extends TestCase
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertNotFound();
     }
 
+    public function test_transfer_deletion_does_not_rebuild_product_valuation(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 5, 'average_cost' => 100]);
+        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5]);
+        $service = app(WarehouseService::class);
+
+        $transfer = $service->transfer($product, $source, $destination, 2);
+        $service->deleteTransfer($transfer);
+
+        $this->assertEquals(5, $sourceStock->fresh()->quantity);
+        $this->assertEquals(0, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
+        $this->assertEquals(5, $product->fresh()->quantity);
+        $this->assertEquals(100, $product->fresh()->average_cost);
+    }
+
     public function test_delete_transfer_requires_permission_and_sufficient_destination_stock(): void
     {
         $source = $this->makeWarehouse();
@@ -391,8 +408,14 @@ class WarehouseTest extends TestCase
             'fiscal_year_id' => $this->fiscalYearId,
         ]);
         $payload['code'] = 'WH-SCOPE-UPDATED';
+        $product->update(['quantity' => 12]);
 
+        // Older forms can still submit a stale quantity.
         $this->put(route('products.update', $product), $payload)->assertSessionHasNoErrors();
+        $this->assertSame(12.0, (float) $product->fresh()->quantity);
+        unset($payload['quantity']);
+        $this->put(route('products.update', $product), $payload)->assertSessionHasNoErrors();
+        $this->assertSame(12.0, (float) $product->fresh()->quantity);
         $this->assertFalse(array_key_exists('warehouse_id', $product->fresh()->getAttributes()));
     }
 
@@ -449,8 +472,10 @@ class WarehouseTest extends TestCase
 
         app(ProductService::class)->update($product, [
             'name' => 'Edited Product',
+            'quantity' => 3,
         ]);
 
+        $this->assertSame(12.0, (float) $product->fresh()->quantity);
         $this->assertDatabaseHas('warehouse_product_stocks', [
             'warehouse_id' => $source->id,
             'product_id' => $product->id,

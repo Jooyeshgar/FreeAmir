@@ -261,6 +261,7 @@ class McpInvoiceExternalReferenceIdTest extends TestCase
         $this->actingAs($this->user)
             ->withSession(['active-fiscal-year-id' => $this->year->id])
             ->put(route('invoices.update', $invoice), [
+                'edit_version' => InvoiceService::editVersion($invoice->fresh()),
                 'invoice_id' => $invoice->id,
                 'title' => 'Edited From Web',
                 'description' => 'Updated description',

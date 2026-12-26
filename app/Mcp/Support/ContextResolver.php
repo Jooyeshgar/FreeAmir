@@ -8,6 +8,7 @@ use App\Models\Config;
 use App\Models\CustomerGroup;
 use App\Models\FiscalYear;
 use App\Models\ProductGroup;
+use App\Models\Scopes\FiscalYearScope;
 use App\Models\Warehouse;
 use InvalidArgumentException;
 
@@ -82,8 +83,8 @@ class ContextResolver
                 'active-company-id' => (int) $fiscalYear->company_id,
                 'active-company-fiscal-year' => (int) $fiscalYear->year,
             ]);
-            $settings = Config::withoutGlobalScopes()->whereNull('fiscal_year_id')->get()
-                ->merge(Config::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYear->id)->get());
+            $settings = Config::withoutGlobalScope(FiscalYearScope::class)->whereNull('fiscal_year_id')->get()
+                ->merge(Config::withoutGlobalScope(FiscalYearScope::class)->where('fiscal_year_id', $fiscalYear->id)->get());
             config(['amir' => []]);
             foreach ($settings as $setting) {
                 if ($setting->key !== 'ai_api_token' && $setting->value !== null) {

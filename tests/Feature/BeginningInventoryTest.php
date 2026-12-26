@@ -366,6 +366,7 @@ class BeginningInventoryTest extends TestCase
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
         $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), [
+            'edit_version' => InvoiceService::editVersion($invoice->fresh()),
             'title' => 'Tampered',
             'date' => convertToJalali(now(), true),
             'invoice_type' => 'sell',

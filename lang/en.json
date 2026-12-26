@@ -1,4 +1,7 @@
 {
+    "Financial edits to approved invoices require approval permission.": "Financial edits to approved invoices require approval permission.",
+    "Historical stock movements have an ambiguous order. Cost of goods sold may differ.": "Historical stock movements have an ambiguous order. Cost of goods sold may differ.",
+    "The invoice has changed. Reload it before editing.": "The invoice has changed. Reload it before editing.",
     "Inventory adjustment": "Inventory adjustment",
     ":type, quantity :quantity and amount :amount (unit cost :cost)": ":type, quantity :quantity and amount :amount (unit cost :cost)",
     " with number ": " with number ",
@@ -4300,5 +4303,7 @@
     "Unapprove the invoice before deleting it.": "Unapprove the invoice before deleting it.",
     "Inventory adjustments cannot have payments.": "Inventory adjustments cannot have payments.",
     "Fiscal year transfer is unavailable for inventory adjustments.": "Fiscal year transfer is unavailable for inventory adjustments.",
-    "Include Subjects, Products, and Documents together to preserve approved inventory loss postings.": "Include Subjects, Products, and Documents together to preserve approved inventory loss postings."
+    "Include Subjects, Products, and Documents together to preserve approved inventory loss postings.": "Include Subjects, Products, and Documents together to preserve approved inventory loss postings.",
+    "The external reference ID cannot be changed.": "The external reference ID cannot be changed.",
+    "The invoice has subsequent warehouse transfers.": "The invoice has subsequent warehouse transfers."
 }

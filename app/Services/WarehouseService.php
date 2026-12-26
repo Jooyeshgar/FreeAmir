@@ -4,14 +4,12 @@ namespace App\Services;
 
 use App\Enums\InvoiceStatus;
 use App\Models\AncillaryCost;
-use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class WarehouseService
@@ -51,9 +49,7 @@ class WarehouseService
             throw ValidationException::withMessages(['quantity' => __('The quantity must be greater than zero.')]);
         }
 
-        return DB::transaction(function () use ($product, $from, $to, $quantity, $description, $date) {
-            $fiscalYear = FiscalYear::query()->whereKey($product->fiscal_year_id)->lockForUpdate()->firstOrFail();
-            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+        return FiscalYearOperationLockService::transaction((int) $product->fiscal_year_id, function () use ($product, $from, $to, $quantity, $description, $date) {
             $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $from, $to);
             $source = $stocks->get($from->id);
@@ -84,12 +80,11 @@ class WarehouseService
 
     public function deleteTransfer(WarehouseTransfer $transfer): void
     {
-        DB::transaction(function () use ($transfer): void {
-            $fiscalYear = FiscalYear::query()->whereKey($transfer->fiscal_year_id)->lockForUpdate()->firstOrFail();
-            app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
+        FiscalYearOperationLockService::transaction((int) $transfer->fiscal_year_id, function () use ($transfer): void {
             $product = Product::query()->whereKey($transfer->product_id)->lockForUpdate()->firstOrFail();
             $transfer = WarehouseTransfer::query()->whereKey($transfer->id)->lockForUpdate()->firstOrFail();
             $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
+            $source = $stocks->get($transfer->from_warehouse_id);
             $destination = $stocks->get($transfer->to_warehouse_id);
             $quantity = (float) $transfer->quantity;
 
@@ -101,9 +96,12 @@ class WarehouseService
                 throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
             }
 
+            $source->quantity = (float) $source->quantity + $quantity;
+            $source->save();
+            $destination->quantity = (float) $destination->quantity - $quantity;
+            $destination->save();
             $transfer->delete();
-            ProductService::recalculateQuantity($product);
-        }, 5);
+        }, attempts: 5);
     }
 
     private function hasLaterStockMovements(WarehouseTransfer $transfer): bool

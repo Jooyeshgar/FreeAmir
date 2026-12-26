@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\DTO\InvoiceStatusDecision;
 use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
@@ -49,17 +50,30 @@ class InventoryAdjustmentService
         return false;
     }
 
+    public static function editVersion(Invoice $invoice): string
+    {
+        $invoice->loadMissing('inventoryAdjustments');
+
+        return hash('sha256', json_encode([
+            InvoiceService::editVersion($invoice),
+            $invoice->inventoryAdjustments->sortBy('id')->values()->map(fn (InventoryAdjustment $line) => $line->getRawOriginal())->all(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function saveDraft(?InventoryAdjustment $adjustment, User $user, array $data): array
     {
         return DB::transaction(function () use ($adjustment, $user, $data): array {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail(getActiveFiscalYear());
+            $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail(getActiveFiscalYear());
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             if (! Carbon::parse($data['date'])->betweenIncluded(...$fiscalYear->range())) {
                 throw ValidationException::withMessages(['date' => __('Provide an invoice date within the selected fiscal year.')]);
             }
 
             $invoice = $adjustment?->invoice()->lockForUpdate()->firstOrFail();
-            $primary = $invoice?->inventoryAdjustment()->firstOrFail();
+            if ($invoice && ! hash_equals(self::editVersion($invoice), (string) ($data['edit_version'] ?? ''))) {
+                throw ValidationException::withMessages(['invoice' => __('The invoice has changed. Reload it before editing.')]);
+            }
+            $primary = $invoice?->inventoryAdjustments->firstOrFail();
             if ($invoice?->status->isApproved()) {
                 throw ValidationException::withMessages(['invoice' => __('Unapprove the invoice first to edit')]);
             }
@@ -119,7 +133,7 @@ class InventoryAdjustmentService
     public function deleteDraft(InventoryAdjustment $adjustment): array
     {
         return DB::transaction(function () use ($adjustment): array {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($adjustment->fiscal_year_id);
+            $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail($adjustment->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = $adjustment->invoice()->lockForUpdate()->firstOrFail();
             $lines = $invoice->inventoryAdjustments();
@@ -194,18 +208,18 @@ class InventoryAdjustmentService
         abort_unless(self::canChangeStatus($status, $user), 403);
     }
 
-    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user, bool $confirm = false): void
+    public function changeStatus(Invoice $invoice, InvoiceStatus $status, ?User $user, ?bool $confirm = null): ?InvoiceStatusDecision
     {
         self::authorizeStatusChange($status, $user);
 
-        DB::transaction(function () use ($invoice, $status, $user, $confirm): void {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
+        return FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $status, $user, $confirm): ?InvoiceStatusDecision {
+            $fiscalYear = FiscalYear::query()->sharedLock()->findOrFail($invoice->fiscal_year_id);
             $this->fiscalYearGuard->ensureOpen($fiscalYear);
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
             $currentlyPosted = $invoice->status->isApproved();
 
             if ($invoice->status === $status || ($status->isUnapproved() && ! $currentlyPosted)) {
-                return;
+                return null;
             }
 
             if (! in_array($status, [InvoiceStatus::APPROVED, InvoiceStatus::UNAPPROVED, InvoiceStatus::APPROVED_INACTIVE], true)
@@ -222,7 +236,10 @@ class InventoryAdjustmentService
             }
 
             if ($status->isApproved()) {
-                if (! $confirm && $this->hasValuationRoundingDifference($invoice)) {
+                if ($confirm === false && $decision->needsConfirmation) {
+                    return $decision;
+                }
+                if ($confirm === null && $this->hasValuationRoundingDifference($invoice)) {
                     throw ValidationException::withMessages([
                         'inventory_adjustment_confirmation' => __('Average cost rounding may cause a small difference in inventory value.'),
                     ]);
@@ -234,7 +251,9 @@ class InventoryAdjustmentService
             } else {
                 $this->reverse($invoice, $lines, $products, $status);
             }
-        }, 5);
+
+            return null;
+        }, externalReference: true, attempts: 5);
     }
 
     private function post(Invoice $invoice, Collection $lines, Collection $products, User $user): void

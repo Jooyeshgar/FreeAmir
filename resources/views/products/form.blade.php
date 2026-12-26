@@ -79,7 +79,7 @@
 
     <div class="col-span-2 md:col-span-1">
         <x-input @input="$event.target.value = $store.utils.formatNumber($event.target.value)" name="quantity"
-            id="quantity" title="{{ __('Quantity') }}" :value="old('quantity', $product->quantity ?? '')"
+            id="quantity" title="{{ __('Quantity') }}" :disabled="isset($product)" :value="$product->quantity ?? old('quantity', '')"
             placeholder="{{ __('Please insert quantity') }}" />
     </div>
 

@@ -7,6 +7,7 @@ use App\Enums\SubjectType;
 use App\Models\Config;
 use App\Models\FiscalYear;
 use App\Models\User;
+use App\Services\FiscalYearOperationLockService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
@@ -113,5 +114,26 @@ class ConfigControllerTest extends TestCase
         $response->assertOk()
             ->assertSee('Alpine.addScopeToNode(panel, {}, root)', false)
             ->assertSee('releasePanelScope()', false);
+    }
+
+    public function test_operation_transaction_acquires_both_scopes_before_the_callback_and_rolls_back(): void
+    {
+        $yearId = $this->fiscalYear->id;
+        $locks = DB::table('configs')->where('fiscal_year_id', $yearId)
+            ->where('category', Config::OPERATION_LOCK_CATEGORY);
+        $transactionLevel = DB::transactionLevel();
+
+        $this->assertThrows(function () use ($yearId, $locks, $transactionLevel): void {
+            FiscalYearOperationLockService::transaction($yearId, function () use ($locks, $transactionLevel): void {
+                $this->assertSame(['operation_lock_external_reference', 'operation_lock_inventory_posting'], (clone $locks)->orderBy('id')->pluck('key')->all());
+                $this->assertSame($transactionLevel + 1, DB::transactionLevel());
+
+                throw new \RuntimeException('Posting failed');
+            }, externalReference: true);
+        }, \RuntimeException::class, 'Posting failed');
+
+        $this->assertSame(0, $locks->count());
+        $this->assertSame('posted', FiscalYearOperationLockService::transaction($yearId, fn () => 'posted', externalReference: true));
+        $this->assertSame(2, $locks->count());
     }
 }

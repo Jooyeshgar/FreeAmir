@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\DTO\InvoiceStatusDecision;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Controllers\Api\Concerns\NormalizesDates;
@@ -10,6 +11,7 @@ use App\Http\Requests\Api\StoreInvoiceRequest;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -24,7 +26,7 @@ class InvoiceController extends Controller
 {
     use NormalizesDates;
 
-    public function show(int $company, int $id): JsonResponse
+    public function show(int $fiscalYearId, int $id): JsonResponse
     {
         $invoice = Invoice::query()
             ->with([
@@ -111,7 +113,7 @@ class InvoiceController extends Controller
         ]);
     }
 
-    public function index(Request $request, $company): JsonResponse
+    public function index(Request $request): JsonResponse
     {
         $dateFilterRule = $this->apiDateFilterRule();
 
@@ -168,7 +170,6 @@ class InvoiceController extends Controller
         }
 
         $validated = $request->validated();
-        $fiscalYearId = getActiveFiscalYear();
         $shouldApprove = $request->boolean('approve');
 
         // SELL invoices are never approved at creation and beginning-inventory
@@ -178,34 +179,28 @@ class InvoiceController extends Controller
         $approveAtCreation = $shouldApprove && $invoiceType !== null
             && in_array($invoiceType, [InvoiceType::SELL, InvoiceType::BEGINNING_INVENTORY], true);
 
-        $result = DB::transaction(function () use ($request, $validated, $fiscalYearId, $approveAtCreation) {
-            $externalReferenceId = trim((string) ($validated['external_reference_id'] ?? ''));
-
-            if ($externalReferenceId !== '') {
-                InvoiceService::lockExternalReferenceScope($fiscalYearId);
-
-                if (InvoiceService::findActiveInvoiceByExternalReference($fiscalYearId, $externalReferenceId, lockForUpdate: true) !== null) {
-                    throw ValidationException::withMessages([
-                        'external_reference_id' => __('An invoice with this external reference ID already exists in the selected fiscal year.'),
-                    ]);
-                }
-            }
-
-            return InvoiceService::createInvoice(
+        $result = DB::transaction(function () use ($request, $validated, $approveAtCreation, $shouldApprove) {
+            $result = InvoiceService::createInvoice(
                 $request->user(),
                 InvoiceService::extractInvoiceData($validated),
                 InvoiceService::mapTransactionsToItems($validated['transactions']),
                 $approveAtCreation
             );
-        });
+
+            // Record only the response contract at creation. Approval always rechecks the locked row.
+            $result['had_draft_errors'] = $shouldApprove && ! $approveAtCreation
+                && InvoiceService::getChangeStatusDecision($result['invoice'], 'approved')->hasErrors();
+
+            return $result;
+        }, attempts: 5);
 
         $invoice = $result['invoice'];
 
         $approvalErrors = [];
         if ($shouldApprove && ! $approveAtCreation) {
-            [$invoice, $decision] = $this->approveAfterCreation($request, $invoice, $validated['document_number'] ?? null);
+            $decision = $this->approveAfterCreation($request, $invoice, $validated['document_number'] ?? null, $result['had_draft_errors']);
 
-            if ($decision->hasErrors()) {
+            if ($decision?->hasErrors()) {
                 $approvalErrors = $decision->messages->where('type', 'error')->pluck('text')->values()->all();
             }
         }
@@ -243,22 +238,19 @@ class InvoiceController extends Controller
         ], 201);
     }
 
-    /**
-     * Run the same confirmation gate as the /approve endpoint on a newly
-     * created invoice: without confirmation a 409 is returned and the invoice
-     * stays unposted; with confirmation it is approved like any other status
-     * change. The validation decision is always returned so the caller can
-     * report why the approval did not happen.
-     */
-    private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber = null): array
+    private function approveAfterCreation(Request $request, Invoice $invoice, ?string $documentNumber, bool $hadDraftErrors): ?InvoiceStatusDecision
     {
-        $decision = app(InvoiceService::class)->getChangeStatusValidation($invoice->load('items'));
+        $decision = FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoice, $request, $documentNumber, $hadDraftErrors) {
+            $decision = app(InvoiceService::class)->approveCreatedInvoice($invoice, $documentNumber, $request->boolean('confirm'), $hadDraftErrors);
+            if ($decision === null && $invoice->approver_id === null) {
+                $invoice->approver_id = $request->user()->id;
+                $invoice->save();
+            }
 
-        if ($decision->hasErrors()) {
-            return [$invoice, $decision];
-        }
+            return $decision;
+        }, externalReference: true, attempts: 5);
 
-        if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
+        if ($decision?->needsConfirmation && ! $decision->hasErrors()) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
             // The invoice stays saved but unposted; the client can approve it
@@ -272,62 +264,68 @@ class InvoiceController extends Controller
             ], 409));
         }
 
-        auth()->setUser($request->user());
-
-        $invoice = DB::transaction(function () use ($invoice, $request, $documentNumber) {
-            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved', null, $documentNumber);
-            $invoice->approver_id = $request->user()->id;
-            $invoice->save();
-
-            return $invoice;
-        });
-
-        return [$invoice, $decision];
+        return $decision;
     }
 
-    public function approve(Request $request, int $company, int $invoice): JsonResponse
+    public function approve(Request $request, int $fiscalYearId, int $invoiceId): JsonResponse
     {
-        return $this->applyStatusChange($request, $invoice, 'approved');
+        return $this->applyStatusChange($request, $invoiceId, 'approved');
     }
 
-    public function unapprove(Request $request, int $company, int $invoice): JsonResponse
+    public function unapprove(Request $request, int $fiscalYearId, int $invoiceId): JsonResponse
     {
-        return $this->applyStatusChange($request, $invoice, 'unapproved');
+        return $this->applyStatusChange($request, $invoiceId, 'unapproved');
     }
 
     private function applyStatusChange(Request $request, int $invoiceId, string $status): JsonResponse
     {
         $invoice = Invoice::query()->findOrFail($invoiceId);
 
-        auth()->setUser($request->user());
-
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status), $request->user());
         }
 
         $invoiceService = app(InvoiceService::class);
-        $decision = $invoiceService->getChangeStatusDecision($invoice, $status);
+        // Approval decisions must use the freshly locked invoice.
+        if ($status !== 'approved') {
+            $decision = $invoiceService->getChangeStatusDecision($invoice, $status);
 
-        if ($decision->hasErrors()) {
-            $error = $decision->messages->first(fn ($m) => $m->type === 'error');
+            if ($decision->hasErrors()) {
+                $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            throw ValidationException::withMessages([
-                'status' => $error?->text ?? __('The status change is not possible.'),
-            ]);
+                throw ValidationException::withMessages([
+                    'status' => $error?->text ?? __('The status change is not possible.'),
+                ]);
+            }
+
+            if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
+                $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+
+                return response()->json([
+                    'message' => $warning?->text ?? __('Please confirm your action.'),
+                    'needs_confirmation' => true,
+                    'conflicts' => $this->conflictPayload($decision->conflicts),
+                ], 409);
+            }
         }
 
-        if ($decision->needsConfirmation && ! $request->boolean('confirm')) {
-            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+        // Acquire the scopes before the service establishes a consistent-read snapshot.
+        $confirmation = FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoiceService, $invoice, $status, $request) {
+            try {
+                $confirmation = $invoiceService->changeInvoiceStatus($invoice, $status, confirmed: $request->boolean('confirm'));
+            } catch (ValidationException $exception) {
+                // Keep the approval endpoint's status error alongside the locked validation details.
+                $errors = $exception->errors();
+                $statusErrors = $errors['invoice'] ?? $errors['quantity'] ?? null;
+                if ($status === 'approved' && $statusErrors !== null) {
+                    throw ValidationException::withMessages(['status' => $statusErrors] + $errors);
+                }
 
-            return response()->json([
-                'message' => $warning?->text ?? __('Please confirm your action.'),
-                'needs_confirmation' => true,
-                'conflicts' => $this->conflictPayload($decision->conflicts),
-            ], 409);
-        }
-
-        $invoice = DB::transaction(function () use ($invoiceService, $invoice, $status, $request) {
-            $invoiceService->changeInvoiceStatus($invoice, $status, confirmInventoryAdjustment: $request->boolean('confirm'));
+                throw $exception;
+            }
+            if ($confirmation !== null) {
+                return $confirmation;
+            }
 
             // The approver is read after the locked status change: a concurrent
             // approval that already posted the document keeps its original approver.
@@ -336,8 +334,16 @@ class InvoiceController extends Controller
                 : null;
             $invoice->save();
 
-            return $invoice;
-        });
+            return null;
+        }, externalReference: true, attempts: 5);
+
+        if ($confirmation !== null) {
+            return response()->json([
+                'message' => $confirmation->messages->first(fn ($m) => $m->type === 'warning')?->text ?? __('Please confirm your action.'),
+                'needs_confirmation' => true,
+                'conflicts' => $this->conflictPayload($confirmation->conflicts),
+            ], 409);
+        }
 
         $invoice->refresh();
 

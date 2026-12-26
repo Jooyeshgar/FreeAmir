@@ -215,7 +215,8 @@ class ProductService
         app(FiscalYearMutationGuard::class)->ensureOpen($product, $data['fiscal_year_id'] ?? null);
 
         $websites = $data['websites'] ?? null;
-        unset($data['websites']);
+        // Only stock operations may change the total of an existing product.
+        unset($data['websites'], $data['quantity']);
 
         $product->fill($data);
         $product->save();
@@ -515,16 +516,19 @@ class ProductService
      *
      * @return array{processed: int, failed: list<string>}
      */
-    public static function recalculateAllQuantities(): array
+    public static function recalculateAllQuantities(?bool &$ambiguous = null): array
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
         $processed = 0;
         $failed = [];
+        $ambiguous = false;
 
-        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed): void {
+        Product::query()->orderBy('code')->get()->each(function (Product $product) use (&$processed, &$failed, &$ambiguous): void {
             try {
-                self::recalculateQuantity($product);
+                $productAmbiguous = false;
+                self::recalculateQuantity($product, $productAmbiguous);
+                $ambiguous = $ambiguous || $productAmbiguous;
                 $processed++;
             } catch (ValidationException $e) {
                 if ($e->validator->errors()->has('fiscal_year')) {
@@ -541,12 +545,12 @@ class ProductService
         return ['processed' => $processed, 'failed' => $failed];
     }
 
-    public static function recalculateQuantity(Product $product): float
+    public static function recalculateQuantity(Product $product, ?bool &$ambiguous = null): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return DB::transaction(function () use ($product): float {
-            $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
+        return FiscalYearOperationLockService::transaction((int) $product->fiscal_year_id, function () use ($product, &$ambiguous): float {
+            $product = Product::lockForUpdate()->findOrFail($product->id);
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)
                 ->lockForUpdate()
@@ -611,19 +615,20 @@ class ProductService
                 'adjustment' => null,
                 'transfer' => $transfer,
             ]))->sortBy('key')->values();
+            $ambiguous = $events->groupBy(fn (array $event) => $event['key'][0])->contains(fn ($sameDay) => $sameDay->count() > 1);
 
             $quantity = 0.0;
             $averageCost = 0.0;
-            // Product history is presented in effective invoice/document order.
-            foreach ($events as $event) {
-                if ($event['transfer']) {
-                    continue;
-                }
-                $adjustment = $event['adjustment'];
+            // Valuation follows the effective date and accounting document ID.
+            foreach ($events->filter(fn ($event) => $event['invoice'] !== null)->sortBy(fn ($event) => [
+                $event['key'][0],
+                $event['invoice']->document_id ?? $event['invoice']->id,
+            ]) as $event) {
+                $adjustment = $event['adjustment'] ?? null;
                 $invoice = $event['invoice'];
                 foreach ($invoice->items as $item) {
                     $item->update(['quantity_at' => $quantity]);
-                    if ($adjustment) {
+                    if ($adjustment instanceof InventoryAdjustment) {
                         if ($adjustment->destination === InventoryAdjustmentReason::LOSS) {
                             $averageCost = WarehouseService::remainingAverageCost($quantity, $averageCost, (float) $adjustment->quantity, (float) $adjustment->unit_cost);
                             $quantity = round($quantity - (float) $adjustment->quantity, 2);

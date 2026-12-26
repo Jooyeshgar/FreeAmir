@@ -8,10 +8,10 @@ use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Response;
 
 class ApproveInvoiceTool extends AccountingTool
@@ -53,8 +53,10 @@ class ApproveInvoiceTool extends AccountingTool
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
 
-        // Keep the invoice locked from the eligibility checks through posting.
-        return DB::transaction(fn (): Response => $this->approve($arguments, $fiscalYear));
+        // Match the posting lock order before any invoice or inventory reads.
+        return FiscalYearOperationLockService::transaction($fiscalYear->id, function () use ($arguments, $fiscalYear): Response {
+            return $this->approve($arguments, $fiscalYear);
+        }, externalReference: true, attempts: 5);
     }
 
     private function approve(array $arguments, FiscalYear $fiscalYear): Response
@@ -104,6 +106,10 @@ class ApproveInvoiceTool extends AccountingTool
             return $this->error($error?->text ?? __('Invalid invoice status.'));
         }
 
+        if (! $decision->needsConfirmation || ($arguments['confirm'] ?? false)) {
+            $decision = $invoiceService->changeInvoiceStatus($invoice, 'approved', confirmed: (bool) ($arguments['confirm'] ?? false)) ?? $decision;
+        }
+
         if ($decision->needsConfirmation && ! ($arguments['confirm'] ?? false)) {
             $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
@@ -136,8 +142,6 @@ class ApproveInvoiceTool extends AccountingTool
                 })->values()->all(),
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         }
-
-        $invoiceService->changeInvoiceStatus($invoice, 'approved', confirmInventoryAdjustment: (bool) ($arguments['confirm'] ?? false));
 
         /** @var Invoice $approvedInvoice */
         $approvedInvoice = $invoice->fresh(['document']);

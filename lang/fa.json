@@ -1,4 +1,7 @@
 {
+    "Financial edits to approved invoices require approval permission.": "ویرایش مالی فاکتورهای تأییدشده نیازمند مجوز تأیید فاکتور است.",
+    "Historical stock movements have an ambiguous order. Cost of goods sold may differ.": "ترتیب گردش‌های تاریخی موجودی مبهم است. احتمال اختلاف بهای تمام‌شده وجود دارد.",
+    "The invoice has changed. Reload it before editing.": "فاکتور تغییر کرده است. قبل از ویرایش، آن را دوباره بارگذاری کنید.",
     ":type, quantity :quantity and amount :amount (unit cost :cost)": ":type به تعداد :quantity و مبلغ :amount (بهای تمام شده واحد :cost)",
     "Inventory adjustment": "ضایعات کالا",
     "Inventory loss \":product\" due to \":reason\"": "ضایعات کالا \":product\" به دلیل \":reason\"",
@@ -4295,5 +4298,7 @@
     "Unapprove the invoice before deleting it.": "پیش از حذف فاکتور، تأیید آن را لغو کنید.",
     "Inventory adjustments cannot have payments.": "فاکتور ضایعات نمی‌تواند پرداخت داشته باشد.",
     "Fiscal year transfer is unavailable for inventory adjustments.": "انتقال فاکتور ضایعات به سال مالی دیگر در دسترس نیست.",
-    "Include Subjects, Products, and Documents together to preserve approved inventory loss postings.": "برای حفظ ثبت حسابداری ضایعات تأییدشده، سرفصل‌ها، کالاها و اسناد را با هم انتخاب کنید."
+    "Include Subjects, Products, and Documents together to preserve approved inventory loss postings.": "برای حفظ ثبت حسابداری ضایعات تأییدشده، سرفصل‌ها، کالاها و اسناد را با هم انتخاب کنید.",
+    "The external reference ID cannot be changed.": "شناسه مرجع خارجی قابل تغییر نیست.",
+    "The invoice has subsequent warehouse transfers.": "برای این فاکتور انتقال انبار بعدی ثبت شده است."
 }

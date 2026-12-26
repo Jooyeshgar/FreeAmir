@@ -33,6 +33,17 @@ class AncillaryCostService
      */
     public static function createAncillaryCost(User $user, array $data, bool $approved = false)
     {
+        if ($approved) {
+            return FiscalYearOperationLockService::transaction((int) $data['fiscal_year_id'], function () use ($user, $data, $approved) {
+                return self::persistCreateAncillaryCost($user, $data, $approved);
+            }, attempts: 5);
+        }
+
+        return self::persistCreateAncillaryCost($user, $data, $approved);
+    }
+
+    private static function persistCreateAncillaryCost(User $user, array $data, bool $approved = false)
+    {
         $invoice = Invoice::withoutGlobalScopes()->findOrFail($data['invoice_id']);
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
@@ -137,6 +148,17 @@ class AncillaryCostService
 
     public static function updateAncillaryCost(User $user, AncillaryCost $ancillaryCost, array $data, bool $approve = false)
     {
+        if ($approve || $ancillaryCost->status->isApproved()) {
+            return FiscalYearOperationLockService::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($user, $ancillaryCost, $data, $approve) {
+                return self::persistUpdateAncillaryCost($user, $ancillaryCost, $data, $approve);
+            }, attempts: 5);
+        }
+
+        return self::persistUpdateAncillaryCost($user, $ancillaryCost, $data, $approve);
+    }
+
+    private static function persistUpdateAncillaryCost(User $user, AncillaryCost $ancillaryCost, array $data, bool $approve = false)
+    {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
         self::validateAncillaryCostData($data);
@@ -176,6 +198,15 @@ class AncillaryCostService
     private static function updateAncillaryCostWithoutApproval(AncillaryCost $ancillaryCost, array $data)
     {
         DB::transaction(function () use ($ancillaryCost, $data) {
+            $locked = AncillaryCost::lockForUpdate()->findOrFail($ancillaryCost->id);
+            if ($locked->status !== $ancillaryCost->status || $locked->getRawOriginal() !== $ancillaryCost->getRawOriginal()) {
+                throw ValidationException::withMessages(['ancillary_cost' => __('The invoice has changed. Reload it before editing.')]);
+            }
+
+            if ($locked->status->isApproved()) {
+                throw ValidationException::withMessages(['ancillary_cost' => __('Approved Ancillary Cost cannot be edited/deleted')]);
+            }
+
             $type = AncillaryCostType::fromName($data['type']);
 
             $ancillaryCost->update([
@@ -204,8 +235,19 @@ class AncillaryCostService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost) {
+        FiscalYearOperationLockService::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($ancillaryCost) {
+            $ancillaryCost = AncillaryCost::lockForUpdate()->findOrFail($ancillaryCost->id);
             $invoice = $ancillaryCost->invoice;
+            $wasApproved = $ancillaryCost->status->isApproved();
+
+            if ($wasApproved) {
+                $validation = self::getUnapproveValidation($ancillaryCost);
+                if (! $validation['allowed']) {
+                    throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
+                }
+                $ancillaryCost->loadMissing('items', 'invoice.items');
+            }
+
             if ($ancillaryCost->document) {
                 DocumentService::deleteDocument($ancillaryCost->document_id);
             }
@@ -213,9 +255,10 @@ class AncillaryCostService
             app(ActivityLogService::class)->deleteModels($ancillaryCost->items()->getQuery());
             $ancillaryCost->delete();
 
-            CostOfGoodsService::updateProductsAverageCost($invoice);
-
-            self::syncCOGAfterAncillarityCost($invoice);
+            if ($wasApproved) {
+                CostOfGoodsService::updateProductsAverageCost($invoice);
+                self::syncCOGAfterAncillarityCost($invoice);
+            }
         });
     }
 
@@ -294,7 +337,20 @@ class AncillaryCostService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($ancillaryCost);
 
-        DB::transaction(function () use ($ancillaryCost, $status, $user) {
+        FiscalYearOperationLockService::transaction((int) $ancillaryCost->fiscal_year_id, function () use ($ancillaryCost, $status, $user) {
+            $locked = AncillaryCost::lockForUpdate()->findOrFail($ancillaryCost->id);
+            $ancillaryCost->setRawAttributes($locked->getAttributes(), true);
+            $ancillaryCost->unsetRelations();
+            if (($status === 'approve' && $ancillaryCost->status->isApproved())
+                || ($status === 'unapprove' && ! $ancillaryCost->status->isApproved())) {
+                return;
+            }
+
+            $validation = self::getChangeStatusValidation($ancillaryCost);
+            if (! $validation['allowed']) {
+                throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
+            }
+
             match ($status) {
                 'approve' => $this->toggleInvoiceApproval($ancillaryCost, true, $user ?? auth()->user()),
                 'unapprove' => $this->toggleInvoiceApproval($ancillaryCost, false),

@@ -9,7 +9,6 @@ use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -125,7 +124,7 @@ class ProductImportService
             $this->fail(__('The import file is empty or has no data rows.'));
         }
 
-        return DB::transaction(function () use ($rows, $fiscalYearId): array {
+        return FiscalYearOperationLockService::transaction($fiscalYearId, function () use ($rows, $fiscalYearId): array {
             $imported = 0;
             $updated = 0;
             $groupsCreated = 0;
@@ -225,6 +224,10 @@ class ProductImportService
                     if ($warehouseQuantities !== []) {
                         $this->syncWarehouseQuantities($product, $warehouseQuantities);
                     } else {
+                        if (isset($data['quantity'])) {
+                            $product->quantity = $data['quantity'];
+                            $product->save();
+                        }
                         $this->syncLegacyWarehouseQuantity($product, $warehouse, $row);
                     }
                 } catch (ValidationException $e) {

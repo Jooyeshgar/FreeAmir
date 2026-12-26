@@ -7,9 +7,9 @@ use App\Enums\InvoiceType;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\FiscalYearOperationLockService;
 use App\Services\InvoiceService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Response;
 
@@ -48,10 +48,7 @@ class UpdateInvoiceTool extends AccountingTool
         $reference = trim((string) ($arguments['external_reference_id'] ?? ''));
         $reference = $reference === '' ? null : $reference;
 
-        return DB::transaction(function () use ($arguments, $fiscalYear, $reference): Response {
-            // Same lock order as CreateInvoiceTool: fiscal-year scope first, then the invoice row.
-            InvoiceService::lockExternalReferenceScope((int) $fiscalYear->id);
-
+        return FiscalYearOperationLockService::transaction((int) $fiscalYear->id, function () use ($arguments, $fiscalYear, $reference): Response {
             $invoice = Invoice::query()
                 ->where('fiscal_year_id', $fiscalYear->id)
                 ->lockForUpdate()
@@ -88,6 +85,6 @@ class UpdateInvoiceTool extends AccountingTool
                 'external_reference_id' => $invoice->external_reference_id,
                 'message' => __('Invoice updated successfully.'),
             ]);
-        });
+        }, inventoryPosting: false, externalReference: true);
     }
 }

@@ -601,6 +601,7 @@ class InvoiceController extends Controller
                 $validated['title'] ?? null,
                 $confirmed,
                 (int) $validated['warehouse_id'],
+                $request->validate(['edit_version' => ['required', 'string', 'size:64']])['edit_version'],
             );
 
             if ($warning !== null) {
@@ -609,7 +610,7 @@ class InvoiceController extends Controller
                 }
 
                 return redirect()->route('invoices.edit', $invoice)
-                    ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
+                    ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id', 'edit_version']))
                     ->with('number_order_warning', $warning)
                     ->with('number_order_token', $token)
                     ->with('number_order_approve', $approved);
@@ -630,15 +631,12 @@ class InvoiceController extends Controller
         $invoiceData = InvoiceService::extractInvoiceData($validated);
         $items = InvoiceService::mapTransactionsToItems($validated['transactions'], true);
 
-        if (! $invoice->invoice_type->isBeginningInventory() && $invoice->ancillaryCosts()->exists() && $invoice->ancillaryCosts->every(fn ($ac) => $ac->status->isApproved())) {
-            return redirect()->route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName()])->with('error', __('Invoice has associated approved ancillary costs and cannot be edited.'));
-        }
-
         $approved = $request->has('approve') && auth()->user()->can('invoices.approve');
         $canEditSentToMoadian = InvoiceService::canEditSentToMoadian($invoice, auth()->user());
         $approvedUpdate = $approved || ($canEditSentToMoadian && $invoice->status->isApproved());
 
-        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian);
+        $editVersion = $request->validate(['edit_version' => ['required', 'string', 'size:64']])['edit_version'];
+        $result = $this->invoiceService->updateInvoice($invoice->id, $invoiceData, $items, $approvedUpdate, $this->extensionPersister($extensionPayloads), $canEditSentToMoadian, $editVersion, $request->user()->can('invoices.approve') || $canEditSentToMoadian);
 
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
 
@@ -724,6 +722,10 @@ class InvoiceController extends Controller
 
     private function invoiceMessage(array $result, string $action = 'created', bool $approved = false)
     {
+        if (isset($result['warning'])) {
+            return ['warning', __("Invoice {$action} successfully.").' '.$result['warning']];
+        }
+
         if (! $approved) {
             return [
                 'success',
@@ -918,21 +920,37 @@ class InvoiceController extends Controller
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::fromName($status));
         }
         $redirect = fn () => $redirectTo === null ? redirect()->back() : redirect()->to($redirectTo);
-        $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
-        if ($decision->hasErrors()) {
-            $error = $decision->messages->first(fn ($m) => $m->type === 'error');
+        // Approval decisions must use the freshly locked invoice.
+        if ($status !== 'approved') {
+            $decision = $this->invoiceService->getChangeStatusDecision($invoice, $status);
+            if ($decision->hasErrors()) {
+                $error = $decision->messages->first(fn ($m) => $m->type === 'error');
 
-            return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
-        }
+                return $redirect()->with('error', $error?->text ?? __('Invalid invoice status.'));
+            }
 
-        if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
-            $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
+            if ($decision->needsConfirmation && ! request()->boolean('confirm')) {
+                $warning = $decision->messages->first(fn ($m) => $m->type === 'warning');
 
-            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+                return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $decision->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+            }
         }
 
         $reactivating = $status === 'approved' && $invoice->status->isApprovedInactive();
-        $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmInventoryAdjustment: request()->boolean('confirm'));
+        try {
+            $confirmation = $this->invoiceService->changeInvoiceStatus($invoice, $status, confirmed: request()->boolean('confirm'));
+        } catch (ValidationException $exception) {
+            if (request()->expectsJson()) {
+                throw $exception;
+            }
+
+            return $redirect()->withErrors($exception->errors())->with('error', $exception->validator->errors()->first());
+        }
+        if ($confirmation !== null) {
+            $warning = $confirmation->messages->first(fn ($m) => $m->type === 'warning');
+
+            return $redirect()->with('warning', $warning?->text ?? __('Please confirm your action.'))->with('confirm_invoice_status_change', true)->with('conflicting_invoices', $confirmation->conflicts->map(fn ($i) => ['id' => $i->id, 'number' => $i->number, 'type' => $i->invoice_type?->valueName()])->values()->all());
+        }
 
         $message = match (true) {
             $reactivating => __('Invoice activated successfully.'),

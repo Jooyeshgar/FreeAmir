@@ -75,7 +75,7 @@
                     $canUnapprove = !$isSentToMoadian && $invoice->status->isApproved();
                     $hasPayments = $invoice->payments_exists;
                     $canChangeStatus = ($canApprove || $canUnapprove) && !$fiscalYearClosed;
-                    $editDisabled = $fiscalYearClosed || $isVoided || (($isSentToMoadian || (!$isVoidWorkflow && $invoice->status->isApproved())) && !$canEditMoadianInvoice);
+                    $editDisabled = $fiscalYearClosed || $isVoided || ($isSentToMoadian && !$canEditMoadianInvoice);
                     $deleteDisabled = $fiscalYearClosed || $isSentToMoadian || $invoice->status->isApproved() || $isVoided;
                     $editTooltip = (
                         $isSentToMoadian && !$canEditMoadianInvoice
