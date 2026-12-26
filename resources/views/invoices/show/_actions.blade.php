@@ -57,15 +57,15 @@
     };
 @endphp
 
-<div class="sticky bottom-0 z-20 flex items-start justify-between gap-2 rounded-b-2xl border-t border-base-300 bg-base-100 px-4 py-3 max-sm:[direction:rtl] sm:flex-wrap sm:items-center sm:px-5 lg:px-6" data-invoice-actions>
-    <a href="{{ route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName(), 'service_buy' => $isServiceBuy || $isReturnServiceBuy]) }}" class="btn btn-sm lg:btn-md btn-ghost gap-2 max-sm:btn-square shrink-0">
+<div class="sticky bottom-0 z-20 flex justify-between gap-2 rounded-b-2xl border-t border-base-300 bg-base-100 px-4 py-3 max-sm:items-start max-sm:[direction:rtl] sm:flex-wrap sm:items-center sm:px-5 lg:px-6" data-invoice-actions>
+    <a href="{{ route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName(), 'service_buy' => $isServiceBuy || $isReturnServiceBuy]) }}" class="btn btn-sm lg:btn-md btn-ghost gap-2 max-sm:btn-square max-sm:shrink-0">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 ltr:rotate-180 lg:h-5 lg:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m0 0-6-6m6 6-6 6" />
         </svg>
         <span class="max-sm:sr-only">{{ __('Back') }}</span>
     </a>
 
-    <div class="grid min-w-0 flex-1 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 sm:flex sm:flex-initial sm:flex-wrap sm:items-center max-sm:[direction:ltr] max-sm:[&>:dir(rtl)]:[direction:rtl] max-sm:[&_.btn:not(dialog_*)]:w-full max-sm:[&_.btn:not(dialog_*)]:whitespace-nowrap max-sm:[&_.btn:not(dialog_*)]:gap-1 max-sm:[&_.btn:not(dialog_*)]:px-1.5">
+    <div class="gap-2 sm:flex sm:flex-wrap sm:items-center max-sm:grid max-sm:min-w-0 max-sm:flex-1 max-sm:grid-cols-[repeat(2,minmax(0,1fr))] max-sm:[direction:ltr] max-sm:[&>:dir(rtl)]:[direction:rtl] max-sm:[&_.btn:not(dialog_*)]:w-full max-sm:[&_.btn:not(dialog_*)]:whitespace-nowrap max-sm:[&_.btn:not(dialog_*)]:gap-1 max-sm:[&_.btn:not(dialog_*)]:px-1.5">
         {{-- Hidden when the user has no secondary action. --}}
         <div class="relative [&:not(:has(li))]:hidden" x-data="{ open: false }" @click.outside="open = false" @keydown.escape.window="open = false">
             <button type="button" class="btn btn-sm lg:btn-md btn-outline gap-2" @click="open = ! open" :aria-expanded="open.toString()" aria-expanded="false">
@@ -74,7 +74,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 15 6-6 6 6" />
                 </svg>
             </button>
-            <ul x-show="open" x-cloak class="absolute bottom-full max-sm:left-0 sm:start-0 mb-2 max-h-[70vh] w-72 max-w-[calc(100vw-3rem)] sm:max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl">
+            <ul x-show="open" x-cloak class="absolute bottom-full max-sm:left-0 sm:start-0 sm:end-auto mb-2 max-h-[70vh] w-72 max-sm:max-w-[calc(100vw-3rem)] sm:max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl">
                 @if ($returnType)
                     <x-action-menu-item :disabled-reason="$returnDisabledReason"
                         :href="route('invoices.create', ['invoice_type' => $returnType->valueName(), 'returned_invoice_id' => $invoice->id, 'service_buy' => $isServiceBuy ? '1' : null])">
