@@ -188,8 +188,8 @@ class ReportExportService
                             'revenue_account' => abs($totals[$service->subject_id] ?? 0), 'cogs_account' => abs($totals[$service->cogs_subject_id] ?? 0),
                             'sales_return_account' => abs($totals[$service->sales_returns_subject_id] ?? 0), 'income_subject_code' => $service->subject?->code,
                             'cogs_subject_code' => $service->cogsSubject?->code, 'sales_returns_subject_code' => $service->salesReturnsSubject?->code,
-                            'sstid' => $service->sstid, 'description' => $service->description, 'measurement_unit' => $service->measurement_unit];
-                        fputcsv($file, array_map(fn (string $column) => in_array($column, ['name', 'group_name', 'description', 'measurement_unit'], true)
+                            'sstid' => $service->sstid, 'description' => $service->description];
+                        fputcsv($file, array_map(fn (string $column) => in_array($column, ['name', 'group_name', 'description'], true)
                             ? ($row[$column] ?? null) : csvNumber($row[$column] ?? null), array_keys($columns)));
                     }
                 });
@@ -464,7 +464,7 @@ class ReportExportService
             'group_name' => __('Service group'), 'revenue_account' => __('Revenue account amount'), 'cogs_account' => __('COGS account amount'),
             'sales_return_account' => __('Sales return account amount'), 'income_subject_code' => __('Revenue subject code'),
             'cogs_subject_code' => __('COGS subject code'), 'sales_returns_subject_code' => __('Sales returns subject code'),
-            'sstid' => __('Service SSTID'), 'description' => __('Description'), 'measurement_unit' => __('Measurement unit')];
+            'sstid' => __('Service SSTID'), 'description' => __('Description')];
     }
 
     private function serviceSubjectTotals(Collection $services): array

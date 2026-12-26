@@ -328,6 +328,14 @@ class InvoicePrintFormatTest extends TestCase
         }
     }
 
+    public function test_purchase_show_back_link_uses_the_named_invoice_type(): void
+    {
+        $purchase = $this->buy([$this->productItem($this->createProduct(), 2, 100)])['invoice']->fresh();
+
+        $this->get(route('invoices.show', $purchase))->assertOk()
+            ->assertSee(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => false]));
+    }
+
     public function test_settlement_is_the_primary_action_once_nothing_is_left_to_send(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('payments.store'));

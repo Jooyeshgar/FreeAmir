@@ -140,7 +140,7 @@
                 <td class="transactionsRow">{{ formatNumber($discountPrice) }}</td>
                 <td class="transactionsRow">{{ formatNumber($totalPrice) }}</td>
                 <td class="transactionsRow">{{ formatNumber($unitPrice) }}</td>
-                <td class="transactionsRow">{{ $invoiceItem->itemable?->measurement_unit }}</td>
+                <td class="transactionsRow">{{ $invoiceItem->itemable instanceof \App\Models\Product ? $invoiceItem->itemable->measurement_unit : null }}</td>
                 <td class="transactionsRow">{{ formatNumber($itemQuantity) }}</td>
                 <td class="transactionsRow">
                     {{ collect([$invoiceItem->itemable?->name, $invoiceItem->description])->map(fn ($text) => trim((string) $text))->filter()->unique()->implode(' - ') }}

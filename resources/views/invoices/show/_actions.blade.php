@@ -57,7 +57,7 @@
     };
 @endphp
 
-<x-action-bar :back-url="route('invoices.index', ['invoice_type' => $invoice->invoice_type, 'service_buy' => $isServiceBuy])" data-invoice-actions>
+<x-action-bar :back-url="route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName(), 'service_buy' => $isServiceBuy || $isReturnServiceBuy])" data-invoice-actions>
     <x-slot:menu>
         @if ($returnType)
             <x-action-menu-item :disabled-reason="$returnDisabledReason"

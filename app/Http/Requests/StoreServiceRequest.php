@@ -36,7 +36,6 @@ class StoreServiceRequest extends FormRequest
             'description' => 'nullable|max:150|string|regex:/^[\w\d\s]*$/u',
             'vat' => 'nullable|numeric|min:0|max:100',
             'sstid' => 'nullable|string',
-            'measurement_unit' => 'nullable|string|max:30',
         ];
     }
 

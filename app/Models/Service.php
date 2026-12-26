@@ -17,7 +17,6 @@ class Service extends Model
         'name',
         'group',
         'sstid',
-        'measurement_unit',
         'subject_id',
         'cogs_subject_id',
         'sales_returns_subject_id',
