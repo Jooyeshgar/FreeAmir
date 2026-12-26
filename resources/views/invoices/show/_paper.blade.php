@@ -95,11 +95,11 @@
                     <th class="w-12 text-center">{{ __('Row') }}</th>
                     <th class="text-center">{{ __('Product code') }}</th>
                     <th>{{ $invoice->invoice_type === App\Enums\InvoiceType::BUY ? __('Product') : __('Product/Service') }}</th>
-                    <th class="text-end">{{ __('Quantity') }}</th>
-                    <th class="text-end">{{ __('Unit price') }}</th>
-                    <th class="text-end">{{ __('Discount') }}</th>
-                    <th class="text-end">{{ __('VAT') }}</th>
-                    <th class="text-end">{{ __('Total') }}</th>
+                    <th class="text-center">{{ __('Quantity') }}</th>
+                    <th class="text-center">{{ __('Unit price') }}</th>
+                    <th class="text-center">{{ __('Discount') }}</th>
+                    <th class="text-center">{{ __('VAT') }}</th>
+                    <th class="text-center">{{ __('Total') }}</th>
                 </tr>
             </thead>
             <tbody>

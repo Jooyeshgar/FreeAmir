@@ -29,7 +29,6 @@ class ServiceImportService
         'selling_price',
         'vat',
         'description',
-        'measurement_unit',
     ];
 
     /** Translation keys used by the service CSV export for importable columns. */
@@ -44,7 +43,6 @@ class ServiceImportService
         'selling_price' => 'Sell price',
         'vat' => 'VAT',
         'description' => 'Description',
-        'measurement_unit' => 'Measurement unit',
     ];
 
     private const SUBJECT_COLUMNS = [
@@ -64,7 +62,7 @@ class ServiceImportService
 
     /** Service fields copied straight from the CSV row (no special handling). */
     private const PLAIN_FIELDS = [
-        'sstid', 'description', 'measurement_unit',
+        'sstid', 'description',
     ];
 
     /** Numeric service fields normalised through convertToFloat. */

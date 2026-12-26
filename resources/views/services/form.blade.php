@@ -34,11 +34,6 @@
     </div>
 
     <div class="col-span-2 md:col-span-1">
-        <x-input name="measurement_unit" id="measurement_unit" title="{{ __('Measurement unit') }}"
-            :value="old('measurement_unit', $service->measurement_unit ?? '')" placeholder="{{ __('For example: piece, kilogram, hour') }}" />
-    </div>
-
-    <div class="col-span-2 md:col-span-1">
         <x-input @input="$event.target.value = $store.utils.formatNumber($event.target.value)" name="selling_price"
             id="selling_price" title="{{ __('Selling price') }}" :value="old('selling_price', $service->selling_price ?? '')" placeholder="{{ __('Please insert Selling price') }}" />
     </div>

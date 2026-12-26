@@ -10,6 +10,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -88,6 +89,9 @@ class ServiceImportExportTest extends TestCase
 
         $this->assertSame(['Service Code', 'Name', 'Sell price', 'VAT (%)', 'Service group'], array_slice($headers, 0, 5));
         $this->assertSame('Consulting', $row['Name']);
+        $this->assertNotContains('Measurement unit', $headers);
+        $this->assertFalse(Schema::hasColumn('services', 'measurement_unit'));
+        $this->assertTrue(Schema::hasColumn('products', 'measurement_unit'));
         $this->assertSame((string) $service->code, $row['Service Code']);
     }
 
