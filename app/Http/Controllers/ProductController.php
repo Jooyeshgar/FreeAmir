@@ -254,6 +254,7 @@ class ProductController extends Controller
             'location' => __('Location in warehouse'),
             'quantity_warning' => __('Quantity warning'),
             'weight' => __('Unit weight (kg)'),
+            'measurement_unit' => __('Measurement unit'),
             'oversell' => __('Oversell'),
             'discount_formula' => __('Discount formula'),
             'description' => __('Description'),

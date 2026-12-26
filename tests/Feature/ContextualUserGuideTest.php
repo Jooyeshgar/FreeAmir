@@ -194,7 +194,7 @@ class ContextualUserGuideTest extends TestCase
             $this->assertStringContainsString(']('.$guide.$suffix.')', file_get_contents(base_path('docs/invoices/README'.$suffix)));
         }
 
-        foreach (['invoices/show.blade.php', 'payments/index.blade.php'] as $view) {
+        foreach (['invoices/show/_sidebar.blade.php', 'payments/index.blade.php'] as $view) {
             $this->assertStringContainsString(
                 'source="invoices/'.$guide.'.md"',
                 file_get_contents(resource_path('views/'.$view)),

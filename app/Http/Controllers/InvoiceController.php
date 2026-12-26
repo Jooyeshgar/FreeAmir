@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\ChequeType;
 use App\Enums\InvoicePaymentStatus;
+use App\Enums\InvoicePrintFormat;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Extensions\InvoiceExtensionRegistry;
@@ -44,6 +45,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceController extends Controller
@@ -376,8 +378,8 @@ class InvoiceController extends Controller
             'warehouse',
             'document',
             'document.transactions',
-            'items',
-            'fiscalYear',
+            'items.itemable',
+            'fiscalYear.company',
             'voidInvoice',
             'voidedInvoice.moadianHistories',
             'ancillaryCosts',
@@ -436,7 +438,7 @@ class InvoiceController extends Controller
 
         $fiscalYears = auth()->user()->fiscalYears()->with('company')->where('fiscal_years.id', '!=', getActiveFiscalYear())->orderByDesc('year')->get();
 
-        return view('invoices.show', compact('invoice', 'changeStatusValidation', 'isServiceBuy', 'isReturnServiceBuy', 'isMoadianSendable', 'paymentDecision', 'settlementSubjects', 'paymentModalSubject', 'paidAmount', 'remainingAmount', 'paymentStatus', 'chequeDirection', 'chequeBanks', 'chequeBankAccounts', 'chequebooks', 'chequePaymentModalState', 'fiscalYears', 'canCreateAncillaryCost'));
+        return view('invoices.show', compact('invoice', 'changeStatusValidation', 'isServiceBuy', 'isReturnServiceBuy', 'isMoadianSendable', 'paymentDecision', 'settlementSubjects', 'paymentModalSubject', 'paidAmount', 'payableAmount', 'remainingAmount', 'paymentStatus', 'chequeDirection', 'chequeBanks', 'chequeBankAccounts', 'chequebooks', 'chequePaymentModalState', 'fiscalYears', 'canCreateAncillaryCost'));
     }
 
     public function updateBookmark(Request $request, Invoice $invoice): RedirectResponse
@@ -458,18 +460,20 @@ class InvoiceController extends Controller
         return back();
     }
 
-    public function print(Request $request, Invoice $invoice): View
+    public function print(Request $request, Invoice $invoice, ReportExportService $reportExportService): View|Response
     {
         abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
 
-        $invoice->load('fiscalYear.company', 'customer', 'items.itemable');
-        $autoPrint = $request->boolean('autoprint');
+        $formats = InvoicePrintFormat::resolve($invoice, $request->query('formats'));
 
-        if ($invoice->invoice_type->isBeginningInventory() || ! $invoice->status->isApproved()) {
-            return view('invoices.draft', compact('invoice', 'autoPrint'));
+        // Pages of different orientations cannot share one HTML print view, so several formats are printed from one PDF.
+        if (count($formats) > 1) {
+            return $reportExportService->inlineResponse('invoice_pdf', ['invoice_id' => $invoice->id, 'formats' => array_column($formats, 'value')]);
         }
 
-        return view('invoices.print', compact('invoice', 'autoPrint'));
+        $invoice->load('fiscalYear.company', 'customer', 'items.itemable');
+
+        return view($formats[0]->printView(), compact('invoice'));
     }
 
     /**
