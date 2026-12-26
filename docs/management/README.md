@@ -34,6 +34,9 @@ description: "راهنمای تنظیمات مالی، منابع انسانی،
 - [کاربران](system/users/users.md)
 - [مجوزها و تخصیص نقش](system/permissions/permissions.md)
 - [تنظیمات](system/configs/configs.md)
+- [تنظیمات هوش مصنوعی و گزارش مصرف](system/ai-settings/ai-settings.md)
+- [توکن های API برای MCP](system/api-tokens/api-tokens.md)
+- [دستیار هوشمند حسابداری](system/ai-assistant/ai-assistant.md)
 - [دریافت پشتیبان](system/backups/backups.md)
 - [بارگذاری پشتیبان](system/upload-backup/upload-backup.md)
 
