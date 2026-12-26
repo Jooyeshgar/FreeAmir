@@ -79,6 +79,26 @@ Management features for multi-branch organizations.
 - User management
 
 
+## AI Assistant & MCP Integration
+
+Amir offers two distinct tracks for AI workflows:
+
+### Built-in Accounting AI Assistant (Business / Operational)
+- Home-page streaming chat with up to 10 permission-aware suggested prompts
+- Chat history, conversation resumption scoped to the active company and fiscal year, and live daily token quota display
+- Guided company setup alongside the onboarding wizard, requiring manual **Confirm and save** / **Cancel** button review
+- 7 employee self-service tools (payslip amounts and details are never shown in chat)
+- Assistant-created invoices and documents stay as unapproved drafts for manual review
+- 15 natively supported text providers (including local **Ollama** and self-hosted **OpenAI-Compatible** endpoints), encrypted API key storage, connection testing, daily token/RPM limits, and usage reporting
+- [AI assistant guide](../management/system/ai-assistant/ai-assistant.en.md) · [AI settings & usage](../management/system/ai-settings/ai-settings.en.md)
+
+### MCP Server (Technical / Integration)
+- 41 structured tools covering financial reports, forecasts, invoices, customers, products, bank/cash accounts, chart of accounts, documents, cheques, chequebooks, audit logs, and user guides
+- Connects via `POST /api/mcp` (60 requests/min/user) or `php artisan mcp:serve` (stdio)
+- Two-layer authorization (user Spatie permissions + Sanctum token abilities) and dedicated `mcp` activity-log channel
+- [API tokens guide](../management/system/api-tokens/api-tokens.en.md) · [MCP server reference](../developer/mcp.en.md)
+
+
 ## Technology & Deployment
 
 - Laravel service-oriented architecture

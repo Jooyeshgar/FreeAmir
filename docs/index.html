@@ -82,6 +82,7 @@
 
                 <div class="hidden items-center gap-7 text-sm font-semibold text-stone-700 md:flex">
                     <a class="transition hover:text-mint" href="#features">ویژگی‌ها</a>
+                    <a class="transition hover:text-mint" href="#ai-mcp">هوش مصنوعی و MCP</a>
                     <a class="transition hover:text-mint" href="product/comparison.html">مقایسه</a>
                     <a class="transition hover:text-mint" href="product/screenshots.html">نمایشگاه</a>
                     <a class="transition hover:text-mint" href="product/faq.html">سوالات متداول</a>
@@ -96,6 +97,8 @@
                 <div class="grid gap-3 text-sm font-semibold text-stone-700">
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="#features"
                         @click="menuOpen = false">ویژگی‌ها</a>
+                    <a class="rounded-lg px-3 py-2 hover:bg-white" href="#ai-mcp"
+                        @click="menuOpen = false">هوش مصنوعی و MCP</a>
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="product/comparison.html"
                         @click="menuOpen = false">مقایسه</a>
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="product/screenshots.html"
@@ -135,21 +138,21 @@
                                 حسابداری و ERP ایرانی</span>
                         </h1>
                         <p class="mt-6 max-w-2xl text-lg leading-9 text-stone-700">
-                            حسابداری دوبل، سامانه مودیان، چند شرکت، انبارداری، بهای تمام‌شده، حضور و غیاب و
-                            حقوق و دستمزد؛ همه در یک نرم‌افزار متن‌باز ایرانی که روی سرور خودتان اجرا می‌شود.
+                            حسابداری دوبل، سامانه مودیان، چند شرکت، انبارداری، بهای تمام‌شده، حضور و غیاب،
+                            حقوق و دستمزد، دستیار هوش مصنوعی داخلی و سرور MCP؛ همه در یک نرم‌افزار متن‌باز ایرانی که روی سرور خودتان اجرا می‌شود.
                         </p>
-                        <div class="mt-9 flex flex-col gap-3 sm:flex-row">
-                            <a href="deployment/INSTALLATION.html"
+                        <div class="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                            <a href="https://app.freeamir.ir/register?locale=fa"
                                 class="inline-flex items-center justify-center rounded-lg bg-mint px-6 py-3 text-sm font-black text-white shadow-soft transition hover:bg-teal-800">
+                                ثبت‌نام آزمایشی در app.freeamir.ir
+                            </a>
+                            <a href="deployment/INSTALLATION.html"
+                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
                                 شروع نصب و راه‌اندازی
                             </a>
                             <a href="https://github.com/Jooyeshgar/FreeAmir"
                                 class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
                                 مشاهده در GitHub
-                            </a>
-                            <a href="product/features.html"
-                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
-                                مشاهده ویژگی‌ها
                             </a>
                         </div>
                     </div>
@@ -334,6 +337,110 @@
                 </div>
             </section>
 
+            <!-- AI & MCP Section -->
+            <section id="ai-mcp" class="border-b border-stone-200 bg-paper">
+                <div class="mx-auto max-w-7xl px-5 py-16 lg:px-8">
+                    <div class="max-w-3xl">
+                        <p class="text-sm font-black text-mint">هوش مصنوعی و MCP</p>
+                        <h2 class="mt-3 text-3xl font-black">دو مسیر مجزا: دستیار کاربردی وب و سرور فنی MCP</h2>
+                        <p class="mt-4 leading-8 text-stone-600">
+                            چه مدیر یا حسابدار باشید و بخواهید با دستیار داخل برنامه کار کنید، و چه توسعه‌دهنده باشید و بخواهید کلاینت‌های هوش مصنوعی را به داده‌های حسابداری متصل کنید، امیر هر دو مسیر را با کنترل کامل دسترسی و شفافیت حریم خصوصی فراهم می‌کند.
+                        </p>
+                    </div>
+
+                    <div class="mt-10 grid gap-6 lg:grid-cols-2">
+                        <!-- Business / Operational Track -->
+                        <article class="flex flex-col rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
+                            <div class="mb-4 inline-flex w-fit rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+                                مسیر کاربردی / کسب‌وکار
+                            </div>
+                            <h3 class="text-2xl font-black">دستیار هوشمند حسابداری داخل برنامه</h3>
+                            <p class="mt-3 leading-8 text-stone-600">
+                                مناسب مدیران، حسابداران و کارکنان برای پرس‌وجوی سریع و انجام ایمن مراحل راه‌اندازی در همان شرکت و سال مالی فعال.
+                            </p>
+                            <ul class="mt-5 space-y-3 text-sm leading-7 text-stone-700">
+                                <li>✓ گفت‌وگوی جریانی (Streaming) در صفحه اصلی با تا ۱۰ پرامپت پیشنهادی مرتبط با مجوز شما</li>
+                                <li>✓ تاریخچه و ادامه گفتگوهای اخیر، همراه با نمایش سهمیه روزانه توکن</li>
+                                <li>✓ دستیار راه‌اندازی شرکت در کنار ویزارد آنبوردینگ با بازبینی و کلیک دستی روی <strong>تأیید و ثبت</strong></li>
+                                <li>✓ ۷ ابزار سلف‌سرویس کارکنان (<strong>مبلغ و جزئیات فیش حقوقی در چت نمایش داده نمی‌شود</strong>)</li>
+                                <li>✓ تمام فاکتورها و اسناد ساخته‌شده پیش‌نویس تأییدنشده می‌مانند و تأیید نهایی همیشه دستی است</li>
+                            </ul>
+                            <div class="mt-7 flex flex-wrap gap-3 pt-2">
+                                <a href="management/system/ai-assistant/ai-assistant.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    راهنمای دستیار هوشمند
+                                </a>
+                                <a href="management/system/ai-settings/ai-settings.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    تنظیمات هوش مصنوعی و مصرف
+                                </a>
+                            </div>
+                        </article>
+
+                        <!-- Technical / Developer Track -->
+                        <article class="flex flex-col rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
+                            <div class="mb-4 inline-flex w-fit rounded-full border border-stone-300 bg-stone-100 px-3 py-1 text-xs font-bold text-stone-700">
+                                مسیر فنی / یکپارچه‌سازی MCP
+                            </div>
+                            <h3 class="text-2xl font-black">سرور MCP رسمی با ۴۱ ابزار حسابداری</h3>
+                            <p class="mt-3 leading-8 text-stone-600">
+                                مناسب توسعه‌دهندگان و تیم‌های فنی برای اتصال Claude Desktop، Cursor، VS Code و سایر کلاینت‌های MCP به امیر.
+                            </p>
+                            <ul class="mt-5 space-y-3 text-sm leading-7 text-stone-700">
+                                <li>✓ ۴۱ ابزار ساختاریافته برای گزارش‌ها، بودجه، فاکتورها، مشتریان، کالاها، بانک، سرفصل‌ها، اسناد، چک‌ها، دسته‌چک‌ها، لاگ فعالیت‌ها و راهنماها</li>
+                                <li>✓ اتصال از طریق <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs" dir="ltr">POST /api/mcp</code> (۶۰ درخواست در دقیقه برای هر کاربر) یا <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs" dir="ltr">php artisan mcp:serve</code></li>
+                                <li>✓ احراز هویت دولایه: مجوز Spatie مالک توکن در کنار abilityهای توکن Sanctum</li>
+                                <li>✓ ثبت تغییرات MCP با کانال اختصاصی <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs" dir="ltr">mcp</code> در لاگ فعالیت‌ها</li>
+                                <li>✓ پشتیبانی از ۱۵ سرویس‌دهنده متنی شامل <strong>Ollama (محلی)</strong> و <strong>OpenAI-Compatible</strong> خود-میزبان</li>
+                            </ul>
+                            <div class="mt-7 flex flex-wrap gap-3 pt-2">
+                                <a href="developer/mcp.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    مرجع فنی سرور MCP
+                                </a>
+                                <a href="management/system/api-tokens/api-tokens.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    راهنمای توکن های API
+                                </a>
+                            </div>
+                        </article>
+                    </div>
+
+                    <!-- Privacy & Safety Box -->
+                    <div class="mt-8 rounded-2xl border border-amber-200 bg-amber-50/70 p-6">
+                        <h3 class="text-base font-black text-amber-900">شفافیت حریم خصوصی و مرزهای ایمنی</h3>
+                        <p class="mt-2 text-sm leading-8 text-amber-900/90">
+                            هنگام استفاده از سرویس‌دهنده‌های ابری (مانند OpenAI، Anthropic یا Gemini)، متن پیام و خروجی ابزارهای مجاز برای تولید پاسخ به آن سرویس‌دهنده ارسال می‌شود. برای نگهداری داده‌ها داخل شبکه سازمان می‌توانید از <strong>Ollama (محلی)</strong> یا درگاه <strong>OpenAI-Compatible</strong> خود-میزبان استفاده کنید. کلیدهای API به‌صورت رمزنگاری‌شده ذخیره می‌شوند، سقف روزانه توکن و RPM اعمال می‌گردد، فاکتورها و اسناد ساخته‌شده پیش‌نویس می‌مانند و مبلغ فیش حقوقی در چت کارکنان نمایش داده نمی‌شود.
+                        </p>
+                    </div>
+
+                    <!-- CTA Card -->
+                    <div class="mt-8 flex flex-col justify-between gap-6 rounded-2xl border border-teal-200 bg-white p-7 shadow-sm lg:flex-row lg:items-center">
+                        <div class="max-w-2xl">
+                            <p class="text-sm font-black text-mint">شروع آزمایشی و هماهنگی پایلوت</p>
+                            <h3 class="mt-2 text-2xl font-black">امیر را با داده آزمایشی امتحان کنید</h3>
+                            <p class="mt-3 text-sm leading-8 text-stone-600">
+                                برای بررسی قابلیت‌ها می‌توانید هم‌اکنون در نسخه آزمایشی <span dir="ltr" class="font-semibold">app.freeamir.ir</span> ثبت‌نام کنید. برای هماهنگی پایلوت یا استقرار اختصاصی، درخواست خود را به ایمیل
+                                <a href="mailto:contact@freeamir.ir" class="font-bold text-mint underline decoration-mint/40 underline-offset-4 hover:text-teal-800" dir="ltr">contact@freeamir.ir</a>
+                                ارسال کنید؛ اگر پیامی یا تماسی دریافت نکردید با شماره شرکت جویشگر
+                                <a href="tel:+983132121091" class="font-bold text-mint underline decoration-mint/40 underline-offset-4 hover:text-teal-800" dir="ltr">۰۳۱-۳۲۱۲۱۰۹۱</a>
+                                تماس بگیرید.
+                            </p>
+                        </div>
+                        <div class="flex shrink-0 flex-col gap-3 sm:flex-row lg:flex-col">
+                            <a href="https://app.freeamir.ir/register?locale=fa"
+                                class="inline-flex items-center justify-center rounded-lg bg-mint px-6 py-3 text-sm font-black text-white shadow-soft transition hover:bg-teal-800">
+                                ثبت‌نام آزمایشی در app.freeamir.ir
+                            </a>
+                            <a href="mailto:contact@freeamir.ir"
+                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-paper px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
+                                ارسال درخواست پایلوت
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Comparison Section -->
             <section class="mx-auto max-w-7xl px-5 py-16 lg:px-8">
                 <div class="max-w-2xl">
@@ -489,6 +596,14 @@
                             گزارش‌ها شامل می‌شود.</p>
                     </div>
                     <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+                        <h3 class="font-black">حریم خصوصی در قابلیت هوش مصنوعی چگونه است؟</h3>
+                        <p class="mt-3 leading-8 text-stone-600">در سرویس‌دهنده‌های ابری، متن پیام و خروجی ابزارهای مجاز برای تولید پاسخ به بیرون ارسال می‌شود. برای نگهداری داده‌ها در شبکه داخلی از Ollama (محلی) یا OpenAI-Compatible خود-میزبان استفاده کنید.</p>
+                    </div>
+                    <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+                        <h3 class="font-black">سرور MCP و دستیار وب چه تفاوتی دارند؟</h3>
+                        <p class="mt-3 leading-8 text-stone-600">دستیار وب برای کاربران و راه‌اندازی شرکت با تأیید دستی است (بدون نمایش مبلغ فیش حقوقی). سرور MCP با ۴۱ ابزار و مجوز دولایه برای اتصال کلاینت‌های فنی به امیر طراحی شده است.</p>
+                    </div>
+                    <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
                         <h3 class="font-black">آیا آماده استفاده عملیاتی است؟</h3>
                         <p class="mt-3 leading-8 text-stone-600">امیر در حال توسعه فعال است. پیش از استفاده
                             عملیاتی، با داده آزمایشی بررسی کنید.</p>
@@ -541,11 +656,18 @@
                             <p class="mt-2 leading-8 text-stone-600">ثبت تغییرات و پیگیری فعالیت‌ها.</p>
                         </div>
                         <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
+                            <div class="mb-3 inline-flex rounded-lg bg-teal-50 px-3 py-1 text-xs font-bold text-mint">
+                                تکمیل
+                                شده</div>
+                            <h3 class="text-lg font-black">سرور MCP و دستیار هوش مصنوعی</h3>
+                            <p class="mt-2 leading-8 text-stone-600">۴۱ ابزار MCP با مجوز دولایه و کانال لاگ mcp، به همراه دستیار جریانی وب با ۱۵ سرویس‌دهنده و سلف‌سرویس کارکنان.</p>
+                        </div>
+                        <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
                             <div
                                 class="mb-3 inline-flex rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
                                 آینده</div>
-                            <h3 class="text-lg font-black">گسترش API</h3>
-                            <p class="mt-2 leading-8 text-stone-600">API کامل برای اتصال به سیستم‌های جانبی.</p>
+                            <h3 class="text-lg font-black">گسترش API (REST)</h3>
+                            <p class="mt-2 leading-8 text-stone-600">توسعه کامل‌تر اندپوینت‌های REST برای اتصال به سیستم‌های جانبی.</p>
                         </div>
                         <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
                             <div class="mb-3 inline-flex rounded-lg bg-teal-50 px-3 py-1 text-xs font-bold text-mint">
@@ -659,6 +781,26 @@
                             <span class="text-xs font-black text-mint">فارسی</span>
                             <h3 class="mt-2 font-black group-hover:text-mint">مفاهیم حسابداری</h3>
                         </a>
+                        <a href="management/system/ai-assistant/ai-assistant.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">فارسی</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">دستیار هوشمند حسابداری</h3>
+                        </a>
+                        <a href="management/system/ai-settings/ai-settings.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">فارسی</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">تنظیمات هوش مصنوعی و مصرف</h3>
+                        </a>
+                        <a href="management/system/api-tokens/api-tokens.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">فارسی</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">توکن های API برای MCP</h3>
+                        </a>
+                        <a href="developer/mcp.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">فارسی</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">مرجع فنی سرور MCP</h3>
+                        </a>
                     </div>
                 </div>
             </section>
@@ -700,6 +842,7 @@
                 <p>امیر؛ نرم‌افزار آزاد حسابداری و ERP ایرانی.</p>
                 <div class="flex flex-wrap gap-5">
                     <a class="hover:text-mint" href="#features">ویژگی‌ها</a>
+                    <a class="hover:text-mint" href="#ai-mcp">هوش مصنوعی و MCP</a>
                     <a class="hover:text-mint" href="product/comparison.html">مقایسه</a>
                     <a class="hover:text-mint" href="product/faq.html">سوالات متداول</a>
                     <a class="hover:text-mint" href="product/roadmap.html">نقشه راه</a>

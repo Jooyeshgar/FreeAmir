@@ -83,6 +83,7 @@
 
                 <div class="hidden items-center gap-7 text-sm font-semibold text-stone-700 md:flex">
                     <a class="transition hover:text-mint" href="#features">Features</a>
+                    <a class="transition hover:text-mint" href="#ai-mcp">AI &amp; MCP</a>
                     <a class="transition hover:text-mint" href="product/comparison.en.html">Comparison</a>
                     <a class="transition hover:text-mint" href="product/screenshots.en.html">Screenshots</a>
                     <a class="transition hover:text-mint" href="product/faq.en.html">FAQ</a>
@@ -97,6 +98,8 @@
                 <div class="grid gap-3 text-sm font-semibold text-stone-700">
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="#features"
                         @click="menuOpen = false">Features</a>
+                    <a class="rounded-lg px-3 py-2 hover:bg-white" href="#ai-mcp"
+                        @click="menuOpen = false">AI &amp; MCP</a>
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="product/comparison.en.html"
                         @click="menuOpen = false">Comparison</a>
                     <a class="rounded-lg px-3 py-2 hover:bg-white" href="product/screenshots.en.html"
@@ -135,21 +138,20 @@
                                 Accounting &amp; ERP for Iran</span>
                         </h1>
                         <p class="mt-6 max-w-2xl text-lg leading-9 text-stone-700">
-                            Double-entry accounting, Moadian integration, multi-company, inventory, payroll &mdash; all
-                            in an open-source platform you host on your own server.
+                            Double-entry accounting, Moadian integration, multi-company, inventory, payroll, a built-in AI assistant, and an MCP server &mdash; all in an open-source platform you host on your own server.
                         </p>
-                        <div class="mt-9 flex flex-col gap-3 sm:flex-row">
-                            <a href="deployment/INSTALLATION.en.html"
+                        <div class="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                            <a href="https://app.freeamir.ir/register"
                                 class="inline-flex items-center justify-center rounded-lg bg-mint px-6 py-3 text-sm font-black text-white shadow-soft transition hover:bg-teal-800">
+                                Try it on app.freeamir.ir
+                            </a>
+                            <a href="deployment/INSTALLATION.en.html"
+                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
                                 Get started
                             </a>
                             <a href="https://github.com/Jooyeshgar/FreeAmir"
                                 class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
                                 View on GitHub
-                            </a>
-                            <a href="product/features.en.html"
-                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
-                                See features
                             </a>
                         </div>
                     </div>
@@ -335,6 +337,110 @@
                 </div>
             </section>
 
+            <!-- AI & MCP Section -->
+            <section id="ai-mcp" class="border-b border-stone-200 bg-paper">
+                <div class="mx-auto max-w-7xl px-5 py-16 lg:px-8">
+                    <div class="max-w-3xl">
+                        <p class="text-sm font-black text-mint">AI &amp; MCP</p>
+                        <h2 class="mt-3 text-3xl font-black">Two clear paths: built-in assistant and technical MCP server</h2>
+                        <p class="mt-4 leading-8 text-stone-600">
+                            Whether you are a manager or accountant using chat inside the app, or a developer connecting external MCP clients, Amir provides both tracks with strict permission scoping and privacy transparency.
+                        </p>
+                    </div>
+
+                    <div class="mt-10 grid gap-6 lg:grid-cols-2">
+                        <!-- Business / Operational Track -->
+                        <article class="flex flex-col rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
+                            <div class="mb-4 inline-flex w-fit rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+                                Business &amp; Operations Track
+                            </div>
+                            <h3 class="text-2xl font-black">Built-in Accounting AI Assistant</h3>
+                            <p class="mt-3 leading-8 text-stone-600">
+                                Designed for managers, accountants, and employees to query accounting data and complete guided setup inside the active company and fiscal year.
+                            </p>
+                            <ul class="mt-5 space-y-3 text-sm leading-7 text-stone-700">
+                                <li>&#10003; Home-page streaming chat with up to 10 permission-aware suggested prompts</li>
+                                <li>&#10003; Chat history, conversation resumption, and a live daily token quota bar</li>
+                                <li>&#10003; Guided company setup alongside the onboarding wizard with manual <strong>Confirm and save</strong> review buttons</li>
+                                <li>&#10003; 7 employee self-service tools (<strong>payslip amounts and details are never shown in chat</strong>)</li>
+                                <li>&#10003; Assistant-created invoices and documents stay as unapproved drafts for manual approval</li>
+                            </ul>
+                            <div class="mt-7 flex flex-wrap gap-3 pt-2">
+                                <a href="management/system/ai-assistant/ai-assistant.en.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    AI assistant guide
+                                </a>
+                                <a href="management/system/ai-settings/ai-settings.en.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    AI settings &amp; usage
+                                </a>
+                            </div>
+                        </article>
+
+                        <!-- Technical / Developer Track -->
+                        <article class="flex flex-col rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
+                            <div class="mb-4 inline-flex w-fit rounded-full border border-stone-300 bg-stone-100 px-3 py-1 text-xs font-bold text-stone-700">
+                                Technical &amp; MCP Integration Track
+                            </div>
+                            <h3 class="text-2xl font-black">Official MCP Server with 41 Accounting Tools</h3>
+                            <p class="mt-3 leading-8 text-stone-600">
+                                Built for developers and technical teams connecting Claude Desktop, Cursor, VS Code, and other MCP clients to Amir.
+                            </p>
+                            <ul class="mt-5 space-y-3 text-sm leading-7 text-stone-700">
+                                <li>&#10003; 41 structured tools across reports, forecasts, invoices, customers, products, banking, subjects, documents, cheques, chequebooks, audit logs, and guides</li>
+                                <li>&#10003; Connects via <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs">POST /api/mcp</code> (60 requests/min/user) or <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs">php artisan mcp:serve</code></li>
+                                <li>&#10003; Two-layer authorization: token owner Spatie permissions plus Sanctum token abilities</li>
+                                <li>&#10003; Audit logging marks MCP writes with dedicated channel <code class="rounded bg-stone-100 px-1.5 py-0.5 text-xs">mcp</code></li>
+                                <li>&#10003; 15 supported text providers including local <strong>Ollama</strong> and self-hosted <strong>OpenAI-Compatible</strong> endpoints</li>
+                            </ul>
+                            <div class="mt-7 flex flex-wrap gap-3 pt-2">
+                                <a href="developer/mcp.en.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    MCP server reference
+                                </a>
+                                <a href="management/system/api-tokens/api-tokens.en.html"
+                                    class="inline-flex items-center rounded-lg border border-stone-300 bg-paper px-4 py-2.5 text-sm font-bold text-ink transition hover:border-mint hover:text-mint">
+                                    API tokens guide
+                                </a>
+                            </div>
+                        </article>
+                    </div>
+
+                    <!-- Privacy & Safety Box -->
+                    <div class="mt-8 rounded-2xl border border-amber-200 bg-amber-50/70 p-6">
+                        <h3 class="text-base font-black text-amber-900">Privacy Transparency &amp; Safety Boundaries</h3>
+                        <p class="mt-2 text-sm leading-8 text-amber-900/90">
+                            When using cloud providers (such as OpenAI, Anthropic, or Gemini), prompts and authorized tool outputs leave your server to generate replies. To keep data inside your own network, use local <strong>Ollama</strong> or a self-hosted <strong>OpenAI-Compatible</strong> endpoint. API keys are stored encrypted, daily token and RPM limits apply, assistant-created invoices and documents stay unapproved drafts, and payslip amounts are never shown in employee chat.
+                        </p>
+                    </div>
+
+                    <!-- CTA Card -->
+                    <div class="mt-8 flex flex-col justify-between gap-6 rounded-2xl border border-teal-200 bg-white p-7 shadow-sm lg:flex-row lg:items-center">
+                        <div class="max-w-2xl">
+                            <p class="text-sm font-black text-mint">Trial signup &amp; pilot inquiries</p>
+                            <h3 class="mt-2 text-2xl font-black">Evaluate Amir with test data</h3>
+                            <p class="mt-3 text-sm leading-8 text-stone-600">
+                                Sign up on <span class="font-semibold">app.freeamir.ir</span> to explore the application with test data. To inquire about a pilot or dedicated deployment, send your request to
+                                <a href="mailto:contact@freeamir.ir" class="font-bold text-mint underline decoration-mint/40 underline-offset-4 hover:text-teal-800">contact@freeamir.ir</a>.
+                                If you do not receive a message or call back, please contact Jooyeshgar at
+                                <a href="tel:+983132121091" class="font-bold text-mint underline decoration-mint/40 underline-offset-4 hover:text-teal-800">+98 31 3212 1091</a>
+                                (031-32121091).
+                            </p>
+                        </div>
+                        <div class="flex shrink-0 flex-col gap-3 sm:flex-row lg:flex-col">
+                            <a href="https://app.freeamir.ir/register"
+                                class="inline-flex items-center justify-center rounded-lg bg-mint px-6 py-3 text-sm font-black text-white shadow-soft transition hover:bg-teal-800">
+                                Try it on app.freeamir.ir
+                            </a>
+                            <a href="mailto:contact@freeamir.ir"
+                                class="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-paper px-6 py-3 text-sm font-black text-ink transition hover:border-mint hover:text-mint">
+                                Request a pilot
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Comparison Section -->
             <section class="mx-auto max-w-7xl px-5 py-16 lg:px-8">
                 <div class="max-w-2xl">
@@ -488,6 +594,14 @@
                             and reports are all included.</p>
                     </div>
                     <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+                        <h3 class="font-black">How is privacy handled in the AI features?</h3>
+                        <p class="mt-3 leading-8 text-stone-600">With cloud providers, prompts and authorized tool outputs leave your server to generate replies. To keep data on your network, use local Ollama or a self-hosted OpenAI-Compatible endpoint.</p>
+                    </div>
+                    <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+                        <h3 class="font-black">How do the web assistant and MCP server differ?</h3>
+                        <p class="mt-3 leading-8 text-stone-600">The web assistant serves users and guided company setup with manual confirmation (no payslip amounts in chat). The MCP server exposes 41 tools with two-layer authorization for technical clients.</p>
+                    </div>
+                    <div class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
                         <h3 class="font-black">Is it production-ready?</h3>
                         <p class="mt-3 leading-8 text-stone-600">Amir is under active development. Evaluate with
                             test data before production use.</p>
@@ -540,12 +654,17 @@
                                 monitoring.</p>
                         </div>
                         <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
+                            <div class="mb-3 inline-flex rounded-lg bg-teal-50 px-3 py-1 text-xs font-bold text-mint">
+                                Completed</div>
+                            <h3 class="text-lg font-black">MCP server &amp; AI assistant</h3>
+                            <p class="mt-2 leading-8 text-stone-600">41 MCP tools with two-layer authorization and the mcp audit channel, plus a streaming web assistant with 15 providers and employee self-service.</p>
+                        </div>
+                        <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
                             <div
                                 class="mb-3 inline-flex rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
                                 Future</div>
-                            <h3 class="text-lg font-black">API expansion</h3>
-                            <p class="mt-2 leading-8 text-stone-600">Full API for third-party system
-                                integration.</p>
+                            <h3 class="text-lg font-black">REST API expansion</h3>
+                            <p class="mt-2 leading-8 text-stone-600">Broader REST API endpoints for third-party system integration.</p>
                         </div>
                         <div class="rounded-xl border border-stone-200 bg-paper p-6 shadow-sm">
                             <div class="mb-3 inline-flex rounded-lg bg-teal-50 px-3 py-1 text-xs font-bold text-mint">
@@ -656,6 +775,26 @@
                             <span class="text-xs font-black text-mint">English</span>
                             <h3 class="mt-2 font-black group-hover:text-mint">Accounting concepts</h3>
                         </a>
+                        <a href="management/system/ai-assistant/ai-assistant.en.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">English</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">Accounting AI Assistant</h3>
+                        </a>
+                        <a href="management/system/ai-settings/ai-settings.en.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">English</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">AI settings &amp; usage</h3>
+                        </a>
+                        <a href="management/system/api-tokens/api-tokens.en.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">English</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">API tokens for MCP</h3>
+                        </a>
+                        <a href="developer/mcp.en.html"
+                            class="group rounded-xl border border-stone-200 bg-paper p-5 shadow-sm transition hover:-translate-y-1 hover:border-mint hover:shadow-soft">
+                            <span class="text-xs font-black text-mint">English</span>
+                            <h3 class="mt-2 font-black group-hover:text-mint">MCP server reference</h3>
+                        </a>
                     </div>
                 </div>
             </section>
@@ -698,6 +837,7 @@
                 <p>Amir; free open-source accounting &amp; ERP for Iranian businesses.</p>
                 <div class="flex flex-wrap gap-5">
                     <a class="hover:text-mint" href="#features">Features</a>
+                    <a class="hover:text-mint" href="#ai-mcp">AI &amp; MCP</a>
                     <a class="hover:text-mint" href="product/comparison.en.html">Comparison</a>
                     <a class="hover:text-mint" href="product/faq.en.html">FAQ</a>
                     <a class="hover:text-mint" href="product/roadmap.en.html">Roadmap</a>

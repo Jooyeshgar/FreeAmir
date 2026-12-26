@@ -29,6 +29,7 @@
 | **منابع انسانی** | کارکنان، حضور و غیاب، حقوق و دستمزد، فیش حقوقی |
 | **مالیات** | اتصال به سامانه مودیان، گزارش‌های مالیاتی |
 | **مدیریت** | چند شرکت، چند سال مالی، نقش‌ها و دسترسی‌ها |
+| **هوش مصنوعی و MCP** | دستیار چت جریانی داخلی (۱۵ سرویس‌دهنده از جمله Ollama محلی)، دستیار راه‌اندازی شرکت با تأیید دستی، سلف‌سرویس کارکنان و سرور MCP با ۴۱ ابزار و مجوز دولایه |
 
 
 ## نصب سریع
@@ -99,6 +100,10 @@ sail npm run dev
 | راهنمای استفاده‌کنندگان | [docs/menu/documentation.md](docs/menu/documentation.md) | [docs/menu/documentation.en.md](docs/menu/documentation.en.md) |
 | مدیریت منابع انسانی | [docs/hr/README.md](docs/hr/README.md) | [docs/hr/README.en.md](docs/hr/README.en.md) |
 | مفاهیم حسابداری | [docs/accounting/README.md](docs/accounting/README.md) | [docs/accounting/README.en.md](docs/accounting/README.en.md) |
+| دستیار هوشمند حسابداری | [ai-assistant.md](docs/management/system/ai-assistant/ai-assistant.md) | [ai-assistant.en.md](docs/management/system/ai-assistant/ai-assistant.en.md) |
+| تنظیمات هوش مصنوعی و مصرف | [ai-settings.md](docs/management/system/ai-settings/ai-settings.md) | [ai-settings.en.md](docs/management/system/ai-settings/ai-settings.en.md) |
+| توکن های API برای MCP | [api-tokens.md](docs/management/system/api-tokens/api-tokens.md) | [api-tokens.en.md](docs/management/system/api-tokens/api-tokens.en.md) |
+| مرجع فنی سرور MCP | [docs/developer/mcp.md](docs/developer/mcp.md) | [docs/developer/mcp.en.md](docs/developer/mcp.en.md) |
 | راهنمای برنامه‌نویس | [docs/developer/README.md](docs/developer/README.md) | [docs/developer/README.en.md](docs/developer/README.en.md) |
 
 
@@ -126,7 +131,9 @@ sail npm run dev
 - [ ] نقش‌های اختصاصی شرکت
 - [ ] فرآیندهای تأیید
 - [x] گزارش فعالیت‌ها (Activity Logs)
-- [ ] گسترش API
+- [x] سرور MCP (۴۱ ابزار با مجوز دولایه و کانال `mcp`)
+- [x] دستیار هوش مصنوعی داخلی وب (چت جریانی، آنبوردینگ و سلف‌سرویس کارکنان)
+- [ ] گسترش API (REST)
 - [ ] پشتیبانی موبایل / PWA
 
 
@@ -146,6 +153,9 @@ sail npm run dev
 
 **آیا از حقوق و دستمزد پشتیبانی می‌کند؟**
 بله. محاسبه حقوق، حضور و غیاب، فیش حقوقی و گزارش‌ها شامل می‌شود.
+
+**آیا داده‌های مالی در قابلیت هوش مصنوعی به بیرون ارسال می‌شوند؟**
+اگر مدیر کل از سرویس‌دهنده‌های ابری (مانند OpenAI، Anthropic یا Gemini) استفاده کند، متن پیام و خروجی ابزارهای مجاز برای تولید پاسخ به آن سرویس‌دهنده ارسال می‌شود. برای نگهداری داده‌ها در شبکه داخلی می‌توان از **Ollama (محلی)** یا یک سرویس **OpenAI-Compatible** خود-میزبان استفاده کرد. همچنین فاکتورها و اسناد ایجادشده توسط دستیار پیش‌نویس می‌مانند، سقف روزانه توکن و RPM اعمال می‌شود و مبلغ فیش حقوقی در چت کارکنان نمایش داده نمی‌شود.
 
 **آیا آماده استفاده عملیاتی است؟**
 امیر در حال توسعه فعال است. پیش از استفاده عملیاتی، با داده آزمایشی بررسی کنید.
