@@ -113,7 +113,7 @@ class InvoicePrintFormatTest extends TestCase
         $invoice = $this->preInvoice();
         $response = $this->post(route('report'), [
             'export' => 'invoice_pdf', 'delivery' => 'download', 'filters' => ['invoice_id' => $invoice->id, 'formats' => $formats],
-        ])->assertOk()->assertDownload($filename.$invoice->number.'.pdf');
+        ])->assertOk()->assertDownload($filename.(int) $invoice->number.'.pdf');
 
         $this->assertSame($orientations, $this->pageOrientations($response->streamedContent()));
     }
@@ -297,6 +297,56 @@ class InvoicePrintFormatTest extends TestCase
         $this->buy([$this->productItem($product, 2, 100)]);
 
         return $this->sell([$this->productItem($product, 1, 200)])['invoice']->fresh();
+    }
+
+    public function test_official_form_prints_item_name_description_and_measurement_unit(): void
+    {
+        $invoice = $this->preInvoice();
+        $item = $invoice->items()->first();
+        $item->itemable->update(['name' => 'Sample Paper', 'measurement_unit' => 'Pack']);
+
+        foreach (['invoices.print', 'invoices.pdf-print'] as $view) {
+            foreach (['500 sheets' => 'Sample Paper - 500 sheets', '' => 'Sample Paper', 'Sample Paper' => 'Sample Paper'] as $description => $printed) {
+                $item->update(['description' => $description]);
+                $html = view($view, ['invoice' => $invoice->fresh()])->render();
+                $this->assertMatchesRegularExpression('/<td class="transactionsRow">\s*'.$printed.'\s*<\/td>/', $html, $view);
+                $this->assertStringContainsString('<td class="transactionsRow">Pack</td>', $html, $view);
+            }
+        }
+    }
+
+    public function test_tax_number_is_printed_alike_in_print_and_pdf_unless_the_submission_failed(): void
+    {
+        $invoice = $this->approvedInvoice();
+        $invoice->update(['taxID' => 'SAMPLETAX']);
+
+        foreach (['SUCCESS' => true, 'UNKNOWN' => true, 'FAILED' => false] as $status => $printed) {
+            MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['status' => $status]]);
+            foreach (['invoices.print', 'invoices.pdf-print'] as $view) {
+                $this->assertSame($printed, str_contains(view($view, ['invoice' => $invoice->fresh()])->render(), 'SAMPLETAX'), "$view $status");
+            }
+        }
+    }
+
+    public function test_settlement_is_the_primary_action_once_nothing_is_left_to_send(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('payments.store'));
+        $primaryActions = function (Invoice $invoice): array {
+            $dom = new \DOMDocument;
+            @$dom->loadHTML('<?xml encoding="utf-8">'.$this->get(route('invoices.show', $invoice))->assertOk()->getContent());
+            $nodes = (new \DOMXPath($dom))->query('//*[@data-invoice-actions]//*[contains(@class, "btn-primary")][not(ancestor::dialog)]');
+
+            return array_map(fn ($node): string => trim($node->textContent), iterator_to_array($nodes));
+        };
+
+        $purchase = $this->buy([$this->productItem($this->createProduct(), 2, 100)])['invoice']->fresh();
+        $sale = $this->approvedInvoice();
+        $this->assertSame(['Record Payment'], $primaryActions($purchase));
+        $this->assertSame(['Record Payment'], $primaryActions($sale));
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.send-moadian'));
+        $this->assertSame(['Send Moadian'], $primaryActions($sale));
+        $this->assertSame(['Record Payment'], $primaryActions($purchase));
     }
 
     /** @return list<string> */

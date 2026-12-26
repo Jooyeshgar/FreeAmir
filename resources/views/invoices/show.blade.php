@@ -7,6 +7,7 @@
         $fiscalYearClosed = $invoice->fiscalYear?->isClosed() ?? false;
         $fiscalYearClosedMessage = __('This fiscal year is already closed.');
         $returnInvoices = $invoice->getReturnInvoice();
+        $canRecordPayment = ! $fiscalYearClosed && ! $paymentDecision->hasErrors();
         $statusBadge = match (true) {
             $invoice->status->isApproved() => 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200',
             $invoice->status->isRejected() => 'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200',

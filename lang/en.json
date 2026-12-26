@@ -4328,5 +4328,7 @@
     ":percent percent paid": ":percent percent paid",
     "Created after approval": "Created after approval",
     "Other actions": "Other actions",
-    "Moadian tax number": "Moadian tax number"
+    "Moadian tax number": "Moadian tax number",
+    "Measurement unit": "Measurement unit",
+    "For example: piece, kilogram, hour": "For example: piece, kilogram, hour"
 }

@@ -37,6 +37,7 @@ class Product extends Model
         'vat',
         'average_cost',
         'weight',
+        'measurement_unit',
     ];
 
     protected $casts = [

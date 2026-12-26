@@ -162,5 +162,12 @@
                 </form>
             @endif
         @endcan
+        {{-- Once nothing is left to send, the next step of an approved invoice is its settlement. --}}
+        @can('payments.store')
+            @if ($isApproved && $canRecordPayment && $remainingAmount > 0 && (! $isMoadianSendable || $moadianDisabledReason || ! auth()->user()->can('invoices.send-moadian')))
+                <button type="button" class="btn btn-sm lg:btn-md btn-primary"
+                    onclick="window.dispatchEvent(new CustomEvent('invoice-payment-create')); payment_modal.showModal()">{{ __('Record Payment') }}</button>
+            @endif
+        @endcan
     </div>
 </div>

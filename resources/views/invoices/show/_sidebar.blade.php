@@ -2,7 +2,6 @@
     $ancillaryPayable = $payableAmount - (float) $invoice->amount;
     $paidPercent = $payableAmount > 0 ? (int) min(100, floor($paidAmount / $payableAmount * 100)) : 100;
     $paymentBlockedReason = $fiscalYearClosed ? $fiscalYearClosedMessage : $paymentDecision->messages->pluck('text')->implode(' ');
-    $canRecordPayment = ! $fiscalYearClosed && ! $paymentDecision->hasErrors();
 @endphp
 
 <aside class="min-w-0 space-y-4" aria-label="{{ __('Settlement and related information') }}">
@@ -76,8 +75,8 @@
                         <a class="link link-hover link-primary ms-1 font-medium" href="{{ route('invoices.moadian-histories.show', $invoice) }}">{{ __('Moadian Histories') }}</a>
                     </dd>
                 </div>
-                @if ($moadianStatus !== null && ! $moadianStatus->isSuccess() && $invoice->taxID)
-                    <div><dt>{{ __('Moadian tax number') }}:</dt><dd class="break-all">{{ $invoice->taxID }}</dd></div>
+                @if ($invoice->issuedTaxId())
+                    <div><dt>{{ __('Moadian tax number') }}:</dt><dd class="break-all">{{ $invoice->issuedTaxId() }}</dd></div>
                 @endif
             @endif
         </dl>

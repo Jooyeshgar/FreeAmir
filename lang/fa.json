@@ -4323,5 +4323,7 @@
     ":percent percent paid": ":percent درصد پرداخت شده",
     "Created after approval": "پس از تایید ساخته می‌شود",
     "Other actions": "سایر عملیات",
-    "Moadian tax number": "شماره مالیاتی"
+    "Moadian tax number": "شماره مالیاتی",
+    "Measurement unit": "واحد اندازه‌گیری",
+    "For example: piece, kilogram, hour": "مثلاً عدد، کیلوگرم، ساعت"
 }

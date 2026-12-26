@@ -13,7 +13,7 @@
 </head>
 
 <body>
-    @include('invoices._official-form', ['taxId' => $invoice->taxID])
+    @include('invoices._official-form')
 </body>
 
 </html>

@@ -1,6 +1,5 @@
 @php
     $invoiceTitle = $invoice->invoice_type->formTitle(! $invoice->status->isApproved(), 'fa');
-    $moadianStatus = \App\Enums\MoadianStatus::fromData($invoice->latestMoadianHistory?->data['status'] ?? null);
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
@@ -15,7 +14,7 @@
 <body class="printable" dir="{{ app()->getLocale() == 'fa' ? 'rtl' : 'ltr' }}">
 
     <main class="mx-auto">
-        @include('invoices._official-form', ['taxId' => $moadianStatus !== null && ! $moadianStatus->isSuccess() ? $invoice->taxID : null])
+        @include('invoices._official-form')
     </main>
     <script>
         window.addEventListener('load', async () => {

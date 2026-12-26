@@ -170,6 +170,7 @@ class ServiceController extends Controller
             'cogs_subject_code' => __('COGS subject code'),
             'sales_returns_subject_code' => __('Sales returns subject code'),
             'sstid' => __('Service SSTID'),
+            'measurement_unit' => __('Measurement unit'),
             'description' => __('Description'),
         ];
     }

@@ -1,4 +1,4 @@
-{{-- Official invoice form shared by the print page and the PDF. Expects $invoice and $taxId. --}}
+{{-- Official invoice form shared by the print page and the PDF. Expects $invoice. --}}
 @php
     $company = $invoice->fiscalYear?->company;
     $companyLogo = null;
@@ -20,7 +20,7 @@
     <tbody>
         <tr>
             <td class="invoiceInfo">
-                {{ $taxId }}
+                {{ $invoice->issuedTaxId() }}
             </td>
             <td class="invoiceType" rowspan="2">
                 {{ $invoice->invoice_type->formTitle(! $invoice->status->isApproved(), 'fa') }}
@@ -140,10 +140,10 @@
                 <td class="transactionsRow">{{ formatNumber($discountPrice) }}</td>
                 <td class="transactionsRow">{{ formatNumber($totalPrice) }}</td>
                 <td class="transactionsRow">{{ formatNumber($unitPrice) }}</td>
-                <td class="transactionsRow"></td>
+                <td class="transactionsRow">{{ $invoiceItem->itemable?->measurement_unit }}</td>
                 <td class="transactionsRow">{{ formatNumber($itemQuantity) }}</td>
                 <td class="transactionsRow">
-                    {{ $invoiceItem->description ?? ($invoiceItem->itemable?->name ?? '') }}
+                    {{ collect([$invoiceItem->itemable?->name, $invoiceItem->description])->map(fn ($text) => trim((string) $text))->filter()->unique()->implode(' - ') }}
                 </td>
                 <td class="transactionsRow">{{ localizeNumber($code) }}</td>
                 <td class="transactionsRow transactionsRowIndex">{{ localizeNumber($index + 1) }}</td>
