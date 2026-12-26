@@ -49,6 +49,17 @@ Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-featur
         ->middleware('permission:access-super-admin-panel|activity-logs.details')
         ->whereNumber('activity')->name('management.activity-logs.details');
     Route::get('/settings', [Controllers\AboutController::class, 'index'])->name('management.settings');
+    Route::get('/external-mcp', [Controllers\Management\ExternalMcpController::class, 'index'])->name('management.external-mcp.index');
+    Route::get('/external-mcp/create', [Controllers\Management\ExternalMcpController::class, 'create'])->name('management.external-mcp.create');
+    Route::get('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'show'])->name('management.external-mcp.show');
+    Route::get('/external-mcp/{server}/edit', [Controllers\Management\ExternalMcpController::class, 'edit'])->name('management.external-mcp.edit');
+    Route::post('/external-mcp', [Controllers\Management\ExternalMcpController::class, 'store'])->name('management.external-mcp.store');
+    Route::put('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'update'])->name('management.external-mcp.update');
+    Route::delete('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'destroy'])->name('management.external-mcp.destroy');
+    Route::post('/external-mcp/{server}/sync', [Controllers\Management\ExternalMcpController::class, 'sync'])->name('management.external-mcp.sync');
+    Route::put('/external-mcp/{server}/tools/{tool}', [Controllers\Management\ExternalMcpController::class, 'updateTool'])->name('management.external-mcp.tools.update');
+    Route::post('/external-mcp/{server}/grants', [Controllers\Management\ExternalMcpController::class, 'grant'])->name('management.external-mcp.grants.store');
+    Route::delete('/external-mcp/{server}/grants/{grant}', [Controllers\Management\ExternalMcpController::class, 'revoke'])->name('management.external-mcp.grants.destroy');
     Route::get('/ai-settings', [Controllers\Management\AiSettingsController::class, 'index'])->name('management.ai-settings.index');
     Route::put('/ai-settings', [Controllers\Management\AiSettingsController::class, 'update'])->name('management.ai-settings.update');
     Route::get('/ai-usage', [Controllers\Management\AiUsageController::class, 'index'])->name('management.ai-usage.index');

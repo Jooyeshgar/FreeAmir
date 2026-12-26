@@ -60,6 +60,12 @@
             'M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z',
         ],
         [
+            __('External MCP Servers'),
+            route('management.external-mcp.index'),
+            request()->routeIs('management.external-mcp.*'),
+            'M4 5h16v6H4V5Zm0 8h16v6H4v-6Zm3-5h.01M7 16h.01M11 8h6m-6 8h6',
+        ],
+        [
             __('AI Usage & Conversations'),
             route('management.ai-usage.index'),
             request()->routeIs('management.ai-usage.*'),

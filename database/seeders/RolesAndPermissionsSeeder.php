@@ -202,7 +202,7 @@ class RolesAndPermissionsSeeder extends Seeder
     {
         $permissionNames = $permissions->pluck('name');
 
-        $permissionNames = $permissionNames->merge($role->permissions()->whereIn('name', ['ai.use', 'inventory_adjustment.*'])->pluck('name'));
+        $permissionNames = $permissionNames->merge($role->permissions()->whereIn('name', ['ai.use', 'inventory_adjustment.*', 'copy_mcp_grants'])->pluck('name'));
 
         $role->syncPermissions($permissionNames->all());
     }

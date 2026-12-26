@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Document;
+use App\Models\ExternalMcpGrant;
+use App\Models\ExternalMcpServer;
 use App\Models\FiscalYear;
 use App\Models\Subject;
 use App\Models\Transaction;
@@ -151,6 +153,41 @@ class FiscalYearClosingRecalculationTest extends TestCase
         $this->post(route('companies.closing-wizard.recreate-opening', $fiscalYear))
             ->assertSessionHasErrors('fiscal_year');
         $this->assertDatabaseHas('documents', ['id' => $rebuiltOpening->id, 'title' => 'Manual document']);
+    }
+
+    public function test_new_year_closing_copies_grants_only_when_opted_in(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::firstOrCreate(['name' => 'companies.closing-wizard']));
+        $user->givePermissionTo(Permission::firstOrCreate(['name' => 'companies.closing-wizard.step3']));
+        $permission = Permission::findByName('copy_mcp_grants', 'web');
+        $server = ExternalMcpServer::create(['name' => 'External', 'url' => 'https://8.8.8.8/mcp']);
+
+        foreach ([[false, false], [true, false], [true, true]] as [$copyGrants, $permitted]) {
+            $fiscalYear = FiscalYear::factory()->create();
+            config(['active-fiscal-year-id' => $fiscalYear->id]);
+            ExternalMcpGrant::create(['server_id' => $server->id, 'user_id' => $user->id, 'fiscal_year_id' => $fiscalYear->id]);
+            $cash = Subject::factory()->create(['name' => 'Cash', 'is_permanent' => true]);
+            $revenue = Subject::factory()->create(['name' => 'Revenue', 'is_permanent' => false]);
+            $retainedProfit = Subject::factory()->create(['name' => __('Accumulated Profit and Loss'), 'is_permanent' => true]);
+            $this->createDocument($fiscalYear, $user, 1, [$cash->id => 100, $revenue->id => -100]);
+            FiscalYearService::closeTemporaryAccounts($fiscalYear, $user);
+            $currentProfit = Subject::where('name', __('Current Profit and Loss Summary'))->firstOrFail();
+            $this->createDocument($fiscalYear, $user, 3, [$currentProfit->id => 100, $retainedProfit->id => -100]);
+
+            $this->actingAs($user)->withCookie('active-fiscal-year-id', (string) $fiscalYear->id);
+            if ($permitted) {
+                $user->givePermissionTo($permission);
+                $this->assertFalse($user->can('access-super-admin-panel'));
+                $this->get(route('companies.closing-wizard', $fiscalYear))->assertOk()->assertSee('name="copy_mcp_grants"', false);
+            } else {
+                $this->get(route('companies.closing-wizard', $fiscalYear))->assertOk()->assertDontSee('name="copy_mcp_grants"', false);
+                $this->post(route('companies.closing-wizard.step3', $fiscalYear), ['copy_mcp_grants' => 1])->assertForbidden();
+            }
+
+            $next = FiscalYearService::stepThreeCloseAndOpenNewYear($fiscalYear, $user, $copyGrants);
+            $this->assertSame($copyGrants && $permitted, ExternalMcpGrant::where('server_id', $server->id)->where('user_id', $user->id)->where('fiscal_year_id', $next->id)->exists());
+        }
     }
 
     public function test_it_rejects_recalculation_for_an_open_fiscal_year(): void

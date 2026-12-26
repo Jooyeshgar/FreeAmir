@@ -21,6 +21,7 @@ use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Models\FiscalYear;
 use App\Models\User;
+use App\Services\ExternalMcpService;
 use App\Services\OnboardingWizardService;
 use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
@@ -201,7 +202,7 @@ TEXT;
             }
         }
 
-        return [...$accountingTools, ...$this->employeeTools()];
+        return [...$accountingTools, ...$this->employeeTools(), ...app(ExternalMcpService::class)->authorizedTools($this->user, $this->activeFiscalYear)];
     }
 
     /**
