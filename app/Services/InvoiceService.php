@@ -931,6 +931,21 @@ class InvoiceService
         }
 
         app(ActivityLogService::class)->deleteModels($invoice->items()->whereNotIn('id', $itemId)->getQuery());
+
+        // Current balances include future transfers. Replay outgoing invoice lines
+        // inside the posting transaction, including reapproval and approved edits.
+        if (in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true) && $invoice->status->isApproved()) {
+            $futureReceipts = WarehouseTransfer::query()
+                ->where('is_active', true)
+                ->where('to_warehouse_id', $invoice->warehouse_id)
+                ->where('transferred_at', '>=', $invoice->date->copy()->addDay()->toDateString())
+                ->select('product_id');
+
+            $invoice->items()->where('itemable_type', Product::class)
+                ->whereIn('itemable_id', $futureReceipts)
+                ->with('itemable')->get()
+                ->each(fn (InvoiceItem $item) => ProductService::recalculateQuantity($item->itemable, validateOnly: true, postingInvoice: $invoice));
+        }
     }
 
     /**
@@ -2261,7 +2276,7 @@ class InvoiceService
             ->orderBy('product_id')->orderBy('warehouse_id')
             ->lockForUpdate()->get(['id']);
 
-        return WarehouseTransfer::query()
+        return WarehouseTransfer::query()->where('is_active', true)
             ->whereIn('product_id', $productIds)
             ->whereDate('transferred_at', '>=', $earlier)
             ->whereDate('transferred_at', '<=', $later)

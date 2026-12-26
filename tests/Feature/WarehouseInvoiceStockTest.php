@@ -20,13 +20,17 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
 use App\Services\AncillaryCostService;
 use App\Services\FiscalYearService;
+use App\Services\GroupActionService;
 use App\Services\InvoiceService;
 use App\Services\ProductService;
+use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Tests\Helpers\SeederHelper;
 use Tests\TestCase;
@@ -80,6 +84,725 @@ class WarehouseInvoiceStockTest extends TestCase
 
         $this->setStock($this->mainWarehouse, 0);
         $this->setStock($this->emptyWarehouse, 0);
+    }
+
+    public static function reactivationDelays(): array
+    {
+        return ['same second' => [0], 'later' => [60]];
+    }
+
+    #[DataProvider('reactivationDelays')]
+    public function test_bulk_activation_restores_purchase_before_transfer_and_sale(int $seconds): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $service = app(WarehouseService::class);
+        $transfer = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->emptyWarehouse, false);
+        $this->approve($sale);
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+        $service->deleteTransfer($transfer, deactivate: true);
+        app(InvoiceService::class)->changeInvoiceStatus($buy->refresh(), 'approved_inactive');
+        $this->assertStock($this->mainWarehouse, 0);
+
+        $this->travel($seconds)->seconds();
+        app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 0);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'));
+        $conflicts = app(TransferConflictService::class);
+        $this->assertSame([$sale->id], $conflicts->ordered($transfer)->pluck('id')->all());
+        $conflicts->resolve($transfer, $service, $conflicts->snapshot($transfer->refresh(), $conflicts->ordered($transfer)));
+
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($buy->refresh()->status->isApproved());
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+    }
+
+    public static function saleDelays(): array
+    {
+        return ['same day' => [0], 'next day' => [1]];
+    }
+
+    #[DataProvider('saleDelays')]
+    public function test_bulk_activation_preserves_sale_and_allows_discarding_unrestorable_transfer(int $days): void
+    {
+        $this->freezeTime();
+        foreach (['invoices.inactive', 'invoices.inactive.approve', 'warehouses.transfer-activate', 'warehouses.transfer-destroy', 'warehouses.transfer-history'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $date = today()->subDays($days)->toDateString();
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true, date: $date);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($sale);
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: $date);
+        $warehouse->deleteTransfer($transfer, deactivate: true);
+
+        $this->post(route('invoices.inactive.approve'), ['transfer_ids' => (string) $transfer->id])
+            ->assertRedirect(route('invoices.inactive'))->assertSessionHas('warning');
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertFalse($transfer->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->get(route('warehouses.transfer-history'))->assertSee(route('warehouses.transfer-destroy', $transfer));
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
+        $this->assertModelMissing($transfer);
+        $this->assertStock($this->mainWarehouse, 0);
+    }
+
+    public function test_bulk_activation_only_restores_transfers_supplying_the_blocked_sale_first(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $third = $this->warehouse('Third');
+        $warehouse = app(WarehouseService::class);
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $optional = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($optional, deactivate: true);
+        $required = $warehouse->transfer($this->product, $this->mainWarehouse, $third, 5);
+        $this->travel(1)->days();
+        $first = $this->createInvoice(InvoiceType::SELL, 5, $third, false);
+        $second = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($first);
+        $this->approve($second);
+        foreach ([$second, $first] as $sale) {
+            app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+        }
+        $warehouse->deleteTransfer($required, deactivate: true);
+
+        $remaining = app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertSame([$optional->id], $remaining->pluck('id')->all());
+        $this->assertTrue($required->refresh()->is_active);
+        $this->assertTrue($first->refresh()->status->isApproved());
+        $this->assertTrue($second->refresh()->status->isApproved());
+        $this->assertStock($this->mainWarehouse, 0);
+    }
+
+    public function test_bulk_activation_uses_an_alternative_source_to_preserve_stock_for_a_later_sale(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $third = $this->warehouse('Third');
+        $warehouse = app(WarehouseService::class);
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $this->createInvoice(InvoiceType::BUY, 5, $third, true);
+        $competing = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($competing, deactivate: true);
+        $alternative = $warehouse->transfer($this->product, $third, $this->emptyWarehouse, 5);
+
+        $this->travel(1)->days();
+        $destinationSale = $this->createInvoice(InvoiceType::SELL, 5, $this->emptyWarehouse, false);
+        $sourceSale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($destinationSale);
+        $this->approve($sourceSale);
+        foreach ([$sourceSale, $destinationSale] as $sale) {
+            app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+        }
+        $warehouse->deleteTransfer($alternative, deactivate: true);
+        $documents = Document::count();
+
+        $remaining = app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertSame([$competing->id], $remaining->pluck('id')->all());
+        $this->assertFalse($competing->refresh()->is_active);
+        $this->assertTrue($alternative->refresh()->is_active);
+        $this->assertTrue($destinationSale->refresh()->status->isApproved());
+        $this->assertTrue($sourceSale->refresh()->status->isApproved());
+        $this->assertSame($documents + 2, Document::count());
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertStock($third, 0);
+    }
+
+    public function test_unrestorable_transfer_after_conflict_resolution_does_not_block_unrelated_sale(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'));
+        $third = $this->warehouse('Third');
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 10);
+        $dependent = $warehouse->transfer($this->product, $this->emptyWarehouse, $third, 5);
+        $conflicts = app(TransferConflictService::class);
+        $conflicts->resolve($root, $warehouse, $conflicts->snapshot($root->refresh(), $conflicts->ordered($root)));
+        $sale = $this->createInvoice(InvoiceType::SELL, 2, $this->mainWarehouse, false);
+        $this->approve($sale);
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+
+        $remaining = app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertSame([$dependent->id], $remaining->pluck('id')->all());
+        $this->assertFalse($dependent->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertStock($this->mainWarehouse, 8);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertStock($third, 0);
+    }
+
+    public function test_bulk_activation_without_transfer_permission_leaves_transfers_inactive(): void
+    {
+        foreach (['invoices.inactive', 'invoices.inactive.approve'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($transfer, deactivate: true);
+        $sale = $this->createInvoice(InvoiceType::SELL, 2, $this->mainWarehouse, false);
+        $this->approve($sale);
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+
+        $this->get(route('invoices.inactive'))->assertOk()->assertDontSee('name="transfer_ids"', false);
+        $this->post(route('invoices.inactive.approve'))->assertSessionHasNoErrors();
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertFalse($transfer->refresh()->is_active);
+    }
+
+    public static function outgoingInvoiceTypes(): array
+    {
+        return ['sale' => [InvoiceType::SELL], 'purchase return' => [InvoiceType::RETURN_BUY]];
+    }
+
+    #[DataProvider('outgoingInvoiceTypes')]
+    public function test_outgoing_invoice_cannot_spend_a_future_transfer_before_its_receipt_date(InvoiceType $type): void
+    {
+        $this->travelTo($this->fiscalYear->range()[0]->copy()->addDays(10));
+        $buy = $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $receiptDate = today()->addDay()->toDateString();
+        app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: $receiptDate);
+        $invoice = $this->createInvoice($type, 5, $this->emptyWarehouse, false, $type === InvoiceType::RETURN_BUY ? $buy : null);
+        $status = $invoice->status;
+        $documents = Document::count();
+
+        try {
+            $this->approve($invoice);
+            $this->fail('An outgoing invoice cannot spend a transfer before its effective date.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+
+        $this->assertSame($status, $invoice->refresh()->status);
+        $this->assertNull($invoice->document_id);
+        $this->assertSame($documents, Document::count());
+        $this->assertStock($this->emptyWarehouse, 5);
+
+        $invoice->update(['date' => $receiptDate]);
+        $this->approve($invoice);
+        $this->assertTrue($invoice->refresh()->status->isApproved());
+        $this->assertStock($this->emptyWarehouse, 0);
+        ProductService::recalculateQuantity($this->product, validateOnly: true);
+    }
+
+    #[DataProvider('outgoingInvoiceTypes')]
+    public function test_reactivating_an_outgoing_invoice_cannot_use_a_later_replacement_transfer(InvoiceType $type): void
+    {
+        $this->freezeTime();
+        $buy = $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $original = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $invoice = $this->createInvoice($type, 5, $this->emptyWarehouse, false, $type === InvoiceType::RETURN_BUY ? $buy : null);
+        $this->approve($invoice);
+        app(InvoiceService::class)->changeInvoiceStatus($invoice->refresh(), 'approved_inactive');
+        $warehouse->deleteTransfer($original);
+        $this->travel(1)->days();
+        $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        try {
+            $this->approve($invoice);
+            $this->fail('The replacement transfer arrived after the invoice.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+
+        $this->assertTrue($invoice->refresh()->status->isApprovedInactive());
+        $this->assertNull($invoice->document_id);
+        $this->assertStock($this->emptyWarehouse, 5);
+    }
+
+    public static function historicalTransferAvailability(): array
+    {
+        return [
+            'sale with enough earlier stock' => [InvoiceType::SELL, true],
+            'sale with insufficient earlier stock' => [InvoiceType::SELL, false],
+            'purchase return with enough earlier stock' => [InvoiceType::RETURN_BUY, true],
+            'purchase return with insufficient earlier stock' => [InvoiceType::RETURN_BUY, false],
+        ];
+    }
+
+    #[DataProvider('historicalTransferAvailability')]
+    public function test_bulk_activation_restores_earlier_receipts_even_when_later_stock_is_available(InvoiceType $type, bool $enough): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $first = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 2);
+        $second = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 3);
+        $invoice = $this->createInvoice($type, 5, $this->emptyWarehouse, false, $type === InvoiceType::RETURN_BUY ? $buy : null);
+        $this->approve($invoice);
+        app(InvoiceService::class)->changeInvoiceStatus($invoice->refresh(), 'approved_inactive');
+        $warehouse->deleteTransfer($second, deactivate: $enough);
+        $warehouse->deleteTransfer($first, deactivate: true);
+        $this->travel(1)->days();
+        $later = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $documents = Document::count();
+
+        if ($enough) {
+            $remaining = app(GroupActionService::class)->approveInactiveInvoices();
+
+            $this->assertTrue($remaining->isEmpty());
+            $this->assertTrue($invoice->refresh()->status->isApproved());
+            $this->assertTrue($first->refresh()->is_active);
+            $this->assertTrue($second->refresh()->is_active);
+            $this->assertSame($documents + 1, Document::count());
+            $this->assertStock($this->mainWarehouse, 0);
+            ProductService::recalculateQuantity($this->product, validateOnly: true);
+        } else {
+            try {
+                app(GroupActionService::class)->approveInactiveInvoices();
+                $this->fail('The remaining earlier transfer cannot supply the entire outgoing invoice.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('quantity', $exception->errors());
+            }
+
+            $this->assertTrue($invoice->refresh()->status->isApprovedInactive());
+            $this->assertNull($invoice->document_id);
+            $this->assertFalse($first->refresh()->is_active);
+            $this->assertSame($documents, Document::count());
+            $this->assertStock($this->mainWarehouse, 5);
+        }
+
+        $this->assertTrue($later->refresh()->is_active);
+        $this->assertStock($this->emptyWarehouse, 5);
+    }
+
+    public function test_transfer_cannot_spend_a_later_transfer_receipt(): void
+    {
+        $this->freezeTime();
+        $third = $this->warehouse('Third');
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $receipt = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: today()->addDays(2)->toDateString());
+
+        foreach ([null, today()->toDateString(), today()->addDay()->toDateString()] as $date) {
+            try {
+                $warehouse->transfer($this->product, $this->emptyWarehouse, $third, 5, date: $date);
+                $this->fail('A transfer cannot spend stock before its receipt.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('quantity', $exception->errors());
+            }
+            $this->assertTrue(WarehouseTransfer::sole()->is($receipt));
+            $this->assertStock($this->emptyWarehouse, 5);
+            $this->assertStock($third, 0);
+        }
+
+        ProductService::recalculateQuantity($this->product);
+        $this->assertStock($this->emptyWarehouse, 5);
+    }
+
+    public function test_transfer_cannot_spend_a_future_purchase_today(): void
+    {
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true, date: today()->addDay()->toDateString());
+        $this->assertStock($this->mainWarehouse, 5);
+
+        try {
+            app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+            $this->fail('A future purchase cannot fund a transfer today.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+
+        $this->assertDatabaseCount('warehouse_transfers', 0);
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 0);
+    }
+
+    public static function transferAttempts(): array
+    {
+        return ['creation' => [false], 'reactivation' => [true]];
+    }
+
+    #[DataProvider('transferAttempts')]
+    public function test_transfer_cannot_leave_an_existing_sale_short_before_replenishment(bool $reactivate): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $warehouse = app(WarehouseService::class);
+        $date = today()->subDays(3)->toDateString();
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true, date: $date);
+        if ($reactivate) {
+            $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: $date);
+            $warehouse->deleteTransfer($transfer, deactivate: true);
+        }
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false, date: today()->subDays(2)->toDateString());
+        $this->approve($sale);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->refresh()->status);
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true, date: today()->subDay()->toDateString());
+
+        try {
+            if ($reactivate) {
+                $warehouse->activateTransfer($transfer);
+            } else {
+                $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: $date);
+            }
+            $this->fail('A later receipt cannot fund the intervening sale.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+
+        if ($reactivate) {
+            $this->assertFalse($transfer->refresh()->is_active);
+        } else {
+            $this->assertDatabaseCount('warehouse_transfers', 0);
+        }
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 0);
+    }
+
+    public static function transferActivationModes(): array
+    {
+        return [
+            'individual with overselling enabled' => [false, true],
+            'bulk with overselling enabled' => [true, true],
+            'individual after disabling overselling' => [false, false],
+            'bulk after disabling overselling' => [true, false],
+        ];
+    }
+
+    #[DataProvider('transferActivationModes')]
+    public function test_transfer_activation_allows_replenished_oversold_stock(bool $bulk, bool $oversell): void
+    {
+        $this->freezeTime();
+        $this->product->update(['oversell' => true]);
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($sale);
+        $this->assertStock($this->mainWarehouse, -5);
+
+        $this->travel(1)->days();
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($transfer, deactivate: true);
+        $this->product->update(['oversell' => $oversell]);
+
+        if ($bulk) {
+            $this->assertTrue(app(GroupActionService::class)->approveInactiveInvoices()->isEmpty());
+        } else {
+            $warehouse->activateTransfer($transfer);
+        }
+
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 5);
+        ProductService::recalculateQuantity($this->product);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 5);
+    }
+
+    public static function oversellSettings(): array
+    {
+        return ['oversell disabled' => [false], 'oversell enabled' => [true]];
+    }
+
+    #[DataProvider('oversellSettings')]
+    public function test_activation_and_backdated_creation_reject_stock_received_after_transfer_date(bool $oversell): void
+    {
+        $this->freezeTime();
+        $this->product->update(['oversell' => $oversell]);
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $third = $this->warehouse('Third');
+        $this->createInvoice(InvoiceType::BUY, 5, $third, true);
+        $warehouse = app(WarehouseService::class);
+        $original = $warehouse->transfer($this->product, $third, $this->mainWarehouse, 5);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($transfer, deactivate: true);
+        $warehouse->deleteTransfer($original);
+        $this->travel(1)->days();
+        $warehouse->transfer($this->product, $third, $this->mainWarehouse, 5);
+
+        try {
+            $warehouse->activateTransfer($transfer);
+            $this->fail('Activation must reject a transfer before its source stock arrived.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+        $this->assertFalse($transfer->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 0);
+
+        try {
+            $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5, date: $transfer->transferred_at->toDateString());
+            $this->fail('Creation must reject a backdated transfer before its source stock arrived.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertCount(2, WarehouseTransfer::all());
+    }
+
+    public function test_bulk_activation_previews_transfers_even_without_inactive_invoices(): void
+    {
+        foreach (['invoices.inactive', 'invoices.inactive.approve', 'warehouses.transfer-activate'] as $permission) {
+            $this->user->givePermissionTo(Permission::findOrCreate($permission));
+        }
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $service = app(WarehouseService::class);
+        $transfer = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $service->deleteTransfer($transfer, deactivate: true);
+
+        $this->post(route('invoices.inactive.approve'))->assertSessionHasErrors('transfers');
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->get(route('invoices.inactive'))->assertOk()
+            ->assertSeeTextInOrder([__('Warehouse transfers'), $this->product->name, formatNumber(5), 'Main', 'Empty', __('Approve All')])
+            ->assertSee('name="transfer_ids" value="'.$transfer->id.'"', false);
+
+        $this->post(route('invoices.inactive.approve'), ['transfer_ids' => (string) $transfer->id])->assertSessionHasNoErrors();
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 5);
+        $this->get(route('invoices.inactive'))->assertDontSeeText(__('Warehouse transfers'));
+    }
+
+    public function test_bulk_activation_restores_sale_and_later_purchase_before_same_day_transfer(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $this->createInvoice(InvoiceType::BUY, 1, $this->mainWarehouse, true);
+        $sale = $this->createInvoice(InvoiceType::SELL, 1, $this->mainWarehouse, false);
+        $this->approve($sale);
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($transfer, deactivate: true);
+        app(InvoiceService::class)->changeInvoiceStatus($buy->refresh(), 'approved_inactive');
+        app(InvoiceService::class)->changeInvoiceStatus($sale->refresh(), 'approved_inactive');
+
+        app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertTrue($buy->refresh()->status->isApproved());
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 5);
+        $this->assertStock($this->emptyWarehouse, 5);
+    }
+
+    public function test_reactivated_older_transfer_is_a_dependency_of_newer_same_second_transfer(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $older = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $warehouse->deleteTransfer($older, deactivate: true);
+        $this->travel(60)->seconds();
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($sale);
+        $third = $this->warehouse('Third');
+        $this->createInvoice(InvoiceType::BUY, 5, $third, true);
+        $newer = $warehouse->transfer($this->product, $third, $this->mainWarehouse, 5);
+        $warehouse->activateTransfer($older);
+
+        $conflicts = app(TransferConflictService::class);
+        $this->assertSame([$older->id], $conflicts->ordered($newer)->pluck('id')->all());
+        $conflicts->resolve($newer, $warehouse, $conflicts->snapshot($newer->refresh(), $conflicts->ordered($newer)));
+        $this->assertModelMissing($newer);
+        $this->assertFalse($older->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertStock($third, 5);
+    }
+
+    public function test_bulk_activation_restores_a_supplying_transfer_before_an_older_transfer(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $service = app(WarehouseService::class);
+        $older = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $service->deleteTransfer($older, deactivate: true);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->mainWarehouse, false);
+        $this->approve($sale);
+        $third = $this->warehouse('Third');
+        $this->createInvoice(InvoiceType::BUY, 5, $third, true);
+        $supplier = $service->transfer($this->product, $third, $this->mainWarehouse, 5);
+        $service->activateTransfer($older);
+        $service->deleteTransfer($older, deactivate: true);
+        $service->deleteTransfer($supplier, deactivate: true);
+
+        app(GroupActionService::class)->approveInactiveInvoices();
+
+        $this->assertTrue($supplier->refresh()->is_active);
+        $this->assertTrue($older->refresh()->is_active);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 5);
+        $this->assertStock($third, 0);
+
+        $data = FiscalYearService::exportData($this->fiscalYearId, [
+            'subjects', 'customers', 'products', 'documents', 'invoices',
+        ]);
+        $target = FiscalYearService::importData($data, ['name' => 'Restored transfer order', 'fiscal_year' => 1406]);
+        config(['active-fiscal-year-id' => $target->id]);
+        $importedSupplier = WarehouseTransfer::whereHas('fromWarehouse', fn ($query) => $query->where('name', 'Third'))->firstOrFail();
+        $importedOlder = WarehouseTransfer::whereHas('toWarehouse', fn ($query) => $query->where('name', 'Empty'))->firstOrFail();
+        $this->assertTrue(app(TransferConflictService::class)->direct($importedSupplier)
+            ->contains(fn ($entry) => $entry instanceof WarehouseTransfer && $entry->is($importedOlder)));
+    }
+
+    public function test_transfer_without_document_cutoff_shows_same_second_sale(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $this->travel(1)->seconds();
+        $service = app(WarehouseService::class);
+        $transfer = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $transfer->update(['last_document_id' => null]);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->emptyWarehouse, false);
+        $this->approve($sale);
+
+        $conflicts = app(TransferConflictService::class);
+        $this->assertTrue($conflicts->direct($transfer)->contains(fn ($entry) => $entry instanceof Invoice && $entry->is($sale)));
+        $conflicts->resolve($transfer, $service, $conflicts->snapshot($transfer->refresh(), $conflicts->ordered($transfer)));
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+    }
+
+    public function test_imported_transfer_preserves_document_cutoff_for_same_second_conflicts(): void
+    {
+        $this->freezeTime();
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $service = app(WarehouseService::class);
+        $transfer = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $this->emptyWarehouse, false);
+        $this->approve($sale);
+
+        $data = FiscalYearService::exportData($this->fiscalYearId, [
+            'subjects', 'customers', 'products', 'documents', 'invoices',
+        ]);
+        $target = FiscalYearService::importData($data, ['name' => 'Restored transfers', 'fiscal_year' => 1406]);
+        config(['active-fiscal-year-id' => $target->id]);
+        $imported = WarehouseTransfer::where('fiscal_year_id', $target->id)->firstOrFail();
+        $importedSale = Invoice::where('invoice_type', InvoiceType::SELL)->where('number', $sale->number)->firstOrFail();
+        $this->assertNotSame((int) $transfer->last_document_id, (int) $imported->last_document_id);
+        $this->assertNotNull($imported->last_document_id);
+        $this->assertTrue(app(TransferConflictService::class)->direct($imported)
+            ->contains(fn ($entry) => $entry instanceof Invoice && $entry->is($importedSale)));
+    }
+
+    public function test_transfer_resolution_reverses_later_ancillary_cost_without_deactivating_earlier_purchase(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $cost = $this->createAncillaryCost($buy, true);
+        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk()
+            ->assertSee(route('invoices.ancillary-costs.show', [$buy, $cost]));
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
+        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
+        $this->assertTrue($buy->refresh()->status->isApproved());
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_confirmation_requires_review_of_a_new_moadian_warning(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $sale = $this->createInvoice(InvoiceType::SELL, 1, $this->emptyWarehouse, false);
+        $this->approve($sale);
+        $url = route('warehouses.transfer-conflicts', $transfer);
+        $preview = $this->get($url)->assertOk()->assertSee(route('invoices.show', $sale));
+
+        $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertRedirect($url)->assertSessionHasErrors('snapshot');
+
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertSame([$sale->id], $this->get($url)->viewData('sent')->pluck('id')->all());
+    }
+
+    public function test_stale_transfer_confirmation_preserves_both_sales_and_transfers(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $third = $this->warehouse('Third');
+        $service = app(WarehouseService::class);
+        $first = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 10);
+        $second = $service->transfer($this->product, $this->emptyWarehouse, $third, 5);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $third, false);
+        $this->approve($sale);
+        $url = route('warehouses.transfer-conflicts', $first);
+        $this->delete(route('warehouses.transfer-destroy', $first))->assertRedirect($url);
+        $preview = $this->get($url)->assertOk()->assertSee(route('invoices.show', $sale));
+        $preview->assertSee('name="snapshot" value="'.$preview->viewData('snapshot').'"', false);
+        $later = $this->createInvoice(InvoiceType::SELL, 1, $this->emptyWarehouse, false);
+        $this->approve($later);
+
+        $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertRedirect($url)->assertSessionHasErrors('snapshot');
+
+        $this->assertTrue($first->refresh()->is_active);
+        $this->assertTrue($second->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertTrue($later->refresh()->status->isApproved());
+        $this->assertStock($this->emptyWarehouse, 4);
+        $this->assertStock($third, 0);
+        $this->get($url)->assertOk()->assertSee(route('invoices.show', $sale))->assertSee(route('invoices.show', $later));
+    }
+
+    public function test_transfer_conflicts_reverse_downstream_sale_and_transfer_atomically(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $third = $this->warehouse('Third');
+        $service = app(WarehouseService::class);
+        $first = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 10);
+        $second = $service->transfer($this->product, $this->emptyWarehouse, $third, 5);
+        $sale = $this->createInvoice(InvoiceType::SELL, 5, $third, false);
+        $this->approve($sale);
+        $url = route('warehouses.transfer-conflicts', $first);
+        $this->delete(route('warehouses.transfer-destroy', $first))->assertRedirect($url);
+        $preview = $this->get($url)->assertOk()->assertSee(route('invoices.show', $sale))
+            ->assertSee(route('warehouses.transfer-history', ['transfer_id' => $second->id]));
+        $this->user->revokePermissionTo('invoices.group-action');
+        $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])->assertForbidden();
+        $this->user->givePermissionTo('invoices.group-action');
+        $first->update(['quantity' => 11]);
+        $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasErrors('snapshot');
+        $preview = $this->get($url)->assertOk();
+        $this->from($url)->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasErrors('quantity');
+        $this->assertTrue($sale->refresh()->status->isApproved());
+        $this->assertTrue($second->refresh()->is_active);
+        $this->assertStock($third, 0);
+        $first->update(['quantity' => 10]);
+        $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $this->get($url)->viewData('snapshot')])->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
+        $this->assertModelMissing($first);
+        $this->assertFalse($second->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertStock($third, 0);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
     public function test_buy_and_sell_use_selected_warehouse_and_unapproval_reverses_each_change(): void

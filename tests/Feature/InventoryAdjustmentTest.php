@@ -31,6 +31,7 @@ use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -95,6 +96,111 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('warehouse/inventory-adjustments/inventory-adjustments');
     }
 
+    public function test_transfer_resolution_lists_adjustment_number_and_preserves_the_inactive_draft(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => 'DEST']);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 2);
+        $draft = $this->createDraft(['warehouse_id' => $destination->id, 'number' => 125]);
+        $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasNoErrors();
+        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk()
+            ->assertSee(route('inventory_adjustment.show', $draft))->assertSee(formatDocumentNumber(125));
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
+        $this->assertTrue($draft->refresh()->invoice->status->isApprovedInactive());
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_resolution_reverses_same_second_adjustments_in_approval_order(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.*'));
+        $this->freezeTime();
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => 'DEST']);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 5);
+        $documents = Document::count();
+
+        $later = $this->createDraft(['warehouse_id' => $destination->id, 'date' => formatDate(now()->addDays(2))]);
+        $earlier = $this->createDraft(['warehouse_id' => $destination->id, 'date' => formatDate(now()->addDay())]);
+        $this->post(route('inventory_adjustment.approve', $earlier))->assertSessionHasNoErrors();
+        $this->post(route('inventory_adjustment.approve', $later))->assertSessionHasNoErrors();
+        $earlier->refresh();
+        $later->refresh();
+        $this->assertGreaterThan($later->id, $earlier->id);
+        $this->assertLessThan($later->invoice->document_id, $earlier->invoice->document_id);
+        $this->assertEquals($earlier->approved_at, $later->approved_at);
+
+        $this->get(route('inventory_adjustment.show', $later))->assertOk()
+            ->assertSee(route('inventory_adjustment.unapprove', $later));
+        $this->get(route('inventory_adjustment.show', $earlier))->assertOk()
+            ->assertDontSee(route('inventory_adjustment.unapprove', $earlier));
+        $this->get(route('inventory_adjustment.index'))->assertOk()
+            ->assertSee(route('inventory_adjustment.unapprove', $later))
+            ->assertDontSee(route('inventory_adjustment.unapprove', $earlier));
+        $this->post(route('inventory_adjustment.unapprove', $earlier))->assertSessionHasErrors('status');
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk()
+            ->assertSee(route('inventory_adjustment.show', $later))
+            ->assertSee(route('inventory_adjustment.show', $earlier));
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($transfer);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $later->fresh()->invoice->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $earlier->fresh()->invoice->status);
+        $this->assertEquals($documents, Document::count());
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(0, $this->stock($destination)->quantity);
+        $this->assertEquals(5, $this->product->refresh()->quantity);
+        $this->assertEquals(100, $this->product->average_cost);
+    }
+
+    public function test_bulk_reactivation_restores_transfer_chain_before_dependent_adjustment(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.*'));
+        $middle = Warehouse::create(['name' => 'Middle', 'code' => 'MID']);
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => 'DEST']);
+        $warehouse = app(WarehouseService::class);
+        $first = $warehouse->transfer($this->product, $this->warehouse, $middle, 5);
+        $second = $warehouse->transfer($this->product, $middle, $destination, 3);
+        $adjustment = $this->createDraft(['warehouse_id' => $destination->id]);
+        $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
+
+        $invoice = $adjustment->invoice;
+        $service = app(InvoiceService::class);
+        $service->changeInvoiceStatus($invoice, 'approved_inactive');
+        $warehouse->deleteTransfer($second, deactivate: true);
+        $warehouse->deleteTransfer($first, deactivate: true);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->refresh()->status);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->assertEquals(0, $this->stock($middle)->quantity);
+        $this->assertEquals(0, $this->stock($destination)->quantity);
+        $documents = Document::count();
+
+        $this->post(route('invoices.inactive.approve'), ['transfer_ids' => $first->id.','.$second->id])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => InvoiceType::BUY->valueName()]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertTrue($first->refresh()->is_active);
+        $this->assertTrue($second->refresh()->is_active);
+        $this->assertSame(InvoiceStatus::APPROVED, $invoice->refresh()->status);
+        $this->assertSame($documents + 1, Document::count());
+        $this->assertEquals(3, ProductService::recalculateQuantity($this->product));
+        $this->assertEquals(0, $this->stock()->quantity);
+        $this->assertEquals(2, $this->stock($middle)->quantity);
+        $this->assertEquals(1, $this->stock($destination)->quantity);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_manual_adjustment_number_is_editable_unique_and_advances_the_default(): void
+    {
+        $draft = $this->createDraft(['number' => '۱۲۵']);
+        $this->assertEquals(125, $draft->invoice->number);
+        $this->assertEquals(126, $this->createDraft()->invoice->number);
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['number' => 126]))->assertSessionHasErrors('number');
+        $this->put(route('inventory_adjustment.update', $draft), $this->draftData(['number' => 127]))->assertSessionHasNoErrors();
+        $this->assertEquals(127, $draft->refresh()->invoice->number);
+    }
+
     public function test_adjustment_index_displays_invoice_numbers_and_statuses(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.bookmark'), Permission::findOrCreate('invoices.sort-numbers'));
@@ -155,18 +261,24 @@ class InventoryAdjustmentTest extends TestCase
 
     public function test_adjustment_approval_warnings_are_shown_on_list_and_details(): void
     {
-        $this->purchase('2026-12-11', 1, 100);
+        $purchase = $this->purchase('2026-12-11', 1, 100);
         $draft = $this->createDraft();
 
         foreach ([route('inventory_adjustment.index'), route('inventory_adjustment.show', $draft)] as $url) {
             $this->get($url)->assertOk()
                 ->assertSee('data-tip="'.__('Warnings').':', false)
                 ->assertSee(route('inventory_adjustment.approve', $draft))
+                ->assertSee('data-confirm-message="'.__('This invoice has warnings for change its status, are you sure to change status?').'"', false)
+                ->assertSee('data-warning="'.__('Warnings').':', false)
+                ->assertSee(__('Buy Invoices').': '.formatDocumentNumber($purchase->number))
+                ->assertSee('onsubmit="return window.confirm(this.dataset.warning', false)
                 ->assertSee('name="confirm" value="1"', false);
         }
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertRedirect(route('inventory_adjustment.show', $draft));
         $this->assertSame(InvoiceStatus::PENDING, $draft->invoice->refresh()->status);
+        $this->post(route('inventory_adjustment.approve', $draft), ['confirm' => 1])->assertSessionHasNoErrors();
+        $this->assertTrue($draft->invoice->refresh()->status->isApproved());
     }
 
     public function test_adjustment_actions_explain_closed_year_and_purchase_only_controls(): void
@@ -188,7 +300,7 @@ class InventoryAdjustmentTest extends TestCase
             ->assertDontSee(route('inventory_adjustment.edit', $draft));
     }
 
-    public function test_adjustment_details_use_matching_large_action_sizes_and_the_short_edit_label(): void
+    public function test_adjustment_details_use_matching_small_actions_with_back_on_the_right(): void
     {
         $adjustment = $this->createDraft();
         $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
@@ -196,7 +308,15 @@ class InventoryAdjustmentTest extends TestCase
 
         $response = $this->get(route('inventory_adjustment.show', $adjustment))->assertOk();
 
-        $this->assertSame(2, substr_count($response->getContent(), 'lg:w-32'));
+        $response->assertSee('dir="rtl" class="card-actions flex flex-wrap items-center justify-between', false)
+            ->assertSee('justify-end gap-2 ms-auto', false)
+            ->assertDontSee('lg:btn-md', false);
+        $actions = str($response->getContent())->after('id="adjustment-actions"')->before('</section>');
+        preg_match_all('/class="(btn btn-sm [^"]+)"/', (string) $actions, $matches);
+        $this->assertGreaterThanOrEqual(5, count($matches[1]));
+        foreach ($matches[1] as $classes) {
+            $this->assertStringContainsString('w-auto shrink-0 whitespace-nowrap', $classes);
+        }
         $response->assertSee('badge badge-sm md:badge-md lg:badge-lg h-auto whitespace-nowrap py-1', false);
         $response->assertSee('ویرایش')->assertDontSee('ویرایش فاکتور');
     }
@@ -211,9 +331,14 @@ class InventoryAdjustmentTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.conflicts', 'web'));
         app()->setLocale('fa');
 
+        $this->get(route('inventory_adjustment.index'))->assertOk()
+            ->assertSee(route('invoices.conflicts', $adjustment->invoice))
+            ->assertDontSee('btn btn-sm btn-warning btn-disabled cursor-not-allowed" disabled>'.__('Unapprove'), false);
+
         $this->get(route('inventory_adjustment.show', $adjustment))
             ->assertOk()
-            ->assertSee('lg:whitespace-nowrap', false)
+            ->assertSee('w-auto shrink-0 whitespace-nowrap btn-accent', false)
+            ->assertDontSee('w-32', false)
             ->assertSee('رفع تعارض و غیرفعال‌سازی فاکتور');
     }
 
@@ -1048,10 +1173,36 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee('title="فروش به تعداد ۲ و مبلغ ۲۸۰ (بهای تمام شده واحد ۱۴۰)"', false);
     }
 
+    public function test_adjustment_status_preview_does_not_query_per_row(): void
+    {
+        $this->createDraft();
+        $url = route('inventory_adjustment.index');
+        $this->get($url)->assertOk();
+        $queries = function () use ($url) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->get($url)->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $single = $queries();
+        $this->createDraft();
+        $this->createDraft();
+        $this->assertSame($single, $queries());
+    }
+
     public function test_insufficient_stock_leaves_draft_and_ledger_untouched(): void
     {
         $this->product->update(['oversell' => 1]);
         $draft = $this->createDraft(['quantity' => 6]);
+
+        foreach ([route('inventory_adjustment.index'), route('inventory_adjustment.show', $draft)] as $url) {
+            $this->get($url)->assertOk()
+                ->assertSee(__('The source warehouse does not have enough stock.'))
+                ->assertSee('tabindex="0" aria-label="'.__('Errors'), false)
+                ->assertDontSee(route('inventory_adjustment.approve', $draft));
+        }
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('quantity');
 

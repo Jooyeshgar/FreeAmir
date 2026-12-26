@@ -68,6 +68,35 @@
                 </table>
                 </div>
 
+                @if ($transfers->isNotEmpty())
+                    <input type="hidden" name="transfer_ids" value="{{ $transfers->implode('id', ',') }}">
+                    <div class="mt-4 overflow-x-auto">
+                        <table class="table">
+                            <caption class="text-start font-bold">{{ __('Warehouse transfers') }} ({{ localizeNumber($transfers->count()) }})</caption>
+                            <thead>
+                                <tr>
+                                    <th>{{ __('Product') }}</th>
+                                    <th>{{ __('Quantity') }}</th>
+                                    <th>{{ __('From warehouse') }}</th>
+                                    <th>{{ __('To warehouse') }}</th>
+                                    <th>{{ __('Date') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($transfers as $transfer)
+                                    <tr>
+                                        <td>{{ $transfer->product->name }}</td>
+                                        <td>{{ formatNumber($transfer->quantity) }}</td>
+                                        <td>{{ $transfer->fromWarehouse->name }}</td>
+                                        <td>{{ $transfer->toWarehouse->name }}</td>
+                                        <td>{{ formatDate($transfer->transferred_at) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+
                 <div class="flex justify-end mt-4 gap-3">
                     <button type="submit" class="btn btn-primary btn-sm gap-2 {{ $fiscalYearClosed ? 'btn-disabled cursor-not-allowed' : '' }}"
                         @disabled($fiscalYearClosed) title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : '' }}">

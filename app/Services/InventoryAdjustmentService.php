@@ -2,16 +2,19 @@
 
 namespace App\Services;
 
+use App\DTO\InvoiceStatusDecision;
 use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\SubjectType;
 use App\Models\AncillaryCost;
+use App\Models\AncillaryCostItem;
 use App\Models\Config;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\Subject;
 use App\Models\User;
@@ -19,6 +22,7 @@ use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -69,13 +73,20 @@ class InventoryAdjustmentService
                 + ['destination' => InventoryAdjustmentReason::LOSS];
 
             $invoice ??= new Invoice([
-                'number' => app(InvoiceNumberService::class)->nextNumber(InvoiceType::INVENTORY_ADJUSTMENT, $fiscalYear->id),
+                'number' => $data['number'] ?? app(InvoiceNumberService::class)->nextNumber(InvoiceType::INVENTORY_ADJUSTMENT, $fiscalYear->id),
                 'invoice_type' => InvoiceType::INVENTORY_ADJUSTMENT,
                 'fiscal_year_id' => $fiscalYear->id,
                 'creator_id' => $user->id,
                 'status' => InvoiceStatus::PENDING,
                 'vat' => 0,
             ]);
+            if (isset($data['number'])) {
+                if (Invoice::where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
+                    ->where('number', $data['number'])->when($invoice->exists, fn ($query) => $query->whereKeyNot($invoice->id))->exists()) {
+                    throw ValidationException::withMessages(['number' => __('This invoice number has already been used for this company.')]);
+                }
+                $invoice->number = $data['number'];
+            }
             $rows = array_values($data['transactions']);
             $products = Product::whereKey(array_column($rows, 'product_id'))->get()->keyBy('id');
             $invoice->fill([
@@ -241,7 +252,7 @@ class InventoryAdjustmentService
     {
         $primary = $lines->firstOrFail();
         $date = $invoice->date->toDateString();
-        if (WarehouseTransfer::query()->whereIn('product_id', $products->keys())->whereDate('transferred_at', '>', $date)->exists()) {
+        if (WarehouseTransfer::query()->where('is_active', true)->whereIn('product_id', $products->keys())->whereDate('transferred_at', '>', $date)->exists()) {
             throw ValidationException::withMessages(['status' => __('The adjustment date must follow subsequent warehouse transfers.')]);
         }
         $approvedAt = now();
@@ -288,21 +299,31 @@ class InventoryAdjustmentService
         ])->save();
     }
 
-    private function postLoss(InventoryAdjustment $line, Product $product, User $user, string $description): array
+    private function lossAccounts(): array
     {
-        $stock = $this->lockStocks($line)->get($line->warehouse_id);
+        $ids = Config::whereIn('key', ['inventory_adjustment', 'scrap_inventory'])->pluck('value', 'key');
+        $subjects = Subject::withExists('children')->whereKey($ids->values()->all())->get()->keyBy('id');
+        $expense = $subjects->get($ids->get('inventory_adjustment'));
+        $scrap = $subjects->get($ids->get('scrap_inventory'));
+
+        return [$expense, $scrap, $scrap && Product::where('inventory_subject_id', $scrap->id)->exists()];
+    }
+
+    /** Validate and price a loss without writing stock. Previews pass a copy of the line. */
+    private function prepareLoss(InventoryAdjustment $line, Product $product, ?WarehouseProductStock $stock, float $averageCost,
+        ?Subject $expense, ?Subject $scrap, bool $scrapUsedByProduct): array
+    {
         $quantity = (float) $line->quantity;
         if ($stock === null || (float) $stock->quantity < $quantity || (float) $product->quantity < $quantity) {
             throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
         }
 
-        $expense = Subject::find(Config::where('key', 'inventory_adjustment')->value('value'));
         if ($expense === null || ! $product->inventorySubject || $expense->is($product->inventorySubject) || $expense->is_permanent
-            || ! in_array($expense->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $expense->children()->exists()) {
+            || ! in_array($expense->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $expense->children_exists) {
             throw ValidationException::withMessages(['expense_subject_id' => __('Select a valid expense account for this loss.')]);
         }
 
-        $this->resolvePostingUnitCost($line, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()));
+        $this->resolvePostingUnitCost($line, $averageCost);
         self::ensureRecoveryWithinCost($line, (float) $line->unit_cost, 'recovery_cost');
         $amount = self::lineAmount($line, (float) $line->unit_cost);
         $recoveryAmount = self::lineAmount($line, (float) $line->recovery_cost);
@@ -310,16 +331,29 @@ class InventoryAdjustmentService
 
         $recoverySubject = null;
         if ($recoveryAmount > 0) {
-            $recoverySubject = Subject::find(Config::where('key', 'scrap_inventory')->value('value'));
+            $recoverySubject = $scrap;
             if ($recoverySubject === null || $recoverySubject->is($product->inventorySubject) || ! $recoverySubject->is_permanent
-                || ! in_array($recoverySubject->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $recoverySubject->children()->exists()
-                || Product::where('inventory_subject_id', $recoverySubject->id)->exists()) {
+                || ! in_array($recoverySubject->type, [SubjectType::DEBTOR, SubjectType::BOTH], true) || $recoverySubject->children_exists
+                || $scrapUsedByProduct) {
                 throw ValidationException::withMessages(['recovery_cost' => __('Select a valid scrap inventory account for the recovery cost.')]);
             }
         }
 
         $line->product_cost_before = $product->average_cost ?? 0;
         $productAverage = WarehouseService::remainingAverageCost((float) $product->quantity, (float) $product->average_cost, $quantity, (float) $line->unit_cost);
+
+        return [$amount, $expenseAmount, $recoveryAmount, $recoverySubject, $productAverage];
+    }
+
+    private function postLoss(InventoryAdjustment $line, Product $product, User $user, string $description): array
+    {
+        $stock = $this->lockStocks($line)->get($line->warehouse_id);
+        [$expense, $scrap, $scrapUsedByProduct] = $this->lossAccounts();
+        [$amount, $expenseAmount, $recoveryAmount, $recoverySubject, $productAverage] = $this->prepareLoss(
+            $line, $product, $stock, CostOfGoodsService::averageCostOnDate($product, $line->invoice->date->toDateString()),
+            $expense, $scrap, $scrapUsedByProduct
+        );
+        $quantity = (float) $line->quantity;
         $stock->quantity = (float) $stock->quantity - $quantity;
         $stock->save();
         $product->quantity = (float) $product->quantity - $quantity;
@@ -401,9 +435,144 @@ class InventoryAdjustmentService
                 ->exists()
             || InventoryAdjustment::query()->where('product_id', $line->product_id)->where('invoice_id', '!=', $line->invoice_id)
                 ->where(fn ($query) => $query->where('approved_at', '>', $at)
-                    ->orWhere(fn ($sameTime) => $sameTime->where('approved_at', $at)->where('id', '>', $line->id)))
+                    ->orWhere(fn ($sameTime) => $sameTime->where('approved_at', $at)
+                        ->where(function ($order) use ($document, $line) {
+                            if ($document) {
+                                $order->whereHas('invoice', fn ($invoice) => $invoice->where('document_id', '>', $document->id))
+                                    ->orWhere(fn ($legacy) => $legacy->where('id', '>', $line->id)
+                                        ->whereHas('invoice', fn ($invoice) => $invoice->whereNull('document_id')));
+                            } else {
+                                $order->where('id', '>', $line->id);
+                            }
+                        })))
                 ->exists()
-            || WarehouseTransfer::query()->where('product_id', $line->product_id)
-                ->where('created_at', '>=', $at)->exists();
+            || WarehouseTransfer::query()->where('is_active', true)->where('product_id', $line->product_id)
+                ->where(WarehouseService::postedAfterDocument($at, $document?->id ?? 0))
+                ->exists();
+    }
+
+    /** Load each kind of movement once for all products on the page. */
+    public function evaluateActions(Collection $invoices, FiscalYear $year): void
+    {
+        if ($invoices->isEmpty()) {
+            return;
+        }
+        $invoices->loadMissing(['inventoryAdjustments.product.inventorySubject', 'document']);
+        $ids = $invoices->flatMap->inventoryAdjustments->pluck('product_id')->unique();
+        $stocks = WarehouseProductStock::whereIn('product_id', $ids)->get()->groupBy('product_id');
+        $transfers = WarehouseTransfer::where('is_active', true)->whereIn('product_id', $ids)->get()->groupBy('product_id');
+        $items = InvoiceItem::where('itemable_type', Product::class)->whereIn('itemable_id', $ids)
+            ->whereHas('invoice')->with('invoice.document')->get()->groupBy('itemable_id');
+        $losses = InventoryAdjustment::approvedLosses()->whereIn('product_id', $ids)->with('invoice.items')->get()->groupBy('product_id');
+        $costs = AncillaryCostItem::whereIn('product_id', $ids)->whereHas('ancillaryCost')
+            ->with(['ancillaryCost.invoice', 'ancillaryCost.document'])->get()->groupBy('product_id');
+        $opening = Invoice::where('invoice_type', InvoiceType::BEGINNING_INVENTORY)
+            ->where('status', InvoiceStatus::APPROVED)->max('date');
+        $accounts = $this->lossAccounts();
+        $history = [];
+
+        foreach ($invoices as $invoice) {
+            $decision = new InvoiceStatusDecision;
+            $invoice->changeStatusValidation = $decision;
+            $posted = $invoice->status->isApproved();
+            $date = $invoice->date->toDateString();
+            if (! $posted && ! $invoice->date->betweenIncluded(...$year->range())) {
+                $decision->addMessage('error', __('The approval date must be within the selected fiscal year.'));
+            }
+            if (! $posted && $opening && $date <= substr($opening, 0, 10)) {
+                $decision->addMessage('error', __('invoices.status_change.movement_date_must_follow_opening'));
+            }
+            if ($posted && $invoice->document && ($invoice->document->documentable_type !== InventoryAdjustment::class
+                || (int) $invoice->document->documentable_id !== $invoice->inventoryAdjustments->first()?->id)) {
+                $decision->addMessage('error', __('This document is managed by its inventory adjustment.'));
+            }
+
+            foreach ($invoice->inventoryAdjustments as $line) {
+                $id = $line->product_id;
+                $movements = $items->get($id, collect());
+                $productLosses = $losses->get($id, collect());
+                $this->dependencies($decision, $invoice, $line, $movements->pluck('invoice'),
+                    $costs->get($id, collect())->pluck('ancillaryCost'), $transfers->get($id, collect()), $productLosses);
+                if ($posted) {
+                    continue;
+                }
+
+                $history[$id] ??= CostOfGoodsService::movementHistory(
+                    $movements->filter(fn ($item) => $item->invoice->status->isApproved() && $item->invoice->invoice_type !== InvoiceType::INVENTORY_ADJUSTMENT),
+                    $productLosses
+                );
+                $stock = $stocks->get($id)?->firstWhere('warehouse_id', $line->warehouse_id);
+                $product = $line->product;
+                $preview = clone $line;
+                try {
+                    $this->prepareLoss($preview, $product, $stock, CostOfGoodsService::costFromHistory($product, $date, $history[$id]), ...$accounts);
+                    $value = round($product->quantity * $product->average_cost, 2) - round($line->quantity * $preview->unit_cost, 2);
+                    if (abs(WarehouseService::stockValueRoundingDifference($product->quantity - $line->quantity, $value)) >= 0.005) {
+                        $decision->addMessage('warning', __('Average cost rounding may cause a small difference in inventory value.'));
+                    }
+                } catch (ValidationException $error) {
+                    $decision->addMessage('error', $product->name.' — '.collect($error->errors())->flatten()->first());
+                }
+            }
+            $decision->conflicts = $decision->conflicts->unique(fn ($entry) => $entry::class.':'.$entry->id)->values();
+            $decision->messages = $decision->messages->unique('text')->values();
+        }
+    }
+
+    private function dependencies(InvoiceStatusDecision $decision, Invoice $invoice, InventoryAdjustment $line,
+        BaseCollection $invoices, BaseCollection $costs, BaseCollection $transfers, BaseCollection $losses): void
+    {
+        $at = $line->approved_at;
+        $key = [$invoice->date, $invoice->id];
+        $posting = [$at, $invoice->document_id];
+        $external = false;
+        foreach ($invoices as $other) {
+            if ($other->is($invoice)) {
+                continue;
+            }
+            if ($other->status->isApproved() && [$other->date, $other->id] > $key) {
+                $decision->addMessage('error', __('invoices.status_change.blocked_by_subsequent', ['invoices' => $other->number]));
+                $decision->addConflict($other);
+            } elseif (! $at && ! $other->status->isApproved() && [$other->date, $other->id] < $key) {
+                $decision->addMessage('warning', __('invoices.status_change.prior_unapproved', ['invoices' => $other->number]));
+                $decision->addConflict($other);
+            }
+            if ($at && $other->status->isApproved() && $other->document && [$other->document->created_at, $other->document_id] > $posting) {
+                $external = true;
+            }
+        }
+        foreach ($costs as $cost) {
+            $parent = [$cost->invoice->date, $cost->invoice_id];
+            if ($at) {
+                if ($cost->status->isApproved() && $cost->document && [$cost->document->updated_at, $cost->document_id] > $posting) {
+                    $external = true;
+                }
+            } elseif ($cost->status->isApproved() && $parent > $key) {
+                $decision->addMessage('error', __('invoices.status_change.blocked_by_subsequent_ancillary_cost_approved', ['ancillary_costs' => $cost->id]));
+                $decision->addConflict($cost);
+            } elseif (! $cost->status->isApproved() && $parent < $key) {
+                $decision->addMessage('warning', __('invoices.status_change.prior_ancillary_cost_unapproved', ['ancillary_costs' => $cost->id]));
+                $decision->addConflict($cost);
+            }
+        }
+        if (! $at && $transfers->contains(fn ($transfer) => $transfer->transferred_at->gt($invoice->date))) {
+            $decision->addMessage('error', __('The adjustment date must follow subsequent warehouse transfers.'));
+        }
+        if ($at && ($external || $losses->contains(function ($loss) use ($invoice, $line, $at) {
+            // Draft line IDs can be assigned in a different order from approval documents.
+            if ($loss->invoice_id === $invoice->id) {
+                return false;
+            }
+
+            if ($invoice->document_id !== null && $loss->invoice->document_id !== null) {
+                return [$loss->approved_at, $loss->invoice->document_id] > [$at, $invoice->document_id];
+            }
+
+            return [$loss->approved_at, $loss->id] > [$at, $line->id];
+        })
+            || $transfers->contains(fn ($transfer) => WarehouseService::postedAt($transfer) > $at || (WarehouseService::postedAt($transfer) == $at
+                && ($transfer->last_document_id === null || $transfer->last_document_id >= $invoice->document_id))))) {
+            $decision->addMessage('error', __('This invoice cannot be unapproved after subsequent stock movements for this product.'));
+        }
     }
 }

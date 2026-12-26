@@ -142,9 +142,20 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertNumbers([$invoice], [25]);
     }
 
+    public function test_sorting_closes_gaps_in_adjustment_numbers_by_date_independently_of_purchases(): void
+    {
+        $later = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 10, '2026-06-03');
+        $earlier = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 1, '2026-06-01');
+        $purchase = $this->invoice(InvoiceType::BUY, 7, '2026-06-02');
+
+        app(InvoiceNumberService::class)->sort();
+
+        $this->assertNumbers([$earlier, $later, $purchase], [1, 2, 1]);
+    }
+
     public function test_sorting_an_empty_year_is_allowed(): void
     {
-        $this->assertSame(['sales' => 0, 'purchases' => 0, 'beginning_inventory' => 0], app(InvoiceNumberService::class)->sort());
+        $this->assertSame(['sales' => 0, 'purchases' => 0, 'beginning_inventory' => 0, 'inventory_adjustments' => 0], app(InvoiceNumberService::class)->sort());
     }
 
     public function test_manual_numbers_keep_existing_type_specific_validation_after_sorting(): void

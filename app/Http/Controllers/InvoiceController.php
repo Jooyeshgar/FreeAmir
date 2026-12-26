@@ -33,6 +33,7 @@ use App\Services\MoadianService;
 use App\Services\OnboardingService;
 use App\Services\PaymentService;
 use App\Services\ReportExportService;
+use App\Services\WarehouseService;
 use Closure;
 use DB;
 use Illuminate\Contracts\View\Factory;
@@ -965,13 +966,19 @@ class InvoiceController extends Controller
 
         $this->validateInvoicesAncillaryCosts($invoices->getCollection());
 
-        return view('invoices.inactive', compact('invoices'));
+        $transfers = auth()->user()?->canAny(['warehouses.transfer-activate', 'warehouses.*'])
+            ? WarehouseService::transfersAwaitingActivation()->with(['product', 'fromWarehouse', 'toWarehouse'])->get() : collect();
+
+        return view('invoices.inactive', compact('invoices', 'transfers'));
     }
 
     public function approveInactiveInvoices(Request $request)
     {
         try {
-            $this->groupActionService->approveInactiveInvoices($request->boolean('confirm_inventory_adjustments'));
+            $remainingTransfers = $this->groupActionService->approveInactiveInvoices(
+                $request->boolean('confirm_inventory_adjustments'),
+                (string) $request->string('transfer_ids')
+            );
         } catch (ValidationException $exception) {
             $warning = $exception->errors()['inventory_adjustment_confirmation'][0] ?? null;
             if ($warning === null) {
@@ -979,6 +986,10 @@ class InvoiceController extends Controller
             }
 
             return redirect()->route('invoices.inactive')->with('warning', $warning)->with('confirm_inventory_adjustments', true);
+        }
+
+        if ($remainingTransfers->isNotEmpty()) {
+            return redirect()->route('invoices.inactive')->with('warning', __('Some warehouse transfers could not be activated due to insufficient stock on their movement dates. Review or delete them in transfer history.'));
         }
 
         return redirect()->route('invoices.index', ['invoice_type' => InvoiceType::BUY->valueName()])->with('success', __('Inactive invoices approved successfully.'));

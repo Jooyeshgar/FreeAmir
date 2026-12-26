@@ -28,7 +28,7 @@ use Throwable;
 
 class InventoryAdjustmentController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, InventoryAdjustmentService $service): View
     {
         $dates = $request->validate([
             'start_date' => ['nullable', 'string'],
@@ -43,19 +43,18 @@ class InventoryAdjustmentController extends Controller
         }
 
         $query = Invoice::query()->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)
-            ->with(['items.itemable', 'warehouse', 'inventoryAdjustment', 'document'])
+            ->with(['warehouse', 'inventoryAdjustment', 'document', 'inventoryAdjustments'])
             ->when($startDate, fn ($query) => $query->whereDate('date', '>=', $startDate))
             ->when($endDate, fn ($query) => $query->whereDate('date', '<=', $endDate));
         $statusFilter = $request->query('status');
         $status = is_string($statusFilter) ? InvoiceStatus::tryFromName($statusFilter) : null;
         $query->when($status, fn ($query) => $query->where('status', $status));
-        $fiscalYearClosed = FiscalYear::findOrFail(getActiveFiscalYear())->isClosed();
+        $year = FiscalYear::findOrFail(getActiveFiscalYear());
+        $fiscalYearClosed = $year->isClosed();
         $invoices = $query->orderByDesc('date')->orderByDesc('number')->paginate(20)->withQueryString();
 
         if (! $fiscalYearClosed) {
-            foreach ($invoices as $invoice) {
-                $invoice->changeStatusValidation = InvoiceService::getChangeStatusValidation($invoice);
-            }
+            $service->evaluateActions($invoices->getCollection(), $year);
         }
 
         return view('inventory-adjustments.index', [
@@ -186,7 +185,7 @@ class InventoryAdjustmentController extends Controller
         return redirect()->route('inventory_adjustment.show', $adjustment);
     }
 
-    public function show(InventoryAdjustment $adjustment): View
+    public function show(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): View
     {
         $invoice = $adjustment->invoice->load(['items.itemable', 'inventoryAdjustments', 'document', 'warehouse']);
         $adjustment = $invoice->inventoryAdjustment->load(['approver']);
@@ -202,13 +201,16 @@ class InventoryAdjustmentController extends Controller
             ? $invoice->document?->transactions()->where('value', '<', 0)->whereHas('subject', fn ($query) => $query->where('is_permanent', true))->value('subject_id')
             : Config::where('key', 'scrap_inventory')->value('value');
 
+        $year = FiscalYear::findOrFail($adjustment->fiscal_year_id);
+        $service->evaluateActions($invoice->newCollection([$invoice]), $year);
+
         return view('inventory-adjustments.show', [
             'adjustment' => $adjustment,
             'invoice' => $invoice,
             'expenseSubject' => $expenseSubject,
             'recoverySubject' => Subject::find($recoverySubjectId),
-            'changeStatusValidation' => InvoiceService::getChangeStatusValidation($invoice),
-            'fiscalYearClosed' => FiscalYear::findOrFail($adjustment->fiscal_year_id)->isClosed(),
+            'changeStatusValidation' => $invoice->changeStatusValidation,
+            'fiscalYearClosed' => $year->isClosed(),
             'hasOtherFiscalYears' => auth()->user()->canAny(['invoices.transfer', 'invoices.*'])
                 && auth()->user()->fiscalYears()->where('fiscal_years.id', '!=', $adjustment->fiscal_year_id)->exists(),
         ]);
@@ -218,7 +220,8 @@ class InventoryAdjustmentController extends Controller
     {
         if (! $request->boolean('confirm') && ! $adjustment->invoice->status->isApproved()
             && InvoiceService::getChangeStatusValidation($adjustment->invoice)->hasWarning()) {
-            return redirect()->route('inventory_adjustment.show', $adjustment);
+            return redirect()->route('inventory_adjustment.show', $adjustment)
+                ->with('warning', __('This invoice has warnings for change its status, are you sure to change status?'));
         }
 
         $service->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $request->user(), $request->boolean('confirm'));

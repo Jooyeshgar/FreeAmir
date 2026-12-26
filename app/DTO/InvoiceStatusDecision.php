@@ -126,6 +126,7 @@ class InvoiceStatusDecision
         return match ($type) {
             'buy invoice' => __('Buy Invoices'),
             'sell invoice' => __('Sell Invoices'),
+            'inventory_adjustment invoice' => __('Inventory adjustments'),
             'product' => __('Products'),
             'ancillarycost' => __('Ancillary Costs'),
             default => __(ucfirst($type)),
@@ -135,7 +136,7 @@ class InvoiceStatusDecision
     private function formatConflicts(string $type, Collection $conflicts): Collection
     {
         return match ($type) {
-            'buy invoice', 'sell invoice' => $conflicts->map(fn ($inv) => formatDocumentNumber(data_get($inv, 'number', 'unknown'))),
+            'buy invoice', 'sell invoice', 'inventory_adjustment invoice' => $conflicts->map(fn ($inv) => formatDocumentNumber(data_get($inv, 'number', 'unknown'))),
             'product' => $conflicts->map(fn ($prod) => sprintf('%s: %s, %s: %s', __('Code'), formatDocumentNumber(data_get($prod, 'code', 'unknown')),
                 __('Name'), data_get($prod, 'name', 'unknown'))),
             'ancillarycost' => $conflicts->map(fn ($cost) => sprintf('%s: %s, %s: %s', __('Invoice Number'), data_get($cost, 'invoice.number', 'unknown'),

@@ -170,7 +170,7 @@ class InvoiceNumberService
             $invoices = Invoice::query()->with('moadianHistories')->lockForUpdate()->orderBy('date')->orderBy('id')->get();
 
             $byId = $invoices->keyBy('id');
-            $groups = ['sales' => collect(), 'purchases' => collect(), 'beginning_inventory' => collect()];
+            $groups = ['sales' => collect(), 'purchases' => collect(), 'beginning_inventory' => collect(), 'inventory_adjustments' => collect()];
             foreach ($invoices as $invoice) {
                 $type = $invoice->invoice_type;
                 $referenceType = $type === InvoiceType::VOID ? $byId->get($invoice->returned_invoice_id)?->invoice_type : $type;
@@ -181,6 +181,8 @@ class InvoiceNumberService
                     $groups['purchases']->push($invoice);
                 } elseif ($type === InvoiceType::BEGINNING_INVENTORY) {
                     $groups['beginning_inventory']->push($invoice);
+                } elseif ($type === InvoiceType::INVENTORY_ADJUSTMENT) {
+                    $groups['inventory_adjustments']->push($invoice);
                 }
             }
 
@@ -189,6 +191,7 @@ class InvoiceNumberService
                 'sales' => $this->orderedSequence($groups['sales'], [InvoiceType::SELL, InvoiceType::RETURN_SELL]),
                 'purchases' => $this->orderedSequence($groups['purchases'], [InvoiceType::BUY, InvoiceType::RETURN_BUY]),
                 'beginning_inventory' => $groups['beginning_inventory']->values(),
+                'inventory_adjustments' => $groups['inventory_adjustments']->values(),
             ];
 
             $targets = [];

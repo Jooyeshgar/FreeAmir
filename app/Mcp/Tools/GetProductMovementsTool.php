@@ -11,6 +11,7 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
+use App\Services\WarehouseService;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -336,13 +337,13 @@ class GetProductMovementsTool extends AccountingTool
         }
 
         if ($warehouseId !== null) {
-            $transfers = WarehouseTransfer::query()
+            $transfers = WarehouseTransfer::query()->where('is_active', true)
                 ->where('product_id', $product->id)
                 ->where(fn ($query) => $query->where('from_warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId))
                 ->get();
             foreach ($transfers as $transfer) {
                 $date = $transfer->transferred_at->toDateString();
-                $postedAt = $transfer->created_at;
+                $postedAt = WarehouseService::postedAt($transfer);
                 $isDestination = (int) $transfer->to_warehouse_id === $warehouseId;
                 $events[$date][] = [
                     'kind' => 'transfer',

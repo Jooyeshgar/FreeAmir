@@ -29,7 +29,9 @@
                 <div class="alert alert-warning shadow-sm">{{ __('This fiscal year is already closed.') }}</div>
             @endif
             @if ($changeStatusValidation->hasErrors() || $changeStatusValidation->hasWarning())
-                <x-show-messages :message="$changeStatusValidation->toDetailText()" type="alert" />
+                <div class="stats bg-base-100 gap-2 shadow col-span-full">
+                    <x-show-messages :message="e($changeStatusValidation->toText())" type="alert" />
+                </div>
             @endif
 
             @if (filled($invoice->description))
@@ -126,9 +128,10 @@
             </section>
 
             @php
+                $actionClass = 'btn btn-sm w-auto shrink-0 whitespace-nowrap';
                 $fiscalYearClosedMessage = __('This fiscal year is already closed.');
             @endphp
-            <div id="adjustment-actions" class="card-actions flex flex-wrap items-center justify-between gap-2"
+            <div id="adjustment-actions" dir="rtl" class="card-actions flex flex-wrap items-center justify-between gap-2"
                 x-data="{
                     tooltipText: '',
                     tooltipStyle: {},
@@ -185,16 +188,17 @@
                         x-text="tooltipText" :style="tooltipStyle" :dir="tooltipDirection"
                         class="fixed z-[100] w-max max-w-[min(20rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-center text-sm leading-tight text-neutral-content whitespace-pre-line break-words pointer-events-none"></div>
                 </template>
-                <a class="btn btn-sm lg:btn-md btn-ghost" href="{{ route('inventory_adjustment.index') }}">{{ __('Back') }}</a>
-                <div class="flex flex-wrap items-center gap-2">
+                <a class="{{ $actionClass }} btn-ghost" href="{{ route('inventory_adjustment.index') }}">{{ __('Back') }}</a>
+                <div class="flex flex-wrap items-center justify-end gap-2 ms-auto">
                     @if ($hasOtherFiscalYears)
                         <span class="tooltip" data-tip="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}" tabindex="0" aria-label="{{ __('Fiscal year transfer is unavailable for inventory adjustments.') }}">
-                            <button type="button" class="btn btn-sm lg:btn-md btn-disabled cursor-not-allowed" disabled>{{ __('Transfer to another Fiscal Year') }}</button>
+                            <button type="button" class="{{ $actionClass }} btn-disabled cursor-not-allowed" disabled>{{ __('Transfer to another Fiscal Year') }}</button>
                         </span>
                     @endif
 
                     @php
                         $posted = $invoice->status->isApproved();
+                        $locked = $fiscalYearClosed || $posted || $invoice->inventoryAdjustments->contains(fn ($line) => $line->approved_at !== null);
                         $ability = $posted ? 'inventory_adjustment.unapprove' : 'inventory_adjustment.approve';
                         $canChangeAdjustment = auth()->user()->canAny([$ability, 'inventory_adjustment.*']);
                         $canDeactivate = $invoice->status->isApproved() && auth()->user()->can('inventory_adjustment.*');
@@ -207,39 +211,45 @@
                     @if ($canChangeAdjustment || $canDeactivate)
                         @if ($fiscalYearClosed)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
-                                <button type="button" class="btn btn-sm lg:btn-md btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
+                                <button type="button" class="{{ $actionClass }} btn-warning btn-disabled cursor-not-allowed" disabled>{{ __('Change status') }}</button>
                             </span>
                         @elseif ($changeStatusValidation->hasErrors())
-                            @canany(['invoices.conflicts', 'invoices.*'])
+                            @if ($changeStatusValidation->conflicts->isNotEmpty() && auth()->user()->canAny(['invoices.conflicts', 'invoices.*']))
                                 <a href="{{ route('invoices.conflicts', $invoice) }}" data-tip="{{ $statusTip }}"
-                                    class="btn btn-sm lg:btn-md lg:whitespace-nowrap lg:flex-none btn-accent tooltip">
+                                    class="{{ $actionClass }} btn-accent tooltip">
                                     {{ $posted ? __('Resolve conflicts and deactivate invoice') : __('Fix Conflict') }}
                                 </a>
                             @else
                                 <span class="tooltip" data-tip="{{ $statusTip }}" tabindex="0" aria-label="{{ $statusTip }}">
-                                    <button type="button" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
+                                    <button type="button" class="{{ $actionClass }} {{ $statusColor }} btn-disabled cursor-not-allowed" disabled>{{ $label }}</button>
                                 </span>
-                            @endcanany
+                            @endif
                         @else
                             @if ($canDeactivate)
                                 <form method="post" action="{{ route('invoices.approve', $invoice) }}"
-                                    @if ($warning) onsubmit="return confirm(@js($statusTip))" @endif>
+                                    @if ($warning)
+                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
+                                        data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
+                                    @endif>
                                     @csrf
                                     @if ($warning)
                                         <input type="hidden" name="confirm" value="1">
                                     @endif
-                                    <button type="submit" class="btn btn-sm lg:btn-md btn-warning {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                    <button type="submit" class="{{ $actionClass }} btn-warning {{ $warning ? 'btn-outline tooltip' : '' }}"
                                         data-tip="{{ $statusTip }}">{{ __('Approve inactive') }}</button>
                                 </form>
                             @endif
                             @if ($canChangeAdjustment)
                                 <form method="post" action="{{ route($ability, $adjustment) }}"
-                                    @if ($warning) onsubmit="return confirm(@js($statusTip))" @endif>
+                                    @if ($warning)
+                                        data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
+                                        data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
+                                    @endif>
                                     @csrf
                                     @if ($warning)
                                         <input type="hidden" name="confirm" value="1">
                                     @endif
-                                    <button type="submit" class="btn btn-sm lg:btn-md lg:w-32 {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                    <button type="submit" class="{{ $actionClass }} {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
                                         data-tip="{{ $statusTip }}">{{ $label }}</button>
                                 </form>
                             @endif
@@ -247,18 +257,33 @@
                     @endif
 
                     @canany(['inventory_adjustment.edit', 'inventory_adjustment.*'])
-                        @if ($fiscalYearClosed || $invoice->status->isApproved())
+                        @if ($locked)
                             <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to edit') }}">
-                                <button type="button" class="btn btn-sm lg:btn-md lg:w-32 btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit') }}</button>
+                                <button type="button" class="{{ $actionClass }} btn-primary btn-disabled cursor-not-allowed" disabled>{{ __('Edit') }}</button>
                             </span>
                         @else
-                            <a class="btn btn-sm lg:btn-md lg:w-32 btn-primary" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                            <a class="{{ $actionClass }} btn-primary" href="{{ route('inventory_adjustment.edit', $adjustment) }}">{{ __('Edit') }}</a>
+                        @endif
+                    @endcanany
+
+                    @canany(['inventory_adjustment.destroy', 'inventory_adjustment.*'])
+                        @if ($locked)
+                            <span class="tooltip" data-tip="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}" tabindex="0" aria-label="{{ $fiscalYearClosed ? $fiscalYearClosedMessage : __('Unapprove the invoice first to delete') }}">
+                                <button type="button" class="{{ $actionClass }} btn-error btn-disabled cursor-not-allowed" disabled>{{ __('Delete') }}</button>
+                            </span>
+                        @else
+                            <form method="post" action="{{ route('inventory_adjustment.destroy', $adjustment) }}"
+                                onsubmit="return confirm(@js(__('Are you sure?')))">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="{{ $actionClass }} btn-error">{{ __('Delete') }}</button>
+                            </form>
                         @endif
                     @endcanany
 
                     @canany(['documents.show', 'documents.*'])
                         @if ($invoice->document)
-                            <a class="btn btn-sm lg:btn-md btn-secondary gap-2" href="{{ route('documents.show', $invoice->document) }}">
+                            <a class="{{ $actionClass }} btn-secondary gap-2" href="{{ route('documents.show', $invoice->document) }}">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 lg:h-5 lg:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                         d="M9 12h6m2 8H7a2 2 0 01-2-2V6a2 2 0 012-2h7l5 5v9a2 2 0 01-2 2z" />

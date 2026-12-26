@@ -92,12 +92,29 @@
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
                                 <td>
+                                    @if (! $transfer->is_active)
+                                        <span class="badge">{{ __('Inactive') }}</span>
+                                        @canany(['warehouses.transfer-activate', 'warehouses.*'])
+                                            <form method="POST" action="{{ route('warehouses.transfer-activate', $transfer) }}">
+                                                @csrf
+                                                <button class="btn btn-sm btn-success" @disabled($fiscalYearClosed)>{{ __('Activate') }}</button>
+                                            </form>
+                                        @endcanany
+                                    @endif
                                     @canany(['warehouses.transfer-destroy', 'warehouses.*'])
-                                        <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
-                                        </form>
+                                        @if ($conflictingTransferIds->contains($transfer->id))
+                                            @canany(['warehouses.transfer-conflicts', 'warehouses.*'])
+                                                <a href="{{ route('warehouses.transfer-conflicts', $transfer) }}" class="btn btn-sm btn-accent">{{ __('Fix Conflict') }}</a>
+                                            @else
+                                                <button type="button" class="btn btn-sm btn-accent" disabled>{{ __('Fix Conflict') }}</button>
+                                            @endcanany
+                                        @else
+                                            <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
+                                            </form>
+                                        @endif
                                     @endcanany
                                 </td>
                             </tr>

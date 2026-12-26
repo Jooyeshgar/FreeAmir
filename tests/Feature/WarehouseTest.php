@@ -15,6 +15,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use App\Services\FiscalYearService;
+use App\Services\GroupActionService;
 use App\Services\ProductService;
 use App\Services\WarehouseService;
 use Carbon\Carbon;
@@ -237,6 +238,29 @@ class WarehouseTest extends TestCase
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee('Transferred Product')->assertSee($this->user->name);
     }
 
+    public function test_inactive_transfer_is_excluded_from_stock_and_can_be_reactivated_once_or_in_bulk(): void
+    {
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 6, 'average_cost' => 100]);
+        $stock = $this->recordOpeningStock($product, $source, 6, 100);
+        $service = app(WarehouseService::class);
+        $transfer = $service->transfer($product, $source, $destination, 3);
+        $service->deleteTransfer($transfer, deactivate: true);
+        $this->assertEquals(6, $stock->refresh()->quantity);
+        $this->get(route('warehouses.transfer-history'))->assertDontSee(route('warehouses.transfer-activate', $transfer));
+        $this->post(route('warehouses.transfer-activate', $transfer))->assertForbidden();
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
+        $this->get(route('warehouses.transfer-history'))->assertSee(route('warehouses.transfer-activate', $transfer));
+        $this->post(route('warehouses.transfer-activate', $transfer))->assertRedirect()->assertSessionHasNoErrors();
+        $this->post(route('warehouses.transfer-activate', $transfer))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertEquals(3, $stock->refresh()->quantity);
+        $service->deleteTransfer($transfer, deactivate: true);
+        app(GroupActionService::class)->approveInactiveInvoices();
+        $this->assertTrue($transfer->refresh()->is_active);
+        $this->assertEquals(3, $stock->refresh()->quantity);
+    }
+
     public function test_delete_transfer_restores_both_warehouse_quantities(): void
     {
         $this->user->revokePermissionTo('warehouses.destroy');
@@ -296,7 +320,16 @@ class WarehouseTest extends TestCase
         $first = $service->transfer($product, $source, $destination, 4);
         $second = $service->transfer($product, $source, $third, 2);
 
-        $this->delete(route('warehouses.transfer-destroy', $first))->assertSessionHasErrors('quantity');
+        $this->get(route('warehouses.transfer-history'))->assertOk()
+            ->assertSee('href="'.route('warehouses.transfer-conflicts', $first).'"', false)
+            ->assertDontSee('action="'.route('warehouses.transfer-destroy', $first).'"', false)
+            ->assertSee('action="'.route('warehouses.transfer-destroy', $second).'"', false)
+            ->assertDontSee(route('warehouses.transfer-conflicts', $second));
+        $this->get(route('warehouses.transfer-conflicts', $first))->assertOk();
+        $this->assertModelExists($first);
+        $this->assertModelExists($second);
+
+        $this->delete(route('warehouses.transfer-destroy', $first))->assertRedirect(route('warehouses.transfer-conflicts', $first));
         $this->assertModelExists($first);
         $this->assertModelExists($second);
         $this->delete(route('warehouses.transfer-destroy', $second))->assertSessionHasNoErrors();
@@ -325,6 +358,40 @@ class WarehouseTest extends TestCase
         $this->assertModelMissing($transfer);
         $this->assertEquals(5, $sourceStock->fresh()->quantity);
         $this->assertEquals(2, $destinationStock->fresh()->quantity);
+    }
+
+    public function test_transfer_form_saves_selected_date_and_rejects_invalid_dates(): void
+    {
+        $this->travelTo(Carbon::parse('2024-06-15 12:00:00'));
+        FiscalYear::findOrFail($this->fiscalYearId)->update(['year' => 1403]);
+        $source = $this->makeWarehouse();
+        $destination = $this->makeWarehouse();
+        $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 10, 'average_cost' => 100]);
+        $stock = $this->recordOpeningStock($product, $source, 10, 100);
+        $payload = [
+            'product_id' => $product->id,
+            'from_warehouse_id' => $source->id,
+            'to_warehouse_id' => $destination->id,
+            'quantity' => 4,
+        ];
+
+        $this->get(route('warehouses.transfer'))->assertOk()->assertSee('name="date"', false);
+
+        foreach (['1403/13/01', '1402/12/01'] as $date) {
+            $this->post(route('warehouses.transfer.store'), $payload + ['date' => $date])
+                ->assertSessionHasErrors('date');
+        }
+        $this->post(route('warehouses.transfer.store'), $payload + ['date' => '1403/03/24'])
+            ->assertSessionHasErrors('quantity');
+        $this->assertDatabaseCount('warehouse_transfers', 0);
+        $this->assertEquals(10, $stock->refresh()->quantity);
+
+        $this->post(route('warehouses.transfer.store'), $payload + ['date' => '1403/03/25'])
+            ->assertRedirect(route('warehouses.show', $destination))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('2024-06-14', WarehouseTransfer::sole()->transferred_at->toDateString());
+        $this->assertEquals(6, $stock->refresh()->quantity);
     }
 
     public function test_transfer_form_can_save_and_start_another_transfer(): void

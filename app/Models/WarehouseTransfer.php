@@ -17,11 +17,19 @@ class WarehouseTransfer extends Model
         'description',
         'transferred_by',
         'transferred_at',
+        'is_active',
+        'last_document_id',
+        'reactivated_at',
+        'posting_order',
     ];
 
+    protected $attributes = ['is_active' => true];
+
     protected $casts = [
+        'is_active' => 'boolean',
         'quantity' => 'decimal:2',
         'transferred_at' => 'date',
+        'reactivated_at' => 'datetime',
     ];
 
     protected static function booted(): void

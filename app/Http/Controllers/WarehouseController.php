@@ -2,16 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\InvoiceType;
+use App\Models\AncillaryCost;
 use App\Models\FiscalYear;
 use App\Models\InventoryAdjustment;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseTransfer;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class WarehouseController extends Controller
@@ -115,7 +121,10 @@ class WarehouseController extends Controller
             }
         }
 
+        [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
+
         return view('warehouses.transfer', [
+            'date' => today()->max($start)->min($end),
             'warehouses' => Warehouse::get(),
             'products' => $products,
             'selectedWarehouse' => $selectedWarehouse,
@@ -149,7 +158,7 @@ class WarehouseController extends Controller
         ]]);
     }
 
-    public function transferHistory(Request $request): View
+    public function transferHistory(Request $request, TransferConflictService $service): View
     {
         $query = WarehouseTransfer::query()->with(['product', 'fromWarehouse', 'toWarehouse', 'transferor'])->latest('transferred_at')->latest('id');
 
@@ -177,16 +186,67 @@ class WarehouseController extends Controller
             $query->whereDate('transferred_at', '<=', jalaliInputToGregorian($request->input('date_to'), 'date_to'));
         }
 
+        $query->when($request->integer('transfer_id'), fn ($q, $id) => $q->whereKey($id));
         $transfers = $query->paginate(20)->withQueryString();
+        $fiscalYearClosed = FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false;
+        $conflictingTransferIds = collect();
+
+        if (! $fiscalYearClosed && $request->user()->canAny(['warehouses.transfer-destroy', 'warehouses.*'])) {
+            $conflictingTransferIds = $transfers->getCollection()
+                ->filter(fn (WarehouseTransfer $transfer) => $transfer->is_active && $service->direct($transfer)->isNotEmpty())
+                ->pluck('id');
+        }
 
         return view('warehouses.transfer-history', [
             'transfers' => $transfers,
             'warehouses' => Warehouse::orderBy('name')->get(),
-        ])->with('fiscalYearClosed', FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false);
+            'conflictingTransferIds' => $conflictingTransferIds,
+            'fiscalYearClosed' => $fiscalYearClosed,
+        ]);
     }
 
-    public function deleteTransfer(WarehouseTransfer $transfer): RedirectResponse
+    public function activateTransfer(WarehouseTransfer $transfer): RedirectResponse
     {
+        $this->warehouseService->activateTransfer($transfer);
+
+        return back()->with('success', __('Stock transferred successfully.'));
+    }
+
+    public function transferConflicts(WarehouseTransfer $transfer, TransferConflictService $service): View
+    {
+        abort_unless($transfer->is_active, 404);
+        $entries = $service->ordered($transfer);
+        $invoices = $entries->whereInstanceOf(Invoice::class);
+        (new Collection($invoices))->load(['warehouse', 'inventoryAdjustment', 'moadianHistories']);
+        [$adjustments, $ordinary] = $invoices->partition(fn ($invoice) => $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT);
+
+        return view('warehouses.transfer-conflicts', [
+            'transfer' => $transfer,
+            'snapshot' => $service->snapshot($transfer, $entries),
+            'transfers' => $entries->whereInstanceOf(WarehouseTransfer::class),
+            'invoices' => $ordinary,
+            'adjustments' => $adjustments,
+            'costs' => $entries->whereInstanceOf(AncillaryCost::class),
+            'sent' => $ordinary->filter->isSentToMoadian(),
+            'canResolve' => ! FiscalYear::findOrFail($transfer->fiscal_year_id)->isClosed()
+                && ($entries->every(fn ($entry) => $entry instanceof WarehouseTransfer) || auth()->user()->canAny(['invoices.group-action', 'invoices.*']))
+                && ($adjustments->isEmpty() || auth()->user()->canAny(['inventory_adjustment.unapprove', 'inventory_adjustment.*'])),
+        ]);
+    }
+
+    public function resolveTransfer(Request $request, WarehouseTransfer $transfer, TransferConflictService $service): RedirectResponse
+    {
+        $service->resolve($transfer, $this->warehouseService, $request->string('snapshot')->toString());
+
+        return redirect()->route('warehouses.transfer-history')->with('success', __('Warehouse transfer deleted successfully.'));
+    }
+
+    public function deleteTransfer(WarehouseTransfer $transfer, TransferConflictService $service): RedirectResponse
+    {
+        if ($transfer->is_active && $service->direct($transfer)->isNotEmpty()) {
+            return redirect()->route('warehouses.transfer-conflicts', $transfer);
+        }
+
         $this->warehouseService->deleteTransfer($transfer);
 
         return back()->with('success', __('Warehouse transfer deleted successfully.'));
@@ -200,9 +260,22 @@ class WarehouseController extends Controller
             'to_warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', getActiveFiscalYear())],
             'quantity' => ['required', 'numeric', 'gt:0'],
             'description' => ['nullable', 'string', 'max:500'],
+            'date' => ['sometimes', 'required', 'string'],
             'submit_action' => ['nullable', Rule::in(['create_new'])],
         ]);
-        $this->warehouseService->transfer(Product::findOrFail($data['product_id']), Warehouse::findOrFail($data['from_warehouse_id']), Warehouse::findOrFail($data['to_warehouse_id']), (float) $data['quantity'], $data['description'] ?? null);
+        $date = isset($data['date']) ? jalaliInputToGregorian($data['date']) : null;
+        if ($date !== null) {
+            [$start, $end] = FiscalYear::findOrFail(getActiveFiscalYear())->range();
+            if ($date < $start->toDateString() || $date > $end->toDateString()) {
+                throw ValidationException::withMessages(['date' => __('The :attribute must be within the selected fiscal year (:from to :to).', [
+                    'attribute' => __('Transfer date'),
+                    'from' => formatDate($start),
+                    'to' => formatDate($end),
+                ])]);
+            }
+        }
+
+        $this->warehouseService->transfer(Product::findOrFail($data['product_id']), Warehouse::findOrFail($data['from_warehouse_id']), Warehouse::findOrFail($data['to_warehouse_id']), (float) $data['quantity'], $data['description'] ?? null, $date);
 
         if (($data['submit_action'] ?? null) === 'create_new') {
             return redirect()->route('warehouses.transfer')->with('success', __('Stock transferred successfully.'));
