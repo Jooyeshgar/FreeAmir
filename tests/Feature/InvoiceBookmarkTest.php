@@ -50,7 +50,7 @@ class InvoiceBookmarkTest extends TestCase
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
         $xpath = new \DOMXPath($dom);
-        $grandTotal = $xpath->query('//div[contains(@class, "stat-title") and contains(normalize-space(.), "Grand total")]/following-sibling::div[contains(@class, "stat-value")][1]')->item(0);
+        $grandTotal = $xpath->query('//*[@data-invoice-paper]//dt[normalize-space(.)="Payable amount"]/following-sibling::dd[1]')->item(0);
 
         $this->assertNotNull($grandTotal);
         $this->assertSame(formatNumber(-3), trim($grandTotal->textContent));

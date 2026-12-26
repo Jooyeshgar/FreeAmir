@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\InvoicePrintFormat;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Extensions\InvoiceExtensionRegistry;
@@ -23,7 +24,10 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Mpdf\Mpdf;
+use Mpdf\Output\Destination;
 use PDF;
+use setasign\Fpdi\PdfParser\StreamReader;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -357,11 +361,35 @@ class ReportExportService
     private function invoicePdf(array $filters): array
     {
         $invoice = Invoice::with('fiscalYear.company', 'customer', 'items.itemable')->findOrFail($filters['invoice_id'] ?? null);
-        $draft = $invoice->invoice_type->isBeginningInventory() || ! $invoice->status->isApproved();
-        $view = $draft ? 'invoices.pdf-draft' : 'invoices.pdf-print';
+        $formats = InvoicePrintFormat::resolve($invoice, $filters['formats'] ?? null);
+        $documents = array_map(fn (InvoicePrintFormat $format): string => PDF::loadView($format->pdfView(), ['invoice' => $invoice], [], [
+            'format' => 'A4', 'orientation' => $format->orientation(),
+        ])->output(), $formats);
 
-        return ['content' => PDF::loadView($view, compact('invoice'), [], ['format' => 'A4', 'orientation' => $draft ? 'P' : 'L'])->output(),
-            'filename' => 'invoice-'.formatDocumentNumber($invoice->number ?? $invoice->id).'.pdf', 'mime' => 'application/pdf'];
+        // Persian digits vanish from the ASCII fallback name, and split numbers such as 12/50 would put a slash in it.
+        $number = str_replace('/', '-', toEnglish(formatDocumentNumber($invoice->number ?? $invoice->id)));
+
+        return ['content' => count($documents) > 1 ? $this->mergePdfs($documents) : $documents[0],
+            'filename' => ($formats[0] === InvoicePrintFormat::PRE_INVOICE ? 'pre-invoice-' : 'invoice-').$number.'.pdf',
+            'mime' => 'application/pdf'];
+    }
+
+    /** @param list<string> $documents */
+    private function mergePdfs(array $documents): string
+    {
+        $pdf = new Mpdf(['mode' => 'utf-8', 'tempDir' => config('pdf.temp_dir')]);
+
+        foreach ($documents as $document) {
+            $pageCount = $pdf->setSourceFile(StreamReader::createByString($document));
+            for ($page = 1; $page <= $pageCount; $page++) {
+                $template = $pdf->importPage($page);
+                $size = $pdf->getTemplateSize($template);
+                $pdf->AddPageByArray(['orientation' => $size['orientation'], 'sheet-size' => [min($size['width'], $size['height']), max($size['width'], $size['height'])]]);
+                $pdf->useTemplate($template);
+            }
+        }
+
+        return $pdf->Output('', Destination::STRING_RETURN);
     }
 
     private function csv(string $filename, array $headers, callable $writeRows): array

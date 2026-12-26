@@ -34,7 +34,7 @@ class InvoicePrintPartiesTest extends TestCase
         $invoice->setRelation('customer', $customer);
         $invoice->setRelation('items', $invoice->items()->getRelated()->newCollection());
 
-        $html = view($view, ['invoice' => $invoice, 'autoPrint' => false])->render();
+        $html = view($view, ['invoice' => $invoice])->render();
 
         preg_match_all('/شماره تلفن:\s*<bdo\s+dir="ltr">(.*?)<\/bdo>/su', $html, $matches);
         $this->assertSame(['02133333333', $customerPhone ?: '09120000000'], $matches[1]);
