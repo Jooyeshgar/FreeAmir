@@ -91,6 +91,19 @@ class ProductImportExportTest extends TestCase
         $this->assertSame('0.125', $product->fresh()->weight);
     }
 
+    public function test_product_measurement_unit_round_trips_through_csv(): void
+    {
+        $product = Product::factory()->withGroup($this->productGroup)->withSubjects()->create([
+            'name' => 'Boxed Widget', 'code' => 'W435', 'measurement_unit' => 'Box',
+        ]);
+        $csv = $this->actingAs($this->user)->get(route('products.export'))->streamedContent();
+
+        $product->update(['measurement_unit' => null]);
+        $this->post(route('products.import.store'), ['file' => $this->upload($csv)])->assertSessionHasNoErrors();
+
+        $this->assertSame('Box', $product->fresh()->measurement_unit);
+    }
+
     public function test_product_import_rejects_negative_or_invalid_weight(): void
     {
         foreach (['-1', 'invalid', '0.1234'] as $weight) {
