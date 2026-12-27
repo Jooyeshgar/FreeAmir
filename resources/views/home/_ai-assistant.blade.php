@@ -37,6 +37,7 @@
         'memoryDeleteUrl' => route('ai.chat.memory.destroy', ['memory' => '__ID__']),
         'memoryMaxItems' => app(\App\Services\AiMemoryService::class)->maxItems(),
         'memoryMaxLength' => app(\App\Services\AiMemoryService::class)->maxItemLength(),
+        'activeFiscalYearId' => $activeFiscalYear?->id,
         'history' => $aiHistory ?? [],
         'configured' => $aiConfigured,
         'quota' => $aiQuota,
@@ -105,10 +106,15 @@
                     placeholder="{{ __('Short working rule or preference for this fiscal year...') }}"
                     class="textarea textarea-bordered textarea-sm w-full text-xs"></textarea>
                 <div class="flex justify-end">
-                    <button type="submit" :disabled="memorySaving || !memoryInput.trim()" class="btn btn-primary btn-xs">{{ __('Save memory') }}</button>
+                    <button type="submit" :disabled="memorySaving || memoryReloadRequired || !memoryInput.trim()" class="btn btn-primary btn-xs">{{ __('Save memory') }}</button>
                 </div>
             </form>
-            <div x-show="memoryError" x-cloak class="mb-2 rounded-lg border border-error/30 bg-error/10 px-2.5 py-1.5 text-[11px] text-error" x-text="memoryError"></div>
+            <div x-show="memoryError" x-cloak class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-error/30 bg-error/10 px-2.5 py-1.5 text-[11px] text-error" data-ai-memory-error>
+                <span x-text="memoryError"></span>
+                <button type="button" x-show="memoryReloadRequired" x-cloak @click="window.location.reload()" class="btn btn-error btn-outline btn-xs" data-ai-memory-reload>
+                    {{ __('Reload page') }}
+                </button>
+            </div>
             <template x-if="memoryLoading">
                 <div class="p-3 text-center text-xs text-base-content/60">{{ __('Loading...') }}</div>
             </template>
@@ -124,8 +130,8 @@
                                 <div class="mt-2 flex items-center justify-between gap-2">
                                     <span class="text-[10px] text-base-content/50" x-text="item.updated_at"></span>
                                     <div class="flex gap-1">
-                                        <button type="button" @click="startEditMemory(item)" class="btn btn-ghost btn-xs">{{ __('Edit') }}</button>
-                                        <button type="button" @click="deleteMemory(item.id)" :disabled="memorySaving" class="btn btn-ghost btn-xs text-error">{{ __('Delete') }}</button>
+                                        <button type="button" @click="startEditMemory(item)" :disabled="memorySaving || memoryReloadRequired" class="btn btn-ghost btn-xs">{{ __('Edit') }}</button>
+                                        <button type="button" @click="deleteMemory(item.id)" :disabled="memorySaving || memoryReloadRequired" class="btn btn-ghost btn-xs text-error">{{ __('Delete') }}</button>
                                     </div>
                                 </div>
                             </div>
@@ -136,7 +142,7 @@
                                     class="textarea textarea-bordered textarea-sm w-full text-xs"></textarea>
                                 <div class="flex justify-end gap-1">
                                     <button type="button" @click="cancelEditMemory()" class="btn btn-ghost btn-xs">{{ __('Cancel') }}</button>
-                                    <button type="submit" :disabled="memorySaving || !memoryEditInput.trim()" class="btn btn-primary btn-xs">{{ __('Save') }}</button>
+                                    <button type="submit" :disabled="memorySaving || memoryReloadRequired || !memoryEditInput.trim()" class="btn btn-primary btn-xs">{{ __('Save') }}</button>
                                 </div>
                             </form>
                         </template>

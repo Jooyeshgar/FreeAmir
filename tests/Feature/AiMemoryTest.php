@@ -78,7 +78,7 @@ class AiMemoryTest extends TestCase
         ]);
 
         $this->actingAs($this->user)
-            ->getJson(route('ai.chat.memory.index'))
+            ->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $this->year->id]))
             ->assertOk()
             ->assertJsonCount(0, 'memories')
             ->assertJsonPath('limits.max_items', 2)
@@ -86,38 +86,54 @@ class AiMemoryTest extends TestCase
 
         $created = $this->postJson(route('ai.chat.memory.store'), [
             'content' => 'فاکتور رسمی برای ۱۴۰۵',
+            'expected_fiscal_year_id' => $this->year->id,
         ])->assertCreated()
             ->assertJsonPath('limits.count', 1)
             ->json('memory');
 
         $this->postJson(route('ai.chat.memory.store'), [
             'content' => str_repeat('الف', 22),
+            'expected_fiscal_year_id' => $this->year->id,
         ])->assertUnprocessable()->assertJsonValidationErrors('content');
 
         $this->postJson(route('ai.chat.memory.store'), [
             'content' => 'Second rule',
+            'expected_fiscal_year_id' => $this->year->id,
         ])->assertCreated()->assertJsonPath('limits.count', 2);
 
         $this->postJson(route('ai.chat.memory.store'), [
             'content' => 'Third rule',
+            'expected_fiscal_year_id' => $this->year->id,
         ])->assertUnprocessable()->assertJsonValidationErrors('content');
 
         $this->putJson(route('ai.chat.memory.update', $created['id']), [
             'content' => 'Updated rule',
+            'expected_fiscal_year_id' => $this->year->id,
         ])->assertOk()
             ->assertJsonPath('memory.content', 'Updated rule');
 
         // Cross-year and cross-user mutations are denied.
-        $this->putJson(route('ai.chat.memory.update', $otherYearMemory), ['content' => 'Hijack'])
-            ->assertNotFound();
-        $this->deleteJson(route('ai.chat.memory.destroy', $otherYearMemory))
-            ->assertNotFound();
-        $this->putJson(route('ai.chat.memory.update', $otherUserMemory), ['content' => 'Hijack'])
-            ->assertNotFound();
-        $this->deleteJson(route('ai.chat.memory.destroy', $otherUserMemory))
-            ->assertNotFound();
+        $this->putJson(route('ai.chat.memory.update', $otherYearMemory), [
+            'content' => 'Hijack',
+            'expected_fiscal_year_id' => $this->year->id,
+        ])->assertNotFound();
+        $this->deleteJson(route('ai.chat.memory.destroy', [
+            'memory' => $otherYearMemory,
+            'expected_fiscal_year_id' => $this->year->id,
+        ]))->assertNotFound();
+        $this->putJson(route('ai.chat.memory.update', $otherUserMemory), [
+            'content' => 'Hijack',
+            'expected_fiscal_year_id' => $this->year->id,
+        ])->assertNotFound();
+        $this->deleteJson(route('ai.chat.memory.destroy', [
+            'memory' => $otherUserMemory,
+            'expected_fiscal_year_id' => $this->year->id,
+        ]))->assertNotFound();
 
-        $this->deleteJson(route('ai.chat.memory.destroy', $created['id']))
+        $this->deleteJson(route('ai.chat.memory.destroy', [
+            'memory' => $created['id'],
+            'expected_fiscal_year_id' => $this->year->id,
+        ]))
             ->assertOk()
             ->assertJsonPath('limits.count', 1);
 
@@ -140,14 +156,128 @@ class AiMemoryTest extends TestCase
         $unauthorized = User::factory()->create();
         $unauthorized->fiscalYears()->attach($this->year);
         $this->actingAs($unauthorized)
-            ->getJson(route('ai.chat.memory.index'))
+            ->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $this->year->id]))
             ->assertForbidden();
 
         $this->year->update(['closed_at' => now()]);
         $this->actingAs($this->user)
-            ->postJson(route('ai.chat.memory.store'), ['content' => 'Blocked'])
+            ->postJson(route('ai.chat.memory.store'), [
+                'content' => 'Blocked',
+                'expected_fiscal_year_id' => $this->year->id,
+            ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('fiscal_year');
+    }
+
+    public function test_widget_memory_rejects_stale_or_missing_fiscal_year_context(): void
+    {
+        $this->user->givePermissionTo([
+            Permission::firstOrCreate(['name' => 'home']),
+            Permission::firstOrCreate(['name' => 'documents.show']),
+            Permission::firstOrCreate(['name' => 'change-company']),
+        ]);
+
+        $memoryIn1405 = AiMemory::create([
+            'user_id' => $this->user->id,
+            'fiscal_year_id' => $this->year->id,
+            'content' => 'Original 1405 rule',
+        ]);
+        AiMemory::create([
+            'user_id' => $this->user->id,
+            'fiscal_year_id' => $this->otherYear->id,
+            'content' => 'Existing 1404 rule',
+        ]);
+
+        // Render the dashboard widget while fiscal year 1405 is active.
+        $homeContent = html_entity_decode($this->actingAs($this->user)
+            ->get(route('home'))
+            ->assertOk()
+            ->getContent());
+
+        $this->assertSame(1, preg_match('/(?:\\\\u0022|")activeFiscalYearId(?:\\\\u0022|")\s*:\s*(\d+)/', $homeContent, $matches));
+        $renderedFiscalYearId = (int) $matches[1];
+        $this->assertSame($this->year->id, $renderedFiscalYearId);
+
+        // Switch the active fiscal year in another tab via CompanyController::setActiveCompany().
+        $switchResponse = $this->get(route('change-company', $this->otherYear))
+            ->assertRedirect(route('home'));
+        $switchResponse->assertCookie('active-fiscal-year-id', (string) $this->otherYear->id);
+
+        config(['active-fiscal-year-id' => null]);
+        $this->withCredentials();
+        $this->withCookies(['active-fiscal-year-id' => (string) $this->otherYear->id]);
+        $_COOKIE['active-fiscal-year-id'] = (string) $this->otherYear->id;
+
+        $expectedMessage = __('The active fiscal year has changed. Please reload the page and try again.');
+
+        // Stale tab requests using the originally rendered 1405 fiscal year are rejected without reading or writing 1404.
+        $this->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $renderedFiscalYearId]))
+            ->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage)
+            ->assertJsonMissingPath('memories');
+
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Stale tab rule',
+            'expected_fiscal_year_id' => $renderedFiscalYearId,
+        ])->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+
+        $this->putJson(route('ai.chat.memory.update', $memoryIn1405), [
+            'content' => 'Stale tab update',
+            'expected_fiscal_year_id' => $renderedFiscalYearId,
+        ])->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+
+        $this->deleteJson(route('ai.chat.memory.destroy', [
+            'memory' => $memoryIn1405,
+            'expected_fiscal_year_id' => $renderedFiscalYearId,
+        ]))->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+
+        // Missing expected_fiscal_year_id also fails closed with reload required.
+        $this->getJson(route('ai.chat.memory.index'))
+            ->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Missing context rule',
+        ])->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+
+        // Non-integer and boolean values are rejected with validation errors.
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Invalid context',
+            'expected_fiscal_year_id' => 'invalid',
+        ])->assertUnprocessable()->assertJsonValidationErrors('expected_fiscal_year_id');
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Boolean context',
+            'expected_fiscal_year_id' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('expected_fiscal_year_id');
+
+        // Even if the stale expected year is now closed while the active year is open, mismatch still returns 409.
+        $this->year->update(['closed_at' => now()]);
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Stale closed year rule',
+            'expected_fiscal_year_id' => $renderedFiscalYearId,
+        ])->assertStatus(409)
+            ->assertJsonPath('reload_required', true)
+            ->assertJsonPath('message', $expectedMessage);
+
+        $this->assertDatabaseMissing('ai_memories', ['content' => 'Stale tab rule']);
+        $this->assertDatabaseMissing('ai_memories', ['content' => 'Missing context rule']);
+        $this->assertDatabaseMissing('ai_memories', ['content' => 'Stale closed year rule']);
+        $this->assertDatabaseHas('ai_memories', ['id' => $memoryIn1405->id, 'content' => 'Original 1405 rule']);
+
+        // Once the request matches the newly active fiscal year, access succeeds and stays scoped.
+        $this->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $this->otherYear->id]))
+            ->assertOk()
+            ->assertJsonCount(1, 'memories')
+            ->assertJsonPath('memories.0.content', 'Existing 1404 rule');
     }
 
     public function test_assistant_memory_tools_inject_into_new_conversations_and_isolate_scope(): void
@@ -348,12 +478,13 @@ class AiMemoryTest extends TestCase
             ->assertOk()
             ->assertSee('data-ai-memory-toggle', false)
             ->assertSee('data-ai-memory-panel', false)
-            ->assertSee('memoryIndexUrl', false);
+            ->assertSee('data-ai-memory-reload', false)
+            ->assertSee('memoryIndexUrl', false)
+            ->assertSee('activeFiscalYearId', false);
 
-        $this->assertStringContainsString(
-            route('ai.chat.memory.index'),
-            preg_replace('#\\\\+/#', '/', html_entity_decode($response->getContent())) ?? '',
-        );
+        $decoded = preg_replace('#\\\\+/#', '/', html_entity_decode($response->getContent())) ?? '';
+        $this->assertStringContainsString(route('ai.chat.memory.index'), $decoded);
+        $this->assertMatchesRegularExpression('/(?:\\\\u0022|")activeFiscalYearId(?:\\\\u0022|")\s*:\s*'.$this->year->id.'\b/', $decoded);
     }
 
     public function test_superadmin_can_disable_built_in_memory_via_ai_settings(): void
@@ -400,10 +531,19 @@ class AiMemoryTest extends TestCase
             ->assertOk()
             ->assertDontSee('data-ai-memory-toggle', false)
             ->assertDontSee('data-ai-memory-panel', false);
-        $this->getJson(route('ai.chat.memory.index'))->assertForbidden();
-        $this->postJson(route('ai.chat.memory.store'), ['content' => 'Blocked'])->assertForbidden();
-        $this->putJson(route('ai.chat.memory.update', $memory), ['content' => 'Blocked'])->assertForbidden();
-        $this->deleteJson(route('ai.chat.memory.destroy', $memory))->assertForbidden();
+        $this->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $this->year->id]))->assertForbidden();
+        $this->postJson(route('ai.chat.memory.store'), [
+            'content' => 'Blocked',
+            'expected_fiscal_year_id' => $this->year->id,
+        ])->assertForbidden();
+        $this->putJson(route('ai.chat.memory.update', $memory), [
+            'content' => 'Blocked',
+            'expected_fiscal_year_id' => $this->year->id,
+        ])->assertForbidden();
+        $this->deleteJson(route('ai.chat.memory.destroy', [
+            'memory' => $memory,
+            'expected_fiscal_year_id' => $this->year->id,
+        ]))->assertForbidden();
 
         // Superadmin page clearly indicates disabled state while allowing cleanup.
         $this->actingAs($this->admin)
@@ -424,6 +564,9 @@ class AiMemoryTest extends TestCase
         ])->assertRedirect(route('management.ai-settings.index'));
 
         $this->assertTrue(app(AiMemoryService::class)->isEnabled());
-        $this->actingAs($this->user)->getJson(route('ai.chat.memory.index'))->assertOk()->assertJsonCount(1, 'memories');
+        $this->actingAs($this->user)
+            ->getJson(route('ai.chat.memory.index', ['expected_fiscal_year_id' => $this->year->id]))
+            ->assertOk()
+            ->assertJsonCount(1, 'memories');
     }
 }

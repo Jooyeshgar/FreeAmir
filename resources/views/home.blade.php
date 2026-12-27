@@ -46,6 +46,7 @@
                     memoryEditId: null,
                     memoryEditInput: '',
                     memoryError: '',
+                    memoryReloadRequired: false,
                     memoryLimits: {
                         count: 0,
                         max_items: config.memoryMaxItems || 50,
@@ -98,20 +99,40 @@
                         }
                     },
 
+                    memoryUrl(baseUrl) {
+                        const url = new URL(baseUrl, window.location.origin);
+                        if (config.activeFiscalYearId !== null && config.activeFiscalYearId !== undefined) {
+                            url.searchParams.set('expected_fiscal_year_id', String(config.activeFiscalYearId));
+                        }
+                        return url.toString();
+                    },
+
+                    setMemoryRequestError(response, payload, fallbackMessage) {
+                        this.memoryReloadRequired = Boolean(payload.reload_required || response.status === 409);
+                        this.memoryError = payload.errors?.content?.[0]
+                            || payload.errors?.expected_fiscal_year_id?.[0]
+                            || payload.errors?.fiscal_year?.[0]
+                            || payload.message
+                            || fallbackMessage;
+                    },
+
                     async loadMemories() {
                         this.memoryLoading = true;
                         this.memoryError = '';
+                        this.memoryReloadRequired = false;
                         try {
-                            const response = await fetch(config.memoryIndexUrl, {
+                            const response = await fetch(this.memoryUrl(config.memoryIndexUrl), {
                                 headers: {
                                     'Accept': 'application/json',
                                     'X-Requested-With': 'XMLHttpRequest',
                                 },
                             });
+                            const payload = await response.json().catch(() => ({}));
                             if (!response.ok) {
-                                throw new Error(@js(__('Failed to load memory items.')));
+                                this.setMemoryRequestError(response, payload, @js(__('Failed to load memory items.')));
+                                return;
                             }
-                            this.applyMemoryPayload(await response.json());
+                            this.applyMemoryPayload(payload);
                         } catch {
                             this.memoryError = @js(__('Failed to load memory items.'));
                         } finally {
@@ -121,7 +142,7 @@
 
                     async addMemory() {
                         const content = this.memoryInput.trim();
-                        if (!content || this.memorySaving) {
+                        if (!content || this.memorySaving || this.memoryReloadRequired) {
                             return;
                         }
                         this.memorySaving = true;
@@ -136,11 +157,14 @@
                                     'X-CSRF-TOKEN': csrfToken,
                                     'X-Requested-With': 'XMLHttpRequest',
                                 },
-                                body: JSON.stringify({ content }),
+                                body: JSON.stringify({
+                                    content,
+                                    expected_fiscal_year_id: config.activeFiscalYearId,
+                                }),
                             });
                             const payload = await response.json().catch(() => ({}));
                             if (!response.ok) {
-                                this.memoryError = payload.errors?.content?.[0] || payload.message || @js(__('AI request failed.'));
+                                this.setMemoryRequestError(response, payload, @js(__('AI request failed.')));
                                 return;
                             }
                             this.applyMemoryPayload(payload);
@@ -153,6 +177,9 @@
                     },
 
                     startEditMemory(item) {
+                        if (this.memoryReloadRequired) {
+                            return;
+                        }
                         this.memoryEditId = item.id;
                         this.memoryEditInput = item.content;
                         this.memoryError = '';
@@ -165,7 +192,7 @@
 
                     async updateMemory(id) {
                         const content = this.memoryEditInput.trim();
-                        if (!content || this.memorySaving) {
+                        if (!content || this.memorySaving || this.memoryReloadRequired) {
                             return;
                         }
                         this.memorySaving = true;
@@ -180,11 +207,14 @@
                                     'X-CSRF-TOKEN': csrfToken,
                                     'X-Requested-With': 'XMLHttpRequest',
                                 },
-                                body: JSON.stringify({ content }),
+                                body: JSON.stringify({
+                                    content,
+                                    expected_fiscal_year_id: config.activeFiscalYearId,
+                                }),
                             });
                             const payload = await response.json().catch(() => ({}));
                             if (!response.ok) {
-                                this.memoryError = payload.errors?.content?.[0] || payload.message || @js(__('AI request failed.'));
+                                this.setMemoryRequestError(response, payload, @js(__('AI request failed.')));
                                 return;
                             }
                             this.applyMemoryPayload(payload);
@@ -197,14 +227,14 @@
                     },
 
                     async deleteMemory(id) {
-                        if (this.memorySaving) {
+                        if (this.memorySaving || this.memoryReloadRequired) {
                             return;
                         }
                         this.memorySaving = true;
                         this.memoryError = '';
                         try {
                             const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
-                            const response = await fetch(config.memoryDeleteUrl.replace('__ID__', id), {
+                            const response = await fetch(this.memoryUrl(config.memoryDeleteUrl.replace('__ID__', id)), {
                                 method: 'DELETE',
                                 headers: {
                                     'Accept': 'application/json',
@@ -214,7 +244,7 @@
                             });
                             const payload = await response.json().catch(() => ({}));
                             if (!response.ok) {
-                                this.memoryError = payload.message || @js(__('AI request failed.'));
+                                this.setMemoryRequestError(response, payload, @js(__('AI request failed.')));
                                 return;
                             }
                             this.applyMemoryPayload(payload);

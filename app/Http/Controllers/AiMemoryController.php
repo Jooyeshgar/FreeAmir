@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\AiMemoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 class AiMemoryController extends Controller
 {
@@ -20,6 +21,10 @@ class AiMemoryController extends Controller
         $year = $this->authorizedActiveFiscalYear($user);
         abort_unless($year !== null, 403, __('Access to the selected fiscal year is not permitted.'));
 
+        if ($mismatch = $this->expectedFiscalYearMismatch($request, $year)) {
+            return $mismatch;
+        }
+
         return response()->json($this->payload($user, $year));
     }
 
@@ -28,7 +33,13 @@ class AiMemoryController extends Controller
         abort_unless($this->memoryService->isEnabled(), 403, __('AI memory is disabled.'));
         $user = $request->user();
         $year = $this->authorizedActiveFiscalYear($user);
-        abort_unless($year !== null && ! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
+        abort_unless($year !== null, 403, __('Access to the selected fiscal year is not permitted.'));
+
+        if ($mismatch = $this->expectedFiscalYearMismatch($request, $year)) {
+            return $mismatch;
+        }
+
+        abort_unless(! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
 
         $data = $request->validate([
             'content' => ['required', 'string', 'max:'.$this->memoryService->maxItemLength()],
@@ -47,7 +58,13 @@ class AiMemoryController extends Controller
         abort_unless($this->memoryService->isEnabled(), 403, __('AI memory is disabled.'));
         $user = $request->user();
         $year = $this->authorizedActiveFiscalYear($user);
-        abort_unless($year !== null && ! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
+        abort_unless($year !== null, 403, __('Access to the selected fiscal year is not permitted.'));
+
+        if ($mismatch = $this->expectedFiscalYearMismatch($request, $year)) {
+            return $mismatch;
+        }
+
+        abort_unless(! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
         $this->authorizeMemory($memory, $user, $year);
 
         $data = $request->validate([
@@ -67,7 +84,13 @@ class AiMemoryController extends Controller
         abort_unless($this->memoryService->isEnabled(), 403, __('AI memory is disabled.'));
         $user = $request->user();
         $year = $this->authorizedActiveFiscalYear($user);
-        abort_unless($year !== null && ! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
+        abort_unless($year !== null, 403, __('Access to the selected fiscal year is not permitted.'));
+
+        if ($mismatch = $this->expectedFiscalYearMismatch($request, $year)) {
+            return $mismatch;
+        }
+
+        abort_unless(! $year->isClosed(), 403, __('Access to the selected fiscal year is not permitted.'));
         $this->authorizeMemory($memory, $user, $year);
 
         $this->memoryService->delete($memory);
@@ -76,6 +99,38 @@ class AiMemoryController extends Controller
             'ok' => true,
             ...$this->payload($user, $year),
         ]);
+    }
+
+    private function expectedFiscalYearMismatch(Request $request, FiscalYear $year): ?JsonResponse
+    {
+        $expected = $request->input('expected_fiscal_year_id');
+
+        if ($expected === null || $expected === '') {
+            return $this->reloadRequiredResponse();
+        }
+
+        if (is_bool($expected)) {
+            $expected = 'invalid';
+        }
+
+        Validator::make(
+            ['expected_fiscal_year_id' => $expected],
+            ['expected_fiscal_year_id' => ['integer']],
+        )->validate();
+
+        if ((int) $expected !== $year->id) {
+            return $this->reloadRequiredResponse();
+        }
+
+        return null;
+    }
+
+    private function reloadRequiredResponse(): JsonResponse
+    {
+        return response()->json([
+            'message' => __('The active fiscal year has changed. Please reload the page and try again.'),
+            'reload_required' => true,
+        ], 409);
     }
 
     private function authorizedActiveFiscalYear(User $user): ?FiscalYear
