@@ -826,9 +826,8 @@ class InventoryAdjustmentTest extends TestCase
             ->assertOk()
             ->assertSee(__('Issued on :date', ['date' => formatDate($invoice->date)]))
             ->assertSee(__('Grand total'))
-            ->assertSee(__('Total items: :count', ['count' => localizeNumber(2)]))
             ->assertSee('Broken packaging')
-            ->assertSee('Count shortage')
+            ->assertSeeInOrder(['Count shortage', '</table>', '</div>', __('Total items: :count', ['count' => localizeNumber(2)])], false)
             ->assertSee('Stock count');
         $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
         $this->withSession(['locale' => 'fa'])->get(route('products.show', $other))
@@ -1205,6 +1204,11 @@ class InventoryAdjustmentTest extends TestCase
                 ->assertSee('tabindex="0" aria-label="'.__('Errors'), false)
                 ->assertDontSee(route('inventory_adjustment.approve', $draft));
         }
+
+        $this->get(route('inventory_adjustment.show', $draft))->assertOk()
+            ->assertSee('alert alert-error', false)
+            ->assertSee('min-w-0 max-w-full overflow-x-auto', false)
+            ->assertSee('table table-xs w-full min-w-3xl', false);
 
         $this->post(route('inventory_adjustment.approve', $draft))->assertSessionHasErrors('quantity');
 

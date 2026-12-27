@@ -58,7 +58,7 @@
 
             <div class="flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
                 <h2 class="text-base font-bold text-base-content">{{ __('Transfer History') }}</h2>
-                <span class="badge badge-ghost">{{ localizeNumber($transfers->total()) }} {{ __('records') }}</span>
+                <span class="badge badge-ghost">{{ localizeNumber($transfers->total()) }} {{ $transfers->total() === 1 ? __('record') : __('records') }}</span>
             </div>
 
             <div class="overflow-x-auto">
@@ -72,6 +72,7 @@
                             <th>{{ __('Quantity') }}</th>
                             <th>{{ __('User') }}</th>
                             <th>{{ __('Description') }}</th>
+                            <th>{{ __('Status') }}</th>
                             <th>{{ __('Actions') }}</th>
                         </tr>
                     </thead>
@@ -92,13 +93,15 @@
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
                                 <td class="whitespace-nowrap">
-                                    <div class="flex flex-nowrap items-center gap-2">
+                                    <span @class(['badge whitespace-nowrap', 'badge-success' => $transfer->is_active, 'badge-warning' => ! $transfer->is_active])>{{ $transfer->is_active ? __('Active') : __('Inactive') }}</span>
+                                </td>
+                                <td class="whitespace-nowrap">
+                                    <div class="inline-flex w-max flex-nowrap items-center gap-2">
                                         @if (! $transfer->is_active)
-                                            <span class="badge">{{ __('Inactive') }}</span>
                                             @canany(['warehouses.transfer-activate', 'warehouses.*'])
                                                 <form method="POST" action="{{ route('warehouses.transfer-activate', $transfer) }}">
                                                     @csrf
-                                                    <button class="btn btn-sm btn-success" @disabled($fiscalYearClosed)>{{ __('Activate') }}</button>
+                                                    <button class="btn btn-sm btn-success w-auto shrink-0 whitespace-nowrap" @disabled($fiscalYearClosed)>{{ __('Activate') }}</button>
                                                 </form>
                                             @endcanany
                                         @endif
@@ -113,7 +116,7 @@
                                                 <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
                                                     @csrf
                                                     @method('DELETE')
-                                                    <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
+                                                    <button type="submit" class="btn btn-sm btn-error w-auto shrink-0 whitespace-nowrap" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
                                                 </form>
                                             @endif
                                         @endcanany
@@ -122,7 +125,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
+                                <td colspan="9" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
                             </tr>
                         @endforelse
                     </tbody>

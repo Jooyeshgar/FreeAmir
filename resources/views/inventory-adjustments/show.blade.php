@@ -29,9 +29,7 @@
                 <div class="alert alert-warning shadow-sm">{{ __('This fiscal year is already closed.') }}</div>
             @endif
             @if ($changeStatusValidation->hasErrors() || $changeStatusValidation->hasWarning())
-                <div class="stats bg-base-100 gap-2 shadow col-span-full">
-                    <x-show-messages :message="e($changeStatusValidation->toText())" type="alert" />
-                </div>
+                <x-show-messages :message="e($changeStatusValidation->toText())" :type="$changeStatusValidation->hasErrors() ? 'error' : 'warning'" class="alert-soft" />
             @endif
 
             @if (filled($invoice->description))
@@ -41,7 +39,7 @@
                 </section>
             @endif
 
-            <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4 [&>div]:min-w-0 [&>div]:rounded-2xl [&>div]:bg-base-200 [&>div]:p-4 [&>div]:shadow [&_dt]:text-xs [&_dt]:font-semibold [&_dt]:text-base-content/65 [&_dd]:mt-2 [&_dd]:break-words [&_dd]:font-semibold">
+            <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] lg:gap-4 [&>div]:min-w-0 [&>div]:rounded-2xl [&>div]:bg-base-200 [&>div]:p-4 [&>div]:shadow [&_dt]:text-xs [&_dt]:font-semibold [&_dt]:text-base-content/65 [&_dd]:mt-2 [&_dd]:break-words [&_dd]:font-semibold">
                 <div>
                     <dt>{{ __('Source Warehouse') }}</dt>
                     <dd>{{ $invoice->warehouse->name }}</dd>
@@ -78,10 +76,10 @@
                 @endcan
             </dl>
 
-            <section aria-labelledby="adjustment-items">
+            <section aria-labelledby="adjustment-items" class="min-w-0">
                 <h2 id="adjustment-items" class="divider whitespace-nowrap text-sm font-semibold md:text-base lg:text-lg">{{ __('Items') }}</h2>
-                <div class="min-w-0 overflow-x-auto">
-                    <table class="table table-xs w-full md:table-sm lg:table-md [&_td]:px-2 [&_td]:py-2 [&_th]:px-2 [&_th]:py-2 lg:[&_td]:px-4 lg:[&_td]:py-3 lg:[&_th]:px-4 lg:[&_th]:py-3">
+                <div class="min-w-0 max-w-full overflow-x-auto">
+                    <table class="table table-xs w-full min-w-3xl [&_th]:whitespace-nowrap md:table-sm lg:table-md [&_td]:px-2 [&_td]:py-2 [&_th]:px-2 [&_th]:py-2 lg:[&_td]:px-4 lg:[&_td]:py-3 lg:[&_th]:px-4 lg:[&_th]:py-3">
                         <thead>
                             <tr>
                                 <th scope="col">#</th>
@@ -116,15 +114,11 @@
                                 </tr>
                             @endforelse
                         </tbody>
-                        <tfoot>
-                            <tr>
-                                <td colspan="7">
-                                    {{ __('Total items: :count', ['count' => localizeNumber($invoice->items->count())]) }}
-                                </td>
-                            </tr>
-                        </tfoot>
                     </table>
                 </div>
+                <p class="mt-2 text-sm font-semibold text-base-content/70">
+                    {{ __('Total items: :count', ['count' => localizeNumber($invoice->items->count())]) }}
+                </p>
             </section>
 
             @php

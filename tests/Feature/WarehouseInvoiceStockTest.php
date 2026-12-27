@@ -833,7 +833,12 @@ class WarehouseInvoiceStockTest extends TestCase
         $url = route('warehouses.transfer-conflicts', $first);
         $this->delete(route('warehouses.transfer-destroy', $first))->assertRedirect($url);
         $preview = $this->get($url)->assertOk()->assertSee(route('invoices.show', $sale))
-            ->assertSee(route('warehouses.transfer-history', ['transfer_id' => $second->id]));
+            ->assertSee(route('warehouses.transfer-history', ['transfer_id' => $second->id]))
+            ->assertSee('<table class="table table-sm w-full">', false)
+            ->assertSee('<bdi dir="ltr">#'.localizeNumber($first->id).'</bdi>', false)
+            ->assertSee(__('No records found.'))
+            ->assertSee('alert alert-warning', false)
+            ->assertSee(__('Dependent records will be deactivated. Only the original transfer will be deleted.'));
         $this->user->revokePermissionTo('invoices.group-action');
         $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])->assertForbidden();
         $this->user->givePermissionTo('invoices.group-action');

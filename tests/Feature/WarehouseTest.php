@@ -201,6 +201,7 @@ class WarehouseTest extends TestCase
             'date_to' => formatDate(Carbon::yesterday()),
         ]))->assertOk()->assertViewHas('transfers', fn ($transfers) => $transfers->total() === 1)
             ->assertSee('name="product_name"', false)
+            ->assertSeeText(localizeNumber(1).' '.__('record'))
             ->assertSee('History Product')->assertSee('History Source')
             ->assertDontSee('Other Product');
     }
@@ -251,10 +252,15 @@ class WarehouseTest extends TestCase
         $this->get(route('warehouses.transfer-history'))->assertDontSee(route('warehouses.transfer-activate', $transfer));
         $this->post(route('warehouses.transfer-activate', $transfer))->assertForbidden();
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
-        $this->get(route('warehouses.transfer-history'))->assertSee(route('warehouses.transfer-activate', $transfer));
+        $this->get(route('warehouses.transfer-history'))->assertSee(route('warehouses.transfer-activate', $transfer))
+            ->assertSeeInOrder(['<th>'.__('Status').'</th>', '<th>'.__('Actions').'</th>'], false)
+            ->assertSee('badge whitespace-nowrap badge-warning', false)
+            ->assertSeeText(__('Inactive'));
         $this->post(route('warehouses.transfer-activate', $transfer))->assertRedirect()->assertSessionHasNoErrors();
         $this->post(route('warehouses.transfer-activate', $transfer))->assertRedirect()->assertSessionHasNoErrors();
         $this->assertEquals(3, $stock->refresh()->quantity);
+        $this->get(route('warehouses.transfer-history'))->assertSee('badge whitespace-nowrap badge-success', false)
+            ->assertSeeText(__('Active'))->assertDontSee(route('warehouses.transfer-activate', $transfer));
         $service->deleteTransfer($transfer, deactivate: true);
         app(GroupActionService::class)->approveInactiveInvoices();
         $this->assertTrue($transfer->refresh()->is_active);
