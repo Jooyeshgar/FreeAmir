@@ -87,7 +87,7 @@ Amir offers two distinct tracks for AI workflows:
 - Home-page streaming chat with up to 10 permission-aware suggested prompts
 - Chat history, conversation resumption scoped to the active company and fiscal year, and live daily token quota display
 - Guided company setup alongside the onboarding wizard, requiring manual **Confirm and save** / **Cancel** button review
-- 7 employee self-service tools (payslip amounts and details are never shown in chat)
+- Up to 7 employee self-service tools based on permissions (payslip amounts and details are never shown in chat)
 - Assistant-created invoices and documents stay as unapproved drafts for manual review
 - 15 natively supported text providers (including local **Ollama** and self-hosted **OpenAI-Compatible** endpoints), encrypted API key storage, connection testing, daily token/RPM limits, and usage reporting
 - [AI assistant guide](../management/system/ai-assistant/ai-assistant.en.md) · [AI settings & usage](../management/system/ai-settings/ai-settings.en.md)

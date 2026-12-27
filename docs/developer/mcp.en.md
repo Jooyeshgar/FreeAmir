@@ -150,7 +150,7 @@ Returns high-level financial totals (income, expenses, net profit, margin) and t
 ### C) Invoices
 
 #### 9. `get_invoices_summary`
-Aggregates sales and purchase invoices with a 12-month Jalali breakdown and recent invoices. By default it includes `approved`, `partially_paid`, and `paid` invoices; the exact applied statuses are returned in `filter_applied.status_codes`.
+Aggregates sales and purchase invoices with a 12-month Jalali breakdown and recent invoices. By default it includes only invoices with status `approved`; the exact applied statuses are returned in `filter_applied.status_codes`. The optional `status` filter accepts comma-separated names (`pending`, `pre_invoice`, `approved`, `unapproved`, `approved_inactive`, `rejected`, `ready_to_approve`) or their numeric values (`1`–`7`, respectively). The alias `awaiting_approval` selects `pending`, `pre_invoice`, `ready_to_approve`, and `unapproved`. The same filter values apply to `list_invoices`.
 - **Arguments:** `type` (`all`, `sell`, `buy`), `period`, `month`, `status`, `limit` (default 10), `year`, `fiscal_year_id`.
 
 #### 10. `list_invoices`
@@ -184,7 +184,7 @@ Retrieves full details and per-warehouse stock for one product by ID, exact code
 - **Arguments:** one of `product_id`, `code`, or `external_sku`, plus optional `year`, `fiscal_year_id`.
 
 #### 17. `get_product_movements`
-Lists invoice movements and approved inventory adjustments for one product (approved, partially paid, and paid invoices only), optionally grouped by Jalali month.
+Lists invoice movements and approved inventory adjustments for one product (invoices with status `approved` only), optionally grouped by Jalali month.
 - Company-wide stock uses nonzero `invoice_items.quantity_at` snapshots. A zero/missing snapshot disagreeing with the running balance is rebuilt and marked `stock_source: "reconstructed"`; a stored zero agreeing with the running balance is marked `stock_source: "zero_snapshot"` and does not set `stock_reconstructed`.
 - **Arguments:** `product_id` or `code` (one required), `types` (`buy`, `sell`, `return_buy`, `return_sell`, `void`; stock balances still account for all events), `period`/`month`, `jalali_from`/`jalali_to` (`YYYY/MM/DD`, overrides `period`/`month`), `warehouse_id`, `group_by` (`month` adds `monthly` totals, `days_in_stock`, `days_counted`, and sales rates per day in stock through today), `year`, `fiscal_year_id`.
 - `invoice_number` and `returned_invoice_number` (for voids) are two-decimal strings. Sales returns and voids return `cog_after: null`. When same-day invoice/transfer order cannot be determined, rows carry `stock_source: "ambiguous"` with null `stock_before`/`stock_after` (and null `days_in_stock`/rates if affected).

@@ -22,7 +22,7 @@ If the portal returns HTTP 403, ask support to check the account-to-employee lin
 
 ## Employee self-service in the AI assistant
 
-When your account is linked to an employee record and has `ai.use`, the home-page [Accounting AI Assistant](../management/system/ai-assistant/ai-assistant.en.md) exposes 7 self-service tools scoped strictly to **your own** record:
+When your account is linked to an employee record and has `ai.use`, the home-page [Accounting AI Assistant](../management/system/ai-assistant/ai-assistant.en.md) offers up to 7 self-service tools scoped strictly to **your own** record. Each tool is available only if you also hold its corresponding employee-portal permission:
 
 - `get_my_employee_profile`: employee details, work shift, and remaining paid leave (`employee-portal.employee.show`).
 - `list_my_attendance_logs`: daily attendance logs (`employee-portal.attendance-logs`).

@@ -33,7 +33,7 @@ Setup writes (creating a bank account, customer, product, subject, `beginning_in
 
 ## 5. Employee Self-Service
 
-If your account is linked to an employee record, the assistant also exposes 7 self-service tools limited strictly to **your own** record. Payslip amounts and details are **never shown in chat**; see the [Employee Portal Guide](../../../employee-portal/README.en.md).
+If your account is linked to an employee record and you have `ai.use`, the assistant offers up to 7 self-service tools limited strictly to **your own** record. Each tool requires its corresponding employee-portal permission. Payslip amounts and details are **never shown in chat**; see the [Employee Portal Guide](../../../employee-portal/README.en.md).
 
 ## 6. Privacy & Safety Boundaries
 

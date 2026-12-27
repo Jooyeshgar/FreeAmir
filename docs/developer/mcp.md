@@ -152,7 +152,7 @@ php artisan mcp:serve
 ### پ) فاکتورها
 
 #### ۹. `get_invoices_summary`
-آمار فاکتورهای فروش و خرید، تفکیک ۱۲ ماهه شمسی و فهرست فاکتورهای اخیر. پیش‌فرض وضعیت شامل `approved`، `partially_paid` و `paid` است و وضعیت‌های اعمال‌شده در `filter_applied.status_codes` اعلام می‌شوند.
+آمار فاکتورهای فروش و خرید، تفکیک ۱۲ ماهه شمسی و فهرست فاکتورهای اخیر. به‌صورت پیش‌فرض فقط فاکتورهای دارای وضعیت `approved` در گزارش لحاظ می‌شوند و وضعیت‌های اعمال‌شده در `filter_applied.status_codes` اعلام می‌شوند. فیلتر اختیاری `status` یک یا چند نام وضعیت (`pending`، `pre_invoice`، `approved`، `unapproved`، `approved_inactive`، `rejected`، `ready_to_approve`) یا مقدار عددی متناظر آن‌ها (۱ تا ۷ به‌ترتیب) را با جداکننده ویرگول می‌پذیرد. نام مستعار `awaiting_approval` شامل وضعیت‌های `pending`، `pre_invoice`، `ready_to_approve` و `unapproved` است. همین مقادیر برای فیلتر وضعیت در `list_invoices` نیز معتبر هستند.
 - **ورودی‌ها:** `type` (`all`، `sell`، `buy`)، `period`، `month`، `status`، `limit` (پیش‌فرض ۱۰)، `year`، `fiscal_year_id`.
 
 #### ۱۰. `list_invoices`
@@ -186,7 +186,7 @@ php artisan mcp:serve
 - **ورودی‌ها:** یکی از `product_id`، `code` یا `external_sku`، به همراه `year` و `fiscal_year_id` (اختیاری).
 
 #### ۱۷. `get_product_movements`
-فهرست گردش فاکتوری و تعدیلات موجودی تأییدشده یک کالا (فاکتورهای تأییدشده، پرداخت جزئی و پرداخت‌شده) با امکان تفکیک ماهانه شمسی.
+فهرست گردش فاکتوری و تعدیلات موجودی تأییدشده یک کالا (فقط فاکتورهای دارای وضعیت `approved`) با امکان تفکیک ماهانه شمسی.
 - برای موجودی کل، اگر `invoice_items.quantity_at` غیرصفر باشد مبنا قرار می‌گیرد. اگر صفر یا خالی باشد و با موجودی محاسبه‌شده مغایر باشد، بازسازی شده و با `stock_source: "reconstructed"` علامت می‌خورد؛ صفر سازگار با گردش محاسبه‌شده با `stock_source: "zero_snapshot"` مشخص می‌شود و `stock_reconstructed` را فعال نمی‌کند.
 - **ورودی‌ها:** `product_id` یا `code` (یکی اجباری)، `types` (`buy`، `sell`، `return_buy`، `return_sell`، `void`؛ مانده موجودی بدون توجه به این فیلتر حساب می‌شود)، `period` و `month`، `jalali_from` و `jalali_to` (`YYYY/MM/DD`؛ جایگزین `period`/`month`)، `warehouse_id`، `group_by` (`month` برای جمع ماهانه، `days_in_stock`، `days_counted` و نرخ‌های فروش به‌ازای روز دارای موجودی تا امروز)، `year`، `fiscal_year_id`.
 - `invoice_number` و `returned_invoice_number` (برای ابطال) رشته دو‌رقمی اعشاری هستند. در برگشت از فروش و ابطال، `cog_after` برابر `null` است. اگر ترتیب فاکتور و انتقال انبار هم‌تاریخ مشخص نباشد، `stock_source` برابر `"ambiguous"` و `stock_before`/`stock_after` (و در صورت اثر بر شمارش روزها، `days_in_stock` و نرخ‌ها) برابر `null` خواهند بود.

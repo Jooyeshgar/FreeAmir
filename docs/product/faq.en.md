@@ -38,7 +38,7 @@ Amir is under active development and is not yet recommended for production use w
 
 ## Does Amir include an AI assistant and MCP server?
 
-Yes. The built-in home-page assistant streams permission-scoped replies, guides company setup with manual button confirmation, and offers 7 employee self-service tools (payslip amounts are never shown in chat). For technical integrations, Amir's MCP server exposes **41 tools** with two-layer authorization and a dedicated `mcp` audit-log channel. See the [AI assistant guide](../management/system/ai-assistant/ai-assistant.en.md) and [MCP server reference](../developer/mcp.en.md).
+Yes. The built-in home-page assistant streams permission-scoped replies, guides company setup with manual button confirmation, and offers up to 7 employee self-service tools based on permissions (payslip amounts are never shown in chat). For technical integrations, Amir's MCP server exposes **41 tools** with two-layer authorization and a dedicated `mcp` audit-log channel. See the [AI assistant guide](../management/system/ai-assistant/ai-assistant.en.md) and [MCP server reference](../developer/mcp.en.md).
 
 
 ## How is data privacy handled in the AI features?
