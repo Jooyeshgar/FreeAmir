@@ -53,6 +53,7 @@ class AiSettingsController extends Controller
         $providers = array_keys($this->aiConfigService->supportedProviders());
         $validated = $request->validate([
             'ai_enabled' => ['nullable', 'boolean'],
+            'ai_memory_enabled' => ['nullable', 'boolean'],
             'ai_provider' => ['required', 'string', Rule::in($providers)],
             'ai_model' => ['required', 'string', 'max:128'],
             'ai_base_url' => [

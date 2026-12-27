@@ -15,25 +15,34 @@
         </p>
     </section>
 
-    <form method="GET" action="{{ route('management.ai-usage.index') }}" class="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-ai-usage-filters>
-        <select name="range" class="select select-bordered w-full bg-white text-sm dark:bg-slate-900">
-            @foreach ($ranges as $item)
-                <option value="{{ $item }}" @selected($range === $item)>{{ $rangeLabels[$item] }}</option>
-            @endforeach
-        </select>
-        <select name="company_id" class="select select-bordered w-full bg-white text-sm dark:bg-slate-900">
-            <option value="">{{ __('All companies') }}</option>
-            @foreach ($companies as $company)
-                <option value="{{ $company->id }}" @selected($companyId === $company->id)>{{ $company->name }}</option>
-            @endforeach
-        </select>
-        <select name="user_id" class="select select-bordered w-full bg-white text-sm dark:bg-slate-900">
-            <option value="">{{ __('All users') }}</option>
-            @foreach ($users as $user)
-                <option value="{{ $user->id }}" @selected($userId === $user->id)>{{ $user->name }} ({{ $user->email }})</option>
-            @endforeach
-        </select>
-        <button type="submit" class="btn btn-primary">{{ __('Apply Filters') }}</button>
+    <form method="GET" action="{{ route('management.ai-usage.index') }}"
+        class="mb-6 grid items-end gap-3 overflow-visible rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+        data-ai-usage-filters
+        x-data="{ companyId: @js((string) ($companyId ?? '')), userId: @js((string) ($userId ?? '')) }">
+        <div class="form-control min-w-0">
+            <label for="ai-usage-range" class="label">{{ __('Date range') }}</label>
+            <select id="ai-usage-range" name="range" class="select select-bordered h-10 min-h-10 w-full bg-white text-sm dark:bg-slate-900">
+                @foreach ($ranges as $item)
+                    <option value="{{ $item }}" @selected($range === $item)>{{ $rangeLabels[$item] }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="form-control min-w-0">
+            <span class="label">{{ __('Company') }}</span>
+            <x-select-box :options="[['headerGroup' => 'company', 'options' => $companyOptions]]" :header-label="__('Companies')" :placeholder="__('All companies')"
+                x-init="selectedValue = companyId ? 'company-' + companyId : ''" @selected="companyId = String($event.detail.id)" />
+            <input type="hidden" name="company_id" x-bind:value="companyId">
+        </div>
+        <div class="form-control min-w-0">
+            <span class="label">{{ __('User') }}</span>
+            <x-select-box :options="[['headerGroup' => 'user', 'options' => $userOptions]]" :header-label="__('Users')" :placeholder="__('All users')"
+                x-init="selectedValue = userId ? 'user-' + userId : ''" @selected="userId = String($event.detail.id)" />
+            <input type="hidden" name="user_id" x-bind:value="userId">
+        </div>
+        <div class="flex items-center gap-2">
+            <button type="submit" class="btn btn-primary h-10 min-h-10 w-fit rounded-xl px-5 whitespace-nowrap">{{ __('Apply Filters') }}</button>
+            <a href="{{ route('management.ai-usage.index') }}" class="btn btn-ghost h-10 min-h-10 rounded-xl whitespace-nowrap">{{ __('Reset') }}</a>
+        </div>
     </form>
 
     <section class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" data-ai-usage-totals>

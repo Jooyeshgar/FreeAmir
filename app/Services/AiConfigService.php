@@ -21,6 +21,7 @@ class AiConfigService
 
     private const SETTING_KEYS = [
         'ai_enabled',
+        'ai_memory_enabled',
         'ai_provider',
         'ai_model',
         'ai_base_url',
@@ -100,6 +101,9 @@ class AiConfigService
 
         return [
             'enabled' => filter_var($stored['ai_enabled'] ?? 'false', FILTER_VALIDATE_BOOLEAN),
+            'memory_enabled' => array_key_exists('ai_memory_enabled', $stored)
+                ? filter_var($stored['ai_memory_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : (bool) config('ai-memory.enabled', true),
             'provider' => $provider,
             'model' => (string) ($stored['ai_model'] ?? ($providers[$provider]['default_model'] ?? 'gpt-4.1-mini')),
             'base_url' => isset($stored['ai_base_url']) && $stored['ai_base_url'] !== '' ? (string) $stored['ai_base_url'] : null,
@@ -123,6 +127,10 @@ class AiConfigService
             'ai_default_rpm' => (string) ((int) $data['ai_default_rpm']),
         ];
 
+        if (array_key_exists('ai_memory_enabled', $data)) {
+            $entries['ai_memory_enabled'] = ! empty($data['ai_memory_enabled']) ? 'true' : 'false';
+        }
+
         if (filled($data['ai_api_token'] ?? null)) {
             $entries['ai_api_token'] = Crypt::encryptString(trim((string) $data['ai_api_token']));
         }
@@ -133,6 +141,20 @@ class AiConfigService
                 ['value' => $value, 'type' => 3, 'category' => 1, 'desc' => __($key)],
             );
         }
+    }
+
+    public function isMemoryEnabled(): bool
+    {
+        $stored = Config::withoutGlobalScope(FiscalYearScope::class)
+            ->whereNull('fiscal_year_id')
+            ->where('key', 'ai_memory_enabled')
+            ->value('value');
+
+        if ($stored === null) {
+            return (bool) config('ai-memory.enabled', true);
+        }
+
+        return filter_var($stored, FILTER_VALIDATE_BOOLEAN);
     }
 
     public function isConfigured(): bool

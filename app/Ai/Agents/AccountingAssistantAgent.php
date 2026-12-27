@@ -13,6 +13,9 @@ use App\Ai\Tools\Employee\ListMyMonthlyAttendancesTool;
 use App\Ai\Tools\Employee\ListMyPayrollsTool;
 use App\Ai\Tools\Employee\ListMyPersonnelRequestsTool;
 use App\Ai\Tools\McpAccountingToolAdapter;
+use App\Ai\Tools\Memory\AddMemoryTool;
+use App\Ai\Tools\Memory\DeleteMemoryTool;
+use App\Ai\Tools\Memory\UpdateMemoryTool;
 use App\Mcp\Auth\AuthContext;
 use App\Mcp\Server\AccountingServer;
 use App\Mcp\Support\ContextResolver;
@@ -21,6 +24,8 @@ use App\Mcp\Tools\ApproveInvoiceTool;
 use App\Mcp\Tools\GetCurrentContextTool;
 use App\Models\FiscalYear;
 use App\Models\User;
+use App\Services\AiMemoryService;
+use App\Services\ExternalMcpService;
 use App\Services\OnboardingWizardService;
 use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
@@ -75,7 +80,7 @@ Web Session Context:
 {$contextJson}
 - Invoices and documents you create stay as unapproved drafts. You cannot approve them; tell the user to review and approve the draft manually.
 - Only the tools authorized for this user's permissions are attached. Never claim an action succeeded unless the tool returned success.
-TEXT.$employeeRules.$this->setupInstructions();
+TEXT.$employeeRules.$this->setupInstructions().app(AiMemoryService::class)->promptContext($this->user, $this->activeFiscalYear);
     }
 
     private function setupInstructions(): string
@@ -201,7 +206,26 @@ TEXT;
             }
         }
 
-        return [...$accountingTools, ...$this->employeeTools()];
+        return [
+            ...$accountingTools,
+            ...$this->employeeTools(),
+            ...$this->memoryTools(),
+            ...app(ExternalMcpService::class)->authorizedTools($this->user, $this->activeFiscalYear),
+        ];
+    }
+
+    private function memoryTools(): array
+    {
+        if (! app(AiMemoryService::class)->isEnabled() || ! $this->activeFiscalYear || $this->activeFiscalYear->isClosed() || ! $this->user->can('ai.use')
+            || ! $this->user->fiscalYears()->whereKey($this->activeFiscalYear->id)->exists()) {
+            return [];
+        }
+
+        return [
+            new AddMemoryTool($this->user, $this->activeFiscalYear),
+            new UpdateMemoryTool($this->user, $this->activeFiscalYear),
+            new DeleteMemoryTool($this->user, $this->activeFiscalYear),
+        ];
     }
 
     /**

@@ -27,6 +27,8 @@ A company is the business identity and can have multiple fiscal years. Each fisc
 5. Select **Create** and wait for the operation to finish.
 6. After creation, the new fiscal-year page opens. To work in that year, select it from the active fiscal-year selector; creating a year does not change the active scope by itself.
 
+With the manually assigned `copy_mcp_grants` delegated exception permission, you can select **Copy external MCP access from the source fiscal year** to copy grants as well. This option is unchecked by default, and persistent AI memory is never copied to a new fiscal year. See the [External MCP Servers guide](../external-mcp/external-mcp.en.md).
+
 ### Sections available for transfer
 
 The application supports transferring:

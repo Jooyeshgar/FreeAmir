@@ -611,6 +611,14 @@ class CompanyController extends Controller
         return redirect()->route('home');
     }
 
+    private function copyMcpGrants(Request $request): bool
+    {
+        $request->validate(['copy_mcp_grants' => ['nullable', 'boolean']]);
+        abort_if($request->boolean('copy_mcp_grants') && ! $request->user()->can('copy_mcp_grants'), 403);
+
+        return $request->boolean('copy_mcp_grants');
+    }
+
     public function closeFiscalYear(FiscalYear $fiscalYear, Request $request): RedirectResponse
     {
         if (! $fiscalYear->users->contains($request->user()->id)) {
@@ -619,7 +627,7 @@ class CompanyController extends Controller
 
         $this->validateActiveFiscalYearForClosing($fiscalYear);
 
-        [$newFiscalYear, $validationErrors] = FiscalYearService::closeFiscalYear($fiscalYear, $request->user());
+        [$newFiscalYear, $validationErrors] = FiscalYearService::closeFiscalYear($fiscalYear, $request->user(), $this->copyMcpGrants($request));
 
         if (! $newFiscalYear && ! empty($validationErrors)) {
             return redirect()->back()->withErrors(implode(' ', $validationErrors));
@@ -725,9 +733,11 @@ class CompanyController extends Controller
                 ->with('error', __('The Income Summary account balance must be zero before closing. Current balance: :balance', ['balance' => formatNumber($balance)]));
         }
 
+        $copyMcpGrants = $this->copyMcpGrants($request);
+
         try {
             $isRecalculation = $fiscalYear->closing_recalculation_step === 2;
-            $newFiscalYear = FiscalYearService::stepThreeCloseAndOpenNewYear($fiscalYear, $request->user());
+            $newFiscalYear = FiscalYearService::stepThreeCloseAndOpenNewYear($fiscalYear, $request->user(), $copyMcpGrants);
         } catch (\Exception $e) {
             return redirect()->route('companies.closing-wizard', $fiscalYear)
                 ->with('error', $e->getMessage());

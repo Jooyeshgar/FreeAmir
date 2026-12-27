@@ -9,6 +9,7 @@ use App\Models\DocumentFile;
 use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Warehouse;
+use App\Services\ExternalMcpService;
 use App\Services\FiscalYearMutationGuard;
 use App\Services\FiscalYearService;
 use Database\Seeders\BankSeeder;
@@ -28,7 +29,7 @@ use Illuminate\Validation\Rule;
 
 class FiscalYearController extends Controller
 {
-    public function __construct(private readonly FiscalYearMutationGuard $fiscalYearMutationGuard) {}
+    public function __construct(private readonly FiscalYearMutationGuard $fiscalYearMutationGuard, private readonly ExternalMcpService $externalMcpService) {}
 
     public function index(Request $request): View
     {
@@ -67,7 +68,8 @@ class FiscalYearController extends Controller
         $data = $request->validate([
             'company_id' => ['required', 'integer', Rule::exists('companies', 'id')],
             'year' => ['required', 'integer', 'digits:4', Rule::unique('fiscal_years')->where('company_id', $request->input('company_id'))],
-            'source_year_id' => ['nullable', 'integer', Rule::exists('fiscal_years', 'id')->where('company_id', $request->input('company_id'))],
+            'source_year_id' => [Rule::requiredIf(fn () => $request->boolean('copy_mcp_grants')), 'nullable', 'integer', Rule::exists('fiscal_years', 'id')->where('company_id', $request->input('company_id'))],
+            'copy_mcp_grants' => ['nullable', 'boolean'],
             'tables_to_copy' => ['array'],
             'tables_to_copy.*' => ['string', Rule::in(array_column(FiscalYearSection::cases(), 'value'))],
         ]);
@@ -78,6 +80,8 @@ class FiscalYearController extends Controller
             abort_unless($source->company_id === $company->id, 403);
         }
 
+        abort_if($request->boolean('copy_mcp_grants') && ! $request->user()->can('copy_mcp_grants'), 403);
+
         $year = DB::transaction(function () use ($request, $data, $company) {
             $attributes = ['company_id' => $company->id, 'year' => $data['year']];
             $year = isset($data['source_year_id'])
@@ -85,6 +89,10 @@ class FiscalYearController extends Controller
                 : FiscalYear::create($attributes);
 
             $year->users()->syncWithoutDetaching([$request->user()->id]);
+
+            if (isset($data['source_year_id']) && $request->boolean('copy_mcp_grants')) {
+                $this->externalMcpService->copyGrants(FiscalYear::findOrFail($data['source_year_id']), $year);
+            }
 
             if (! isset($data['source_year_id'])) {
                 foreach ([SubjectSeeder::class, ConfigSeeder::class, BankSeeder::class,

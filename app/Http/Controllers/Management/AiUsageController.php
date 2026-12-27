@@ -28,13 +28,24 @@ class AiUsageController extends Controller
         $companyId = isset($filters['company_id']) ? (int) $filters['company_id'] : null;
         $userId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
 
+        $companies = Company::query()->orderBy('name')->get(['id', 'name']);
+        $users = User::query()->orderBy('name')->get(['id', 'name', 'email']);
+
         return view('super-admin.ai-usage', [
             'range' => $range,
             'ranges' => AiChatLogService::RANGES,
             'companyId' => $companyId,
             'userId' => $userId,
-            'companies' => Company::query()->orderBy('name')->get(['id', 'name']),
-            'users' => User::query()->orderBy('name')->get(['id', 'name', 'email']),
+            'companyOptions' => $companies->map(fn (Company $company): array => [
+                'id' => $company->id,
+                'name' => e($company->name),
+                'group' => (object) ['id' => 0, 'name' => __('Companies')],
+            ]),
+            'userOptions' => $users->map(fn (User $user): array => [
+                'id' => $user->id,
+                'name' => e($user->name.' ('.$user->email.')'),
+                'group' => (object) ['id' => 0, 'name' => __('Users')],
+            ]),
             'report' => $this->logService->usageReport($range, $companyId, $userId),
             'conversations' => $this->logService->conversations($range, $companyId, $userId),
         ]);

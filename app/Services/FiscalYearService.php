@@ -3148,7 +3148,7 @@ class FiscalYearService
         });
     }
 
-    protected static function newFiscalYear(FiscalYear $fiscalYear): FiscalYear
+    protected static function newFiscalYear(FiscalYear $fiscalYear, bool $copyMcpGrants = false): FiscalYear
     {
         $newFiscalYearData = collect($fiscalYear->getAttributes())->except([
             'id',
@@ -3170,6 +3170,10 @@ class FiscalYearService
 
         $userIds = $fiscalYear->users()->pluck('users.id')->toArray();
         $newFiscalYear->users()->syncWithoutDetaching($userIds);
+
+        if ($copyMcpGrants) {
+            app(ExternalMcpService::class)->copyGrants($fiscalYear, $newFiscalYear);
+        }
 
         return $newFiscalYear;
     }
@@ -3244,11 +3248,11 @@ class FiscalYearService
      *
      * @throws Exception
      */
-    public static function stepThreeCloseAndOpenNewYear(FiscalYear $fiscalYear, User $user): FiscalYear
+    public static function stepThreeCloseAndOpenNewYear(FiscalYear $fiscalYear, User $user, bool $copyMcpGrants = false): FiscalYear
     {
         $newFiscalYear = null;
 
-        DB::transaction(function () use ($fiscalYear, $user, &$newFiscalYear) {
+        DB::transaction(function () use ($fiscalYear, $user, &$newFiscalYear, $copyMcpGrants) {
             $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($fiscalYear->id);
 
             if ($fiscalYear->closing_recalculation_step === 1) {
@@ -3280,7 +3284,7 @@ class FiscalYearService
             $fiscalYear->closed_by = $user->id;
             $fiscalYear->save();
 
-            $newFiscalYear = self::newFiscalYear($fiscalYear);
+            $newFiscalYear = self::newFiscalYear($fiscalYear, $copyMcpGrants && $user->can('copy_mcp_grants'));
 
             self::createOpeningDocument($newFiscalYear, $closeDocument, $user);
         });
@@ -3367,12 +3371,12 @@ class FiscalYearService
     /**
      * @deprecated Use stepOneCloseTemporaryAccounts / stepThreeCloseAndOpenNewYear instead.
      */
-    public static function closeFiscalYear(FiscalYear $fiscalYear, User $user): array
+    public static function closeFiscalYear(FiscalYear $fiscalYear, User $user, bool $copyMcpGrants = false): array
     {
         $newFiscalYear = null;
         $validationErrors = [];
 
-        DB::transaction(function () use ($fiscalYear, &$newFiscalYear, &$validationErrors, $user) {
+        DB::transaction(function () use ($fiscalYear, &$newFiscalYear, &$validationErrors, $user, $copyMcpGrants) {
             $validationErrors = self::validateClosingFiscalYear($fiscalYear);
 
             if (! empty($validationErrors)) {
@@ -3385,7 +3389,7 @@ class FiscalYearService
             $closeDocument = self::createClosingDocument($fiscalYear, $user);
             $fiscalYear->closing_document_id = $closeDocument->id;
 
-            $newFiscalYear = self::newFiscalYear($fiscalYear);
+            $newFiscalYear = self::newFiscalYear($fiscalYear, $copyMcpGrants && $user->can('copy_mcp_grants'));
 
             self::createOpeningDocument($newFiscalYear, $closeDocument, $user);
 

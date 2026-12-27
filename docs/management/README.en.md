@@ -43,3 +43,4 @@ Guides follow the application menu order. A guide's location follows its menu po
 
 - [Getting started and fiscal years](system/companies/getting-started-fiscal-year.en.md)
 - [Fiscal-year operations](system/companies/fiscal-year-operations.en.md)
+- [External MCP Servers](system/external-mcp/external-mcp.en.md) — Connect external tools to the built-in AI assistant

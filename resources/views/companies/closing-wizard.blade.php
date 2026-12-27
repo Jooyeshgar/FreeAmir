@@ -360,6 +360,11 @@
                         <form action="{{ route('companies.closing-wizard.step3', $fiscalYear) }}" method="POST"
                             onsubmit="return confirm('{{ $fiscalYear->closing_recalculation_step ? __('This will recalculate only the Closing Document for fiscal year :year. The next fiscal year will not be changed. Are you sure?', ['year' => $fiscalYear->year]) : __('This will permanently close fiscal year :year and create year :next. Are you absolutely sure?', ['year' => $fiscalYear->year, 'next' => $fiscalYear->year + 1]) }}')">
                             @csrf
+                            @can('copy_mcp_grants')
+                                @unless($fiscalYear->closing_recalculation_step)
+                                    <label class="flex gap-2 items-center mb-3"><input type="checkbox" name="copy_mcp_grants" value="1" class="checkbox checkbox-sm">{{ __('Copy external MCP access from the source fiscal year') }}</label>
+                                @endunless
+                            @endcan
                             <button type="submit" class="btn btn-warning gap-2 {{ !$step3Enabled ? 'btn-disabled' : '' }}" @disabled(!$step3Enabled)>
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

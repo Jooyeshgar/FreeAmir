@@ -49,6 +49,23 @@ Route::middleware(['auth', 'permission:access-super-admin-panel', 'ensure-featur
         ->middleware('permission:access-super-admin-panel|activity-logs.details')
         ->whereNumber('activity')->name('management.activity-logs.details');
     Route::get('/settings', [Controllers\AboutController::class, 'index'])->name('management.settings');
+    Route::get('/external-mcp', [Controllers\Management\ExternalMcpController::class, 'index'])->name('management.external-mcp.index');
+    Route::get('/external-mcp/create', [Controllers\Management\ExternalMcpController::class, 'create'])->name('management.external-mcp.create');
+    Route::get('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'show'])->name('management.external-mcp.show');
+    Route::get('/external-mcp/{server}/edit', [Controllers\Management\ExternalMcpController::class, 'edit'])->name('management.external-mcp.edit');
+    Route::post('/external-mcp', [Controllers\Management\ExternalMcpController::class, 'store'])->name('management.external-mcp.store');
+    Route::put('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'update'])->name('management.external-mcp.update');
+    Route::delete('/external-mcp/{server}', [Controllers\Management\ExternalMcpController::class, 'destroy'])->name('management.external-mcp.destroy');
+    Route::post('/external-mcp/{server}/sync', [Controllers\Management\ExternalMcpController::class, 'sync'])->name('management.external-mcp.sync');
+    Route::put('/external-mcp/{server}/tools/{tool}', [Controllers\Management\ExternalMcpController::class, 'updateTool'])->name('management.external-mcp.tools.update');
+    Route::post('/external-mcp/{server}/grants', [Controllers\Management\ExternalMcpController::class, 'grant'])->name('management.external-mcp.grants.store');
+    Route::delete('/external-mcp/{server}/grants/{grant}', [Controllers\Management\ExternalMcpController::class, 'revoke'])->name('management.external-mcp.grants.destroy');
+    Route::get('/ai-memory', [Controllers\Management\AiMemoryController::class, 'index'])->name('management.ai-memory.index');
+    Route::get('/ai-memory/create', [Controllers\Management\AiMemoryController::class, 'create'])->name('management.ai-memory.create');
+    Route::post('/ai-memory', [Controllers\Management\AiMemoryController::class, 'store'])->name('management.ai-memory.store');
+    Route::get('/ai-memory/{memory}/edit', [Controllers\Management\AiMemoryController::class, 'edit'])->whereNumber('memory')->name('management.ai-memory.edit');
+    Route::put('/ai-memory/{memory}', [Controllers\Management\AiMemoryController::class, 'update'])->whereNumber('memory')->name('management.ai-memory.update');
+    Route::delete('/ai-memory/{memory}', [Controllers\Management\AiMemoryController::class, 'destroy'])->whereNumber('memory')->name('management.ai-memory.destroy');
     Route::get('/ai-settings', [Controllers\Management\AiSettingsController::class, 'index'])->name('management.ai-settings.index');
     Route::put('/ai-settings', [Controllers\Management\AiSettingsController::class, 'update'])->name('management.ai-settings.update');
     Route::get('/ai-usage', [Controllers\Management\AiUsageController::class, 'index'])->name('management.ai-usage.index');
@@ -99,6 +116,10 @@ Route::middleware(['auth', 'permission:ai.use', 'ensure-feature-enabled:email_ve
     Route::post('/ai/chat/conversations/{conversation}/resume', [Controllers\AiChatController::class, 'resume'])->whereUuid('conversation')->name('ai.chat.resume');
     Route::post('/ai/chat/setup/review', [Controllers\AiChatController::class, 'reviewSetupWrite'])->name('ai.chat.setup.review');
     Route::post('/ai/chat/reset', [Controllers\AiChatController::class, 'reset'])->name('ai.chat.reset');
+    Route::get('/ai/chat/memory', [Controllers\AiMemoryController::class, 'index'])->name('ai.chat.memory.index');
+    Route::post('/ai/chat/memory', [Controllers\AiMemoryController::class, 'store'])->name('ai.chat.memory.store');
+    Route::put('/ai/chat/memory/{memory}', [Controllers\AiMemoryController::class, 'update'])->whereNumber('memory')->name('ai.chat.memory.update');
+    Route::delete('/ai/chat/memory/{memory}', [Controllers\AiMemoryController::class, 'destroy'])->whereNumber('memory')->name('ai.chat.memory.destroy');
 });
 
 Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabled:email_verification', 'fiscal-year-open']], function () {

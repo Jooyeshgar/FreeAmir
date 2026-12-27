@@ -74,7 +74,12 @@ class ManagementAiUsageTest extends TestCase
         $recent->assertOk()
             ->assertSee('Ali Member')
             ->assertSee('Acme Co')
-            ->assertSee('data-ai-usage-totals', false);
+            ->assertSee('data-ai-usage-totals', false)
+            ->assertDontSee('<select name="company_id"', false)
+            ->assertDontSee('<select name="user_id"', false)
+            ->assertSee('name="company_id"', false)
+            ->assertSee('name="user_id"', false)
+            ->assertSee('searchSelect(', false);
         $this->assertSame(1, substr_count($recent->getContent(), 'data-usage-user-row'));
         $recent->assertSee(localizeNumber('150'))->assertDontSee(localizeNumber('165'));
 

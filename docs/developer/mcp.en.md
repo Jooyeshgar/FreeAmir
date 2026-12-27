@@ -10,6 +10,8 @@ description: "Connect a client to the MCP server and review token access, permis
 
 FreeAmir supports the official **Model Context Protocol (MCP)** via the `laravel/mcp` package. This allows AI assistants and clients (such as Claude Desktop, Cursor, VS Code, and Antigravity) to query accounting ledgers, invoices, financial summaries, and customer balances securely with full respect for fiscal-year isolation and role-based permissions.
 
+See the [External MCP Servers guide](../management/system/external-mcp/external-mcp.en.md) to connect Amir’s built-in AI assistant to tools from other servers.
+
 ---
 
 ## 1. Transports

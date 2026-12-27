@@ -43,3 +43,4 @@ description: "راهنمای تنظیمات مالی، منابع انسانی،
 
 - [شروع کار و سال مالی](system/companies/getting-started-fiscal-year.md)
 - [عملیات سال مالی](system/companies/fiscal-year-operations.md)
+- [سرورهای MCP خارجی](system/external-mcp/external-mcp.md) — اتصال ابزارهای خارجی به دستیار هوش مصنوعی

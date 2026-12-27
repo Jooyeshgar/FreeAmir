@@ -135,6 +135,23 @@
                 </label>
             </div>
 
+            <div class="border-t border-slate-200/80 px-5 py-4 dark:border-slate-800">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-bold">{{ __('Built-in AI Memory') }}</h2>
+                        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ __('Store persistent per-user, per-fiscal-year memory items in FreeAmir. Disable this if you do not want built-in memory or use an external memory server.') }}</p>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <a href="{{ route('management.ai-memory.index') }}" class="btn btn-outline btn-primary btn-sm">{{ __('AI Memory') }}</a>
+                        <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                            <input type="hidden" name="ai_memory_enabled" value="0">
+                            <input type="checkbox" name="ai_memory_enabled" value="1" class="toggle toggle-primary toggle-sm" @checked(old('ai_memory_enabled', $settings['memory_enabled']))>
+                            <span>{{ __('Enable Built-in AI Memory') }}</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
             <div class="flex flex-col justify-between gap-3 border-t border-slate-200/80 bg-slate-50/60 px-5 py-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-950/20">
                 <p class="text-xs text-slate-500 dark:text-slate-400">{{ __('API tokens are stored encrypted in the database.') }}</p>
                 <button type="submit" class="btn btn-primary min-w-40">{{ __('Save AI Settings') }}</button>

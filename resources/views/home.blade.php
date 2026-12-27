@@ -38,6 +38,19 @@
                     currentConversation: '',
                     historyOpen: false,
                     historyLoading: false,
+                    memoryOpen: false,
+                    memoryLoading: false,
+                    memorySaving: false,
+                    memories: [],
+                    memoryInput: '',
+                    memoryEditId: null,
+                    memoryEditInput: '',
+                    memoryError: '',
+                    memoryLimits: {
+                        count: 0,
+                        max_items: config.memoryMaxItems || 50,
+                        max_item_length: config.memoryMaxLength || 500,
+                    },
                     input: '',
                     streaming: false,
                     setupProposal: null,
@@ -63,11 +76,165 @@
                         this.scrollToBottom();
                     },
 
+                    formatMemoryCount() {
+                        const locale = config.isRtl ? 'fa-IR' : 'en-US';
+                        return `${Number(this.memoryLimits.count || 0).toLocaleString(locale)} / ${Number(this.memoryLimits.max_items || 0).toLocaleString(locale)}`;
+                    },
+
+                    async toggleMemory() {
+                        this.memoryOpen = !this.memoryOpen;
+                        if (!this.memoryOpen) {
+                            this.cancelEditMemory();
+                            return;
+                        }
+                        this.historyOpen = false;
+                        await this.loadMemories();
+                    },
+
+                    applyMemoryPayload(payload) {
+                        this.memories = Array.isArray(payload.memories) ? payload.memories : [];
+                        if (payload.limits) {
+                            this.memoryLimits = payload.limits;
+                        }
+                    },
+
+                    async loadMemories() {
+                        this.memoryLoading = true;
+                        this.memoryError = '';
+                        try {
+                            const response = await fetch(config.memoryIndexUrl, {
+                                headers: {
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                },
+                            });
+                            if (!response.ok) {
+                                throw new Error(@js(__('Failed to load memory items.')));
+                            }
+                            this.applyMemoryPayload(await response.json());
+                        } catch {
+                            this.memoryError = @js(__('Failed to load memory items.'));
+                        } finally {
+                            this.memoryLoading = false;
+                        }
+                    },
+
+                    async addMemory() {
+                        const content = this.memoryInput.trim();
+                        if (!content || this.memorySaving) {
+                            return;
+                        }
+                        this.memorySaving = true;
+                        this.memoryError = '';
+                        try {
+                            const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
+                            const response = await fetch(config.memoryStoreUrl, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': csrfToken,
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                },
+                                body: JSON.stringify({ content }),
+                            });
+                            const payload = await response.json().catch(() => ({}));
+                            if (!response.ok) {
+                                this.memoryError = payload.errors?.content?.[0] || payload.message || @js(__('AI request failed.'));
+                                return;
+                            }
+                            this.applyMemoryPayload(payload);
+                            this.memoryInput = '';
+                        } catch {
+                            this.memoryError = @js(__('AI request failed.'));
+                        } finally {
+                            this.memorySaving = false;
+                        }
+                    },
+
+                    startEditMemory(item) {
+                        this.memoryEditId = item.id;
+                        this.memoryEditInput = item.content;
+                        this.memoryError = '';
+                    },
+
+                    cancelEditMemory() {
+                        this.memoryEditId = null;
+                        this.memoryEditInput = '';
+                    },
+
+                    async updateMemory(id) {
+                        const content = this.memoryEditInput.trim();
+                        if (!content || this.memorySaving) {
+                            return;
+                        }
+                        this.memorySaving = true;
+                        this.memoryError = '';
+                        try {
+                            const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
+                            const response = await fetch(config.memoryUpdateUrl.replace('__ID__', id), {
+                                method: 'PUT',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': csrfToken,
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                },
+                                body: JSON.stringify({ content }),
+                            });
+                            const payload = await response.json().catch(() => ({}));
+                            if (!response.ok) {
+                                this.memoryError = payload.errors?.content?.[0] || payload.message || @js(__('AI request failed.'));
+                                return;
+                            }
+                            this.applyMemoryPayload(payload);
+                            this.cancelEditMemory();
+                        } catch {
+                            this.memoryError = @js(__('AI request failed.'));
+                        } finally {
+                            this.memorySaving = false;
+                        }
+                    },
+
+                    async deleteMemory(id) {
+                        if (this.memorySaving) {
+                            return;
+                        }
+                        this.memorySaving = true;
+                        this.memoryError = '';
+                        try {
+                            const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
+                            const response = await fetch(config.memoryDeleteUrl.replace('__ID__', id), {
+                                method: 'DELETE',
+                                headers: {
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': csrfToken,
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                },
+                            });
+                            const payload = await response.json().catch(() => ({}));
+                            if (!response.ok) {
+                                this.memoryError = payload.message || @js(__('AI request failed.'));
+                                return;
+                            }
+                            this.applyMemoryPayload(payload);
+                            if (this.memoryEditId === id) {
+                                this.cancelEditMemory();
+                            }
+                        } catch {
+                            this.memoryError = @js(__('AI request failed.'));
+                        } finally {
+                            this.memorySaving = false;
+                        }
+                    },
+
                     async toggleHistory() {
                         this.historyOpen = !this.historyOpen;
                         if (!this.historyOpen) {
                             return;
                         }
+                        this.memoryOpen = false;
+                        this.cancelEditMemory();
                         this.historyLoading = true;
                         try {
                             const response = await fetch(config.conversationsUrl, {
@@ -291,6 +458,9 @@
                                                 t) => t.name === event.tool_name && t.status === 'running');
                                             if (existing) {
                                                 existing.status = event.successful ? 'done' : 'error';
+                                            }
+                                            if (event.successful && this.memoryOpen && ['add_my_memory', 'update_my_memory', 'delete_my_memory'].includes(event.tool_name)) {
+                                                this.loadMemories();
                                             }
                                         } else if (event.type === 'setup_proposal') {
                                             this.setupProposal = event.proposal;

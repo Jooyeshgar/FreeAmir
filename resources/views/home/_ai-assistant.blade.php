@@ -1,4 +1,5 @@
 @php
+    $aiMemoryEnabled = app(\App\Services\AiMemoryService::class)->isEnabled();
     $suggestedPrompts = collect([
         ['perm' => 'ai.use', 'available' => $hasPendingOnboarding, 'label' => __('Set up company'), 'prompt' => __('Help me continue setting up my company and opening balances.')],
         ['perm' => 'invoices.index', 'label' => __('Pending invoices'), 'prompt' => __('List the pending or draft invoices that need review.')],
@@ -30,74 +31,142 @@
         'resetUrl' => route('ai.chat.reset'),
         'conversationsUrl' => route('ai.chat.conversations'),
         'resumeUrl' => route('ai.chat.resume', ['conversation' => '__ID__']),
+        'memoryIndexUrl' => route('ai.chat.memory.index'),
+        'memoryStoreUrl' => route('ai.chat.memory.store'),
+        'memoryUpdateUrl' => route('ai.chat.memory.update', ['memory' => '__ID__']),
+        'memoryDeleteUrl' => route('ai.chat.memory.destroy', ['memory' => '__ID__']),
+        'memoryMaxItems' => app(\App\Services\AiMemoryService::class)->maxItems(),
+        'memoryMaxLength' => app(\App\Services\AiMemoryService::class)->maxItemLength(),
         'history' => $aiHistory ?? [],
         'configured' => $aiConfigured,
         'quota' => $aiQuota,
         'isRtl' => app()->isLocale('fa'),
     ]))"
     @ai-assistant-prompt.window="sendPrompt($event.detail)"
-    class="flex flex-col overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-sm">
-    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 px-4 py-3 sm:px-5">
-        <div class="flex items-center gap-3 min-w-0">
-            <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <svg xmlns="http://www.w3.org/2000/svg" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z" />
-                </svg>
-            </span>
-            <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                    <h2 id="ai-assistant-title" class="text-sm font-bold text-base-content sm:text-base">{{ __('Accounting AI Assistant') }}</h2>
-                    <span class="badge badge-sm badge-success badge-outline">{{ __('Streaming') }}</span>
-                    <span class="badge badge-sm badge-ghost">{{ __(':count authorized tools', ['count' => localizeNumber($aiToolCount)]) }}</span>
+    class="flex flex-col rounded-3xl border border-base-300 bg-base-100 shadow-sm">
+    <div class="relative" @click.outside="memoryOpen = false; historyOpen = false; cancelEditMemory()" @keydown.escape.window="memoryOpen = false; historyOpen = false; cancelEditMemory()">
+        <header class="flex flex-wrap items-center justify-between gap-3 rounded-t-3xl border-b border-base-300 px-4 py-3 sm:px-5">
+            <div class="flex min-w-0 items-center gap-3">
+                <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z" />
+                    </svg>
+                </span>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 id="ai-assistant-title" class="text-sm font-bold text-base-content sm:text-base">{{ __('Accounting AI Assistant') }}</h2>
+                        <span class="badge badge-sm badge-success badge-outline">{{ __('Streaming') }}</span>
+                        <span class="badge badge-sm badge-ghost">{{ __(':count authorized tools', ['count' => localizeNumber($aiToolCount)]) }}</span>
+                    </div>
+                    <p class="mt-0.5 text-xs text-base-content/60">
+                        {{ __('Uses your active permissions and company fiscal year context.') }}
+                    </p>
                 </div>
-                <p class="mt-0.5 text-xs text-base-content/60">
-                    {{ __('Uses your active permissions and company fiscal year context.') }}
-                </p>
             </div>
-        </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <template x-if="quota">
-                <div class="rounded-xl border border-base-300 bg-base-200/50 px-3 py-1.5 text-xs">
-                    <div class="flex items-center justify-between gap-3">
-                        <span class="text-base-content/60">{{ __('Daily token quota') }}</span>
-                        <span class="font-mono font-semibold tabular-nums" dir="ltr" x-text="formatQuota()"></span>
+            <div class="flex flex-wrap items-center gap-2">
+                <template x-if="quota">
+                    <div class="rounded-xl border border-base-300 bg-base-200/50 px-3 py-1.5 text-xs">
+                        <div class="flex items-center justify-between gap-3">
+                            <span class="text-base-content/60">{{ __('Daily token quota') }}</span>
+                            <span class="font-mono font-semibold tabular-nums" dir="ltr" x-text="formatQuota()"></span>
+                        </div>
+                        <div class="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-base-300">
+                            <div class="h-full rounded-full bg-primary transition-all duration-300" :style="'width: ' + quotaPercent() + '%'"></div>
+                        </div>
                     </div>
-                    <div class="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-base-300">
-                        <div class="h-full rounded-full bg-primary transition-all duration-300" :style="'width: ' + quotaPercent() + '%'"></div>
-                    </div>
-                </div>
-            </template>
-            <div class="relative" @click.outside="historyOpen = false" @keydown.escape.window="historyOpen = false">
-                <button type="button" @click="toggleHistory()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm" data-ai-history-toggle>
+                </template>
+                @if ($aiMemoryEnabled)
+                    <button type="button" @click="toggleMemory()" :disabled="streaming" :aria-expanded="memoryOpen" class="btn btn-outline btn-xs sm:btn-sm" data-ai-memory-toggle>
+                        {{ __('Memory') }}
+                    </button>
+                @endif
+                <button type="button" @click="toggleHistory()" :disabled="streaming" :aria-expanded="historyOpen" class="btn btn-outline btn-xs sm:btn-sm" data-ai-history-toggle>
                     {{ __('Chat history') }}
                 </button>
-                <div x-show="historyOpen" x-cloak x-transition
-                    class="absolute end-0 z-30 mt-2 max-h-80 w-72 overflow-y-auto rounded-2xl border border-base-300 bg-base-100 p-1.5 shadow-lg" data-ai-history-list>
-                    <template x-if="historyLoading">
-                        <div class="p-3 text-center text-xs text-base-content/60">{{ __('Loading...') }}</div>
-                    </template>
-                    <template x-if="!historyLoading && conversations.length === 0">
-                        <div class="p-3 text-center text-xs text-base-content/60">{{ __('No previous chats yet.') }}</div>
-                    </template>
-                    <template x-for="item in conversations" :key="item.id">
-                        <button type="button" @click="resumeConversation(item.id)"
-                            :class="item.id === currentConversation ? 'bg-primary/10' : 'hover:bg-base-200'"
-                            class="block w-full rounded-xl px-3 py-2 text-start text-xs transition">
-                            <span class="block truncate font-medium text-base-content" x-text="item.title || '—'"></span>
-                            <span class="mt-0.5 block text-[11px] text-base-content/55" x-text="item.last_at"></span>
-                        </button>
-                    </template>
-                </div>
+                <button type="button" @click="resetConversation()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm">
+                    {{ __('New chat') }}
+                </button>
             </div>
-            <button type="button" @click="resetConversation()" :disabled="streaming" class="btn btn-outline btn-xs sm:btn-sm">
-                {{ __('New chat') }}
-            </button>
+        </header>
+
+        @if ($aiMemoryEnabled)
+        <div x-show="memoryOpen" x-cloak x-transition
+            class="max-h-96 overflow-y-auto border-b border-base-300 bg-base-100 p-3 sm:px-5 lg:absolute lg:end-4 lg:top-full lg:z-30 lg:mt-2 lg:w-96 lg:rounded-2xl lg:border lg:p-3 lg:shadow-lg" data-ai-memory-panel>
+            <div class="mb-2 flex items-center justify-between gap-2">
+                <div>
+                    <h3 class="text-xs font-bold text-base-content">{{ __('Assistant memory') }}</h3>
+                    <p class="text-[11px] text-base-content/55">{{ __('Scoped to this fiscal year only.') }}</p>
+                </div>
+                <span class="badge badge-ghost badge-sm font-mono tabular-nums" dir="ltr" x-text="formatMemoryCount()"></span>
+            </div>
+            <form @submit.prevent="addMemory()" class="mb-3 space-y-2">
+                <textarea x-model="memoryInput" :maxlength="memoryLimits.max_item_length" rows="2"
+                    placeholder="{{ __('Short working rule or preference for this fiscal year...') }}"
+                    class="textarea textarea-bordered textarea-sm w-full text-xs"></textarea>
+                <div class="flex justify-end">
+                    <button type="submit" :disabled="memorySaving || !memoryInput.trim()" class="btn btn-primary btn-xs">{{ __('Save memory') }}</button>
+                </div>
+            </form>
+            <div x-show="memoryError" x-cloak class="mb-2 rounded-lg border border-error/30 bg-error/10 px-2.5 py-1.5 text-[11px] text-error" x-text="memoryError"></div>
+            <template x-if="memoryLoading">
+                <div class="p-3 text-center text-xs text-base-content/60">{{ __('Loading...') }}</div>
+            </template>
+            <template x-if="!memoryLoading && memories.length === 0">
+                <div class="rounded-xl border border-dashed border-base-300 p-3 text-center text-xs text-base-content/60">{{ __('No memory items saved yet.') }}</div>
+            </template>
+            <div class="space-y-2">
+                <template x-for="item in memories" :key="item.id">
+                    <div class="rounded-xl border border-base-300 bg-base-200/30 p-2.5 text-xs">
+                        <template x-if="memoryEditId !== item.id">
+                            <div>
+                                <p class="whitespace-pre-wrap break-words leading-5 text-base-content" x-text="item.content"></p>
+                                <div class="mt-2 flex items-center justify-between gap-2">
+                                    <span class="text-[10px] text-base-content/50" x-text="item.updated_at"></span>
+                                    <div class="flex gap-1">
+                                        <button type="button" @click="startEditMemory(item)" class="btn btn-ghost btn-xs">{{ __('Edit') }}</button>
+                                        <button type="button" @click="deleteMemory(item.id)" :disabled="memorySaving" class="btn btn-ghost btn-xs text-error">{{ __('Delete') }}</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="memoryEditId === item.id">
+                            <form @submit.prevent="updateMemory(item.id)" class="space-y-2">
+                                <textarea x-model="memoryEditInput" :maxlength="memoryLimits.max_item_length" rows="2"
+                                    class="textarea textarea-bordered textarea-sm w-full text-xs"></textarea>
+                                <div class="flex justify-end gap-1">
+                                    <button type="button" @click="cancelEditMemory()" class="btn btn-ghost btn-xs">{{ __('Cancel') }}</button>
+                                    <button type="submit" :disabled="memorySaving || !memoryEditInput.trim()" class="btn btn-primary btn-xs">{{ __('Save') }}</button>
+                                </div>
+                            </form>
+                        </template>
+                    </div>
+                </template>
+            </div>
         </div>
-    </header>
+        @endif
+
+        <div x-show="historyOpen" x-cloak x-transition
+            class="max-h-80 overflow-y-auto border-b border-base-300 bg-base-100 p-1.5 sm:px-3 lg:absolute lg:end-4 lg:top-full lg:z-30 lg:mt-2 lg:w-72 lg:rounded-2xl lg:border lg:p-1.5 lg:shadow-lg" data-ai-history-list>
+            <template x-if="historyLoading">
+                <div class="p-3 text-center text-xs text-base-content/60">{{ __('Loading...') }}</div>
+            </template>
+            <template x-if="!historyLoading && conversations.length === 0">
+                <div class="p-3 text-center text-xs text-base-content/60">{{ __('No previous chats yet.') }}</div>
+            </template>
+            <template x-for="item in conversations" :key="item.id">
+                <button type="button" @click="resumeConversation(item.id)"
+                    :class="item.id === currentConversation ? 'bg-primary/10' : 'hover:bg-base-200'"
+                    class="block w-full rounded-xl px-3 py-2 text-start text-xs transition">
+                    <span class="block truncate font-medium text-base-content" x-text="item.title || '—'"></span>
+                    <span class="mt-0.5 block text-[11px] text-base-content/55" x-text="item.last_at"></span>
+                </button>
+            </template>
+        </div>
+    </div>
 
     @if (! $aiConfigured)
-        <div class="p-6 text-center text-xs text-base-content/70 sm:text-sm">
+        <div class="rounded-b-3xl p-6 text-center text-xs text-base-content/70 sm:text-sm">
             <p>{{ __('AI assistant is not configured yet. Ask a super administrator to set the AI provider and token in management settings.') }}</p>
             @can('access-super-admin-panel')
                 <a href="{{ route('management.ai-settings.index') }}" class="btn btn-primary btn-sm mt-3">{{ __('Configure AI Settings') }}</a>
@@ -173,7 +242,7 @@
 
         <div x-show="errorMessage" x-cloak class="border-t border-error/30 bg-error/10 px-4 py-2 text-xs text-error" x-text="errorMessage"></div>
 
-        <form @submit.prevent="submitForm()" class="mt-auto flex items-center gap-2 border-t border-base-300 bg-base-100 p-3 sm:px-4">
+        <form @submit.prevent="submitForm()" class="mt-auto flex items-center gap-2 rounded-b-3xl border-t border-base-300 bg-base-100 p-3 sm:px-4">
             <input type="text" x-model="input" :disabled="streaming"
                 placeholder="{{ __('Type your accounting question or task...') }}"
                 class="input input-bordered flex-1 bg-base-200/40 text-sm">
