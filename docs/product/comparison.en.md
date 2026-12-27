@@ -18,6 +18,7 @@ As an open-source and free alternative, Amir offers compelling advantages over c
 | **Moadian** | ✅ Full support | ⚠️ Often paid add-on |
 | **Payroll** | ✅ Includes attendance | ⚠️ Usually separate |
 | **Inventory** | ✅ Weighted average costing | ⚠️ Varies |
+| **AI Assistant & MCP Server** | ✅ Built-in assistant (15 providers / local Ollama) & 41 MCP tools | ⚠️ Varies |
 | **License Cost** | ✅ Free (GPL-3) | ❌ Annual subscription |
 
 

@@ -10,7 +10,11 @@ Below are previews of Amir's user interface.
 
 ## Main Page
 
-![Amir main page](screenshots/main-page.png)
+![Amir home page with the accounting AI assistant and MCP tool results](screenshots/home-ai-en.png)
+
+Demonstration of the `get_invoices_summary` tool in the AI assistant using seeded demo data and a local test provider.
+
+[Persian screenshot](screenshots/home-ai-fa.png)
 
 
 ## Dashboards

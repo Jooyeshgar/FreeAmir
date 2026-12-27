@@ -34,6 +34,9 @@ Guides follow the application menu order. A guide's location follows its menu po
 - [Users](system/users/users.en.md)
 - [Permissions and role assignment](system/permissions/permissions.en.md)
 - [Configs](system/configs/configs.en.md)
+- [AI Settings & Usage Reporting](system/ai-settings/ai-settings.en.md)
+- [API Tokens for MCP](system/api-tokens/api-tokens.en.md)
+- [Accounting AI Assistant](system/ai-assistant/ai-assistant.en.md)
 - [Backup](system/backups/backups.en.md)
 - [Upload backup](system/upload-backup/upload-backup.en.md)
 

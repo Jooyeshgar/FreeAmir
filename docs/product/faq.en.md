@@ -36,6 +36,16 @@ Yes. Amir includes a payroll module that covers monthly salary calculation based
 Amir is under active development and is not yet recommended for production use without independent review and testing. Before using it in production, validate the workflows you need with test data.
 
 
+## Does Amir include an AI assistant and MCP server?
+
+Yes. The built-in home-page assistant streams permission-scoped replies, guides company setup with manual button confirmation, and offers 7 employee self-service tools (payslip amounts are never shown in chat). For technical integrations, Amir's MCP server exposes **41 tools** with two-layer authorization and a dedicated `mcp` audit-log channel. See the [AI assistant guide](../management/system/ai-assistant/ai-assistant.en.md) and [MCP server reference](../developer/mcp.en.md).
+
+
+## How is data privacy handled in the AI features?
+
+When a super admin selects a cloud provider (such as OpenAI, Anthropic, or Gemini), prompts, active fiscal-year context, and authorized tool results leave your server to generate replies. To keep data inside your own network, use local **Ollama** or a self-hosted **OpenAI-Compatible** / **Open Responses** endpoint. API keys are stored encrypted, daily token and RPM limits are enforced, and assistant-created invoices and documents stay unapproved drafts.
+
+
 ## Who can contribute to Amir's development?
 
 Anyone! Amir is an open-source project and contributions from everyone are welcome. See the [contribution guide](https://github.com/Jooyeshgar/FreeAmir/blob/main/CONTRIBUTING.md) for details.

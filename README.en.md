@@ -20,6 +20,7 @@
 | **Human Resources** | Employees, attendance, payroll, payslips |
 | **Tax** | Moadian integration, tax reports |
 | **Administration** | Multi-company, multiple fiscal years, roles & permissions |
+| **AI & MCP** | Built-in streaming AI assistant (15 providers including local Ollama), guided company setup with manual review, employee self-service, and a 41-tool MCP server with two-layer authorization |
 
 ---
 
@@ -92,6 +93,10 @@ Before changing accounting logic, read the [programmer guide](docs/developer/REA
 | User guide | [docs/menu/documentation.md](docs/menu/documentation.md) | [docs/menu/documentation.en.md](docs/menu/documentation.en.md) |
 | HR management | [docs/hr/README.md](docs/hr/README.md) | [docs/hr/README.en.md](docs/hr/README.en.md) |
 | Accounting concepts | [docs/accounting/README.md](docs/accounting/README.md) | [docs/accounting/README.en.md](docs/accounting/README.en.md) |
+| Accounting AI Assistant | [ai-assistant.md](docs/management/system/ai-assistant/ai-assistant.md) | [ai-assistant.en.md](docs/management/system/ai-assistant/ai-assistant.en.md) |
+| AI Settings & Usage | [ai-settings.md](docs/management/system/ai-settings/ai-settings.md) | [ai-settings.en.md](docs/management/system/ai-settings/ai-settings.en.md) |
+| API Tokens for MCP | [api-tokens.md](docs/management/system/api-tokens/api-tokens.md) | [api-tokens.en.md](docs/management/system/api-tokens/api-tokens.en.md) |
+| MCP Server reference | [docs/developer/mcp.md](docs/developer/mcp.md) | [docs/developer/mcp.en.md](docs/developer/mcp.en.md) |
 | Programmer guide | [docs/developer/README.md](docs/developer/README.md) | [docs/developer/README.en.md](docs/developer/README.en.md) |
 
 ---
@@ -121,7 +126,9 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for bug report
 - [ ] Company-specific roles
 - [ ] Workflow approvals
 - [x] Audit logs
-- [ ] API expansion
+- [x] MCP server (41 tools with two-layer authorization and `mcp` audit channel)
+- [x] Built-in web AI assistant (streaming chat, onboarding review, employee self-service)
+- [ ] API expansion (REST)
 - [ ] Mobile / PWA support
 
 ---
@@ -142,6 +149,9 @@ Yes. Amir supports multiple companies with independent fiscal years.
 
 **Does it support payroll?**
 Yes. Salary calculation, attendance, payslips, and reports are all included.
+
+**Does the AI assistant send financial data externally?**
+When a super admin selects a cloud provider (such as OpenAI, Anthropic, or Gemini), prompts and authorized tool outputs leave your server to generate replies. To keep data inside your network, use local **Ollama** or a self-hosted **OpenAI-Compatible** endpoint. Assistant-created invoices and documents remain unapproved drafts, daily token and RPM limits are enforced, and payslip amounts are not shown in employee chat.
 
 **Is it production-ready?**
 Amir is under active development. Evaluate with test data before production use.
