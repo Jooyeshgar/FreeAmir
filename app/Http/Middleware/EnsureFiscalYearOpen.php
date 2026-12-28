@@ -111,6 +111,7 @@ class EnsureFiscalYearOpen
                 'documents.import',
                 'documents.duplicate',
                 'invoices.create',
+                'invoices.create.select',
                 'invoices.void-form',
                 'invoices.ancillary-costs.create',
                 'hr.employees.create',

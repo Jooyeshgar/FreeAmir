@@ -57,6 +57,14 @@ Before entering an invoice, check that:
 6. Subjects for tax, discounts, deductions, inventory, and cost of goods sold are configured.
 7. The user has permission for the intended action.
 
+## Invoice creation routes
+
+Open the creation form at `/invoices/sell/create`, `/invoices/buy/create`, `/invoices/return_sell/create`, `/invoices/return_buy/create`, or `/invoices/beginning_inventory/create`. For service purchases and service purchase returns, append `?service_buy=1` to the corresponding purchase or return route. The `/invoices/create` address displays a message asking you to select the invoice type.
+
+The typed forms require `invoices.create` or `invoices.*`. The selection-message route is named `invoices.create.select` and also accepts those permissions through the application’s wildcard permission handling.
+
+To void an approved sale, open the original invoice and use its void action as described in the [void invoice guide](sells/void/void.en.md).
+
 ## Header fields
 
 | Field | Rule |
