@@ -320,7 +320,7 @@ class InvoiceDashboardTest extends TestCase
             ->get(route('invoices.dashboard'))
             ->assertOk()
             ->assertSee(route('products.show', $product), false)
-            ->assertSee(route('invoices.show', $sell), false)
+            ->assertSee(route('invoices.show', [$sell->invoice_type->valueName(), $sell]), false)
             ->assertSee(route('customers.show', $this->customer), false);
     }
 

@@ -75,7 +75,7 @@
                     <td>{{ $invoice->status->label() }}</td>
                     <td>
                         <div class="inline-flex gap-2">
-                            <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
+                            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
                             @can('invoices.approve')
                                 @if ($invoice->changeStatusValidation->hasErrors())
                                     <a class="btn btn-sm btn-accent" href="{{ route('invoices.conflicts', $invoice) }}">{{ __('Fix Conflict') }}</a>
@@ -93,12 +93,12 @@
                                 @if ($fiscalYearClosed)
                                     <button class="btn btn-sm btn-info btn-disabled cursor-not-allowed" disabled title="{{ __('This fiscal year is already closed.') }}">{{ __('Edit') }}</button>
                                 @else
-                                    <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
+                                    <a href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
                                 @endif
                             @endcan
                             @can('invoices.destroy')
                                 @if(!$invoice->status->isApproved() && !$fiscalYearClosed)
-                                    <form action="{{ route('invoices.destroy', $invoice) }}" method="POST">
+                                    <form action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST">
                                         @csrf
                                         @method('DELETE')
                                         <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>

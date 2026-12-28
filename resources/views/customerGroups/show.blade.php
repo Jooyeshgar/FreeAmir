@@ -198,7 +198,7 @@
                                     @foreach ($stats['recentInvoices'] as $invoice)
                                         <tr class="hover">
                                             <td>
-                                                <a href="{{ route('invoices.show', $invoice) }}" class="font-semibold text-primary hover:underline">
+                                                <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="font-semibold text-primary hover:underline">
                                                     {{ localizeNumber($invoice->number) }}
                                                 </a>
                                             </td>

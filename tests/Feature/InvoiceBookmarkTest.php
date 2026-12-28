@@ -69,7 +69,8 @@ class InvoiceBookmarkTest extends TestCase
             ->assertSee('action="'.url('/invoices/sell').'"', false)
             ->assertSee('name="filters[invoice_type]" value="sell"', false)
             ->assertDontSee('name="invoice_type"', false);
-        $this->get('/invoices/'.$sell->id)->assertOk()->assertViewHas('invoice');
+        $this->get('/invoices/sell/'.$sell->id)->assertOk()->assertViewHas('invoice');
+        $this->get('/invoices/'.$sell->id)->assertNotFound();
 
         $this->actingAs($this->viewer('invoices.all'))->get('/invoices/all')->assertOk()
             ->assertViewHas('invoices', fn ($invoices) => $invoices->total() === 2);
@@ -109,7 +110,7 @@ class InvoiceBookmarkTest extends TestCase
         $invoice = $this->invoice();
         $invoice->update(['amount' => -3, 'subtraction' => 103]);
 
-        $response = $this->actingAs($this->user)->get(route('invoices.show', $invoice))->assertOk();
+        $response = $this->actingAs($this->user)->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
         $xpath = new \DOMXPath($dom);
@@ -166,7 +167,7 @@ class InvoiceBookmarkTest extends TestCase
         $documents = Document::count();
         $transactions = Transaction::count();
         $indexUrl = route('invoices.index', ['invoice_type' => $type->valueName(), 'service_buy' => $serviceBuy ? 'service_buy' : null]);
-        $detailUrl = route('invoices.show', $invoice);
+        $detailUrl = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->actingAs($this->user)->get($indexUrl)->assertOk()
             ->assertSee(route('invoices.bookmark', $invoice), false)

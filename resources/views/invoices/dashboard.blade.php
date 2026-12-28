@@ -248,7 +248,7 @@
                                     <tr class="hover">
                                         <td>
                                             @can('invoices.show')
-                                                <a href="{{ route('invoices.show', $invoice) }}" class="link link-hover">{{ localizeNumber($invoice->number) }}</a>
+                                                <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link link-hover">{{ localizeNumber($invoice->number) }}</a>
                                             @else
                                                 {{ localizeNumber($invoice->number) }}
                                             @endcan
