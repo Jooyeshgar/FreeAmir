@@ -174,8 +174,8 @@ class VoidSellInvoiceTest extends TestCase
         $stock = WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray();
         $productBeforeEdit = $product->fresh()->only(['quantity', 'average_cost']);
 
-        $this->get(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertOk()->assertSee(route('invoices.edit', $void), false);
-        $this->get(route('invoices.edit', $void))->assertOk()
+        $this->get(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertOk()->assertSee(route('invoices.edit', [$void->invoice_type->valueName(), $void]), false);
+        $this->get(route('invoices.edit', [$void->invoice_type->valueName(), $void]))->assertOk()
             ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertSee('name="warehouse_id"', false)
             ->assertSee('action="'.route('invoices.update', ['invoice_type' => 'void', 'invoice' => $void]).'"', false);
 
@@ -285,11 +285,11 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
         $void = $sell->voidInvoice()->firstOrFail();
 
-        $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->get(route('invoices.edit', $sell))
+        $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->get(route('invoices.edit', [$sell->invoice_type->valueName(), $sell]))
             ->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->assertSessionHas('error');
         $this->post(route('invoices.change-status', [$void, 'unapproved', 'confirm' => 1]))->assertSessionHas('success');
         $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
-        $this->get(route('invoices.edit', $sell))->assertOk();
+        $this->get(route('invoices.edit', [$sell->invoice_type->valueName(), $sell]))->assertOk();
     }
 
     public function test_sent_moadian_void_invoice_can_be_edited_with_moadian_permission(): void
@@ -314,7 +314,7 @@ class VoidSellInvoiceTest extends TestCase
             ->assertSessionHas('error', __('The status of invoices sent to Moadian cannot be changed here.'));
         $this->assertSame(InvoiceStatus::APPROVED, $void->fresh()->status);
 
-        $this->get(route('invoices.edit', $void))->assertOk()->assertViewIs('invoices.edit-void');
+        $this->get(route('invoices.edit', [$void->invoice_type->valueName(), $void]))->assertOk()->assertViewIs('invoices.edit-void');
 
         $this->put(route('invoices.update', ['invoice_type' => $void->invoice_type->valueName(), 'invoice' => $void]), [
             'date' => '1405/04/13',
@@ -551,7 +551,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('products.recalculate-quantity', $product))->assertRedirect(route('products.show', $product));
         $history = $void->moadianHistories()->create(['data' => ['status' => 'SUCCESS']])->fresh()->getAttributes();
 
-        $this->get(route('invoices.edit', $void))->assertOk()->assertSee(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.'));
+        $this->get(route('invoices.edit', [$void->invoice_type->valueName(), $void]))->assertOk()->assertSee(__('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.'));
 
         $this->put(route('invoices.update', ['invoice_type' => $void->invoice_type->valueName(), 'invoice' => $void]), [
             'date' => '1405/04/12',
@@ -577,7 +577,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
         $void = $sell->voidInvoice()->firstOrFail();
         $updateUrl = route('invoices.update', ['invoice_type' => $void->invoice_type->valueName(), 'invoice' => $void]);
-        $editUrl = route('invoices.edit', $void);
+        $editUrl = route('invoices.edit', [$void->invoice_type->valueName(), $void]);
 
         $this->put($updateUrl, ['date' => '1405/04/10', 'invoice_number' => 7013])->assertSessionHasErrors('date');
         $this->put($updateUrl, ['date' => '1405/07/31', 'invoice_number' => 7013])->assertSessionHasErrors('date');
@@ -908,7 +908,7 @@ class VoidSellInvoiceTest extends TestCase
         $otherSale = $this->sell([$this->productItem($otherProduct, 4, 180)], true, 1513, '2026-07-04')['invoice'];
 
         $payload = ['date' => '۱۴۰۵/۰۴/۱۴', 'invoice_number' => '۱۱۲', 'title' => 'عنوان اصلاح‌شده'];
-        $editUrl = route('invoices.edit', $void);
+        $editUrl = route('invoices.edit', [$void->invoice_type->valueName(), $void]);
         $updateUrl = route('invoices.update', ['invoice_type' => $void->invoice_type->valueName(), 'invoice' => $void]);
         $showUrl = route('invoices.show', [$void->invoice_type->valueName(), $void]);
 

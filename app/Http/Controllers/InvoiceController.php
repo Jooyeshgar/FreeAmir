@@ -482,8 +482,10 @@ class InvoiceController extends Controller
      *
      * @return View|Factory|RedirectResponse
      */
-    public function edit(Invoice $invoice)
+    public function edit(string $invoiceType, Invoice $invoice)
     {
+        abort_unless($invoiceType === $invoice->invoice_type->valueName(), 404);
+
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             return redirect()->route('inventory_adjustment.edit', $invoice->inventoryAdjustment()->firstOrFail());
         }
@@ -615,7 +617,7 @@ class InvoiceController extends Controller
                     throw ValidationException::withMessages(['invoice_number' => $warning]);
                 }
 
-                return redirect()->route('invoices.edit', $invoice)
+                return redirect()->route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice])
                     ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
                     ->with('number_order_warning', $warning)
                     ->with('number_order_token', $token)
@@ -650,7 +652,7 @@ class InvoiceController extends Controller
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
 
         if ($canEditSentToMoadian && ! $request->user()->canAny(['invoices.index', 'invoices.*'])) {
-            return redirect()->route('invoices.edit', $result['invoice'])->with($msgType, $msg);
+            return redirect()->route('invoices.edit', [$result['invoice']->invoice_type->valueName(), $result['invoice']])->with($msgType, $msg);
         }
 
         $isServiceBuy = in_array($result['invoice']->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_BUY]) && $result['invoice']->items->where('itemable_type', Product::class)->isEmpty();

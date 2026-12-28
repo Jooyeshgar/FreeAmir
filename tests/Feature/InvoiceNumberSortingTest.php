@@ -373,7 +373,7 @@ class InvoiceNumberSortingTest extends TestCase
         $invoice = $this->invoice(InvoiceType::BUY, 8, '2026-06-05');
         $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
         $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
-        $editUrl = route('invoices.edit', $invoice);
+        $editUrl = route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)
             ->assertRedirect($editUrl)
@@ -425,7 +425,7 @@ class InvoiceNumberSortingTest extends TestCase
         $invoice = $this->invoice(InvoiceType::SELL, 8, '2026-06-05');
         $product = Product::factory()->create();
         $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
-        $editUrl = route('invoices.edit', $invoice);
+        $editUrl = route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [
             'invoice_id' => $invoice->id,

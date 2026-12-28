@@ -191,7 +191,7 @@ class InvoicePrintFormatTest extends TestCase
         $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee(route('invoices.change-status', [$invoice, 'ready_to_approve']))
             ->assertSee(route('invoices.change-status', [$invoice, 'rejected']))
-            ->assertSee(route('invoices.edit', $invoice))
+            ->assertSee(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertSee('Only approved invoices can be returned.')
             ->assertSee('Approve the invoice first to send to moadian')
             ->assertSee('Invoice must be approved before voiding.')
@@ -206,7 +206,7 @@ class InvoicePrintFormatTest extends TestCase
             ->assertSee('returned_invoice_id='.$approved->id, false)
             ->assertSee('Editing is not allowed for approved invoices.')
             ->assertDontSee(route('invoices.change-status', [$approved, 'ready_to_approve']))
-            ->assertDontSee(route('invoices.edit', $approved));
+            ->assertDontSee(route('invoices.edit', [$approved->invoice_type->valueName(), $approved]));
     }
 
     public function test_accounting_document_is_shown_only_to_users_who_may_open_documents(): void

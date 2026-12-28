@@ -187,7 +187,7 @@
                         @endcan
 
                         @if (!$editDisabled)
-                            <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
+                            <a href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
                         @else
                             <span class="lg:tooltip lg:tooltip-right" data-tip="{{ $editTooltip }}">
                                 <button class="btn btn-sm btn-error btn-disabled cursor-not-allowed">{{ __('Edit') }}</button>

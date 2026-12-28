@@ -94,7 +94,7 @@
                                 @if ($fiscalYearClosed)
                                     <button class="btn btn-sm btn-info btn-disabled cursor-not-allowed" disabled title="{{ __('This fiscal year is already closed.') }}">{{ __('Edit') }}</button>
                                 @else
-                                    <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
+                                    <a href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
                                 @endif
                             @endcan
                             @can('invoices.destroy')
