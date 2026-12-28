@@ -195,7 +195,7 @@
                         @endif
 
                         @if (!$deleteDisabled)
-                            <form action="{{ route('invoices.destroy', $invoice) }}" method="POST" class="{{ $hasPayments ? 'delete-invoice-with-payments' : '' }}">
+                            <form action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST" class="{{ $hasPayments ? 'delete-invoice-with-payments' : '' }}">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>

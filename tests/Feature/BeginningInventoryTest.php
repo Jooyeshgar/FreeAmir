@@ -450,7 +450,7 @@ class BeginningInventoryTest extends TestCase
             ->assertDontSee(route('invoices.create', ['invoice_type' => 'beginning_inventory']), false)
             ->assertSee('<button type="button" class="btn btn-primary" disabled aria-disabled="true">', false);
 
-        $this->delete(route('invoices.destroy', $other))->assertRedirect();
+        $this->delete(route('invoices.destroy', [$other->invoice_type->valueName(), $other]))->assertRedirect();
 
         $this->get(route('invoices.index', ['invoice_type' => 'beginning_inventory']))
             ->assertOk()
@@ -669,7 +669,7 @@ class BeginningInventoryTest extends TestCase
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, true);
 
-        $this->delete(route('invoices.destroy', $invoice))
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'beginning_inventory']));
 
         $this->assertDatabaseHas('invoices', ['id' => $invoice->id]);
