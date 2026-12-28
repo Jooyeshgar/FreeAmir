@@ -59,7 +59,7 @@
                     <div class="stat">
                         <div class="stat-title text-amber-500">{{ __('Invoice') }}</div>
                         <div class="stat-value text-amber-600 text-2xl">
-                            <a class="link link-hover link-primary" href="{{ route('invoices.show', $ancillaryCost->invoice->showRouteParameters()) }}">
+                            <a class="link link-hover link-primary" href="{{ route('invoices.show', [$ancillaryCost->invoice->invoice_type->valueName(), $ancillaryCost->invoice]) }}">
                                 {{ formatDocumentNumber($ancillaryCost->invoice?->number ?? $ancillaryCost->invoice_id) }}
                             </a>
                         </div>
@@ -215,7 +215,7 @@
             </div>
 
             <div class="card-actions justify-between mt-4">
-                <a href="{{ isset($invoice) && $invoice ? route('invoices.show', $invoice->showRouteParameters()) : route('ancillary-costs.index') }}" class="btn btn-ghost gap-2">
+                <a href="{{ isset($invoice) && $invoice ? route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) : route('ancillary-costs.index') }}" class="btn btn-ghost gap-2">
                     {{ __('Back') }}
                 </a>
 

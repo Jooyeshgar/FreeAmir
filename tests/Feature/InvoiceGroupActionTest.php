@@ -234,7 +234,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->get(route('invoices.conflicts', $buyInv2))->assertOk()
             ->assertSeeText(__('Resolve conflicts and deactivate invoice'));
         $this->post(route('invoices.group-action', $buyInv2))
-            ->assertRedirect(route('invoices.show', $buyInv2->showRouteParameters()))->assertSessionMissing('warning');
+            ->assertRedirect(route('invoices.show', [$buyInv2->invoice_type->valueName(), $buyInv2]))->assertSessionMissing('warning');
 
         $this->assertInvoiceStatus($buyInv1->id, InvoiceStatus::APPROVED);
         $this->assertInvoiceStatus($buyInv2->id, InvoiceStatus::APPROVED_INACTIVE);
@@ -246,7 +246,7 @@ class InvoiceGroupActionTest extends TestCase
         $this->assertSame($payment->document_id, $payment->fresh()->document_id);
         $this->assertDatabaseHas('documents', ['id' => $payment->document_id]);
 
-        $show = route('invoices.show', $sellInv->showRouteParameters());
+        $show = route('invoices.show', [$sellInv->invoice_type->valueName(), $sellInv]);
         $paymentData = ['amount' => 60, 'subject_id' => $cashSubjectId];
         $this->from($show)->put(route('payments.update', [$sellInv, $payment]), $paymentData)
             ->assertRedirect($show)->assertSessionHas('success')->assertSessionMissing('error');

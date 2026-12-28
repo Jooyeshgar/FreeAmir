@@ -92,7 +92,7 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->buy([$this->productItem($product, 10, 100)], true, 7001, '2026-07-01');
         $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7002, '2026-07-02')['invoice'];
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->post(route('invoices.void', $sell), []);
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->post(route('invoices.void', $sell), []);
 
         $response->assertSessionHasErrors(['date', 'invoice_number']);
     }
@@ -109,7 +109,7 @@ class VoidSellInvoiceTest extends TestCase
             'invoice_number' => 7006,
         ]);
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionDoesntHaveErrors('date');
         $this->assertSame('2026-07-22', $sell->voidInvoice()->firstOrFail()->date->format('Y-m-d'));
     }
@@ -144,7 +144,7 @@ class VoidSellInvoiceTest extends TestCase
 
         $response = $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]); // 2026-07-03
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
 
         $sell = $this->findInvoice($sell->id);
         $voidInvoice = $sell->voidInvoice()->with('document', 'items')->first();
@@ -174,7 +174,7 @@ class VoidSellInvoiceTest extends TestCase
         $stock = WarehouseProductStock::query()->where('product_id', $product->id)->orderBy('id')->get()->toArray();
         $productBeforeEdit = $product->fresh()->only(['quantity', 'average_cost']);
 
-        $this->get(route('invoices.show', $void->showRouteParameters()))->assertOk()->assertSee(route('invoices.edit', $void), false);
+        $this->get(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertOk()->assertSee(route('invoices.edit', $void), false);
         $this->get(route('invoices.edit', $void))->assertOk()
             ->assertViewIs('invoices.edit-void')->assertSee('1405/04/12')->assertSee('name="warehouse_id"', false);
 
@@ -186,7 +186,7 @@ class VoidSellInvoiceTest extends TestCase
             'invoice_type' => 'sell',
             'transactions' => [],
             'amount' => 0,
-        ])->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
 
         $edited = $void->fresh();
         $this->assertSame('2026-07-04', $edited->date->toDateString());
@@ -238,7 +238,7 @@ class VoidSellInvoiceTest extends TestCase
             'invoice_number' => '7013',
             'title' => null,
             'warehouse_id' => $otherWarehouse->id,
-        ])->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
 
         $edited = $void->fresh();
         $this->assertSame($otherWarehouse->id, (int) $edited->warehouse_id);
@@ -263,7 +263,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/13',
             'invoice_number' => 7014,
             'warehouse_id' => $destination->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
 
         $this->assertSame((int) $sourceStock->warehouse_id, (int) $sale->fresh()->warehouse_id);
         $this->assertSame($destination->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
@@ -284,8 +284,8 @@ class VoidSellInvoiceTest extends TestCase
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7013]);
         $void = $sell->voidInvoice()->firstOrFail();
 
-        $this->from(route('invoices.show', $sell->showRouteParameters()))->get(route('invoices.edit', $sell))
-            ->assertRedirect(route('invoices.show', $sell->showRouteParameters()))->assertSessionHas('error');
+        $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->get(route('invoices.edit', $sell))
+            ->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->assertSessionHas('error');
         $this->post(route('invoices.change-status', [$void, 'unapproved', 'confirm' => 1]))->assertSessionHas('success');
         $this->assertSame(InvoiceStatus::UNAPPROVED, $void->fresh()->status);
         $this->get(route('invoices.edit', $sell))->assertOk();
@@ -320,7 +320,7 @@ class VoidSellInvoiceTest extends TestCase
             'invoice_number' => '7014',
             'title' => 'ویرایش مودیان',
             'warehouse_id' => $destination->id,
-        ])->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
 
         $edited = $void->fresh();
         $this->assertSame('2026-07-04', $edited->date->toDateString());
@@ -365,7 +365,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7014,
             'warehouse_id' => $warehouse->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
         $void = $sale->voidInvoice()->firstOrFail();
         $this->assertSame($warehouse->id, (int) $void->warehouse_id);
         $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
@@ -406,7 +406,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7014,
             'warehouse_id' => $selected->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
 
         $this->assertNull($otherSale->fresh()->warehouse_id);
         $this->assertEqualsWithDelta(8, $fallbackStock->fresh()->quantity, 0.001);
@@ -449,7 +449,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/13',
             'invoice_number' => 7016,
             'warehouse_id' => $selectedWarehouse->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
 
         $this->assertSame($selectedWarehouse->id, (int) $sale->fresh()->warehouse_id);
         $this->assertSame($selectedWarehouse->id, (int) $sale->voidInvoice()->sole()->warehouse_id);
@@ -487,7 +487,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7014,
             'warehouse_id' => $selected->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
 
         $this->assertSame($selected->id, $sale->fresh()->warehouse_id);
         $this->assertSame($selected->id, $sale->voidInvoice()->sole()->warehouse_id);
@@ -519,7 +519,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7014,
             'warehouse_id' => $fallbackStock->warehouse_id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
 
         $this->assertSame($fallbackStock->warehouse_id, $sale->fresh()->warehouse_id);
         $this->assertEqualsWithDelta(10, $fallbackStock->fresh()->quantity, 0.001);
@@ -542,7 +542,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/12',
             'invoice_number' => 7013,
             'warehouse_id' => $previousWarehouse->id,
-        ])->assertRedirect(route('invoices.show', $sale->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$sale->invoice_type->valueName(), $sale]))->assertSessionHasNoErrors();
         $void = $sale->voidInvoice()->firstOrFail();
         // Simulate older voids where the source sale's warehouse was never synchronized.
         $fallbackWarehouseId = $sale->warehouse_id;
@@ -557,7 +557,7 @@ class VoidSellInvoiceTest extends TestCase
             'invoice_number' => '7013',
             'title' => $void->title,
             'warehouse_id' => $warehouse->id,
-        ])->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
 
         $this->assertSame($warehouse->id, (int) $void->fresh()->warehouse_id);
         $this->assertSame($warehouse->id, (int) $sale->fresh()->warehouse_id);
@@ -585,7 +585,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->put($updateUrl, ['date' => '1405/04/12', 'invoice_number' => 7011])->assertSessionHas('number_order_warning');
 
         MoadianHistory::create(['invoice_id' => $void->id, 'data' => ['status' => 'SUCCESS']]);
-        $this->from(route('invoices.show', $void->showRouteParameters()))->get($editUrl)->assertRedirect(route('invoices.show', $void->showRouteParameters()));
+        $this->from(route('invoices.show', [$void->invoice_type->valueName(), $void]))->get($editUrl)->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]));
         $this->put($updateUrl, ['date' => '1405/04/13', 'invoice_number' => 7014])->assertForbidden();
         $this->assertSame($void->getAttributes(), $void->fresh()->getAttributes());
     }
@@ -613,7 +613,7 @@ class VoidSellInvoiceTest extends TestCase
         // Moving onto the same date preserves the ordering because the void has the lower ID.
         $this->put(route('invoices.update', $void), [
             'date' => '1405/04/13', 'invoice_number' => '7013',
-        ])->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+        ])->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
         $this->assertSame('2026-07-04', $void->fresh()->date->toDateString());
     }
 
@@ -673,11 +673,11 @@ class VoidSellInvoiceTest extends TestCase
 
         $numbers = [$void->id => '1099511627775', $otherVoid->id => '1099511627774'];
         $this->put(route('invoices.update', $void), $payload + ['invoice_number' => $numbers[$void->id]])
-            ->assertRedirect(route('invoices.show', $void->showRouteParameters()))->assertSessionHasNoErrors();
+            ->assertRedirect(route('invoices.show', [$void->invoice_type->valueName(), $void]))->assertSessionHasNoErrors();
         $this->put(route('invoices.update', $otherVoid), $payload + ['invoice_number' => $numbers[$void->id]])
             ->assertSessionHasErrors('invoice_number');
         $this->put(route('invoices.update', $otherVoid), $payload + ['invoice_number' => $numbers[$otherVoid->id]])
-            ->assertRedirect(route('invoices.show', $otherVoid->showRouteParameters()))->assertSessionHasNoErrors();
+            ->assertRedirect(route('invoices.show', [$otherVoid->invoice_type->valueName(), $otherVoid]))->assertSessionHasNoErrors();
         $this->assertSame(__('For Void').' '.$payload['title'], $void->document->title);
 
         $sentTaxIds = [];
@@ -909,7 +909,7 @@ class VoidSellInvoiceTest extends TestCase
         $payload = ['date' => '۱۴۰۵/۰۴/۱۴', 'invoice_number' => '۱۱۲', 'title' => 'عنوان اصلاح‌شده'];
         $editUrl = route('invoices.edit', $void);
         $updateUrl = route('invoices.update', $void);
-        $showUrl = route('invoices.show', $void->showRouteParameters());
+        $showUrl = route('invoices.show', [$void->invoice_type->valueName(), $void]);
 
         $this->from($editUrl)->put($updateUrl, $payload)
             ->assertRedirect($editUrl)
@@ -978,7 +978,7 @@ class VoidSellInvoiceTest extends TestCase
         $document = new \DOMDocument;
         @$document->loadHTML($response->getContent());
         $xpath = new \DOMXPath($document);
-        $remainingCell = $xpath->query(sprintf('//tr[.//a[@href="%s"]]/td[last()]', route('invoices.show', $voidInvoice->showRouteParameters())))->item(0);
+        $remainingCell = $xpath->query(sprintf('//tr[.//a[@href="%s"]]/td[last()]', route('invoices.show', [$voidInvoice->invoice_type->valueName(), $voidInvoice])))->item(0);
 
         $this->assertNotNull($remainingCell);
         $this->assertSame(formatNumber(10), trim($remainingCell->textContent));
@@ -1051,7 +1051,7 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$this->productItem($product, 10, 100)], true, 7041, '2026-07-01');
         $sell = $this->sell([$this->productItem($product, 4, 180)], true, 7042, '2026-07-02')['invoice'];
 
-        $this->get(route('invoices.show', $sell->showRouteParameters()))->assertOk()->assertSee(route('invoices.void-form', $sell));
+        $this->get(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->assertOk()->assertSee(route('invoices.void-form', $sell));
 
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7043])->assertRedirect(); // 2026-07-03
     }
@@ -1089,11 +1089,11 @@ class VoidSellInvoiceTest extends TestCase
 
         $voidInvoice = $sell->voidInvoice()->firstOrFail();
 
-        $this->get(route('invoices.show', $voidInvoice->showRouteParameters()))->assertOk()->assertSee(__('The original invoice must be sent successfully to Moadian before sending its void invoice.'))->assertDontSee('action="'.route('invoices.send-moadian', $voidInvoice).'"', false);
+        $this->get(route('invoices.show', [$voidInvoice->invoice_type->valueName(), $voidInvoice]))->assertOk()->assertSee(__('The original invoice must be sent successfully to Moadian before sending its void invoice.'))->assertDontSee('action="'.route('invoices.send-moadian', $voidInvoice).'"', false);
 
         MoadianHistory::create(['invoice_id' => $sell->id, 'data' => ['status' => 'success']]);
 
-        $this->get(route('invoices.show', $voidInvoice->showRouteParameters()))->assertOk()->assertSee('action="'.route('invoices.send-moadian', $voidInvoice).'"', false);
+        $this->get(route('invoices.show', [$voidInvoice->invoice_type->valueName(), $voidInvoice]))->assertOk()->assertSee('action="'.route('invoices.send-moadian', $voidInvoice).'"', false);
     }
 
     public function test_sell_index_can_filter_only_voided_sell_invoices(): void
@@ -1136,7 +1136,7 @@ class VoidSellInvoiceTest extends TestCase
             'date' => '1405/04/11',
             'invoice_number' => 7162,
             'warehouse_id' => $warehouse->id,
-        ])->assertRedirect(route('invoices.show', $sell->showRouteParameters()))->assertSessionHasNoErrors(); // 2026-07-02
+        ])->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->assertSessionHasNoErrors(); // 2026-07-02
 
         $response = $this->get(route('invoices.index', ['invoice_type' => 'void']));
 
@@ -1151,9 +1151,9 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$this->productItem($product, 10, 100)], true, 7051, '2026-07-01');
         $sell = $this->sell([$this->productItem($product, 4, 180)], false, 7052, '2026-07-02')['invoice'];
 
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7053]); // 2026-07-03
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7053]); // 2026-07-03
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionHas('error', [__('Invoice must be approved before voiding.')]);
         $this->assertFalse($this->findInvoice($sell->id)->voidInvoice()->exists());
     }
@@ -1164,9 +1164,9 @@ class VoidSellInvoiceTest extends TestCase
 
         $buy = $this->buy([$this->productItem($product, 10, 100)], true, 7061, '2026-07-01')['invoice'];
 
-        $response = $this->from(route('invoices.show', $buy->showRouteParameters()))->post(route('invoices.void', $buy), ['date' => '1405/04/11', 'invoice_number' => 7062]); // 2026-07-02
+        $response = $this->from(route('invoices.show', [$buy->invoice_type->valueName(), $buy]))->post(route('invoices.void', $buy), ['date' => '1405/04/11', 'invoice_number' => 7062]); // 2026-07-02
 
-        $response->assertRedirect(route('invoices.show', $buy->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$buy->invoice_type->valueName(), $buy]));
         $response->assertSessionHas('error', [__('Only sell invoices are eligible for voiding.')]);
         $this->assertDatabaseMissing('invoices', ['invoice_type' => InvoiceType::VOID->value, 'returned_invoice_id' => $buy->id]);
     }
@@ -1179,9 +1179,9 @@ class VoidSellInvoiceTest extends TestCase
         $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7072, '2026-07-02')['invoice'];
         $this->returnSell([$this->productItem($product, 1, 180)], $sell->id, true, 7073, '2026-07-03');
 
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->post(route('invoices.void', $sell), ['date' => '1405/04/13', 'invoice_number' => 7074]); // 2026-07-04
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->post(route('invoices.void', $sell), ['date' => '1405/04/13', 'invoice_number' => 7074]); // 2026-07-04
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionHas('error', [__('Only sales invoices that have not been returned are eligible for voiding.')]);
         $this->assertFalse($this->findInvoice($sell->id)->voidInvoice()->exists());
     }
@@ -1195,9 +1195,9 @@ class VoidSellInvoiceTest extends TestCase
 
         $this->post(route('invoices.void', $sell), ['date' => '1405/04/12', 'invoice_number' => 7083]); // 2026-07-03
 
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->post(route('invoices.void', $sell), ['date' => '1405/04/13', 'invoice_number' => 7084]); // 2026-07-04
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->post(route('invoices.void', $sell), ['date' => '1405/04/13', 'invoice_number' => 7084]); // 2026-07-04
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionHas('error', [__('Invoice has voided already.')]);
 
         $voidInvoicesCount = Invoice::withoutGlobalScopes()->where('invoice_type', InvoiceType::VOID)->where('returned_invoice_id', $sell->id)->count();
@@ -1212,9 +1212,9 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$this->productItem($product, 10, 100)], true, 7091, '2026-07-01');
         $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7092, '2026-07-03')['invoice'];
 
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->post(route('invoices.void', $sell), ['date' => '1405/04/11', 'invoice_number' => 7093]); // 2026-07-02
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->post(route('invoices.void', $sell), ['date' => '1405/04/11', 'invoice_number' => 7093]); // 2026-07-02
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionHas('error', [__('Void invoice date cannot be earlier than the invoice date.')]);
         $this->assertFalse($this->findInvoice($sell->id)->voidInvoice()->exists());
     }
@@ -1281,9 +1281,9 @@ class VoidSellInvoiceTest extends TestCase
         $this->buy([$this->productItem($product, 10, 100)], true, 7111, '2026-07-01');
         $sell = $this->sell([$this->productItem($product, 4, 180)], false, 7112, '2026-07-02')['invoice'];
 
-        $response = $this->from(route('invoices.show', $sell->showRouteParameters()))->get(route('invoices.void-form', $sell));
+        $response = $this->from(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))->get(route('invoices.void-form', $sell));
 
-        $response->assertRedirect(route('invoices.show', $sell->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
         $response->assertSessionHas('error', [__('Invoice must be approved before voiding.')]);
     }
 
@@ -1295,7 +1295,7 @@ class VoidSellInvoiceTest extends TestCase
         $sell = $this->sell([$this->productItem($product, 5, 180)], true, 7122, '2026-07-02')['invoice'];
         $this->returnSell([$this->productItem($product, 1, 180)], $sell->id, true, 7123, '2026-07-03');
 
-        $this->get(route('invoices.show', $sell->showRouteParameters()))
+        $this->get(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))
             ->assertOk()->assertSee(__('Only approved sell invoices without return invoices can be voided.'))
             ->assertDontSee(route('invoices.void-form', $sell), false);
     }
@@ -1312,13 +1312,13 @@ class VoidSellInvoiceTest extends TestCase
         $sell = $this->findInvoice($sell->id);
         $voidInvoice = $sell->voidInvoice()->firstOrFail();
 
-        $this->get(route('invoices.show', $sell->showRouteParameters()))
+        $this->get(route('invoices.show', [$sell->invoice_type->valueName(), $sell]))
             ->assertOk()->assertSee(__('This invoice is voided.'))
-            ->assertSee(route('invoices.show', $voidInvoice->showRouteParameters()), false)->assertSee(__('Invoice has voided already.'));
+            ->assertSee(route('invoices.show', [$voidInvoice->invoice_type->valueName(), $voidInvoice]), false)->assertSee(__('Invoice has voided already.'));
 
-        $this->get(route('invoices.show', $voidInvoice->showRouteParameters()))
+        $this->get(route('invoices.show', [$voidInvoice->invoice_type->valueName(), $voidInvoice]))
             ->assertOk()->assertSee(__('The void invoice of sell invoice number #:number', ['number' => formatDocumentNumber($sell->number)]))
-            ->assertSee(route('invoices.show', $sell->showRouteParameters()), false);
+            ->assertSee(route('invoices.show', [$sell->invoice_type->valueName(), $sell]), false);
     }
 
     public function test_all_product_stocks_can_be_recalculated_at_once(): void

@@ -95,7 +95,7 @@ class PaymentController extends Controller
             return redirect()->back()->with('error', $decision->messages->pluck('text')->all());
         }
 
-        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Payment recorded successfully; it is awaiting approval.'));
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Payment recorded successfully; it is awaiting approval.'));
     }
 
     public function update(Request $request, Invoice $invoice, Payment $payment)
@@ -107,7 +107,7 @@ class PaymentController extends Controller
             $data = $this->chequeService->validateInvoiceCheque($request->all(), $invoice, $cheque);
             $this->chequeService->update($cheque, $request->user(), $data);
 
-            return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Invoice payment cheque updated successfully.'));
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Invoice payment cheque updated successfully.'));
         }
 
         $normalized = array_replace($request->all(), [
@@ -129,7 +129,7 @@ class PaymentController extends Controller
             return back()->withInput()->with('error', $decision->messages->pluck('text')->all());
         }
 
-        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Payment updated successfully.'));
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Payment updated successfully.'));
     }
 
     public function storeCheque(Request $request, Invoice $invoice)
@@ -196,7 +196,7 @@ class PaymentController extends Controller
             'customer_id' => $invoice->customer_id,
         ]);
 
-        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Invoice payment cheque registered successfully.'));
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Invoice payment cheque registered successfully.'));
     }
 
     private function normalizeBankServiceFee(Request $request): mixed
@@ -216,7 +216,7 @@ class PaymentController extends Controller
 
         $this->paymentService->deletePayment($payment);
 
-        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Payment removed successfully.'));
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Payment removed successfully.'));
     }
 
     public function changeStatus(Request $request, Payment $payment, string $action)
@@ -225,7 +225,7 @@ class PaymentController extends Controller
         abort_unless($invoice, 404);
         $redirect = fn () => $request->input('return_to') === 'payments'
             ? redirect()->route('payments.index')
-            : redirect()->route('invoices.show', $invoice->showRouteParameters());
+            : redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
         if ($payment->cheque_id) {
             return $redirect()->with('error', __('A cheque payment document is managed through the cheque lifecycle.'));

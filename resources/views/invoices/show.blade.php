@@ -30,7 +30,7 @@
                 <span class="badge {{ $statusBadge }} h-auto border-0 py-1 font-medium">{{ $invoice->status->label() }}</span>
                 <x-invoice-payment-status :status="$paymentStatus" />
                 @if ($voidInvoice || $voidedInvoice)
-                    <a href="{{ route('invoices.show', ($voidInvoice ?? $voidedInvoice)->showRouteParameters()) }}" class="badge link h-auto whitespace-normal border-0 bg-red-100 py-1 text-red-800 dark:bg-red-500/20 dark:text-red-200">
+                    <a href="{{ route('invoices.show', [($voidInvoice ?? $voidedInvoice)->invoice_type->valueName(), ($voidInvoice ?? $voidedInvoice)]) }}" class="badge link h-auto whitespace-normal border-0 bg-red-100 py-1 text-red-800 dark:bg-red-500/20 dark:text-red-200">
                         {{ $voidInvoice ? __('This invoice is voided.') : __('The void invoice of sell invoice number #:number', ['number' => formatDocumentNumber($voidedInvoice->number)]) }}
                     </a>
                 @endif

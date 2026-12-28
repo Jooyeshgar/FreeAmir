@@ -11,7 +11,7 @@
 
         <h2 class="card-title">
             {{ __('Edit invoice') }} {{ $invoice->invoice_type->label() }}
-            <a href="{{ route('invoices.show', $invoice->showRouteParameters()) }}" class="link">#{{ formatDocumentNumber($invoice->number) }}</a>
+            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link">#{{ formatDocumentNumber($invoice->number) }}</a>
         </h2>
 
         <x-show-message-bags />
@@ -36,7 +36,7 @@
             </div>
 
             <div class="card-actions mt-4 justify-start sm:justify-end">
-                <a href="{{ route('invoices.show', $invoice->showRouteParameters()) }}" class="btn btn-ghost">{{ __('Back') }}</a>
+                <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-ghost">{{ __('Back') }}</a>
                 <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
                 @can('invoices.approve')
                     @if (!$moadianEdit && $invoice->status->isUnapproved())

@@ -190,7 +190,7 @@
                                 @forelse ($recentInvoices as $invoice)
                                     <tr class="hover">
                                         <td>
-                                            <a class="link link-hover" href="{{ route('invoices.show', $invoice->showRouteParameters()) }}">
+                                            <a class="link link-hover" href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}">
                                                 {{ localizeNumber($invoice->number) }}
                                             </a>
                                         </td>

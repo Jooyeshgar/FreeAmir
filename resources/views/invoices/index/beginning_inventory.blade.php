@@ -76,7 +76,7 @@
                     <td>{{ $invoice->status->label() }}</td>
                     <td>
                         <div class="inline-flex gap-2">
-                            <a href="{{ route('invoices.show', $invoice->showRouteParameters()) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
+                            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
                             @can('invoices.approve')
                                 @if ($invoice->changeStatusValidation->hasErrors())
                                     <a class="btn btn-sm btn-accent" href="{{ route('invoices.conflicts', $invoice) }}">{{ __('Fix Conflict') }}</a>

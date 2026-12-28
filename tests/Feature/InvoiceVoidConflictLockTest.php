@@ -194,7 +194,7 @@ class InvoiceVoidConflictLockTest extends TestCase
     private function resolveConflicts(): void
     {
         DB::usingConnection('conflicts', fn () => $this->post(route('invoices.group-action', $this->purchase))
-            ->assertRedirect(route('invoices.show', $this->purchase->showRouteParameters())));
+            ->assertRedirect(route('invoices.show', [$this->purchase->invoice_type->valueName(), $this->purchase])));
     }
 
     private function assertReversed(Invoice ...$invoices): void

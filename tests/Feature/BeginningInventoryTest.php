@@ -393,7 +393,7 @@ class BeginningInventoryTest extends TestCase
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
 
-        $this->get(route('invoices.show', $invoice->showRouteParameters()))
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertOk()
             ->assertSee($this->mainWarehouse->name)
             ->assertSee(__('Approve'))
@@ -612,7 +612,7 @@ class BeginningInventoryTest extends TestCase
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
         $urls = [
             route('invoices.index', ['invoice_type' => 'beginning_inventory']),
-            route('invoices.show', $invoice->showRouteParameters()),
+            route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]),
         ];
 
         foreach ([false, true] as $approved) {
@@ -644,7 +644,7 @@ class BeginningInventoryTest extends TestCase
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
 
-        $url = route('invoices.show', $invoice->showRouteParameters());
+        $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $this->assertSame(url('/invoices/beginning_inventory/'.$invoice->id), $url);
         $this->get($url)->assertOk()->assertViewIs('invoices.show.beginning_inventory');
         $this->get('/invoices/buy/'.$invoice->id)->assertNotFound();
@@ -656,7 +656,7 @@ class BeginningInventoryTest extends TestCase
     public function test_closed_beginning_inventory_retains_disabled_edit_control(): void
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
-        $url = route('invoices.show', $invoice->showRouteParameters());
+        $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $xpath = $this->pageXPath($url);
         $this->assertSame(1, $xpath->query('//a[@href="'.route('invoices.edit', $invoice).'"]')->length);
 
@@ -789,7 +789,7 @@ class BeginningInventoryTest extends TestCase
         ] as $url) {
             $this->get($url)
                 ->assertOk()
-                ->assertSee(route('invoices.show', $opening->showRouteParameters()), false)
+                ->assertSee(route('invoices.show', [$opening->invoice_type->valueName(), $opening]), false)
                 ->assertSee(InvoiceType::BEGINNING_INVENTORY->label());
         }
     }
@@ -806,7 +806,7 @@ class BeginningInventoryTest extends TestCase
         ] as $url) {
             $this->get($url)
                 ->assertOk()
-                ->assertSee(route('invoices.show', $laterOpening->showRouteParameters()), false)
+                ->assertSee(route('invoices.show', [$laterOpening->invoice_type->valueName(), $laterOpening]), false)
                 ->assertDontSee('/customers/', false);
         }
     }
@@ -821,7 +821,7 @@ class BeginningInventoryTest extends TestCase
         ] as $url) {
             $this->get($url)
                 ->assertOk()
-                ->assertSee(route('invoices.show', $buy->showRouteParameters()), false)
+                ->assertSee(route('invoices.show', [$buy->invoice_type->valueName(), $buy]), false)
                 ->assertSee(route('customers.show', $buy->customer), false)
                 ->assertSee($buy->customer->name);
         }

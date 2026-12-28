@@ -402,7 +402,7 @@
                                                 <td>{{ $inv->warehouse?->name ?? '—' }}</td>
                                                 <td>{{ formatNumber($inv->amount) }} {{ config('amir.currency') ?? __('Rial') }}</td>
                                                 <td>
-                                                    <a href="{{ route('invoices.show', $inv->showRouteParameters()) }}" class="btn btn-ghost btn-xs text-info">{{ __('View') }}</a>
+                                                    <a href="{{ route('invoices.show', [$inv->invoice_type->valueName(), $inv]) }}" class="btn btn-ghost btn-xs text-info">{{ __('View') }}</a>
                                                 </td>
                                             </tr>
                                         @endforeach

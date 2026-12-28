@@ -62,11 +62,6 @@ class Invoice extends Model
         });
     }
 
-    public function showRouteParameters(): array
-    {
-        return ['invoice_type' => $this->invoice_type->valueName(), 'invoice' => $this];
-    }
-
     public function document()
     {
         return $this->belongsTo(Document::class, 'document_id');

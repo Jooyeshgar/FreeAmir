@@ -915,7 +915,7 @@ class ChequeManagementTest extends TestCase
         $payment = $invoice->payments()->firstOrFail();
         $documentId = $payment->document_id;
 
-        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $this->assertNull(Payment::find($payment->id));
         $this->assertNull(Cheque::withoutGlobalScopes()->find($cheque->id));
@@ -945,7 +945,7 @@ class ChequeManagementTest extends TestCase
         $data['issue_date'] = toEnglish(formatDate($invoice->date));
         $data['due_date'] = toEnglish(formatDate($invoice->date->copy()->addMonth()));
         $this->post(route('payments.store-cheque', $invoice), $data)
-            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $payment = $invoice->payments()->sole();
         $cheque = $payment->cheque;
@@ -997,7 +997,7 @@ class ChequeManagementTest extends TestCase
         $historyDocumentIds = $cheque->histories()->orderBy('id')->pluck('document_id')->all();
         $clearPayment = $cheque->histories()->whereNotNull('from_status')->where('to_status', ChequeType::CLEARED)->firstOrFail()->payment;
 
-        $this->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk()->assertSee('data-cheque-payment-id="'.$payment->id.'"', false);
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee('data-cheque-payment-id="'.$payment->id.'"', false);
         $this->get(route('cheques.edit', $cheque))->assertOk();
         $this->put(route('payments.update', [$invoice, $payment]), [
             'title' => 'Corrected cheque title',
@@ -1010,7 +1010,7 @@ class ChequeManagementTest extends TestCase
             'cheque_number' => 'EDITED-600',
             'bank_account_id' => $this->account->id,
             'description' => 'Corrected invoice cheque',
-        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $payment->refresh();
         $clearPayment->refresh();
@@ -1040,7 +1040,7 @@ class ChequeManagementTest extends TestCase
         $transactionIds = $payment->document->transactions()->pluck('id');
         $historyIds = $cheque->histories()->pluck('id');
 
-        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+        $this->delete(route('payments.destroy', [$invoice, $payment]))->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $this->assertNull(Payment::find($payment->id));
         $this->assertNull(Cheque::withoutGlobalScopes()->find($cheque->id));
@@ -1066,7 +1066,7 @@ class ChequeManagementTest extends TestCase
         ]);
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
 
-        $this->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk()->assertSee(__('Pay by cheque'));
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee(__('Pay by cheque'));
 
         $response = $this->post(route('payments.store-cheque', $invoice), [
             'amount' => 1000,
@@ -1080,7 +1080,7 @@ class ChequeManagementTest extends TestCase
             'description' => 'HTTP invoice cheque',
         ]);
 
-        $response->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->assertDatabaseHas('payments', ['invoice_id' => $invoice->id]);
         $cheque = $invoice->payments()->firstOrFail()->cheque;
         $this->assertSame(ChequeType::RECEIVABLE, $cheque->direction);
@@ -1100,7 +1100,7 @@ class ChequeManagementTest extends TestCase
         ]);
         $invoice = $this->invoice(InvoiceType::SELL, $this->customer, 1000);
 
-        $response = $this->get(route('invoices.show', $invoice->showRouteParameters()))
+        $response = $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertOk()
             ->assertSee('name="cheque_number"', false)
             ->assertSee('id="cheque_payment_fee"', false)
@@ -1147,7 +1147,7 @@ class ChequeManagementTest extends TestCase
                 'serial' => 'RETRY-SERIAL',
                 'bank_account_id' => (string) $this->account->id,
                 'description' => 'Keep my changes',
-            ]])->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk()
+            ]])->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
                 ->assertViewHas('chequePaymentModalState', function (array $state) use ($mode, $payment) {
                     $this->assertTrue($state['restore']);
                     $this->assertSame($mode === 'edit', $state['editing']);
@@ -1184,7 +1184,7 @@ class ChequeManagementTest extends TestCase
         ]);
         $invoice = $this->invoice(InvoiceType::BUY, $this->vendor, 1000);
 
-        $this->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk()->assertSee('name="bank_account_id"', false)
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee('name="bank_account_id"', false)
             ->assertSee('name="chequebook_id"', false)->assertDontSee('name="bank_id"', false)
             ->assertSee(__('If you select a chequebook, it must belong to the selected bank account.'));
 
@@ -1199,7 +1199,7 @@ class ChequeManagementTest extends TestCase
             'chequebook_id' => $chequebook->id,
         ]);
 
-        $response->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+        $response->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->assertTrue($invoice->payments()->firstOrFail()->cheque->chequebook->is($chequebook));
         $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PAID);
     }
@@ -1598,7 +1598,7 @@ class ChequeManagementTest extends TestCase
         $data['issue_date'] = toEnglish(formatDate($invoice->date));
         $data['due_date'] = toEnglish(formatDate($invoice->date->copy()->addMonth()));
         $this->post(route('payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => $fee])
-            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->assertSame($expected, $invoice->payments()->firstOrFail()->bank_service_fee);
     }
 
@@ -1986,7 +1986,7 @@ class ChequeManagementTest extends TestCase
         $data['due_date'] = toEnglish(formatDate($data['due_date']));
 
         $this->post(route('payments.store-cheque', $invoice), [...$data, 'bank_service_fee' => '۲'])
-            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice->showRouteParameters()));
+            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $payment = $invoice->payments()->firstOrFail();
         $this->assertNull($payment->cheque->bank_account_id);
