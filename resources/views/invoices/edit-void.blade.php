@@ -1,6 +1,6 @@
 <x-app-layout :title="__('Edit invoice')">
     @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
-    <form action="{{ route('invoices.update', $invoice) }}" method="POST" class="card-body"
+    <form action="{{ route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]) }}" method="POST" class="card-body"
         @if ($moadianEdit)
             data-moadian-edit-confirmation="{{ __('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.') }}"
             onsubmit="return confirm(this.dataset.moadianEditConfirmation)"
@@ -11,7 +11,7 @@
 
         <h2 class="card-title">
             {{ __('Edit invoice') }} {{ $invoice->invoice_type->label() }}
-            <a href="{{ route('invoices.show', $invoice) }}" class="link">#{{ formatDocumentNumber($invoice->number) }}</a>
+            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link">#{{ formatDocumentNumber($invoice->number) }}</a>
         </h2>
 
         <x-show-message-bags />
@@ -36,7 +36,7 @@
             </div>
 
             <div class="card-actions mt-4 justify-start sm:justify-end">
-                <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-ghost">{{ __('Back') }}</a>
+                <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-ghost">{{ __('Back') }}</a>
                 <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
                 @can('invoices.approve')
                     @if (!$moadianEdit && $invoice->status->isUnapproved())

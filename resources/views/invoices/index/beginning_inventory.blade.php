@@ -76,7 +76,7 @@
                     <td>{{ $invoice->status->label() }}</td>
                     <td>
                         <div class="inline-flex gap-2">
-                            <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
+                            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-primary">{{ __('Show') }}</a>
                             @can('invoices.approve')
                                 @if ($invoice->changeStatusValidation->hasErrors())
                                     <a class="btn btn-sm btn-accent" href="{{ route('invoices.conflicts', $invoice) }}">{{ __('Fix Conflict') }}</a>
@@ -99,7 +99,7 @@
                             @endcan
                             @can('invoices.destroy')
                                 @if(!$invoice->status->isApproved() && !$fiscalYearClosed)
-                                    <form action="{{ route('invoices.destroy', $invoice) }}" method="POST">
+                                    <form action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST">
                                         @csrf
                                         @method('DELETE')
                                         <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>

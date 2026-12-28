@@ -1,7 +1,7 @@
 <x-app-layout title="{{ $isBeginningInventory ? __('Edit Beginning Inventory') : __('Edit Invoice') }} #{{ formatDocumentNumber($invoice->number) }}">
     @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
     <div>
-        <form action="{{ route('invoices.update', $invoice) }}" method="POST"
+        <form action="{{ route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]) }}" method="POST"
             @if ($moadianEdit)
                 data-moadian-edit-confirmation="{{ __('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.') }}"
                 onsubmit="return confirm(this.dataset.moadianEditConfirmation)"
@@ -60,7 +60,7 @@
         </form>
         @if ($isBeginningInventory)
             @can('invoices.destroy')
-                <form id="delete-beginning-inventory-form" action="{{ route('invoices.destroy', $invoice) }}" method="POST">
+                <form id="delete-beginning-inventory-form" action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST">
                     @csrf
                     @method('DELETE')
                 </form>

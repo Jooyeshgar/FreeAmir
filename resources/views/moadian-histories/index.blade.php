@@ -4,7 +4,7 @@
             <h2 class="card-title flex-wrap">
                 @if(isset($invoice))
                     {{ __('Moadian Histories') }}
-                    <a href="{{ route('invoices.show', $invoice) }}" class="link-hover">
+                    <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link-hover">
                         {{ __('Invoice') . ' ' . $invoice->invoice_type->label() . ' #' . formatDocumentNumber($invoice->number ?? $invoice->id) }}
                     </a>
                 @else
@@ -65,7 +65,9 @@
                             <tr>
                                 @if(!isset($invoice))
                                 <td class="text-gray-500">
-                                    <a class="link" href="{{ route('invoices.show', $history->invoice_id) }}">{{ $history->invoice?->number !== null ? formatDocumentNumber($history->invoice->number) : '' }}</a>
+                                    @if ($history->invoice)
+                                        <a class="link" href="{{ route('invoices.show', [$history->invoice->invoice_type->valueName(), $history->invoice]) }}">{{ formatDocumentNumber($history->invoice->number) }}</a>
+                                    @endif
                                 </td>
                                 @endif
                                 <td>
@@ -115,7 +117,7 @@
 
             @if(isset($invoice))
                 <div class="card-actions justify-end">
-                    <a href="{{ route('invoices.show', $invoice) }}" class="btn btn-ghost gap-2">
+                    <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-ghost gap-2">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                         </svg>

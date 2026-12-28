@@ -70,6 +70,34 @@ class InvoiceActivationTest extends TestCase
         $this->customer = Customer::factory()->withGroup($group)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
     }
 
+    public function test_delete_route_requires_matching_invoice_type_and_permission(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $sell = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+        $buy = $this->buy([$this->productItem($product, 1, 150)], false)['invoice'];
+
+        $this->delete("/invoices/sell/{$sell->id}")->assertForbidden();
+        $this->assertModelExists($sell);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.destroy'));
+        $this->delete("/invoices/{$sell->id}")->assertNotFound();
+        $this->delete("/invoices/buy/{$sell->id}", ['confirm' => true])->assertNotFound();
+        $this->delete("/invoices/invalid/{$sell->id}")->assertNotFound();
+        $this->assertModelExists($sell);
+
+        $this->delete("/invoices/sell/{$sell->id}")
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'sell']));
+        $this->assertModelMissing($sell);
+
+        $this->user->revokePermissionTo('invoices.destroy');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->delete("/invoices/sell/{$buy->id}")->assertNotFound();
+        $this->assertModelExists($buy);
+        $this->delete("/invoices/buy/{$buy->id}")
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy']));
+        $this->assertModelMissing($buy);
+    }
+
     public function test_detail_actions_round_trip_accounting_and_inventory_buy(): void
     {
         $this->detailActionsRoundTripAccountingAndInventory(InvoiceType::BUY);
@@ -90,6 +118,51 @@ class InvoiceActivationTest extends TestCase
         $this->detailActionsRoundTripAccountingAndInventory(InvoiceType::RETURN_SELL);
     }
 
+    public function test_typed_update_routes_accept_put_and_patch_with_existing_permissions(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $buy = $this->buy([$this->productItem($product, 1, 100)], false)['invoice'];
+        $sell = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+
+        foreach ([$buy, $sell] as $invoice) {
+            $type = $invoice->invoice_type->valueName();
+            $url = route('invoices.update', ['invoice_type' => $type, 'invoice' => $invoice]);
+            $this->assertSame(url("/invoices/{$type}/{$invoice->id}"), $url);
+            $this->get(route('invoices.edit', $invoice))->assertOk()->assertSee('action="'.$url.'"', false);
+            $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 1, 150);
+            $payload['document_number'] = $invoice->number;
+            $this->put($url, $payload)->assertSessionHas('success')->assertSessionHasNoErrors();
+            $this->assertSame($payload['title'], $invoice->fresh()->title);
+        }
+
+        $this->user->revokePermissionTo('invoices.update');
+        $url = route('invoices.update', ['invoice_type' => 'sell', 'invoice' => $sell]);
+        $payload = $this->moadianInvoiceUpdatePayload($sell, $product, 1, 150);
+        $payload['document_number'] = $sell->number;
+        $payload['title'] = 'Patched sale';
+        $this->patch($url, $payload)->assertForbidden();
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->patch($url, $payload)->assertSessionHas('success')->assertSessionHasNoErrors();
+        $this->assertSame('Patched sale', $sell->fresh()->title);
+    }
+
+    public function test_update_rejects_mismatched_unknown_and_legacy_urls(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 1, 150);
+        $before = $invoice->getAttributes();
+
+        foreach (['PUT', 'PATCH'] as $method) {
+            $this->json($method, "/invoices/buy/{$invoice->id}", $payload)->assertNotFound();
+            $this->json($method, "/invoices/unknown/{$invoice->id}", $payload)->assertNotFound();
+            $this->json($method, "/invoices/{$invoice->id}", $payload)->assertNotFound();
+        }
+
+        $this->assertSame($before, $invoice->fresh()->getAttributes());
+    }
+
     public function test_edit_is_blocked_for_invoices_sent_to_moadian(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
@@ -97,11 +170,11 @@ class InvoiceActivationTest extends TestCase
         foreach (['SUCCESS', 'UNKNOWN'] as $status) {
             $invoice = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
             MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['status' => $status]]);
-            $url = route('invoices.show', $invoice);
+            $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
             $this->from($url)->get(route('invoices.edit', $invoice))->assertRedirect($url)
                 ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
-            $this->from($url)->put(route('invoices.update', $invoice), [])->assertRedirect($url)
+            $this->from($url)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [])->assertRedirect($url)
                 ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
         }
     }
@@ -123,13 +196,13 @@ class InvoiceActivationTest extends TestCase
                 ->assertSee('onsubmit="return confirm(this.dataset.moadianEditConfirmation)"', false)
                 ->assertSee('Save these changes in FreeAmir only?', false);
 
-            $this->get(route('invoices.show', $invoice))->assertOk()->assertSee($editUrl, false);
+            $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee($editUrl, false);
             $this->get(route('invoices.index', ['invoice_type' => 'sell']))->assertOk()->assertSee($editUrl, false);
         }
 
         $invoice = Invoice::query()->where('invoice_type', InvoiceType::SELL)->latest('id')->firstOrFail();
         $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertForbidden();
-        $this->delete(route('invoices.destroy', $invoice))->assertForbidden();
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))->assertForbidden();
     }
 
     public function test_moadian_edit_permission_rejects_failed_only_invoices_and_invoice_wildcards_but_allows_sent_void_invoices(): void
@@ -137,7 +210,7 @@ class InvoiceActivationTest extends TestCase
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
         $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
-        $showUrl = route('invoices.show', $invoice);
+        $showUrl = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $editUrl = route('invoices.edit', $invoice);
 
         $this->user->revokePermissionTo(['invoices.edit', 'invoices.update', 'invoices.approve']);
@@ -166,7 +239,7 @@ class InvoiceActivationTest extends TestCase
         $product = $this->createProduct(['quantity' => 10]);
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
         $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
-        $showUrl = route('invoices.show', $invoice);
+        $showUrl = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $editUrl = route('invoices.edit', $invoice);
 
         $this->user->revokePermissionTo(['invoices.edit', 'invoices.update', 'invoices.approve']);
@@ -233,17 +306,17 @@ class InvoiceActivationTest extends TestCase
         $otherCustomer = Customer::factory()->withGroup($this->customer->group)->withSubject()->create([
             'fiscal_year_id' => $this->fiscalYearId,
         ]);
-        $this->put(route('invoices.update', $invoice), array_replace($payload, ['customer_id' => $otherCustomer->id]))
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), array_replace($payload, ['customer_id' => $otherCustomer->id]))
             ->assertSessionHasErrors('customer_id');
         $this->assertSame($this->customer->id, $invoice->fresh()->customer_id);
         $this->assertSame($oldInvoiceDocumentId, $invoice->fresh()->document_id);
         $this->assertEqualsWithDelta(9, (float) $product->fresh()->quantity, 0.001);
 
         $excessStock = $this->moadianInvoiceUpdatePayload($invoice, $product, 11, 125);
-        $this->put(route('invoices.update', $invoice), $excessStock)
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $excessStock)
             ->assertSessionHasErrors('transactions.0.quantity');
 
-        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
 
         $updated = $invoice->fresh(['document.transactions', 'items', 'payments', 'moadianHistories']);
         $paymentAfter = $updated->payments()->sole();
@@ -280,7 +353,7 @@ class InvoiceActivationTest extends TestCase
         $payload['date'] = now()->addDay()->toDateString();
 
         $this->get(route('invoices.edit', $return))->assertOk();
-        $this->put(route('invoices.update', $return), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $return->invoice_type->valueName(), 'invoice' => $return]), $payload)->assertSessionHasNoErrors();
 
         $updated = $return->fresh(['document.transactions', 'moadianHistories']);
         $this->assertSame('Updated return Moadian invoice', $updated->title);
@@ -299,7 +372,7 @@ class InvoiceActivationTest extends TestCase
         $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $this->grantMoadianInvoiceEditPermission();
         $before = $this->accountingAndInventoryState();
-        $updateUrl = route('invoices.update', $sale);
+        $updateUrl = route('invoices.update', ['invoice_type' => $sale->invoice_type->valueName(), 'invoice' => $sale]);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
             ->assertSessionHasErrors('transactions');
@@ -322,7 +395,7 @@ class InvoiceActivationTest extends TestCase
         $this->sell([$this->productItem($product, 2, 150)]);
         $return->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $this->grantMoadianInvoiceEditPermission();
-        $updateUrl = route('invoices.update', $return);
+        $updateUrl = route('invoices.update', ['invoice_type' => $return->invoice_type->valueName(), 'invoice' => $return]);
         $quantityAt = $return->items()->sole()->quantity_at;
         $productCost = $product->fresh()->average_cost;
         $this->assertEquals(0, $product->fresh()->quantity);
@@ -356,7 +429,7 @@ class InvoiceActivationTest extends TestCase
         $this->user->syncPermissions([Permission::findOrCreate('moadian.edit-sent-invoices')]);
 
         $this->followingRedirects()
-            ->put(route('invoices.update', $sale), $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
+            ->put(route('invoices.update', ['invoice_type' => $sale->invoice_type->valueName(), 'invoice' => $sale]), $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
             ->assertOk()
             ->assertSeeText('Invoice updated successfully.');
 
@@ -545,7 +618,7 @@ class InvoiceActivationTest extends TestCase
         $return = $this->returnSell([$this->productItem($product, 1, 150)], $dependent->id, approved: false)['invoice'];
         $this->assertCanResolveConflictsWithMoadianSubmission($invoice, $dependent, 'SUCCESS', [$invoice, $dependent]);
         $before = $this->accountingAndInventoryState();
-        $returnUrl = route('invoices.show', $return);
+        $returnUrl = route('invoices.show', [$return->invoice_type->valueName(), $return]);
         $approveReturn = route('invoices.change-status', [$return, 'approved']);
         $message = 'The original sale invoice must be approved before approving its return.';
 
@@ -612,7 +685,7 @@ class InvoiceActivationTest extends TestCase
                 (new InvoiceService)->changeInvoiceStatus($invoice, $status);
             });
 
-        $url = route('invoices.show', $void);
+        $url = route('invoices.show', [$void->invoice_type->valueName(), $void]);
         $this->from($url)->post(route('invoices.change-status', [$void, 'approved']), ['confirm' => 1])
             ->assertRedirect($url)
             ->assertSessionHasErrors(['invoice' => 'Voided invoice is not approved']);
@@ -669,7 +742,7 @@ class InvoiceActivationTest extends TestCase
             ->assertSeeText('Dependent invoices sent to Moadian: '.$dependent->number)
             ->assertSeeText('Their submissions remain registered in Moadian after resolving conflicts in Amir.');
 
-        $this->post($action)->assertRedirect(route('invoices.show', $invoice));
+        $this->post($action)->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         foreach ($affected as $affectedInvoice) {
             $this->assertNotNull($affectedInvoice->document_id);
@@ -710,8 +783,8 @@ class InvoiceActivationTest extends TestCase
             $edit = route('invoices.edit', $invoice);
             $issue = route('invoices.change-status', [$invoice, 'ready_to_approve']);
             $reject = route('invoices.change-status', [$invoice, 'rejected']);
-            $delete = route('invoices.destroy', $invoice);
-            $detail = route('invoices.show', $invoice);
+            $delete = route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]);
+            $detail = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
             $list = route('invoices.index', ['invoice_type' => 'sell']);
 
             foreach ([$detail, $list] as $page) {
@@ -744,7 +817,7 @@ class InvoiceActivationTest extends TestCase
         $invoice = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
         $this->user->givePermissionTo([Permission::findOrCreate('invoices.conflicts'), Permission::findOrCreate('invoices.group-action')]);
 
-        $this->post(route('invoices.group-action', $invoice))->assertRedirect(route('invoices.show', $invoice));
+        $this->post(route('invoices.group-action', $invoice))->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->fresh()->status);
     }
 
@@ -782,7 +855,13 @@ class InvoiceActivationTest extends TestCase
             InvoiceType::RETURN_SELL => 15,
         };
         $oldDocumentId = $invoice->document_id;
-        $url = route('invoices.show', $invoice);
+        $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
+        $this->assertSame(url('/invoices/'.$type->valueName().'/'.$invoice->id), $url);
+        $wrongType = $type === InvoiceType::SELL ? 'buy' : 'sell';
+        $this->get('/invoices/'.$wrongType.'/'.$invoice->id)->assertNotFound();
+        $this->get('/invoices/unknown/'.$invoice->id)->assertNotFound();
+        $this->get('/invoices/'.$invoice->id)->assertNotFound();
+
         $deactivate = route('invoices.approve', $invoice);
 
         $unapprove = route('invoices.change-status', [$invoice, 'unapproved']);
@@ -862,7 +941,7 @@ class InvoiceActivationTest extends TestCase
             $this->assertDatabaseHas('documents', ['id' => $oldPaymentDocumentId]);
         }
 
-        $url = route('invoices.show', $invoice);
+        $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $activate = route('invoices.change-status', [$invoice, 'approved']);
         $this->get($url)->assertOk()->assertSee($activate, false)->assertSeeText('Activate');
         $this->from($url)->post($activate.'?confirm=1')
@@ -887,7 +966,7 @@ class InvoiceActivationTest extends TestCase
     {
         $product = $this->createProduct(['quantity' => 0, 'average_cost' => 0]);
         $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
-        $url = route('invoices.show', $invoice);
+        $url = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->from($url)->post(route('invoices.change-status', [$invoice, 'unapproved']))
             ->assertRedirect($url)->assertSessionHas('success', 'Invoice unapproved successfully.');
@@ -906,7 +985,7 @@ class InvoiceActivationTest extends TestCase
         $invoice = $this->buy([$this->productItem($product, 20, 100)])['invoice'];
         $this->user->revokePermissionTo('invoices.change-status');
         $url = route('invoices.approve', $invoice);
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertSee($url, false);
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee($url, false);
         $this->post($url)->assertSessionHas('success', 'Invoice deactivated successfully.');
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->fresh()->status);
 
@@ -1102,7 +1181,7 @@ class InvoiceActivationTest extends TestCase
         $dependent = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
         $later = $this->sell([$this->productItem($product, 1, 150)])['invoice'];
         $documents = [$invoice->document_id, $dependent->document_id, $later->document_id];
-        $detailsUrl = route('invoices.show', $invoice);
+        $detailsUrl = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
         $conflictsUrl = route('invoices.conflicts', $invoice);
         $resolveUrl = route('invoices.group-action', $invoice);
 
@@ -1172,7 +1251,7 @@ class InvoiceActivationTest extends TestCase
         $activate = route('invoices.change-status', [$invoice, 'approved']);
         $this->user->revokePermissionTo('invoices.change-status');
         $this->user->revokePermissionTo('invoices.approve');
-        $this->get(route('invoices.show', $invoice))->assertDontSee($deactivate, false);
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertDontSee($deactivate, false);
         foreach ([$deactivate, $activate] as $url) {
             $this->post($url)->assertForbidden();
         }
@@ -1196,7 +1275,7 @@ class InvoiceActivationTest extends TestCase
         $invoice = $this->sell([$this->productItem($product, 2, 150)])['invoice'];
         $invoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $url = route('invoices.approve', $invoice);
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertDontSee($url, false);
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertDontSee($url, false);
         $before = $this->accountingAndInventoryState();
         $this->post($url)->assertSessionHas('error');
         $this->assertSame($before, $this->accountingAndInventoryState());

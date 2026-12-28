@@ -60,7 +60,7 @@ class StoreInvoiceRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
-        if ($invoiceType = $this->route('invoice_type')) {
+        if (! $this->routeInvoice() && ($invoiceType = $this->route('invoice_type'))) {
             $this->merge(['invoice_type' => $invoiceType]);
         }
 

@@ -112,7 +112,7 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
 
         foreach (['unknown', 'void', 'inventory_adjustment'] as $type) {
-            $this->post('/invoices/'.$type, ['invoice_type' => 'sell'])->assertStatus(405);
+            $this->post('/invoices/'.$type, ['invoice_type' => 'sell'])->assertStatus(404);
         }
         $this->post('/invoices', ['invoice_type' => 'sell'])->assertStatus(405);
         $this->assertDatabaseCount('invoices', 0);
@@ -635,7 +635,7 @@ class WarehouseInvoiceStockTest extends TestCase
             $invoice->update(['warehouse_id' => $this->mainWarehouse->id]);
             $payload['invoice_id'] = $invoice->id;
             $payload['title'] = 'Updated service invoice';
-            $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+            $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
 
             $invoice->refresh();
             $this->assertSame('Updated service invoice', $invoice->title);

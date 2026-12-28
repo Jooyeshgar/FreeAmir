@@ -78,7 +78,7 @@ class ClosedYearNestedOperationControlsTest extends TestCase
             $action = $status->isApproved() ? __('Unapprove') : __('Approve');
             $this->assertControls(route('ancillary-costs.index'), [__('Edit'), __('Delete'), $action], true);
             $this->assertControls(route('invoices.ancillary-costs.show', [$this->invoice, $cost]), [__('Edit'), $action], true);
-            $this->assertControls(route('invoices.show', $this->invoice), [__('Edit'), __('Delete'), $action], true,
+            $this->assertControls(route('invoices.show', [$this->invoice->invoice_type->valueName(), $this->invoice]), [__('Edit'), __('Delete'), $action], true,
                 route('invoices.ancillary-costs.show', [$this->invoice, $cost]));
         }
     }

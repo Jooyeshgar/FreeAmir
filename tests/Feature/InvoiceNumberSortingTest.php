@@ -375,7 +375,7 @@ class InvoiceNumberSortingTest extends TestCase
         $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
         $editUrl = route('invoices.edit', $invoice);
 
-        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), $payload)
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)
             ->assertRedirect($editUrl)
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasInput('date', $payload['date']);
@@ -386,7 +386,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee('value="'.$token.'"', false)
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
-        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => $token])
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload + ['confirm_number_order' => $token])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);
@@ -427,7 +427,7 @@ class InvoiceNumberSortingTest extends TestCase
         $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
         $editUrl = route('invoices.edit', $invoice);
 
-        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), [
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [
             'invoice_id' => $invoice->id,
             'invoice_type' => 'sell',
             'invoice_number' => 8,
