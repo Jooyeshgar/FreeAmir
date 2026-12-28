@@ -340,7 +340,8 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class);
+    Route::get('invoices/{invoice_type}/{invoice}/edit', [Controllers\InvoiceController::class, 'edit'])->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())->name('invoices.edit');
+    Route::resource('invoices', Controllers\InvoiceController::class)->except(['edit']);
     Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
     Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
     Route::post('invoices/{invoice}/moadian-check-status', [Controllers\MoadianHistoryController::class, 'checkStatus'])->name('invoices.moadian-check-status');

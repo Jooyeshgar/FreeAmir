@@ -129,7 +129,7 @@
                 <button type="button" disabled class="btn btn-sm lg:btn-md btn-disabled cursor-not-allowed">{{ __('Edit invoice') }}</button>
             </span>
         @else
-            <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm lg:btn-md btn-outline">{{ __('Edit invoice') }}</a>
+            <a href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm lg:btn-md btn-outline">{{ __('Edit invoice') }}</a>
         @endif
 
         {{-- The one primary action that moves the invoice to its next step. --}}

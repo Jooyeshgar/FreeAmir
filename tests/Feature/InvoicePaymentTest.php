@@ -270,7 +270,7 @@ class InvoicePaymentTest extends TestCase
         $show = route('invoices.show', $invoice);
 
         $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertSessionHas('success');
-        $this->get(route('invoices.edit', $invoice))->assertOk();
+        $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
 
         $payload = [
             'title' => 'Edited sale',
@@ -356,7 +356,7 @@ class InvoicePaymentTest extends TestCase
             $this->user->givePermissionTo(Permission::findOrCreate('invoices.approve'));
         }
 
-        $editResponse = $this->get(route('invoices.edit', $invoice))->assertOk();
+        $editResponse = $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
         if ($type === InvoiceType::VOID) {
             $editResponse->assertSee('name="approve"', false);
 

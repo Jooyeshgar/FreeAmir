@@ -604,7 +604,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('invoices.create', ['invoice_type' => 'inventory_adjustment']))
             ->assertRedirect(route('inventory_adjustment.create'));
         $this->get(route('invoices.show', $invoice))->assertRedirect(route('inventory_adjustment.show', $draft));
-        $this->get(route('invoices.edit', $invoice))->assertRedirect(route('inventory_adjustment.edit', $draft));
+        $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertRedirect(route('inventory_adjustment.edit', $draft));
         $this->get(route('inventory_adjustment.edit', $draft))
             ->assertOk()->assertViewIs('inventory-adjustments.form')
             ->assertSee(route('inventory_adjustment.update', $draft))

@@ -365,7 +365,7 @@ class BeginningInventoryTest extends TestCase
     public function test_invoice_type_tampering_is_rejected_on_update(): void
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
-        $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), [
+        $response = $this->from(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->put(route('invoices.update', $invoice), [
             'title' => 'Tampered',
             'date' => convertToJalali(now(), true),
             'invoice_type' => 'sell',
@@ -384,7 +384,7 @@ class BeginningInventoryTest extends TestCase
             ]],
         ]);
 
-        $response->assertRedirect(route('invoices.edit', $invoice));
+        $response->assertRedirect(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]));
         $response->assertSessionHasErrors(['invoice_type']);
         $this->assertSame(InvoiceType::BEGINNING_INVENTORY, $invoice->fresh()->invoice_type);
     }
@@ -645,11 +645,11 @@ class BeginningInventoryTest extends TestCase
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
         $url = route('invoices.show', $invoice);
         $xpath = $this->pageXPath($url);
-        $this->assertSame(1, $xpath->query('//a[@href="'.route('invoices.edit', $invoice).'"]')->length);
+        $this->assertSame(1, $xpath->query('//a[@href="'.route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]).'"]')->length);
 
         $this->fiscalYear->update(['closed_at' => now()]);
         $xpath = $this->pageXPath($url);
-        $this->assertSame(0, $xpath->query('//a[@href="'.route('invoices.edit', $invoice).'"]')->length);
+        $this->assertSame(0, $xpath->query('//a[@href="'.route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]).'"]')->length);
         $buttons = $xpath->query('//button[normalize-space(.)="'.__('Edit invoice').'"]');
         $this->assertSame(1, $buttons->length);
         $this->assertTrue($buttons->item(0)->hasAttribute('disabled'));

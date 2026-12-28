@@ -572,7 +572,7 @@ class WarehouseInvoiceStockTest extends TestCase
             $invoice = Invoice::where('invoice_type', $type)->where('number', $payload['invoice_number'])->firstOrFail();
             $this->assertNull($invoice->warehouse_id);
 
-            $editHtml = $this->get(route('invoices.edit', $invoice))->assertOk()
+            $editHtml = $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
                 ->assertSee(__('Select Supplier'))
                 ->assertDontSee('name="warehouse_id"', false)
                 ->getContent();
