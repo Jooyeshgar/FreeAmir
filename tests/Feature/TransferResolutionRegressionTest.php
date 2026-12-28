@@ -1,0 +1,212 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\InventoryAdjustmentReason;
+use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
+use App\Enums\SubjectType;
+use App\Models\Config;
+use App\Models\Customer;
+use App\Models\CustomerGroup;
+use App\Models\FiscalYear;
+use App\Models\Invoice;
+use App\Models\Product;
+use App\Models\ProductGroup;
+use App\Models\Subject;
+use App\Models\User;
+use App\Models\Warehouse;
+use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
+use App\Services\AncillaryCostService;
+use App\Services\DocumentService;
+use App\Services\InventoryAdjustmentService;
+use App\Services\InvoiceService;
+use App\Services\TransferConflictService;
+use App\Services\WarehouseService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Permission;
+use Tests\Helpers\SeederHelper;
+use Tests\TestCase;
+
+class TransferResolutionRegressionTest extends TestCase
+{
+    use RefreshDatabase, SeederHelper;
+
+    private User $user;
+
+    private Customer $customer;
+
+    private Product $product;
+
+    private Warehouse $source;
+
+    private Warehouse $destination;
+
+    private int $number = 9000;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(now()->setDate(2026, 12, 13)->startOfDay());
+        $year = FiscalYear::factory()->create(['year' => 1405]);
+        config(['active-fiscal-year-id' => $year->id]);
+        $this->user = User::factory()->create();
+        $this->user->fiscalYears()->attach($year);
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.*'), Permission::findOrCreate('inventory_adjustment.*'));
+        $this->actingAs($this->user);
+        $this->importSubjects($year->id);
+        $this->importConfigs($year->id);
+        $group = ProductGroup::factory()->withSubjects()->create(['fiscal_year_id' => $year->id]);
+        $customerGroup = CustomerGroup::factory()->withSubject()->create(['fiscal_year_id' => $year->id]);
+        $this->customer = Customer::factory()->withGroup($customerGroup)->withSubject()->create(['fiscal_year_id' => $year->id]);
+        $this->product = Product::factory()->withGroup($group)->withSubjects()->create([
+            'fiscal_year_id' => $year->id,
+            'quantity' => 0,
+            'average_cost' => 100,
+            'oversell' => false,
+        ]);
+        $this->source = Warehouse::create(['name' => 'Source', 'code' => 'SRC']);
+        $this->destination = Warehouse::create(['name' => 'Destination', 'code' => 'DST']);
+        foreach ([$this->source, $this->destination] as $warehouse) {
+            WarehouseProductStock::create(['product_id' => $this->product->id, 'warehouse_id' => $warehouse->id, 'quantity' => 0]);
+        }
+        $expense = Subject::factory()->create(['type' => SubjectType::DEBTOR, 'is_permanent' => false]);
+        Config::updateOrCreate(['fiscal_year_id' => $year->id, 'key' => 'inventory_adjustment'], ['value' => $expense->id, 'type' => 3, 'category' => 1, 'desc' => 'ضایعات کالا']);
+        config(['amir.inventory_adjustment' => $expense->id]);
+    }
+
+    public function test_transfer_resolution_does_not_fail_on_intermediate_stock_shortage(): void
+    {
+        $opening = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $this->travel(1)->days();
+        $root = app(WarehouseService::class)->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $saleDate = now()->toDateString();
+        $purchase = $this->invoice(InvoiceType::BUY, 10, $this->destination, now()->addDays(2)->toDateString());
+        $this->travel(1)->days();
+        $sale = $this->invoice(InvoiceType::SELL, 12, $this->destination, $saleDate);
+        $this->assertSame(InvoiceStatus::APPROVED, $purchase->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->status);
+        $this->assertEquals(3, $this->stock($this->destination));
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED, $opening->fresh()->status);
+        foreach ([$sale, $purchase] as $invoice) {
+            $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $invoice->fresh()->status);
+            $this->assertNull($invoice->fresh()->document_id);
+        }
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+    }
+
+    public function test_product_invoice_cannot_be_approved_without_an_explicit_warehouse(): void
+    {
+        $invoice = $this->invoice(InvoiceType::BUY, 5, null, approve: false);
+        $this->assertNull($invoice->warehouse_id);
+
+        try {
+            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved');
+            $this->fail('A product invoice without a warehouse was approved.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('warehouse_id', $exception->errors());
+        }
+
+        $this->assertFalse($invoice->fresh()->status->isApproved());
+        $this->assertNull($invoice->fresh()->document_id);
+        $this->assertEquals(0, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+    }
+
+    public function test_transfer_resolution_reverses_an_approved_cost_and_adjustment_with_circular_dependencies(): void
+    {
+        $purchase = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $this->travel(1)->days();
+        $root = app(WarehouseService::class)->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $cost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $purchase->id,
+            'customer_id' => $this->customer->id,
+            'fiscal_year_id' => $purchase->fiscal_year_id,
+            'date' => now()->toDateString(),
+            'type' => 'Shipping',
+            'amount' => 100,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 100]],
+        ], true)['ancillaryCost'];
+        $this->assertSame(InvoiceStatus::APPROVED, $cost->fresh()->status);
+        $this->travel(1)->days();
+        $adjustments = app(InventoryAdjustmentService::class);
+        [$adjustment] = $adjustments->saveDraft(null, $this->user, [
+            'date' => now()->toDateString(),
+            'warehouse_id' => $this->destination->id,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'transactions' => [['product_id' => $this->product->id, 'quantity' => 1]],
+        ]);
+        $adjustments->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $this->user, true);
+        $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->fresh()->status);
+        $this->travel(1)->days();
+        // A later document metadata edit changes the timestamp used to discover dependencies.
+        DocumentService::updateDocument($cost->document, ['title' => 'Updated shipping cost', 'documentable' => $cost]);
+        $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->fresh())['allowed']);
+        try {
+            $adjustments->changeStatus($adjustment->invoice->fresh(), InvoiceStatus::UNAPPROVED, $this->user);
+            $this->fail('Standalone adjustment reversal must be blocked by the later cost document.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $cost->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $adjustment->invoice->fresh()->status);
+        $this->assertNull($cost->fresh()->document_id);
+        $this->assertNull($adjustment->invoice->fresh()->document_id);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    private function invoice(InvoiceType $type, float $quantity, ?Warehouse $warehouse, ?string $date = null, bool $approve = true): Invoice
+    {
+        $number = ++$this->number;
+        $result = InvoiceService::createInvoice($this->user, [
+            'title' => $type->valueName(),
+            'date' => $date ?? now()->toDateString(),
+            'invoice_type' => $type,
+            'customer_id' => $this->customer->id,
+            'warehouse_id' => $warehouse?->id,
+            'number' => $number,
+            'document_number' => $number,
+        ], [[
+            'itemable_type' => 'product',
+            'itemable_id' => $this->product->id,
+            'quantity' => $quantity,
+            'unit' => 100,
+            'discount' => 0,
+            'vat' => 0,
+        ]], false);
+        if ($approve) {
+            app(InvoiceService::class)->changeInvoiceStatus($result['invoice'], 'approved');
+        }
+
+        return $result['invoice']->fresh();
+    }
+
+    private function resolve(WarehouseTransfer $root): void
+    {
+        $conflicts = app(TransferConflictService::class);
+        $conflicts->resolve($root, app(WarehouseService::class), $conflicts->snapshot($root->fresh(), $conflicts->ordered($root)));
+    }
+
+    private function stock(Warehouse $warehouse): float
+    {
+        return (float) WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($warehouse)->sole()->quantity;
+    }
+}
