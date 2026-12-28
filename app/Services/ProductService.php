@@ -546,11 +546,11 @@ class ProductService
         return ['processed' => $processed, 'failed' => $failed];
     }
 
-    public static function recalculateQuantity(Product $product, bool $validateOnly = false, ?Invoice $postingInvoice = null, ?WarehouseTransfer $postingTransfer = null, ?bool &$ambiguous = null): float
+    public static function recalculateQuantity(Product $product, bool $validateOnly = false, ?Invoice $postingInvoice = null, ?WarehouseTransfer $postingTransfer = null, ?bool &$ambiguous = null, bool $allowExistingTransferShortages = false, bool $warehouseOnly = false): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return FiscalYearOperationLockService::transaction((int) $product->fiscal_year_id, function () use ($product, $validateOnly, $postingInvoice, $postingTransfer, &$ambiguous): float {
+        return FiscalYearOperationLockService::transaction((int) $product->fiscal_year_id, function () use ($product, $validateOnly, $postingInvoice, $postingTransfer, &$ambiguous, $allowExistingTransferShortages, $warehouseOnly): float {
             $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)
@@ -618,7 +618,7 @@ class ProductService
             ]))->sortBy('key')->values();
             $ambiguous = $events->groupBy(fn (array $event) => $event['key'][0])->contains(fn ($sameDay) => $sameDay->count() > 1);
 
-            if (! $validateOnly) {
+            if (! $validateOnly && ! $warehouseOnly) {
                 $quantity = 0.0;
                 $averageCost = 0.0;
                 // Valuation follows the effective date and accounting document ID.
@@ -674,10 +674,14 @@ class ProductService
                 }
             }
 
-            [$warehouseQuantities] = self::replayWarehouseQuantities($events, $initialQuantities, $fallbackWarehouseId, $warehouseIds, $approvedShortages);
+            [$warehouseQuantities] = self::replayWarehouseQuantities($events, $initialQuantities, $fallbackWarehouseId, $warehouseIds, $approvedShortages, $allowExistingTransferShortages);
 
             if ($validateOnly) {
                 return (float) $product->quantity;
+            }
+
+            if ($warehouseOnly && round(array_sum($warehouseQuantities), 2) !== round((float) $product->quantity, 2)) {
+                throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
             }
 
             foreach ($warehouseQuantities as $warehouseId => $warehouseQuantity) {
@@ -689,6 +693,10 @@ class ProductService
                 $stock->save();
             }
 
+            if ($warehouseOnly) {
+                return (float) $product->quantity;
+            }
+
             $product->quantity = $quantity;
             $product->average_cost = $averageCost;
             $product->save();
@@ -697,7 +705,7 @@ class ProductService
         });
     }
 
-    private static function replayWarehouseQuantities(Collection $events, array $warehouseQuantities, ?int $fallbackWarehouseId, Collection $warehouseIds, ?array $approvedShortages = null): array
+    private static function replayWarehouseQuantities(Collection $events, array $warehouseQuantities, ?int $fallbackWarehouseId, Collection $warehouseIds, ?array $approvedShortages = null, bool $allowExistingTransferShortages = false): array
     {
         $shortages = [];
         foreach ($events->groupBy(fn (array $event) => $event['key'][0].' '.$event['key'][1]) as $pending) {
@@ -708,12 +716,18 @@ class ProductService
                 if ($index === false) {
                     $index = $pending->search(fn (array $event) => ! $event['transfer'] && ! $event['adjustment']
                         && ($approvedShortages === null || $shortage($event) <= ($approvedShortages[$event['invoice']->id] ?? 0)));
+                    if ($index === false && $allowExistingTransferShortages && $approvedShortages === null) {
+                        // Transfer removal must be possible even when other active transfers lack stock.
+                        $index = $pending->search(fn (array $event) => $event['transfer'] !== null);
+                    }
                     if ($index === false) {
                         throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
                     }
 
                     $event = $pending->get($index);
-                    $shortages[$event['invoice']->id] = $shortage($event);
+                    if ($event['invoice']) {
+                        $shortages[$event['invoice']->id] = $shortage($event);
+                    }
                 }
 
                 $event = $pending->pull($index);

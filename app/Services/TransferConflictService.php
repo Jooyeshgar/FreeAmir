@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\AncillaryCost;
-use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\WarehouseTransfer;
@@ -91,7 +90,7 @@ class TransferConflictService
                     $q->orWhereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
                         ->orWhere(fn ($same) => $same->where('created_at', $at)->where('id', '>', $invoice->document_id)));
                 }
-            })->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
+            })
             ->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
         $costs = AncillaryCost::with(['invoice', 'items', 'document'])->where('status', InvoiceStatus::APPROVED)
@@ -162,9 +161,7 @@ class TransferConflictService
 
     public function resolve(WarehouseTransfer $root, WarehouseService $warehouse, string $snapshot): void
     {
-        DB::transaction(function () use ($root, $warehouse, $snapshot) {
-            $year = FiscalYear::lockForUpdate()->findOrFail($root->fiscal_year_id);
-            app(FiscalYearMutationGuard::class)->ensureOpen($year);
+        FiscalYearOperationLockService::transaction((int) $root->fiscal_year_id, function () use ($root, $warehouse, $snapshot) {
             $root = WarehouseTransfer::where('is_active', true)->lockForUpdate()->findOrFail($root->id);
             $entries = $this->ordered($root, lock: true);
             $invoices = new EloquentCollection($entries->whereInstanceOf(Invoice::class));
@@ -199,6 +196,6 @@ class TransferConflictService
             }
 
             $warehouse->deleteTransfer($root);
-        }, 5);
+        }, externalReference: true, attempts: 5);
     }
 }

@@ -132,12 +132,12 @@ class InvoiceActivationTest extends TestCase
         $product->update(['quantity' => 999]);
 
         $ambiguous = false;
-        $this->assertEquals(8, ProductService::recalculateQuantity($product, $ambiguous));
+        $this->assertEquals(8, ProductService::recalculateQuantity($product, ambiguous: $ambiguous));
         $this->assertTrue($ambiguous);
         $this->assertEquals(0, $first->items()->sole()->quantity_at);
         $this->assertEquals(5, $second->items()->sole()->quantity_at);
 
-        $this->assertEquals(8, ProductService::recalculateQuantity($product, $ambiguous));
+        $this->assertEquals(8, ProductService::recalculateQuantity($product, ambiguous: $ambiguous));
         $this->assertEquals(5, $second->items()->sole()->quantity_at);
     }
 

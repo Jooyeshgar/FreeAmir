@@ -1659,12 +1659,17 @@ class InvoiceService
         return WarehouseTransfer::withoutGlobalScopes()
             ->where('fiscal_year_id', $invoice->fiscal_year_id)
             ->whereIn('product_id', $productIds)
-            ->where(function ($query) use ($date, $postedAt) {
+            ->where('is_active', true)
+            ->where(function ($query) use ($date, $postedAt, $invoice) {
                 $query->whereDate('transferred_at', '>', $date);
-                if ($postedAt !== null) {
-                    // A later posting can use the invoice's stock even with an earlier effective date.
-                    // Separate ID sequences cannot establish the order of same-second postings.
-                    $query->orWhere('created_at', '>=', $postedAt);
+                if ($postedAt !== null && $invoice->document_id !== null) {
+                    // The transfer records the last posted document, including same-second postings.
+                    // Legacy same-second receipts may have supplied an outgoing invoice.
+                    $outgoing = in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::INVENTORY_ADJUSTMENT], true);
+                    $query->orWhere(WarehouseService::postedAfter($postedAt, fn ($same) => $same
+                        ->where('last_document_id', '>=', $invoice->document_id)
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('last_document_id')
+                            ->when($outgoing, fn ($receipts) => $receipts->where('to_warehouse_id', '!=', $invoice->warehouse_id)))));
                 }
             })->exists();
     }

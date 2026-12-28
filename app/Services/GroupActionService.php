@@ -30,7 +30,7 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
-        return FiscalYearOperationLockService::transaction(null, function () {
+        return FiscalYearOperationLockService::transaction(null, function () use ($confirmInventoryAdjustments, $previewedTransferIds) {
             // Match status validation and inventory costing: date, then internal ID.
             $invoices = Invoice::where(function ($query) {
                 $query->where('status', InvoiceStatus::APPROVED_INACTIVE)
@@ -285,27 +285,22 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
-        $conflictingInvoices = $this->getConflictingInvoices($invoice);
-
-        // Reverse the approval order so later inventory movements are undone first.
-        $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
-                ['date', 'desc'],
-                ['id', 'desc'],
-            ])->values()->all();
-
-        DB::transaction(function () use ($invoice, $sortedInvoices) {
-            if (collect($sortedInvoices)->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
-                InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
+        FiscalYearOperationLockService::transaction((int) $invoice->fiscal_year_id, function () use ($invoice) {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            if ($invoice->isSentToMoadian()) {
+                throw ValidationException::withMessages(['invoice' => __('The status of invoices sent to Moadian cannot be changed here.')]);
             }
+            $conflictingInvoices = $this->getConflictingInvoices($invoice);
+
+            // Reverse the approval order so later inventory movements are undone first.
+            $sortedInvoices = collect($conflictingInvoices)->unique('id')
+                ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
+                    ['date', 'desc'],
+                    ['id', 'desc'],
+                ])->values()->all();
+
             $lockedInvoices = collect();
             foreach ($sortedInvoices as $candidate) {
-                // Match the status change's fiscal-year-before-invoice lock order for external references.
-                if (! $candidate->invoice_type->isVoid() && $candidate->external_reference_id !== null) {
-                    InvoiceService::lockExternalReferenceScope((int) $candidate->fiscal_year_id);
-                }
-
                 $conflictInvoice = Invoice::query()->lockForUpdate()->findOrFail($candidate->id);
                 if ($conflictInvoice->status->isApproved()) {
                     $lockedInvoices->push($conflictInvoice);
@@ -337,16 +332,12 @@ class GroupActionService
                 }
 
                 // Then unapprove the invoice itself
-                if ($conflictInvoice->is($invoice)) {
-                    $this->invoiceService->changeInvoiceStatus($conflictInvoice, 'unapproved');
-                } else {
-                    $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
-                }
+                $this->invoiceService->unapproveConflictDependent($conflictInvoice, $reversedInvoiceIds);
                 $conflictInvoice->status = InvoiceStatus::APPROVED_INACTIVE;
                 $conflictInvoice->save();
                 $reversedInvoiceIds[] = $conflictInvoice->id;
             }
-        }, 5);
+        }, externalReference: true, attempts: 5);
     }
 
     /**
@@ -422,7 +413,6 @@ class GroupActionService
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)
                 ->whereIn('itemable_id', $productIds)
             )
-            ->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
             ->get();
 
         if ($invoice->invoice_type->isBeginningInventory()) {

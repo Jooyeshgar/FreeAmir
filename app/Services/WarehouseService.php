@@ -143,7 +143,7 @@ class WarehouseService
         }, attempts: 5);
     }
 
-    // The fiscal-year row is locked by both callers.
+    // Both callers hold the fiscal-year inventory posting lock.
     private function nextPostingOrder(int $fiscalYearId): int
     {
         return (int) WarehouseTransfer::where('fiscal_year_id', $fiscalYearId)
@@ -162,25 +162,28 @@ class WarehouseService
 
                 return;
             }
-            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
-            $destination = $stocks->get($transfer->to_warehouse_id);
-            $quantity = (float) $transfer->quantity;
-
-            if ((float) $destination->quantity < $quantity) {
-                throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
-            }
-
             if (app(TransferConflictService::class)->direct($transfer)->isNotEmpty()) {
                 throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
             }
 
-            $source = $stocks->get($transfer->from_warehouse_id);
-            $source->increment('quantity', $quantity);
-            $destination->decrement('quantity', $quantity);
+            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
+            $destination = $stocks->get($transfer->to_warehouse_id);
+            $quantity = (float) $transfer->quantity;
+            // Reconstruct inconsistent warehouse balances without changing product valuation.
+            $rebuild = (float) $destination->quantity < $quantity
+                || round((float) $product->warehouseStocks()->sum('quantity'), 2) !== round((float) $product->quantity, 2);
+
+            if (! $rebuild) {
+                $stocks->get($transfer->from_warehouse_id)->increment('quantity', $quantity);
+                $destination->decrement('quantity', $quantity);
+            }
             if ($deactivate) {
                 $transfer->update(['is_active' => false]);
             } else {
                 $transfer->delete();
+            }
+            if ($rebuild) {
+                ProductService::recalculateQuantity($product, allowExistingTransferShortages: true, warehouseOnly: true);
             }
         }, attempts: 5);
     }
