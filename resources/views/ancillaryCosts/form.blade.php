@@ -201,7 +201,7 @@
 </div>
 
 <div class="mt-4 flex gap-2 justify-end">
-    <a href="{{ isset($invoice) && $invoice ? route('invoices.show', $invoice) : route('ancillary-costs.index') }}"
+    <a href="{{ isset($invoice) && $invoice ? route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) : route('ancillary-costs.index') }}"
         type="submit" class="btn btn-default rounded-md">
         {{ __('cancel') }}
     </a>

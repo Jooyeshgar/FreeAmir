@@ -600,10 +600,10 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'invoices.*', 'guard_name' => 'web']));
         $this->get(route('invoices.all', ['invoice_type' => 'inventory_adjustment']))
-            ->assertOk()->assertSee(route('invoices.show', $invoice));
+            ->assertOk()->assertSee(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->get(route('invoices.create', ['invoice_type' => 'inventory_adjustment']))
             ->assertRedirect(route('inventory_adjustment.create'));
-        $this->get(route('invoices.show', $invoice))->assertRedirect(route('inventory_adjustment.show', $draft));
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertRedirect(route('inventory_adjustment.show', $draft));
         $this->get(route('invoices.edit', $invoice))->assertRedirect(route('inventory_adjustment.edit', $draft));
         $this->get(route('inventory_adjustment.edit', $draft))
             ->assertOk()->assertViewIs('inventory-adjustments.form')
@@ -706,7 +706,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('products.show'));
         $this->withSession(['locale' => 'fa'])->get(route('products.show', $other))
             ->assertOk()
-            ->assertSee(route('invoices.show', $invoice))
+            ->assertSee(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertSee('>ورودی</th>', false)
             ->assertSee('>خروجی</th>', false)
             ->assertSee('class="badge badge-warning gap-2"', false)
@@ -750,7 +750,7 @@ class InventoryAdjustmentTest extends TestCase
         }
 
         $this->get(route('invoices.conflicts', $first->invoice))->assertOk()
-            ->assertSee(route('invoices.show', $second->invoice))->assertSee(route('invoices.show', $purchase));
+            ->assertSee(route('invoices.show', [$second->invoice->invoice_type->valueName(), $second->invoice]))->assertSee(route('invoices.show', [$purchase->invoice_type->valueName(), $purchase]));
         $this->post(route('invoices.group-action', $first->invoice))->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $first->invoice->refresh()->status);
         $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $second->invoice->refresh()->status);

@@ -3,7 +3,7 @@
         @csrf
         <div class="card-body">
             <h2 class="card-title">{{ __('Void') . ' ' . __('Invoice') . ' ' . $invoice->invoice_type->label() }} 
-                <a href="{{ route('invoices.show', $invoice) }}" class="link">{{ ' #' . formatDocumentNumber($invoice->number ?? $invoice->id) }}</a>
+                <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link">{{ ' #' . formatDocumentNumber($invoice->number ?? $invoice->id) }}</a>
             </h2>
 
             <x-show-message-bags />
@@ -28,7 +28,7 @@
                 </div>
 
                 <div class="card-actions justify-start sm:justify-end">
-                    <a href="{{ route('invoices.show', $invoice) }}"
+                    <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}"
                         class="btn btn-sm lg:btn-md btn-ghost">{{ __('Back') }}</a>
                     <button type="submit" class="btn btn-sm lg:btn-md btn-primary">{{ __('Void') }}</button>
                 </div>

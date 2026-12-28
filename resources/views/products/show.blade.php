@@ -187,7 +187,7 @@
                             ])>
                                 <td class="px-4 py-3">{{ formatDate($item->invoice->date) }}</td>
                                 <td class="px-4 py-3">
-                                    <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                    <a href="{{ route('invoices.show', [$item->invoice->invoice_type->valueName(), $item->invoice]) }}"
                                         class="link">{{ formatDocumentNumber($item->invoice->number) }}</a>
                                 </td>
                                 <td class="px-4 py-3">
@@ -209,7 +209,7 @@
 
                                 <td class="px-4 py-3 text-center">
                                     @if ($isInbound)
-                                        <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                        <a href="{{ route('invoices.show', [$item->invoice->invoice_type->valueName(), $item->invoice]) }}"
                                             class="badge badge-success gap-2 hover:badge-success hover:brightness-110 transition-all"
                                             title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
@@ -226,7 +226,7 @@
 
                                 <td class="px-4 py-3 text-center">
                                     @if ($isAdjustment)
-                                        <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                        <a href="{{ route('invoices.show', [$item->invoice->invoice_type->valueName(), $item->invoice]) }}"
                                             class="badge badge-warning gap-2"
                                             title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"
@@ -237,7 +237,7 @@
                                             {{ formatNumber($item->quantity) }}
                                         </a>
                                     @elseif (!$isInbound)
-                                        <a href="{{ route('invoices.show', $item->invoice_id) }}"
+                                        <a href="{{ route('invoices.show', [$item->invoice->invoice_type->valueName(), $item->invoice]) }}"
                                             class="badge badge-info gap-2 hover:badge-info hover:brightness-110 transition-all"
                                             title="{{ $movementTooltip }}">
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none"

@@ -210,10 +210,10 @@ class HomeServiceChartTest extends TestCase
         $this->assertFalse($data['sales']->contains('label', __('Invoice').' #'.$unapprovedInvoice->number));
         $this->assertSame('documentable', $data['accounting']->first()['typeKey']);
         $this->assertSame(__('Automatic document'), $data['accounting']->first()['type']);
-        $this->assertSame(route('invoices.show', $invoice), $data['accounting']->first()['typeHref']);
+        $this->assertSame(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]), $data['accounting']->first()['typeHref']);
         $this->assertTrue($data['accounting']->contains('typeKey', 'manual_document'));
         $this->assertSame('sell', $data['sales']->first()['typeKey']);
-        $this->assertSame(route('invoices.show', $invoice), $data['sales']->first()['href']);
+        $this->assertSame(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]), $data['sales']->first()['href']);
     }
 
     public function test_side_desk_shows_the_six_latest_eligible_records_for_a_sales_user(): void
@@ -228,7 +228,7 @@ class HomeServiceChartTest extends TestCase
         $document->update(['approved_at' => $document->date]);
 
         $this->signInWith(['ai.use', 'invoices.index']);
-        $invoiceLink = fn (Invoice $invoice) => 'href="'.route('invoices.show', $invoice).'"';
+        $invoiceLink = fn (Invoice $invoice) => 'href="'.route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]).'"';
         $response = $this->get(route('home'))->assertOk()
             ->assertSeeInOrder($invoices->reverse()->take(6)->map($invoiceLink)->all(), false)
             ->assertDontSee($invoiceLink($invoices[5]), false)

@@ -136,7 +136,7 @@
                                     $documentableRoute = match (true) {
                                         $document->documentable instanceof \App\Models\Invoice => [
                                             'name' => 'invoices.show',
-                                            'params' => $document->documentable,
+                                            'params' => [$document->documentable->invoice_type->valueName(), $document->documentable],
                                         ],
                                         $document->documentable instanceof \App\Models\InventoryAdjustment && auth()->user()->can('inventory_adjustment.*') => [
                                             'name' => 'inventory_adjustment.show',

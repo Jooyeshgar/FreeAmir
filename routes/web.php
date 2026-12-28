@@ -214,7 +214,8 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class)->except(['update', 'destroy']);
+    Route::resource('invoices', Controllers\InvoiceController::class)->except(['show', 'update', 'destroy']);
+    Route::get('invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'show'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.show');
     Route::match(['put', 'patch'], 'invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'update'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.update');
     Route::delete('invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'destroy'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.destroy');
     Route::patch('invoices/{invoice}/bookmark', [Controllers\InvoiceController::class, 'updateBookmark'])->name('invoices.bookmark');
