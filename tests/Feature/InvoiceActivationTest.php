@@ -70,6 +70,34 @@ class InvoiceActivationTest extends TestCase
         $this->customer = Customer::factory()->withGroup($group)->withSubject()->create(['fiscal_year_id' => $this->fiscalYearId]);
     }
 
+    public function test_delete_route_requires_matching_invoice_type_and_permission(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $sell = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+        $buy = $this->buy([$this->productItem($product, 1, 150)], false)['invoice'];
+
+        $this->delete("/invoices/sell/{$sell->id}")->assertForbidden();
+        $this->assertModelExists($sell);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.destroy'));
+        $this->delete("/invoices/{$sell->id}")->assertStatus(405);
+        $this->delete("/invoices/buy/{$sell->id}", ['confirm' => true])->assertNotFound();
+        $this->delete("/invoices/invalid/{$sell->id}")->assertNotFound();
+        $this->assertModelExists($sell);
+
+        $this->delete("/invoices/sell/{$sell->id}")
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'sell']));
+        $this->assertModelMissing($sell);
+
+        $this->user->revokePermissionTo('invoices.destroy');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->delete("/invoices/sell/{$buy->id}")->assertNotFound();
+        $this->assertModelExists($buy);
+        $this->delete("/invoices/buy/{$buy->id}")
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy']));
+        $this->assertModelMissing($buy);
+    }
+
     public function test_detail_actions_round_trip_accounting_and_inventory_buy(): void
     {
         $this->detailActionsRoundTripAccountingAndInventory(InvoiceType::BUY);
@@ -129,7 +157,7 @@ class InvoiceActivationTest extends TestCase
 
         $invoice = Invoice::query()->where('invoice_type', InvoiceType::SELL)->latest('id')->firstOrFail();
         $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertForbidden();
-        $this->delete(route('invoices.destroy', $invoice))->assertForbidden();
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))->assertForbidden();
     }
 
     public function test_moadian_edit_permission_rejects_failed_only_invoices_and_invoice_wildcards_but_allows_sent_void_invoices(): void
@@ -710,7 +738,7 @@ class InvoiceActivationTest extends TestCase
             $edit = route('invoices.edit', $invoice);
             $issue = route('invoices.change-status', [$invoice, 'ready_to_approve']);
             $reject = route('invoices.change-status', [$invoice, 'rejected']);
-            $delete = route('invoices.destroy', $invoice);
+            $delete = route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]);
             $detail = route('invoices.show', $invoice);
             $list = route('invoices.index', ['invoice_type' => 'sell']);
 

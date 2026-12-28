@@ -1116,7 +1116,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->user->givePermissionTo('inventory_adjustment.*');
         $this->put(route('invoices.update', $draft->invoice), [])->assertNotFound();
-        $this->delete(route('invoices.destroy', $draft->invoice))->assertNotFound();
+        $this->delete(route('invoices.destroy', [$draft->invoice->invoice_type->valueName(), $draft->invoice]))->assertNotFound();
         $this->get(route('invoices.print', $draft->invoice))->assertNotFound();
     }
 

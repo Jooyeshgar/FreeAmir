@@ -60,7 +60,7 @@
         </form>
         @if ($isBeginningInventory)
             @can('invoices.destroy')
-                <form id="delete-beginning-inventory-form" action="{{ route('invoices.destroy', $invoice) }}" method="POST">
+                <form id="delete-beginning-inventory-form" action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST">
                     @csrf
                     @method('DELETE')
                 </form>

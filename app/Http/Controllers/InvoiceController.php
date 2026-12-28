@@ -696,8 +696,9 @@ class InvoiceController extends Controller
         };
     }
 
-    public function destroy(Request $request, Invoice $invoice)
+    public function destroy(Request $request, string $invoice_type, Invoice $invoice)
     {
+        abort_unless($invoice->invoice_type->valueName() === $invoice_type, 404);
         abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
 
         if ($invoice->isSentToMoadian()) {

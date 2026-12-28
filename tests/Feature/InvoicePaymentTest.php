@@ -299,9 +299,9 @@ class InvoicePaymentTest extends TestCase
 
         $this->get(route('invoices.index', ['invoice_type' => 'sell']))
             ->assertOk()
-            ->assertSee('action="'.route('invoices.destroy', $invoice).'"', false)
-            ->assertDontSee('action="'.route('invoices.destroy', $invoice).'?confirm=1"', false);
-        $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
+            ->assertSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'"', false)
+            ->assertDontSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'?confirm=1"', false);
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))->assertSessionHas('warning');
         $this->assertModelExists($invoice);
         $this->assertModelExists($payment);
         $this->assertDatabaseHas('documents', ['id' => $documentId]);
@@ -765,6 +765,29 @@ class InvoicePaymentTest extends TestCase
         $this->assertNull(Document::withoutGlobalScopes()->find($documentId));
         $this->assertSame(0, Transaction::whereIn('id', $transactionIds)->count());
         $this->assertTrue($this->findInvoice($sell->id)->status->isApproved());
+    }
+
+    public function test_typed_delete_requires_confirmation_for_payments_and_documents(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $invoice = $this->approvedSell(1000, 2);
+        $payment = $this->recordPayment($invoice, ['amount' => 500, 'subject_id' => $this->cashSubjectId()]);
+        $invoiceDocumentId = $invoice->document_id;
+        $paymentDocumentId = $payment->document_id;
+        $url = route('invoices.destroy', ['sell', $invoice]);
+
+        $this->delete($url)->assertSessionHas('warning');
+        $this->assertModelExists($invoice);
+        $this->assertModelExists($payment);
+        $this->assertDatabaseHas('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseHas('documents', ['id' => $paymentDocumentId]);
+
+        $this->delete($url, ['confirm' => true])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'sell']));
+        $this->assertModelMissing($invoice);
+        $this->assertModelMissing($payment);
+        $this->assertDatabaseMissing('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseMissing('documents', ['id' => $paymentDocumentId]);
     }
 
     public function test_payments_are_deleted_when_their_invoice_is_deleted(): void
