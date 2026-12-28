@@ -215,7 +215,10 @@ class WarehouseController extends Controller
     public function transferConflicts(WarehouseTransfer $transfer, TransferConflictService $service): View
     {
         abort_unless($transfer->is_active, 404);
+        $transfer->load(['product', 'fromWarehouse', 'toWarehouse']);
         $entries = $service->ordered($transfer);
+        $transfers = $entries->whereInstanceOf(WarehouseTransfer::class);
+        (new Collection($transfers))->load(['product', 'fromWarehouse', 'toWarehouse']);
         $invoices = $entries->whereInstanceOf(Invoice::class);
         (new Collection($invoices))->load(['warehouse', 'inventoryAdjustment', 'moadianHistories']);
         [$adjustments, $ordinary] = $invoices->partition(fn ($invoice) => $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT);
@@ -223,7 +226,7 @@ class WarehouseController extends Controller
         return view('warehouses.transfer-conflicts', [
             'transfer' => $transfer,
             'snapshot' => $service->snapshot($transfer, $entries),
-            'transfers' => $entries->whereInstanceOf(WarehouseTransfer::class),
+            'transfers' => $transfers,
             'invoices' => $ordinary,
             'adjustments' => $adjustments,
             'costs' => $entries->whereInstanceOf(AncillaryCost::class),

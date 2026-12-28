@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class TransferConflictService
 {
-    public function direct(WarehouseTransfer $transfer, bool $lock = false): Collection
+    public function direct(WarehouseTransfer $transfer, bool $lock = false, array $seen = []): Collection
     {
         $at = WarehouseService::postedAt($transfer);
         $ids = [$transfer->from_warehouse_id, $transfer->to_warehouse_id];
@@ -28,18 +28,21 @@ class TransferConflictService
                 ->when($transfer->last_document_id !== null, fn ($q) => $q->where('id', '>', $transfer->last_document_id)));
 
         $transfers = WarehouseTransfer::where('is_active', true)->where('product_id', $transfer->product_id)
+            ->when($seen[WarehouseTransfer::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->where(fn ($q) => $q->whereIn('from_warehouse_id', $ids)->orWhereIn('to_warehouse_id', $ids))
             ->where(WarehouseService::postedAfter($at, fn ($same) => $same->whereRaw('COALESCE(posting_order, id) > ?', [$transfer->posting_order ?? $transfer->id])))
             ->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
-        $invoices = Invoice::where('status', InvoiceStatus::APPROVED)->where($warehouse)
+        $invoices = Invoice::with(['items', 'document'])->where('status', InvoiceStatus::APPROVED)->where($warehouse)
+            ->when($seen[Invoice::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)->where('itemable_id', $transfer->product_id))
             ->where(fn ($q) => $q->whereHas('document', fn ($doc) => $later($doc, 'created_at'))
                 ->orWhereHas('inventoryAdjustments', fn ($line) => $line
                     ->where('approved_at', $transfer->last_document_id === null ? '>=' : '>', $at)))
             ->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
-        $costs = AncillaryCost::where('status', InvoiceStatus::APPROVED)
+        $costs = AncillaryCost::with(['invoice', 'items', 'document'])->where('status', InvoiceStatus::APPROVED)
+            ->when($seen[AncillaryCost::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->whereHas('items', fn ($q) => $q->where('product_id', $transfer->product_id))
             ->whereHas('invoice', $warehouse)
             ->whereHas('document', fn ($doc) => $later($doc, 'updated_at'))
@@ -48,7 +51,7 @@ class TransferConflictService
         return $transfers->toBase()->concat($invoices)->concat($costs);
     }
 
-    private function dependents(Invoice|AncillaryCost $entry, bool $lock): Collection
+    private function dependents(Invoice|AncillaryCost $entry, bool $lock, array $seen = []): Collection
     {
         $invoice = $entry instanceof Invoice ? $entry : $entry->invoice;
         $products = $entry instanceof Invoice
@@ -57,7 +60,8 @@ class TransferConflictService
         $at = $entry->document?->created_at ?? $entry->created_at;
         $adjustment = $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT;
 
-        $invoices = Invoice::where('status', InvoiceStatus::APPROVED)->whereKeyNot($invoice->id)
+        $invoices = Invoice::with(['items', 'document'])->where('status', InvoiceStatus::APPROVED)->whereKeyNot($invoice->id)
+            ->when($seen[Invoice::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->whereHas('items', fn ($q) => $q->where('itemable_type', Product::class)->whereIn('itemable_id', $products))
             ->where(function ($q) use ($invoice, $adjustment, $at) {
                 $q->where('date', '>', $invoice->date)
@@ -69,7 +73,8 @@ class TransferConflictService
             })->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
             ->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
-        $costs = AncillaryCost::where('status', InvoiceStatus::APPROVED);
+        $costs = AncillaryCost::with(['invoice', 'items', 'document'])->where('status', InvoiceStatus::APPROVED)
+            ->when($seen[AncillaryCost::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids));
         if ($entry instanceof AncillaryCost) {
             $costs->where('date', '>', $entry->date)->whereHas('items', fn ($q) => $q->whereIn('product_id', $products));
         } else {
@@ -89,6 +94,7 @@ class TransferConflictService
         }
 
         return $result->concat(WarehouseTransfer::where('is_active', true)->whereIn('product_id', $products)
+            ->when($seen[WarehouseTransfer::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->when(! $adjustment && $invoice->warehouse_id, fn ($q) => $q->where(fn ($w) => $w
                 ->where('from_warehouse_id', $invoice->warehouse_id)->orWhere('to_warehouse_id', $invoice->warehouse_id)))
             ->where(WarehouseService::postedAfterDocument($at, $invoice->document_id ?? 0))
@@ -99,14 +105,18 @@ class TransferConflictService
     public function ordered(WarehouseTransfer $root, bool $lock = false): Collection
     {
         $seen = [];
+        $seenIds = [];
         $ordered = collect();
-        $visit = function ($entry) use (&$visit, &$seen, $ordered, $lock) {
+        $visit = function ($entry) use (&$visit, &$seen, &$seenIds, $ordered, $lock) {
             $key = $entry::class.':'.$entry->id;
             if (isset($seen[$key])) {
                 return;
             }
             $seen[$key] = true;
-            $children = $entry instanceof WarehouseTransfer ? $this->direct($entry, $lock) : $this->dependents($entry, $lock);
+            $seenIds[$entry::class][] = $entry->id;
+            $children = $entry instanceof WarehouseTransfer
+                ? $this->direct($entry, $lock, $seenIds)
+                : $this->dependents($entry, $lock, $seenIds);
             foreach ($children as $child) {
                 $visit($child);
             }
