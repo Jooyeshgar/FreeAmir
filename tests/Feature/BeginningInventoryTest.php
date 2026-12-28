@@ -365,7 +365,7 @@ class BeginningInventoryTest extends TestCase
     public function test_invoice_type_tampering_is_rejected_on_update(): void
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
-        $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), [
+        $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [
             'title' => 'Tampered',
             'date' => convertToJalali(now(), true),
             'invoice_type' => 'sell',
@@ -450,7 +450,7 @@ class BeginningInventoryTest extends TestCase
             ->assertDontSee(route('invoices.create', ['invoice_type' => 'beginning_inventory']), false)
             ->assertSee('<button type="button" class="btn btn-primary" disabled aria-disabled="true">', false);
 
-        $this->delete(route('invoices.destroy', $other))->assertRedirect();
+        $this->delete(route('invoices.destroy', [$other->invoice_type->valueName(), $other]))->assertRedirect();
 
         $this->get(route('invoices.index', ['invoice_type' => 'beginning_inventory']))
             ->assertOk()
@@ -648,7 +648,7 @@ class BeginningInventoryTest extends TestCase
         $this->assertSame(url('/invoices/beginning_inventory/'.$invoice->id), $url);
         $this->get($url)->assertOk()->assertViewIs('invoices.show.beginning_inventory');
         $this->get('/invoices/buy/'.$invoice->id)->assertNotFound();
-        $this->get('/invoices/'.$invoice->id)->assertStatus(405);
+        $this->get('/invoices/'.$invoice->id)->assertNotFound();
         $this->user->revokePermissionTo('invoices.show');
         $this->get($url)->assertForbidden();
     }
@@ -682,7 +682,7 @@ class BeginningInventoryTest extends TestCase
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, true);
 
-        $this->delete(route('invoices.destroy', $invoice))
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'beginning_inventory']));
 
         $this->assertDatabaseHas('invoices', ['id' => $invoice->id]);

@@ -291,7 +291,7 @@ class InvoicePaymentTest extends TestCase
             ]],
         ];
 
-        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
         $this->assertSame($original, $payment->fresh()->getRawOriginal());
@@ -299,9 +299,9 @@ class InvoicePaymentTest extends TestCase
 
         $this->get(route('invoices.index', ['invoice_type' => 'sell']))
             ->assertOk()
-            ->assertSee('action="'.route('invoices.destroy', $invoice).'"', false)
-            ->assertDontSee('action="'.route('invoices.destroy', $invoice).'?confirm=1"', false);
-        $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
+            ->assertSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'"', false)
+            ->assertDontSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'?confirm=1"', false);
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))->assertSessionHas('warning');
         $this->assertModelExists($invoice);
         $this->assertModelExists($payment);
         $this->assertDatabaseHas('documents', ['id' => $documentId]);
@@ -317,7 +317,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::PARTIALLY_PAID->value.'"', false);
 
-        $this->put(route('invoices.update', $invoice), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->fresh()->status);
         $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
         $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
@@ -368,7 +368,7 @@ class InvoicePaymentTest extends TestCase
                 'title' => 'Edited void invoice',
             ];
 
-            $this->put(route('invoices.update', $invoice), $voidEdit)
+            $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $voidEdit)
                 ->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))
                 ->assertSessionHasNoErrors();
             $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
@@ -376,7 +376,7 @@ class InvoicePaymentTest extends TestCase
             $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
             $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
 
-            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
+            $approvalResponse = $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
                 ->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
             if (! $invoice->fresh()->status->isApproved()) {
                 $approvalResponse->assertSessionHas('confirm_invoice_status_change', true);
@@ -765,6 +765,29 @@ class InvoicePaymentTest extends TestCase
         $this->assertNull(Document::withoutGlobalScopes()->find($documentId));
         $this->assertSame(0, Transaction::whereIn('id', $transactionIds)->count());
         $this->assertTrue($this->findInvoice($sell->id)->status->isApproved());
+    }
+
+    public function test_typed_delete_requires_confirmation_for_payments_and_documents(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $invoice = $this->approvedSell(1000, 2);
+        $payment = $this->recordPayment($invoice, ['amount' => 500, 'subject_id' => $this->cashSubjectId()]);
+        $invoiceDocumentId = $invoice->document_id;
+        $paymentDocumentId = $payment->document_id;
+        $url = route('invoices.destroy', ['sell', $invoice]);
+
+        $this->delete($url)->assertSessionHas('warning');
+        $this->assertModelExists($invoice);
+        $this->assertModelExists($payment);
+        $this->assertDatabaseHas('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseHas('documents', ['id' => $paymentDocumentId]);
+
+        $this->delete($url, ['confirm' => true])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'sell']));
+        $this->assertModelMissing($invoice);
+        $this->assertModelMissing($payment);
+        $this->assertDatabaseMissing('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseMissing('documents', ['id' => $paymentDocumentId]);
     }
 
     public function test_payments_are_deleted_when_their_invoice_is_deleted(): void
