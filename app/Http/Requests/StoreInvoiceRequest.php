@@ -60,6 +60,10 @@ class StoreInvoiceRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        if (! $this->routeInvoice() && ($invoiceType = $this->route('invoice_type'))) {
+            $this->merge(['invoice_type' => $invoiceType]);
+        }
+
         $isBeginningInventory = $this->effectiveInvoiceType() === InvoiceType::BEGINNING_INVENTORY->valueName();
 
         $this->submittedDate = $this->input('date');

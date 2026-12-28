@@ -472,7 +472,7 @@ class BeginningInventoryTest extends TestCase
         $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
         $invoiceCount = Invoice::count();
 
-        $this->post(route('invoices.store'), [
+        $this->post(route('invoices.store', ['invoice_type' => 'beginning_inventory']), [
             'title' => 'Duplicate opening',
             'date' => convertToJalali(now(), true),
             'invoice_type' => 'beginning_inventory',
