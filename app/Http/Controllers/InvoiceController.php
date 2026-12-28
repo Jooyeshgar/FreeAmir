@@ -62,11 +62,16 @@ class InvoiceController extends Controller
      */
     public function index(Request $request)
     {
-        if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
+        $invoiceType = InvoiceType::tryFromName($request->route('invoice_type'));
+
+        if ($invoiceType === null) {
+            return view('invoices.index');
+        }
+
+        if ($invoiceType === InvoiceType::INVENTORY_ADJUSTMENT) {
             return redirect()->route('inventory_adjustment.index', $request->only(['status', 'start_date', 'end_date']));
         }
 
-        $invoiceType = InvoiceType::tryFromName($request->invoice_type);
         $status = InvoiceStatus::tryFromName($request->status);
 
         $builder = Invoice::with(['customer', 'document', 'voidInvoice', 'fiscalYear', 'moadianHistories'])

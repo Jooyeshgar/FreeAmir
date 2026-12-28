@@ -1,7 +1,7 @@
 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
     @php
         $statusFilter = request('status');
-        $baseQuery = request()->except('page');
+        $baseQuery = ['invoice_type' => request()->route('invoice_type')] + request()->except('page');
         $statusTypes = [
             \App\Enums\InvoiceStatus::PENDING->value => 'info',
             \App\Enums\InvoiceStatus::APPROVED->value => 'success',

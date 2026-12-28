@@ -51,8 +51,8 @@ class InvoiceNumberSortingTest extends TestCase
         $middle = $this->invoice(InvoiceType::SELL, 3, '2026-06-10');
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
 
-        $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'))->assertRedirect('/invoices?invoice_type=sell');
+        $this->actingAs($this->user)->from('/invoices/sell')
+            ->post(route('invoices.sort-numbers'))->assertRedirect('/invoices/sell');
 
         $this->assertNumbers([$early, $middle, $late], [1, 2, 3]);
         app(InvoiceNumberService::class)->sort();

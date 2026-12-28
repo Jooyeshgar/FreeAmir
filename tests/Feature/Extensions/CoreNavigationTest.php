@@ -8,6 +8,7 @@ use App\Extensions\NavigationRegistry;
 use App\Models\User;
 use App\View\Components\Menu;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Permission;
@@ -114,8 +115,7 @@ class CoreNavigationTest extends TestCase
         $user = User::factory()->create();
         $user->givePermissionTo(Permission::findOrCreate('invoices.index', 'web'));
         $this->actingAs($user);
-        request()->setRouteResolver(static fn () => Route::getRoutes()->getByName('invoices.index'));
-        request()->query->replace(['invoice_type' => 'buy']);
+        request()->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices/buy')));
 
         $document = new \DOMDocument;
         $previousErrorHandling = libxml_use_internal_errors(true);
@@ -131,7 +131,7 @@ class CoreNavigationTest extends TestCase
         $activeLinks = $xpath->query('//a['.$activeClass.']');
 
         self::assertCount(1, $activeLinks);
-        self::assertStringContainsString('invoice_type=buy', $activeLinks->item(0)->getAttribute('href'));
+        self::assertStringContainsString('/invoices/buy', $activeLinks->item(0)->getAttribute('href'));
         self::assertCount(2, $xpath->query('//a['.$activeClass.']/ancestor::details/summary['.$activeClass.']'));
         self::assertCount(2, $xpath->query('//summary['.$activeClass.']'));
         self::assertCount(0, $xpath->query('//details['.$activeClass.']'));
@@ -202,8 +202,8 @@ class CoreNavigationTest extends TestCase
     public function test_invoice_menu_variants_use_exact_discriminator_parameters_for_active_state(): void
     {
         $request = request();
-        $request->setRouteResolver(static fn () => Route::getRoutes()->getByName('invoices.index'));
-        $request->query->replace(['invoice_type' => 'buy', 'service_buy' => '1', 'search' => 'tea', 'page' => 2]);
+        $request->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices/buy')));
+        $request->query->replace(['invoice_type' => 'sell', 'service_buy' => '1', 'search' => 'tea', 'page' => 2]);
         $menu = new Menu(app(NavigationRegistry::class), app(HostContext::class));
         $buy = new MenuItem('buy', 'Buy', 'invoices.index', routeParameters: ['invoice_type' => 'buy']);
         $buyService = new MenuItem('buy-service', 'Buy Service', 'invoices.index', routeParameters: ['invoice_type' => 'buy', 'service_buy' => '1']);
@@ -213,6 +213,11 @@ class CoreNavigationTest extends TestCase
 
         $request->query->remove('service_buy');
         self::assertTrue($menu->isActive($buy));
+        self::assertFalse($menu->isActive($buyService));
+
+        $request->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices')));
+        $request->query->replace(['invoice_type' => 'buy']);
+        self::assertFalse($menu->isActive($buy));
         self::assertFalse($menu->isActive($buyService));
     }
 

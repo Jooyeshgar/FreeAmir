@@ -96,6 +96,9 @@ class Menu extends Component
         // parameters. Match the same values, without allowing query overrides.
         $routeParameters = request()->route()?->parameters ?? [];
         $query = $routeParameters + request()->query();
+        if ($item->route === 'invoices.index' && ! isset($routeParameters['invoice_type'])) {
+            unset($query['invoice_type']);
+        }
         foreach ($parameters as $key => $expected) {
             if ($expected === null) {
                 if (array_key_exists($key, $query)) {

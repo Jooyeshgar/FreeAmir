@@ -120,4 +120,4 @@
     </table>
 </div>
 
-{{ $invoices->withQueryString()->links() }}
+{{ $invoices->appends(request()->except('invoice_type'))->links() }}

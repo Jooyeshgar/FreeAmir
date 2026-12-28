@@ -1,9 +1,8 @@
 <div class="flex w-full min-w-0 flex-col items-stretch gap-2 mb-2 lg:flex-row lg:items-start">
-    <form action="{{ route('invoices.index') }}" method="GET" class="min-w-0 flex-1">
+    <form action="{{ route('invoices.index', ['invoice_type' => $invoiceType]) }}" method="GET" class="min-w-0 flex-1">
         <div class="hidden">
-            <x-input name="invoice_type" value="{{ $invoiceType }}" />
-            @if ($showServiceBuy)
-                <x-input name="service_buy" value="{{ request('service_buy') }}" />
+            @if ($showServiceBuy && request()->boolean('service_buy'))
+                <x-input name="service_buy" value="1" />
             @endif
         </div>
         <div class="grid grid-cols-2 gap-2 md:grid-cols-3 lg:flex lg:flex-wrap">
@@ -55,6 +54,6 @@
         </div>
     </form>
     <div class="shrink-0 self-end">
-        <x-export-delivery-choice id="invoices-export-delivery" export="invoices_csv" :filters="request()->except('page')" />
+        <x-export-delivery-choice id="invoices-export-delivery" export="invoices_csv" :filters="['invoice_type' => $invoiceType] + request()->except('page')" />
     </div>
 </div>

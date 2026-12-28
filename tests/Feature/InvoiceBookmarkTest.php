@@ -41,6 +41,40 @@ class InvoiceBookmarkTest extends TestCase
         $this->customer = Customer::create(['name' => 'Bookmark customer', 'fiscal_year_id' => $this->fiscalYear->id]);
     }
 
+    public function test_typed_invoice_lists_share_the_index_permission(): void
+    {
+        $wildcardViewer = $this->viewer('invoices.*');
+        $nonViewer = $this->viewer('invoices.show');
+
+        foreach (['sell', 'buy', 'return_sell', 'return_buy', 'void', 'beginning_inventory'] as $type) {
+            $url = '/invoices/'.$type;
+            $this->assertSame(url($url), route('invoices.index', ['invoice_type' => $type]));
+            $this->actingAs($this->user)->get($url)->assertOk();
+            $this->actingAs($wildcardViewer)->get($url)->assertOk();
+            $this->actingAs($nonViewer)->get($url)->assertForbidden();
+        }
+    }
+
+    public function test_invoice_type_is_selected_only_from_the_path(): void
+    {
+        $sell = $this->invoice(InvoiceType::SELL);
+        $this->invoice(InvoiceType::BUY);
+
+        $this->actingAs($this->user)->get('/invoices')->assertOk()
+            ->assertSee(__('Please select invoice type to show invoices'));
+        $this->get('/invoices?invoice_type=sell')->assertOk()
+            ->assertSee(__('Please select invoice type to show invoices'));
+        $this->get('/invoices/sell?invoice_type=buy&status=unapproved')->assertOk()
+            ->assertViewHas('invoices', fn ($invoices) => $invoices->pluck('id')->all() === [$sell->id])
+            ->assertSee('action="'.url('/invoices/sell').'"', false)
+            ->assertSee('name="filters[invoice_type]" value="sell"', false)
+            ->assertDontSee('name="invoice_type"', false);
+        $this->get('/invoices/'.$sell->id)->assertOk()->assertViewHas('invoice');
+
+        $this->actingAs($this->viewer('invoices.all'))->get('/invoices/all')->assertOk()
+            ->assertViewHas('invoices', fn ($invoices) => $invoices->total() === 2);
+    }
+
     public function test_invoice_show_does_not_subtract_invoice_deductions_from_the_stored_total_again(): void
     {
         $invoice = $this->invoice();
@@ -266,7 +300,7 @@ class InvoiceBookmarkTest extends TestCase
         }
         $unbookmarked = $this->invoice();
         $this->actingAs($this->user)->get(route('invoices.index', ['invoice_type' => 'sell', 'bookmarked' => 1]))
-            ->assertOk()->assertSee('bookmarked=1&amp;page=2', false)
+            ->assertOk()->assertSee('/invoices/sell?bookmarked=1&amp;page=2', false)
             ->assertViewHas('invoices', fn ($invoices) => $invoices->total() === 26);
 
         $response = $this->get(route('invoices.export', ['invoice_type' => 'sell', 'bookmarked' => 1]));

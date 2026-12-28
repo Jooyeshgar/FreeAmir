@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\InvoiceType;
 use App\Http\Controllers;
 use Illuminate\Support\Facades\Route;
 
@@ -213,7 +214,9 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class);
+    Route::get('invoices/{invoice_type?}', [Controllers\InvoiceController::class, 'index'])
+        ->whereIn('invoice_type', InvoiceType::valueNames())->name('invoices.index');
+    Route::resource('invoices', Controllers\InvoiceController::class)->except('index');
     Route::patch('invoices/{invoice}/bookmark', [Controllers\InvoiceController::class, 'updateBookmark'])->name('invoices.bookmark');
     Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
     Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
@@ -330,10 +333,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
             Route::post('/seed-demo-data', [Controllers\ReportsController::class, 'seedDemoData'])->name('seed-demo-data');
             Route::post('/refresh-database', [Controllers\ReportsController::class, 'refreshDatabase'])->name('refresh-database');
         });
-    });
-
-    Route::group(['prefix' => 'invoices', 'as' => 'invoices.index'], function () {
-        Route::get('', [Controllers\InvoiceController::class, 'index']);
     });
 
     Route::prefix('customers/{customer}/comments')->as('comments.')->controller(Controllers\CommentController::class)->group(function () {

@@ -261,7 +261,7 @@ class HomeOnboardingTest extends TestCase
         $response->assertSee('data-empty-state-prerequisites', false);
         $response->assertSee('data-prerequisite-item="customer" data-prerequisite-done="0"', false);
         $response->assertSee('data-prerequisite-item="catalog" data-prerequisite-done="0"', false);
-        $response->assertSee('return_to=%2Finvoices%3Finvoice_type%3Dsell', false);
+        $response->assertSee('return_to=%2Finvoices%2Fsell', false);
 
         // Only missing prerequisites are shown after a customer is created.
         $customerGroup = CustomerGroup::factory()->create(['fiscal_year_id' => $this->fiscalYear->id]);
@@ -288,7 +288,7 @@ class HomeOnboardingTest extends TestCase
             ->assertSee(route('invoices.create', ['invoice_type' => 'sell']), false);
 
         // Verify safeReturnUrl rejects external, protocol-relative, and control-character bypass URLs.
-        $this->assertSame('/invoices?invoice_type=sell', OnboardingService::safeReturnUrl('/invoices?invoice_type=sell'));
+        $this->assertSame('/invoices/sell', OnboardingService::safeReturnUrl('/invoices/sell'));
         $this->assertNull(OnboardingService::safeReturnUrl('https://evil.example/phish'));
         $this->assertNull(OnboardingService::safeReturnUrl('//evil.example/phish'));
         $this->assertNull(OnboardingService::safeReturnUrl('/\\evil.example'));
@@ -323,9 +323,9 @@ class HomeOnboardingTest extends TestCase
                 'name' => 'Return Customer',
                 'group_id' => $customerGroup->id,
                 'type' => $customerType,
-                'return_to' => '/invoices?invoice_type=sell',
+                'return_to' => '/invoices/sell',
             ])
-            ->assertRedirect('/invoices?invoice_type=sell');
+            ->assertRedirect('/invoices/sell');
 
         $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', $cookie)
@@ -333,9 +333,9 @@ class HomeOnboardingTest extends TestCase
                 'code' => '1001',
                 'name' => 'Return Product',
                 'group' => $productGroup->id,
-                'return_to' => '/invoices?invoice_type=sell',
+                'return_to' => '/invoices/sell',
             ])
-            ->assertRedirect('/invoices?invoice_type=sell');
+            ->assertRedirect('/invoices/sell');
 
         $this->actingAs($this->user)
             ->withCookie('active-fiscal-year-id', $cookie)
