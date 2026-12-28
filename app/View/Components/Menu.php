@@ -95,10 +95,11 @@ class Menu extends Component
         // route() consumes path parameters before adding the remaining query
         // parameters. Match the same values, without allowing query overrides.
         $routeParameters = request()->route()?->parameters ?? [];
-        $query = $routeParameters + request()->query();
-        if ($item->route === 'invoices.index' && ! isset($routeParameters['invoice_type'])) {
-            unset($query['invoice_type']);
+        $query = request()->query();
+        if ($item->route === 'invoices.index') {
+            unset($query['invoice_type'], $query['service_buy']);
         }
+        $query = $routeParameters + $query;
         foreach ($parameters as $key => $expected) {
             if ($expected === null) {
                 if (array_key_exists($key, $query)) {

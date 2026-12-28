@@ -63,6 +63,9 @@ class InvoiceController extends Controller
     public function index(Request $request)
     {
         $invoiceType = InvoiceType::tryFromName($request->route('invoice_type'));
+        $isServiceBuy = $request->route('service_buy') === 'service_buy';
+
+        abort_if($isServiceBuy && ! in_array($invoiceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true), 404);
 
         if ($invoiceType === null) {
             return view('invoices.index');
@@ -91,7 +94,6 @@ class InvoiceController extends Controller
 
         app(InvoiceExtensionRegistry::class)->extendQuery($builder, $request);
 
-        $isServiceBuy = $this->isServiceBuyFilterActive($request, $invoiceType);
         $this->applyInvoiceFilters($builder, $request, $invoiceType, $isServiceBuy);
 
         $statsBuilder = $builder->clone();
@@ -148,11 +150,6 @@ class InvoiceController extends Controller
     public function export(Request $request, ReportExportService $reportExportService): StreamedResponse
     {
         return $reportExportService->downloadResponse('invoices_csv', $request->all());
-    }
-
-    private function isServiceBuyFilterActive(Request $request, ?InvoiceType $invoiceType): bool
-    {
-        return in_array($invoiceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true) && $request->boolean('service_buy');
     }
 
     private function applyInvoiceFilters(Builder $builder, Request $request, ?InvoiceType $invoiceType, bool $isServiceBuy, bool $splitBuyByItemType = true): void
@@ -349,7 +346,7 @@ class InvoiceController extends Controller
 
         $redirect = $result['invoice']->invoice_type->isBeginningInventory()
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
-            : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
+            : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? 'service_buy' : null]);
 
         if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
             return redirect($returnTo)->with($msgType, $msg);
@@ -659,7 +656,7 @@ class InvoiceController extends Controller
 
         $redirect = $result['invoice']->invoice_type->isBeginningInventory()
             ? redirect()->route('invoices.index', ['invoice_type' => 'beginning_inventory'])
-            : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? '1' : null]);
+            : redirect()->route('invoices.index', ['invoice_type' => $result['invoice']->invoice_type->valueName(), 'service_buy' => $isServiceBuy ? 'service_buy' : null]);
 
         if ($returnTo = OnboardingService::safeReturnUrl($request->input('return_to'))) {
             return redirect($returnTo)->with($msgType, $msg);

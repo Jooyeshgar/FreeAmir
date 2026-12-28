@@ -58,7 +58,7 @@
 @endphp
 
 <div class="sticky bottom-0 z-20 flex justify-between gap-2 rounded-b-2xl border-t border-base-300 bg-base-100 px-4 py-3 max-sm:items-start max-sm:[direction:rtl] sm:flex-wrap sm:items-center sm:px-5 lg:px-6" data-invoice-actions>
-    <a href="{{ route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName(), 'service_buy' => $isServiceBuy || $isReturnServiceBuy]) }}" class="btn btn-sm lg:btn-md btn-ghost gap-2 max-sm:btn-square max-sm:shrink-0">
+    <a href="{{ route('invoices.index', ['invoice_type' => $invoice->invoice_type->valueName(), 'service_buy' => ($isServiceBuy || $isReturnServiceBuy) ? 'service_buy' : null]) }}" class="btn btn-sm lg:btn-md btn-ghost gap-2 max-sm:btn-square max-sm:shrink-0">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 ltr:rotate-180 lg:h-5 lg:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m0 0-6-6m6 6-6 6" />
         </svg>

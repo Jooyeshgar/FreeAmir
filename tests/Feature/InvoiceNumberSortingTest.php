@@ -323,7 +323,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
         $this->post(route('invoices.store'), $payload + ['confirm_number_order' => $token])
-            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => 'service_buy']))
             ->assertSessionHasNoErrors();
 
         $invoice = Invoice::where('number', 10)->firstOrFail();
@@ -387,7 +387,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
         $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => $token])
-            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => 'service_buy']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);
         $this->assertEquals(3, $invoice->items()->sole()->quantity);

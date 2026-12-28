@@ -154,7 +154,6 @@ class ReportEmailTest extends TestCase
         $html = view('invoices.index.partials.search-form', [
             'invoiceType' => 'sell',
             'isSellWorkflow' => true,
-            'showServiceBuy' => false,
             'showMoadian' => false,
             'showVoided' => false,
         ])->render();

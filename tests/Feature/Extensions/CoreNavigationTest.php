@@ -41,8 +41,8 @@ class CoreNavigationTest extends TestCase
         $variants = array_values(array_filter($nodes, static fn (MenuItem $item): bool => $item->route === 'invoices.index'));
         self::assertSame([
             ['invoice_type' => 'sell'], ['invoice_type' => 'return_sell'], ['invoice_type' => 'void'],
-            ['invoice_type' => 'buy'], ['invoice_type' => 'buy', 'service_buy' => '1'],
-            ['invoice_type' => 'return_buy'], ['invoice_type' => 'return_buy', 'service_buy' => '1'],
+            ['invoice_type' => 'buy'], ['invoice_type' => 'buy', 'service_buy' => 'service_buy'],
+            ['invoice_type' => 'return_buy'], ['invoice_type' => 'return_buy', 'service_buy' => 'service_buy'],
             ['invoice_type' => 'beginning_inventory'],
         ], array_map(static fn (MenuItem $item): array => $item->routeParameters, $variants));
 
@@ -202,16 +202,17 @@ class CoreNavigationTest extends TestCase
     public function test_invoice_menu_variants_use_exact_discriminator_parameters_for_active_state(): void
     {
         $request = request();
-        $request->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices/buy')));
-        $request->query->replace(['invoice_type' => 'sell', 'service_buy' => '1', 'search' => 'tea', 'page' => 2]);
+        $request->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices/buy/service_buy')));
+        $request->query->replace(['invoice_type' => 'sell', 'search' => 'tea', 'page' => 2]);
         $menu = new Menu(app(NavigationRegistry::class), app(HostContext::class));
         $buy = new MenuItem('buy', 'Buy', 'invoices.index', routeParameters: ['invoice_type' => 'buy']);
-        $buyService = new MenuItem('buy-service', 'Buy Service', 'invoices.index', routeParameters: ['invoice_type' => 'buy', 'service_buy' => '1']);
+        $buyService = new MenuItem('buy-service', 'Buy Service', 'invoices.index', routeParameters: ['invoice_type' => 'buy', 'service_buy' => 'service_buy']);
 
         self::assertFalse($menu->isActive($buy));
         self::assertTrue($menu->isActive($buyService));
 
-        $request->query->remove('service_buy');
+        $request->setRouteResolver(static fn () => Route::getRoutes()->match(Request::create('/invoices/buy')));
+        $request->query->set('service_buy', '1');
         self::assertTrue($menu->isActive($buy));
         self::assertFalse($menu->isActive($buyService));
 

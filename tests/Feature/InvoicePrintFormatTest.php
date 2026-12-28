@@ -333,7 +333,7 @@ class InvoicePrintFormatTest extends TestCase
         $purchase = $this->buy([$this->productItem($this->createProduct(), 2, 100)])['invoice']->fresh();
 
         $this->get(route('invoices.show', $purchase))->assertOk()
-            ->assertSee(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => false]));
+            ->assertSee(route('invoices.index', ['invoice_type' => 'buy']));
     }
 
     public function test_settlement_is_the_primary_action_once_nothing_is_left_to_send(): void

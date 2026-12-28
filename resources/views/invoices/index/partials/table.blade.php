@@ -218,10 +218,7 @@
             ->filter(fn ($v) => $v !== null && $v !== '' && $v !== 'all')
             ->isNotEmpty();
 
-        $resetParams = ['invoice_type' => $invoiceType];
-        if (in_array($invoiceType, ['buy', 'return_buy']) && request()->has('service_buy')) {
-            $resetParams['service_buy'] = request('service_buy');
-        }
+        $resetParams = ['invoice_type' => $invoiceType, 'service_buy' => request()->route('service_buy')];
 
         $isFiscalYearClosed = \App\Models\FiscalYear::find(getActiveFiscalYear())?->isClosed() ?? false;
 
@@ -239,7 +236,7 @@
             }
 
             $catalogActions = [];
-            $isServiceOnlyBuy = $invoiceType === 'buy' && request()->boolean('service_buy');
+            $isServiceOnlyBuy = $invoiceType === 'buy' && $service_buy;
             if (! $isServiceOnlyBuy && ($user?->can('products.create') || $user?->can('products.*'))) {
                 $catalogActions[] = [
                     'label' => __('Add product'),
@@ -295,12 +292,9 @@
 
 @if (request('status') !== null)
     @php
-        $backParams = ['invoice_type' => $invoiceType];
+        $backParams = ['invoice_type' => $invoiceType, 'service_buy' => request()->route('service_buy')];
         if (request()->boolean('bookmarked')) {
             $backParams['bookmarked'] = 1;
-        }
-        if (in_array($invoiceType, ['buy', 'return_buy'])) {
-            $backParams['service_buy'] = request('service_buy');
         }
     @endphp
     <div class="px-4 py-2 text-left">
@@ -308,4 +302,4 @@
     </div>
 @endif
 
-{{ $invoices->appends(request()->except('invoice_type'))->links() }}
+{{ $invoices->appends(request()->except(['invoice_type', 'service_buy']))->links() }}
