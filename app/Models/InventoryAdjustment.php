@@ -42,7 +42,7 @@ class InventoryAdjustment extends Model
 
     public function productAverageAfterLoss(): float
     {
-        $quantityBefore = (float) $this->invoice->items()->where('itemable_id', $this->product_id)->where('itemable_type', Product::class)->value('quantity_at');
+        $quantityBefore = (float) $this->invoice->items->where('itemable_id', $this->product_id)->where('itemable_type', Product::class)->first()?->quantity_at;
         $remainingQuantity = $quantityBefore - (float) $this->quantity;
         $valueBefore = $quantityBefore * (float) $this->product_cost_before;
         if ($this->manual_unit_cost !== null) {

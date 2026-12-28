@@ -7,6 +7,8 @@ use App\Enums\InvoiceType;
 use App\Models\AncillaryCost;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Models\WarehouseProductStock;
+use App\Models\WarehouseTransfer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
@@ -16,13 +18,15 @@ use Illuminate\Validation\ValidationException;
 
 class GroupActionService
 {
+    private const MAX_TRANSFER_BACKTRACKS = 32;
+
     public function __construct(
         private readonly InvoiceService $invoiceService,
         private readonly AncillaryCostService $ancillaryCostService,
         private readonly PaymentService $paymentService
     ) {}
 
-    public function approveInactiveInvoices(bool $confirmInventoryAdjustments = false): void
+    public function approveInactiveInvoices(bool $confirmInventoryAdjustments = false, ?string $previewedTransferIds = null): Collection
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
 
@@ -36,51 +40,228 @@ class GroupActionService
             InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::APPROVED);
         }
 
-        DB::transaction(function () use ($invoices, $confirmInventoryAdjustments) {
-            foreach ($invoices as $invoice) {
-                if ($invoice->status === InvoiceStatus::APPROVED_INACTIVE) {
-                    $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
+        return DB::transaction(function () use ($invoices, $confirmInventoryAdjustments, $previewedTransferIds) {
+            $transfers = auth()->user()?->canAny(['warehouses.transfer-activate', 'warehouses.*'])
+                ? WarehouseService::transfersAwaitingActivation()->get()->toBase() : collect();
+            if ($previewedTransferIds !== null && $previewedTransferIds !== $transfers->implode('id', ',')) {
+                throw ValidationException::withMessages(['transfers' => __('Inactive warehouse transfers have changed. Review the list again before approving.')]);
+            }
 
-                    if ($decision->hasErrors()) {
+            $warehouse = app(WarehouseService::class);
+            $failedStates = [];
+            $backtracks = 0;
+            $remaining = $this->restoreInvoices($invoices, 0, $transfers, $warehouse, $confirmInventoryAdjustments, $failedStates, $backtracks);
+            if ($remaining instanceof ValidationException) {
+                throw $remaining;
+            }
 
-                        $conflicts = $decision->toText();
+            $this->activateAvailableTransfers($remaining, $warehouse);
 
-                        throw ValidationException::withMessages([
-                            'invoice' => [__('Invoice #:number cannot be approved because it has conflicts with: :conflicts', ['number' => $invoice->number, 'conflicts' => $conflicts])],
-                        ]);
+            return $remaining;
+        });
+    }
+
+    private function restoreInvoices(Collection $invoices, int $offset, Collection $transfers, WarehouseService $warehouse, bool $confirmInventoryAdjustments, array &$failedStates, int &$backtracks): Collection|ValidationException
+    {
+        for (; $offset < $invoices->count(); $offset++) {
+            // Previous attempts may have refreshed the model before their savepoint rolled back.
+            $invoice = $invoices[$offset]->fresh();
+            if ($invoice->status->isApprovedInactive()) {
+                $failure = $this->tryApproveInvoice($invoice, $confirmInventoryAdjustments);
+                if ($failure !== null) {
+                    $state = $offset.':'.$transfers->implode('id', ',');
+                    if (isset($failedStates[$state])) {
+                        return $failedStates[$state];
                     }
 
-                    $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmInventoryAdjustment: $confirmInventoryAdjustments);
-                }
-
-                // Restore costs before any legacy payments awaiting restoration.
-                foreach ($invoice->ancillaryCosts()->where('status', InvoiceStatus::APPROVED_INACTIVE)->get() as $ancillaryCost) {
-                    $validation = $this->ancillaryCostService->getChangeStatusValidation($ancillaryCost);
-
-                    if (! $validation['allowed']) {
-                        $reason = $validation['reason'] ?? __('unknown reason');
-                        throw ValidationException::withMessages([
-                            'ancillary_cost' => [__('Invoice #:invoice_number: Ancillary Cost #:id cannot be approved due to: :reason', ['invoice_number' => $invoice->number, 'id' => $ancillaryCost->id, 'reason' => $reason])],
-                        ]);
+                    $suppliers = $this->supplyingTransfers($transfers, $invoice);
+                    if (! $this->canCoverOutgoingInvoice($invoice, $suppliers)) {
+                        return $failedStates[$state] = $failure;
                     }
 
-                    $this->ancillaryCostService->changeAncillaryCostStatus($ancillaryCost, 'approve');
-                }
+                    foreach ($suppliers as $key => $transfer) {
+                        if ($backtracks >= self::MAX_TRANSFER_BACKTRACKS) {
+                            throw ValidationException::withMessages(['transfers' => __('Too many alternative warehouse transfer combinations. Activate the required transfers individually and try again.')]);
+                        }
+                        $result = null;
+                        try {
+                            $remaining = DB::transaction(function () use ($transfer, $transfers, $key, $warehouse, $invoices, $offset, $confirmInventoryAdjustments, &$failedStates, &$backtracks, &$result) {
+                                if (! $this->tryActivateTransfer($transfer, $warehouse)) {
+                                    return null;
+                                }
 
-                foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->whereNotNull('invoice_unapproved_at')->get() as $payment) {
-                    $decision = $this->paymentService->createPaymentDocument(auth()->user(), $payment->fresh('invoice'));
-                    if ($decision->hasErrors()) {
-                        throw ValidationException::withMessages([
-                            'payment' => $decision->messages->map(fn ($message) => __('Invoice #:invoice_number: Payment #:id cannot be restored due to: :reason', [
-                                'invoice_number' => $invoice->number,
-                                'id' => $payment->id,
-                                'reason' => $message->text,
-                            ]))->all(),
-                        ]);
+                                // Keep this choice only if all remaining invoices can post.
+                                $result = $this->restoreInvoices($invoices, $offset, $transfers->except($key), $warehouse, $confirmInventoryAdjustments, $failedStates, $backtracks);
+                                if ($result instanceof ValidationException) {
+                                    throw $result;
+                                }
+
+                                return $result;
+                            });
+                        } catch (ValidationException $exception) {
+                            if ($exception !== $result) {
+                                throw $exception;
+                            }
+
+                            $failure = $exception;
+                            $backtracks++;
+
+                            continue;
+                        }
+
+                        if ($remaining !== null) {
+                            return $remaining;
+                        }
                     }
+
+                    return $failedStates[$state] = $failure;
                 }
             }
-        });
+
+            $this->restoreInvoiceRelations($invoice);
+        }
+
+        return $transfers;
+    }
+
+    private function tryApproveInvoice(Invoice $invoice, bool $confirmInventoryAdjustments): ?ValidationException
+    {
+        $decision = $this->invoiceService->getChangeStatusDecision($invoice, 'approved');
+        if ($decision->hasErrors()) {
+            return ValidationException::withMessages([
+                'invoice' => [__('Invoice #:number cannot be approved because it has conflicts with: :conflicts', ['number' => $invoice->number, 'conflicts' => $decision->toText()])],
+            ]);
+        }
+
+        try {
+            $this->invoiceService->changeInvoiceStatus($invoice, 'approved', confirmInventoryAdjustment: $confirmInventoryAdjustments);
+        } catch (ValidationException $exception) {
+            // These postings roll back on a stock shortage, allowing a retry after a supplying transfer.
+            if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY, InvoiceType::INVENTORY_ADJUSTMENT], true)
+                || $exception->errors() !== ['quantity' => [__('The source warehouse does not have enough stock.')]]) {
+                throw $exception;
+            }
+
+            return $exception;
+        }
+
+        return null;
+    }
+
+    private function restoreInvoiceRelations(Invoice $invoice): void
+    {
+        // Restore costs before any legacy payments awaiting restoration.
+        foreach ($invoice->ancillaryCosts()->where('status', InvoiceStatus::APPROVED_INACTIVE)->orderBy('date')->orderBy('id')->get() as $ancillaryCost) {
+            $validation = $this->ancillaryCostService->getChangeStatusValidation($ancillaryCost);
+
+            if (! $validation['allowed']) {
+                $reason = $validation['reason'] ?? __('unknown reason');
+                throw ValidationException::withMessages([
+                    'ancillary_cost' => [__('Invoice #:invoice_number: Ancillary Cost #:id cannot be approved due to: :reason', ['invoice_number' => $invoice->number, 'id' => $ancillaryCost->id, 'reason' => $reason])],
+                ]);
+            }
+
+            $this->ancillaryCostService->changeAncillaryCostStatus($ancillaryCost, 'approve');
+        }
+
+        foreach ($invoice->payments()->whereNull('document_id')->whereNull('cheque_id')->whereNotNull('invoice_unapproved_at')->get() as $payment) {
+            $decision = $this->paymentService->createPaymentDocument(auth()->user(), $payment->fresh('invoice'));
+            if ($decision->hasErrors()) {
+                throw ValidationException::withMessages([
+                    'payment' => $decision->messages->map(fn ($message) => __('Invoice #:invoice_number: Payment #:id cannot be restored due to: :reason', [
+                        'invoice_number' => $invoice->number,
+                        'id' => $payment->id,
+                        'reason' => $message->text,
+                    ]))->all(),
+                ]);
+            }
+        }
+    }
+
+    /** Even if every eligible receipt could activate, an outgoing invoice needs enough stock. */
+    private function canCoverOutgoingInvoice(Invoice $invoice, Collection $suppliers): bool
+    {
+        if (! in_array($invoice->invoice_type, [InvoiceType::SELL, InvoiceType::RETURN_BUY], true)) {
+            return true;
+        }
+
+        $items = $invoice->items->where('itemable_type', Product::class)->groupBy('itemable_id');
+        $products = Product::whereIn('id', $items->keys())->get()->keyBy('id');
+        $stocks = WarehouseProductStock::whereIn('product_id', $items->keys())
+            ->where('warehouse_id', $invoice->warehouse_id)->pluck('quantity', 'product_id');
+
+        foreach ($items as $productId => $lines) {
+            if ($products->get($productId)?->oversell) {
+                continue;
+            }
+
+            $receipts = $suppliers->where('product_id', $productId)
+                ->where('to_warehouse_id', $invoice->warehouse_id)->sum('quantity');
+            if (round((float) $stocks->get($productId, 0) + $receipts, 2) < round($lines->sum('quantity'), 2)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Trace potential supply chains backwards, retaining the original activation order. */
+    private function supplyingTransfers(Collection $transfers, Invoice $invoice): Collection
+    {
+        $needed = [];
+        foreach ($invoice->items->where('itemable_type', Product::class) as $item) {
+            $needed[$item->itemable_id][$invoice->warehouse_id] = true;
+        }
+
+        $eligible = $transfers->filter(fn ($transfer) => $transfer->transferred_at->lte($invoice->date));
+        do {
+            $changed = false;
+            foreach ($eligible as $transfer) {
+                $product = $transfer->product_id;
+                if (isset($needed[$product][$transfer->to_warehouse_id]) && ! isset($needed[$product][$transfer->from_warehouse_id])) {
+                    $needed[$product][$transfer->from_warehouse_id] = true;
+                    $changed = true;
+                }
+            }
+        } while ($changed);
+
+        return $eligible->filter(fn ($transfer) => isset($needed[$transfer->product_id][$transfer->to_warehouse_id]));
+    }
+
+    private function activateAvailableTransfers(Collection $transfers, WarehouseService $warehouse): void
+    {
+        do {
+            $activated = false;
+            foreach ($transfers as $key => $transfer) {
+                if ($this->tryActivateTransfer($transfer, $warehouse)) {
+                    $transfers->forget($key);
+                    $activated = true;
+
+                    break;
+                }
+            }
+        } while ($activated);
+    }
+
+    private function tryActivateTransfer(WarehouseTransfer $transfer, WarehouseService $warehouse): bool
+    {
+        $available = WarehouseProductStock::where('product_id', $transfer->product_id)
+            ->where('warehouse_id', $transfer->from_warehouse_id)->value('quantity') ?? 0;
+        if ((float) $available < (float) $transfer->quantity) {
+            return false;
+        }
+
+        try {
+            $warehouse->activateTransfer($transfer);
+        } catch (ValidationException $exception) {
+            if (! isset($exception->errors()['quantity'])) {
+                throw $exception;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
