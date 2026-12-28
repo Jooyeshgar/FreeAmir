@@ -51,7 +51,7 @@
                                         </td>
                                         <td>
                                             @if ($item->invoice && auth()->user()->can('invoices.show'))
-                                                <a class="link link-primary" href="{{ route('invoices.show', $item->invoice) }}">
+                                                <a class="link link-primary" href="{{ route('invoices.show', [$item->invoice->invoice_type->valueName(), $item->invoice]) }}">
                                                     {{ $item->invoice->invoice_type->label() }} #{{ localizeNumber($item->invoice->number ?? $item->invoice->id) }}
                                                 </a>
                                             @else

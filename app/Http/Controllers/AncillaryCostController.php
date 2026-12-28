@@ -93,7 +93,7 @@ class AncillaryCostController extends Controller
 
         if ($invoice) {
             return redirect()
-                ->route('invoices.show', $invoice)
+                ->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])
                 ->with($msgType, $msg);
         }
 
@@ -162,7 +162,7 @@ class AncillaryCostController extends Controller
 
         if ($invoice) {
             return redirect()
-                ->route('invoices.show', $invoice)
+                ->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])
                 ->with($msgType, $msg);
         }
 
@@ -201,7 +201,7 @@ class AncillaryCostController extends Controller
 
         if ($invoice) {
             return redirect()
-                ->route('invoices.show', $invoice)
+                ->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])
                 ->with('success', __('Ancillary Cost deleted successfully.'));
         }
 

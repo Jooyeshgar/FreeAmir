@@ -267,10 +267,10 @@ class InvoicePaymentTest extends TestCase
         $secondPayment = $this->recordPayment($invoice, ['amount' => 20, 'subject_id' => $subject]);
         $documentId = $payment->document_id;
         $original = $payment->getRawOriginal();
-        $show = route('invoices.show', $invoice);
+        $show = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->post(route('invoices.change-status', [$invoice, 'unapproved']))->assertSessionHas('success');
-        $this->get(route('invoices.edit', $invoice))->assertOk();
+        $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
 
         $payload = [
             'title' => 'Edited sale',
@@ -291,7 +291,7 @@ class InvoicePaymentTest extends TestCase
             ]],
         ];
 
-        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->assertEqualsWithDelta(15, $invoice->fresh()->amount, 0.001);
         $this->assertSame($original, $payment->fresh()->getRawOriginal());
@@ -299,9 +299,9 @@ class InvoicePaymentTest extends TestCase
 
         $this->get(route('invoices.index', ['invoice_type' => 'sell']))
             ->assertOk()
-            ->assertSee('action="'.route('invoices.destroy', $invoice).'"', false)
-            ->assertDontSee('action="'.route('invoices.destroy', $invoice).'?confirm=1"', false);
-        $this->delete(route('invoices.destroy', $invoice))->assertSessionHas('warning');
+            ->assertSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'"', false)
+            ->assertDontSee('action="'.route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]).'?confirm=1"', false);
+        $this->delete(route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]))->assertSessionHas('warning');
         $this->assertModelExists($invoice);
         $this->assertModelExists($payment);
         $this->assertDatabaseHas('documents', ['id' => $documentId]);
@@ -317,7 +317,7 @@ class InvoicePaymentTest extends TestCase
         $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
         $this->get($show)->assertOk()->assertSee('data-payment-status="'.InvoicePaymentStatus::PARTIALLY_PAID->value.'"', false);
 
-        $this->put(route('invoices.update', $invoice), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [...$payload, 'approve' => 1])->assertSessionHasNoErrors();
         $this->assertSame(InvoiceStatus::READY_TO_APPROVE, $invoice->fresh()->status);
         $this->post(route('invoices.change-status', [$invoice, 'approved']))->assertSessionHas('success');
         $this->assertSettlementStatus($invoice->fresh(), InvoicePaymentStatus::PARTIALLY_PAID);
@@ -356,7 +356,7 @@ class InvoicePaymentTest extends TestCase
             $this->user->givePermissionTo(Permission::findOrCreate('invoices.approve'));
         }
 
-        $editResponse = $this->get(route('invoices.edit', $invoice))->assertOk();
+        $editResponse = $this->get(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
         if ($type === InvoiceType::VOID) {
             $editResponse->assertSee('name="approve"', false);
 
@@ -368,16 +368,16 @@ class InvoicePaymentTest extends TestCase
                 'title' => 'Edited void invoice',
             ];
 
-            $this->put(route('invoices.update', $invoice), $voidEdit)
-                ->assertRedirect(route('invoices.show', $invoice))
+            $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $voidEdit)
+                ->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))
                 ->assertSessionHasNoErrors();
             $this->assertSame(InvoiceStatus::UNAPPROVED, $invoice->fresh()->status);
             $this->assertEqualsWithDelta($voidAmount, (float) $invoice->fresh()->amount, 0.001);
             $this->assertSame(PaymentStatus::APPROVED, $payment->fresh()->status);
             $this->assertSame($paymentDocumentId, $payment->fresh()->document_id);
 
-            $approvalResponse = $this->put(route('invoices.update', $invoice), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
-                ->assertRedirect(route('invoices.show', $invoice));
+            $approvalResponse = $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [...$voidEdit, 'title' => 'Approved void invoice', 'approve' => '1'])
+                ->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
             if (! $invoice->fresh()->status->isApproved()) {
                 $approvalResponse->assertSessionHas('confirm_invoice_status_change', true);
                 $this->post(route('invoices.change-status', [$invoice, 'approved']), ['confirm' => true])
@@ -423,12 +423,12 @@ class InvoicePaymentTest extends TestCase
 
             $this->assertSame(InvoiceStatus::APPROVED, $invoice->fresh()->status);
             $icon = 'data-payment-status="'.$status.'"';
-            $this->get(route('invoices.show', $invoice))->assertOk()
+            $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
                 ->assertSee($icon, false)
                 ->assertSee('aria-label="'.e($labels[$status]).'"', false);
 
             $orders = $this->get(route('customers.show', $this->customer))->assertOk();
-            $invoiceLink = preg_quote('href="'.route('invoices.show', $invoice).'"', '~');
+            $invoiceLink = preg_quote('href="'.route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]).'"', '~');
             $this->assertMatchesRegularExpression(
                 '~'.$invoiceLink.'(?:(?!</tr>).)*badge-success(?:(?!</tr>).)*'
                     .preg_quote('aria-label="'.e($labels[$status]).'" '.$icon, '~').'~s',
@@ -654,7 +654,7 @@ class InvoicePaymentTest extends TestCase
 
         $this->post(route('payments.store', $sell), [
             'amount' => '۲,۵۰۰', 'subject_id' => $cashSubjectId,
-        ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $sell));
+        ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', [$sell->invoice_type->valueName(), $sell]));
 
         $payment = $sell->payments()->sole();
         $this->assertFalse($this->paymentService->approvePayment($this->user, $payment)->hasErrors());
@@ -765,6 +765,29 @@ class InvoicePaymentTest extends TestCase
         $this->assertNull(Document::withoutGlobalScopes()->find($documentId));
         $this->assertSame(0, Transaction::whereIn('id', $transactionIds)->count());
         $this->assertTrue($this->findInvoice($sell->id)->status->isApproved());
+    }
+
+    public function test_typed_delete_requires_confirmation_for_payments_and_documents(): void
+    {
+        $this->withoutMiddleware(CheckPermission::class);
+        $invoice = $this->approvedSell(1000, 2);
+        $payment = $this->recordPayment($invoice, ['amount' => 500, 'subject_id' => $this->cashSubjectId()]);
+        $invoiceDocumentId = $invoice->document_id;
+        $paymentDocumentId = $payment->document_id;
+        $url = route('invoices.destroy', ['sell', $invoice]);
+
+        $this->delete($url)->assertSessionHas('warning');
+        $this->assertModelExists($invoice);
+        $this->assertModelExists($payment);
+        $this->assertDatabaseHas('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseHas('documents', ['id' => $paymentDocumentId]);
+
+        $this->delete($url, ['confirm' => true])
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'sell']));
+        $this->assertModelMissing($invoice);
+        $this->assertModelMissing($payment);
+        $this->assertDatabaseMissing('documents', ['id' => $invoiceDocumentId]);
+        $this->assertDatabaseMissing('documents', ['id' => $paymentDocumentId]);
     }
 
     public function test_payments_are_deleted_when_their_invoice_is_deleted(): void
@@ -1073,7 +1096,7 @@ class InvoicePaymentTest extends TestCase
         $invoice = $this->approvedSell(100, 1);
         $this->post(route('payments.store', $invoice), [
             'subject_id' => $this->cashSubjectId(), 'amount' => '۱۰۰', 'bank_service_fee' => $fee,
-        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
+        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $payment = $invoice->payments()->firstOrFail();
         $this->assertFalse($this->paymentService->approvePayment($this->user, $payment)->hasErrors());
         $payment->refresh();
@@ -1161,7 +1184,7 @@ class InvoicePaymentTest extends TestCase
         $this->recordPayment($invoice, [
             'amount' => 40, 'bank_service_fee' => 2, 'subject_id' => $this->cashSubjectId(),
         ]);
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee(__('Bank service fee'))
             ->assertSee('name="bank_service_fee"', false)
             ->assertSee('id="invoice_payment_fee"', false)
@@ -1199,7 +1222,7 @@ class InvoicePaymentTest extends TestCase
         $before = Document::count();
         $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
 
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee('<button type="button" x-data="{}" class="btn btn-xs btn-outline" data-payment-id="'.$payment->id.'"', false)
             ->assertSee('data-payment-id="'.$payment->id.'"', false)
             ->assertSee('id="payment_modal"', false)
@@ -1208,7 +1231,7 @@ class InvoicePaymentTest extends TestCase
         $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => '۶۰', 'bank_service_fee' => '۳٫۵۰', 'subject_id' => $bank,
             'date' => '1405/07/01', 'description' => 'اصلاح پرداخت', 'reference_number' => 'new-ref',
-        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
+        ])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $payment->refresh();
         $this->assertSame($document->id, $payment->document_id);
@@ -1273,7 +1296,7 @@ class InvoicePaymentTest extends TestCase
 
         $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 41, 'subject_id' => $subjectId,
-        ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', $invoice));
+        ])->assertSessionHasNoErrors()->assertSessionMissing('error')->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
 
         $payment->refresh();
         $this->assertSame('41.00', $payment->amount);
@@ -1326,7 +1349,7 @@ class InvoicePaymentTest extends TestCase
         $other = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($other, ['amount' => 40, 'subject_id' => $this->cashSubjectId()]);
         $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
         $this->put(route('payments.update', [$invoice, $payment]), [
             'amount' => 10, 'subject_id' => $this->cashSubjectId(),
@@ -1339,15 +1362,15 @@ class InvoicePaymentTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.show'));
         $invoice = $this->approvedSell(100, 1);
         $payment = $this->recordPayment($invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertDontSee('data-payment-id="'.$payment->id.'"', false);
         $data = ['amount' => 60, 'subject_id' => $this->cashSubjectId()];
         $this->put(route('payments.update', [$invoice, $payment]), $data)->assertForbidden();
         $this->user->givePermissionTo(Permission::findOrCreate('payments.update'));
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee('data-payment-id="'.$payment->id.'"', false);
         $this->put(route('payments.update', [$invoice, $payment]), $data)
-            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice));
+            ->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
         $this->assertSame('60.00', $payment->fresh()->amount);
     }
 
@@ -1374,7 +1397,7 @@ class InvoicePaymentTest extends TestCase
         $payment = $this->recordPayment($invoice, ['amount' => 100, 'subject_id' => $this->cashSubjectId()]);
         FiscalYear::findOrFail($this->fiscalYearId)->update(['closed_at' => now()]);
 
-        $response = $this->get(route('invoices.show', $invoice))->assertOk();
+        $response = $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk();
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
         $xpath = new \DOMXPath($dom);

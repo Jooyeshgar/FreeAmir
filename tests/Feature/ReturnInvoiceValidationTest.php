@@ -246,7 +246,7 @@ class ReturnInvoiceValidationTest extends TestCase
         ], true, 6055, '2026-06-02')['invoice'];
 
         $response = $this->from(route('invoices.create', ['invoice_type' => 'return_sell']))
-            ->post(route('invoices.store'), [
+            ->post(route('invoices.store', ['invoice_type' => 'return_sell']), [
                 'title' => 'Return sell invoice',
                 'date' => convertToJalali('2026-06-03', true),
                 'invoice_type' => InvoiceType::RETURN_SELL->valueName(),
@@ -295,7 +295,7 @@ class ReturnInvoiceValidationTest extends TestCase
             [InvoiceType::RETURN_SELL, 6058],
         ] as [$invoiceType, $number]) {
             $response = $this->from(route('invoices.create', ['invoice_type' => $invoiceType->valueName()]))
-                ->post(route('invoices.store'), [
+                ->post(route('invoices.store', ['invoice_type' => $invoiceType->valueName()]), [
                     'title' => 'Last years return invoice',
                     'date' => '1405/03/13',
                     'invoice_type' => $invoiceType->valueName(),
@@ -329,7 +329,7 @@ class ReturnInvoiceValidationTest extends TestCase
         $buy = $this->buy([$this->productItem($product, 5, 100)], true, 6059, '2026-06-01')['invoice'];
 
         $response = $this->from(route('invoices.create', ['invoice_type' => 'return_sell']))
-            ->post(route('invoices.store'), [
+            ->post(route('invoices.store', ['invoice_type' => 'return_sell']), [
                 'title' => 'Last years return sell invoice',
                 'date' => '1405/03/12',
                 'invoice_type' => InvoiceType::RETURN_SELL->valueName(),
@@ -364,7 +364,7 @@ class ReturnInvoiceValidationTest extends TestCase
         $product = $this->createProduct();
 
         $response = $this->from(route('invoices.create', ['invoice_type' => 'return_buy']))
-            ->post(route('invoices.store'), [
+            ->post(route('invoices.store', ['invoice_type' => 'return_buy']), [
                 'title' => 'Return buy invoice',
                 'date' => '1405/03/13',
                 'invoice_type' => InvoiceType::RETURN_BUY->valueName(),

@@ -356,8 +356,10 @@ class InvoiceController extends Controller
         return $redirect->with($msgType, $msg);
     }
 
-    public function show(Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
+    public function show(string $invoice_type, Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
     {
+        abort_unless($invoice->invoice_type->valueName() === $invoice_type, 404);
+
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             return redirect()->route('inventory_adjustment.show', $invoice->inventoryAdjustment()->firstOrFail());
         }
@@ -483,8 +485,10 @@ class InvoiceController extends Controller
      *
      * @return View|Factory|RedirectResponse
      */
-    public function edit(Invoice $invoice)
+    public function edit(string $invoiceType, Invoice $invoice)
     {
+        abort_unless($invoiceType === $invoice->invoice_type->valueName(), 404);
+
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             return redirect()->route('inventory_adjustment.edit', $invoice->inventoryAdjustment()->firstOrFail());
         }
@@ -569,8 +573,9 @@ class InvoiceController extends Controller
      *
      * @return RedirectResponse
      */
-    public function update(Request $request, Invoice $invoice)
+    public function update(Request $request, string $invoice_type, Invoice $invoice)
     {
+        abort_unless($invoice->invoice_type->valueName() === $invoice_type, 404);
         abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
 
         if ($invoice->invoice_type->isVoid()) {
@@ -615,7 +620,7 @@ class InvoiceController extends Controller
                     throw ValidationException::withMessages(['invoice_number' => $warning]);
                 }
 
-                return redirect()->route('invoices.edit', $invoice)
+                return redirect()->route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice])
                     ->withInput($request->only(['date', 'invoice_number', 'title', 'warehouse_id']))
                     ->with('number_order_warning', $warning)
                     ->with('number_order_token', $token)
@@ -625,10 +630,10 @@ class InvoiceController extends Controller
             $invoice->refresh();
 
             if ($approved) {
-                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', $invoice));
+                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]));
             }
 
-            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Invoice updated successfully.'));
         }
 
         $request = app(StoreInvoiceRequest::class);
@@ -650,7 +655,7 @@ class InvoiceController extends Controller
         [$msgType, $msg] = $this->invoiceMessage($result, 'updated', $approved);
 
         if ($canEditSentToMoadian && ! $request->user()->canAny(['invoices.index', 'invoices.*'])) {
-            return redirect()->route('invoices.edit', $result['invoice'])->with($msgType, $msg);
+            return redirect()->route('invoices.edit', [$result['invoice']->invoice_type->valueName(), $result['invoice']])->with($msgType, $msg);
         }
 
         $isServiceBuy = in_array($result['invoice']->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_BUY]) && $result['invoice']->items->where('itemable_type', Product::class)->isEmpty();
@@ -699,8 +704,9 @@ class InvoiceController extends Controller
         };
     }
 
-    public function destroy(Request $request, Invoice $invoice)
+    public function destroy(Request $request, string $invoice_type, Invoice $invoice)
     {
+        abort_unless($invoice->invoice_type->valueName() === $invoice_type, 404);
         abort_if($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT, 404);
 
         if ($invoice->isSentToMoadian()) {
@@ -1030,7 +1036,7 @@ class InvoiceController extends Controller
 
         $this->groupActionService->inactivateDependentInvoices($invoice);
 
-        return redirect()->route('invoices.show', $invoice);
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
     }
 
     private function validateInvoicesAncillaryCosts($invoices)
@@ -1078,16 +1084,16 @@ class InvoiceController extends Controller
         }
 
         if ((int) $request->target_fiscal_year_id === getActiveFiscalYear()) {
-            return redirect()->route('invoices.show', $invoice)->with('error', __('Cannot transfer to the same fiscal year.'));
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('error', __('Cannot transfer to the same fiscal year.'));
         }
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $request->target_fiscal_year_id, $request->user(), $request->boolean('transfer_dependencies'));
 
         if (! $result['success']) {
-            return redirect()->route('invoices.show', $invoice)->withErrors($result['errors']);
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->withErrors($result['errors']);
         }
 
-        $redirect = redirect()->route('invoices.show', $invoice)
+        $redirect = redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])
             ->with('success', __('Invoice transferred successfully to the target fiscal year.'));
 
         if (! empty($result['warnings'])) {
@@ -1104,16 +1110,16 @@ class InvoiceController extends Controller
         $decision = $moadianService->validateSendMoadian($invoice);
 
         if ($decision->hasErrors()) {
-            return redirect()->route('invoices.show', $invoice)->withErrors($decision->messages->pluck('text')->all());
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->withErrors($decision->messages->pluck('text')->all());
         }
 
         $success = $moadianService->sendInvoice($invoice);
 
         if ($success) {
-            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice sent to Moadian successfully.'));
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('success', __('Invoice sent to Moadian successfully.'));
         }
 
-        return redirect()->route('invoices.show', $invoice)->with('error', __('Failed to send invoice to Moadian. Please try again.'));
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('error', __('Failed to send invoice to Moadian. Please try again.'));
     }
 
     public function showVoidForm(Invoice $invoice)
@@ -1124,7 +1130,7 @@ class InvoiceController extends Controller
         $previousInvoiceNumber = app(InvoiceNumberService::class)->nextNumber(InvoiceType::VOID, null, now()->format('Y-m-d'), $invoice->id) - 1;
 
         if ($voidInvoiceDecision->hasErrors()) {
-            return redirect()->route('invoices.show', $invoice)->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
+            return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
         }
 
         $warehouses = Warehouse::get();
@@ -1170,7 +1176,7 @@ class InvoiceController extends Controller
 
         [$msgType, $msg] = $this->invoiceMessage($voidInvoice, 'voided', true);
 
-        return redirect()->route('invoices.show', $invoice)->with($msgType, $msg);
+        return redirect()->route('invoices.show', [$invoice->invoice_type->valueName(), $invoice])->with($msgType, $msg);
     }
 
     public function sortNumbers(InvoiceNumberService $invoiceNumberService): RedirectResponse

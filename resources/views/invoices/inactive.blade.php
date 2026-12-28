@@ -28,7 +28,7 @@
                             <tr>
                                 <td>{{ __('Invoice') }} {{ $invoice->invoice_type->label() }}</td>
                                 <td>
-                                    <a href="{{ route('invoices.show', $invoice) }}" class="text-primary link link-hover">
+                                    <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="text-primary link link-hover">
                                         {{ formatDocumentNumber($invoice->number) }}
                                     </a>
                                 </td>
@@ -49,7 +49,7 @@
                                         {{ $ancillaryCost->type->label() }}
                                     </td>
                                     <td>
-                                        <a href="{{ route('invoices.show', $ancillaryCost->invoice) }}" class="text-primary link link-hover">
+                                        <a href="{{ route('invoices.show', [$ancillaryCost->invoice->invoice_type->valueName(), $ancillaryCost->invoice]) }}" class="text-primary link link-hover">
                                             {{ formatDocumentNumber($ancillaryCost->invoice->number) }}</a>
                                     </td>
                                     <td>

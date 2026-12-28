@@ -83,7 +83,7 @@
                     @if ($fiscalYearClosed)
                         <button class="btn btn-sm btn-primary btn-disabled cursor-not-allowed" disabled title="{{ __('This fiscal year is already closed.') }}">{{ __('Edit invoice') }}</button>
                     @elseif (! $invoice->status->isApproved() || $fiscalYearClosed)
-                        <a class="btn btn-sm btn-primary" href="{{ route('invoices.edit', $invoice) }}">{{ __('Edit invoice') }}</a>
+                        <a class="btn btn-sm btn-primary" href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}">{{ __('Edit invoice') }}</a>
                     @endif
                 @endcan
                 @can('invoices.approve')

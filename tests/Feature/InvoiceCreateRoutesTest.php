@@ -46,7 +46,7 @@ class InvoiceCreateRoutesTest extends TestCase
                 $this->assertSame(url($url), route('invoices.create', ['invoice_type' => $type]));
                 $this->get($url.'?invoice_type=void')
                     ->assertOk()->assertViewIs('invoices.create')->assertViewHas('invoice_type', $type)
-                    ->assertSee('action="'.route('invoices.store').'"', false);
+                    ->assertSee('action="'.route('invoices.store', ['invoice_type' => $type]).'"', false);
             }
 
             foreach (['/invoices/create', '/invoices/create?invoice_type=sell'] as $url) {

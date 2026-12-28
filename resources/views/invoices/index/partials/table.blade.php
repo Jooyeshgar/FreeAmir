@@ -97,7 +97,7 @@
                     <td class="px-4 py-2"><x-invoice-bookmark :invoice="$invoice" /></td>
                     <td class="px-4 py-2">
                         <div class="inline-flex items-center gap-1.5">
-                            <a href="{{ route('invoices.show', $invoice) }}" class="link link-hover">{{ formatDocumentNumber($invoice->number) }}</a>
+                            <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" class="link link-hover">{{ formatDocumentNumber($invoice->number) }}</a>
                             <x-extension-slot slot="invoice.index.row.badges" :context="['invoice' => $invoice]" />
                         </div>
                     </td>
@@ -137,7 +137,7 @@
                     @endif
                     <td class="px-4 py-2 whitespace-nowrap">
                         <div class="flex flex-nowrap items-center gap-2">
-                        <a href="{{ route('invoices.show', $invoice) }}" target="_blank" rel="noopener" class="btn btn-sm btn-info">{{ __('Show') }}</a>
+                        <a href="{{ route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]) }}" target="_blank" rel="noopener" class="btn btn-sm btn-info">{{ __('Show') }}</a>
 
                         @can('invoices.approve')
                             @if (!$isSentToMoadian && $isSellWorkflow && ($invoice->status->isPreInvoice() || $invoice->status->isRejected()))
@@ -187,7 +187,7 @@
                         @endcan
 
                         @if (!$editDisabled)
-                            <a href="{{ route('invoices.edit', $invoice) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
+                            <a href="{{ route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]) }}" class="btn btn-sm btn-info">{{ __('Edit') }}</a>
                         @else
                             <span class="lg:tooltip lg:tooltip-right" data-tip="{{ $editTooltip }}">
                                 <button class="btn btn-sm btn-error btn-disabled cursor-not-allowed">{{ __('Edit') }}</button>
@@ -195,7 +195,7 @@
                         @endif
 
                         @if (!$deleteDisabled)
-                            <form action="{{ route('invoices.destroy', $invoice) }}" method="POST" class="{{ $hasPayments ? 'delete-invoice-with-payments' : '' }}">
+                            <form action="{{ route('invoices.destroy', [$invoice->invoice_type->valueName(), $invoice]) }}" method="POST" class="{{ $hasPayments ? 'delete-invoice-with-payments' : '' }}">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="btn btn-sm btn-error">{{ __('Delete') }}</button>
