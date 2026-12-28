@@ -15,7 +15,7 @@
                     <tr class="hover:bg-base-300">
                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">{{ localizeNumber($index + 1) }}</td>
                         <td class="px-2 py-2 md:px-3 lg:px-4 lg:py-3">
-                            <a href="{{ route('invoices.show', $returnedInvoice) }}"
+                            <a href="{{ route('invoices.show', $returnedInvoice->showRouteParameters()) }}"
                                 class="link link-hover link-primary">
                                 {{ formatDocumentNumber($returnedInvoice->number) }}
                             </a>

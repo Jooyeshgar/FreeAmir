@@ -885,7 +885,7 @@ class FiscalYearTransferTest extends TestCase
             'source' => $invoice->fresh()->number,
             'target' => $targetInvoice->number,
         ]);
-        $response->assertRedirect(route('invoices.show', $invoice))
+        $response->assertRedirect(route('invoices.show', $invoice->showRouteParameters()))
             ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
         $this->assertSame(1, Invoice::withoutGlobalScopes()->where('fiscal_year_id', $this->target->id)->count());
         $this->assertSame($payment->id, Payment::withoutGlobalScopes()->where('invoice_id', $targetInvoice->id)->sole()->id);
@@ -1125,7 +1125,7 @@ class FiscalYearTransferTest extends TestCase
         $expectedError = __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', [
             'code' => $occupiedSubject->formattedCode(),
         ]);
-        $response->assertRedirect(route('invoices.show', $invoice))
+        $response->assertRedirect(route('invoices.show', $invoice->showRouteParameters()))
             ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
         $this->activate($this->target);
         $this->assertSame($occupiedSubject->id, (int) $otherCustomer->fresh()->subject_id);
@@ -1173,7 +1173,7 @@ class FiscalYearTransferTest extends TestCase
         $expectedError = __('Subject code :code already exists in the target fiscal year. Assign the customer a suitable accounting subject before retrying.', [
             'code' => $targetRevenueSubject->formattedCode(),
         ]);
-        $response->assertRedirect(route('invoices.show', $invoice))
+        $response->assertRedirect(route('invoices.show', $invoice->showRouteParameters()))
             ->assertSessionHas('errors', fn ($errors) => $errors->all() === [$expectedError]);
         $this->activate($this->target);
         $this->assertNull($targetCustomer->fresh()->subject_id);
@@ -1484,7 +1484,7 @@ class FiscalYearTransferTest extends TestCase
             'reason' => __('The invoice must be approved before recording a payment.'),
         ]);
         $response->assertSessionHas('success')->assertSessionHas('warning', [$warning, $paymentWarning]);
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertSeeText($warning)->assertSeeText($paymentWarning);
+        $this->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk()->assertSeeText($warning)->assertSeeText($paymentWarning);
 
         $this->activate($this->target);
         $copy = Invoice::sole();

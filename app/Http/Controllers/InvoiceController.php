@@ -353,8 +353,10 @@ class InvoiceController extends Controller
         return $redirect->with($msgType, $msg);
     }
 
-    public function show(Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
+    public function show(string $invoice_type, Invoice $invoice, PaymentService $paymentService, ChequeService $chequeService)
     {
+        abort_unless($invoice->invoice_type->valueName() === $invoice_type, 404);
+
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
             return redirect()->route('inventory_adjustment.show', $invoice->inventoryAdjustment()->firstOrFail());
         }
@@ -622,10 +624,10 @@ class InvoiceController extends Controller
             $invoice->refresh();
 
             if ($approved) {
-                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', $invoice));
+                return $this->applyInvoiceStatusChange($invoice, 'approved', route('invoices.show', $invoice->showRouteParameters()));
             }
 
-            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice updated successfully.'));
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Invoice updated successfully.'));
         }
 
         $request = app(StoreInvoiceRequest::class);
@@ -1027,7 +1029,7 @@ class InvoiceController extends Controller
 
         $this->groupActionService->inactivateDependentInvoices($invoice);
 
-        return redirect()->route('invoices.show', $invoice);
+        return redirect()->route('invoices.show', $invoice->showRouteParameters());
     }
 
     private function validateInvoicesAncillaryCosts($invoices)
@@ -1075,16 +1077,16 @@ class InvoiceController extends Controller
         }
 
         if ((int) $request->target_fiscal_year_id === getActiveFiscalYear()) {
-            return redirect()->route('invoices.show', $invoice)->with('error', __('Cannot transfer to the same fiscal year.'));
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('error', __('Cannot transfer to the same fiscal year.'));
         }
 
         $result = FiscalYearTransferService::transferInvoice($invoice, $request->target_fiscal_year_id, $request->user(), $request->boolean('transfer_dependencies'));
 
         if (! $result['success']) {
-            return redirect()->route('invoices.show', $invoice)->withErrors($result['errors']);
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->withErrors($result['errors']);
         }
 
-        $redirect = redirect()->route('invoices.show', $invoice)
+        $redirect = redirect()->route('invoices.show', $invoice->showRouteParameters())
             ->with('success', __('Invoice transferred successfully to the target fiscal year.'));
 
         if (! empty($result['warnings'])) {
@@ -1101,16 +1103,16 @@ class InvoiceController extends Controller
         $decision = $moadianService->validateSendMoadian($invoice);
 
         if ($decision->hasErrors()) {
-            return redirect()->route('invoices.show', $invoice)->withErrors($decision->messages->pluck('text')->all());
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->withErrors($decision->messages->pluck('text')->all());
         }
 
         $success = $moadianService->sendInvoice($invoice);
 
         if ($success) {
-            return redirect()->route('invoices.show', $invoice)->with('success', __('Invoice sent to Moadian successfully.'));
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('success', __('Invoice sent to Moadian successfully.'));
         }
 
-        return redirect()->route('invoices.show', $invoice)->with('error', __('Failed to send invoice to Moadian. Please try again.'));
+        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('error', __('Failed to send invoice to Moadian. Please try again.'));
     }
 
     public function showVoidForm(Invoice $invoice)
@@ -1121,7 +1123,7 @@ class InvoiceController extends Controller
         $previousInvoiceNumber = app(InvoiceNumberService::class)->nextNumber(InvoiceType::VOID, null, now()->format('Y-m-d'), $invoice->id) - 1;
 
         if ($voidInvoiceDecision->hasErrors()) {
-            return redirect()->route('invoices.show', $invoice)->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
+            return redirect()->route('invoices.show', $invoice->showRouteParameters())->with('error', $voidInvoiceDecision->messages->pluck('text')->all());
         }
 
         $warehouses = Warehouse::get();
@@ -1167,7 +1169,7 @@ class InvoiceController extends Controller
 
         [$msgType, $msg] = $this->invoiceMessage($voidInvoice, 'voided', true);
 
-        return redirect()->route('invoices.show', $invoice)->with($msgType, $msg);
+        return redirect()->route('invoices.show', $invoice->showRouteParameters())->with($msgType, $msg);
     }
 
     public function sortNumbers(InvoiceNumberService $invoiceNumberService): RedirectResponse

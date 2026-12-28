@@ -321,7 +321,7 @@ class HomeService
                     'date' => $invoice->date,
                     'type' => $invoice->invoice_type->label(),
                     'typeKey' => $invoice->invoice_type->valueName(),
-                    'href' => route('invoices.show', $invoice),
+                    'href' => route('invoices.show', $invoice->showRouteParameters()),
                 ]);
         }
 
@@ -334,10 +334,10 @@ class HomeService
     private function documentableHref(Document $document): ?string
     {
         return match (true) {
-            $document->documentable instanceof Invoice => route('invoices.show', $document->documentable),
+            $document->documentable instanceof Invoice => route('invoices.show', $document->documentable->showRouteParameters()),
             $document->documentable instanceof AncillaryCost => route('invoices.ancillary-costs.show', [$document->documentable->invoice_id, $document->documentable]),
             $document->documentable instanceof Cheque => route('cheques.show', $document->documentable),
-            $document->documentable instanceof Payment && $document->documentable->invoice_id => route('invoices.show', $document->documentable->invoice_id),
+            $document->documentable instanceof Payment && $document->documentable->invoice => route('invoices.show', $document->documentable->invoice->showRouteParameters()),
             $document->documentable instanceof Payment && $document->documentable->cheque_id => route('cheques.show', $document->documentable->cheque_id),
             default => null,
         };

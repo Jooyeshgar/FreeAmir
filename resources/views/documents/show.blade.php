@@ -33,7 +33,7 @@
                     $documentableRoute = match (true) {
                         $document->documentable instanceof \App\Models\Invoice => [
                             'name' => 'invoices.show',
-                            'params' => $document->documentable,
+                            'params' => $document->documentable->showRouteParameters(),
                         ],
                         $document->documentable instanceof \App\Models\InventoryAdjustment && auth()->user()->can('inventory_adjustment.*') => [
                             'name' => 'inventory_adjustment.show',
@@ -189,7 +189,7 @@
                             <tbody>
                                 <tr class="hover:bg-base-300">
                                     <td class="px-4 py-3 font-semibold">
-                                        <a href="{{ route('invoices.show', $document->invoice) }}" class="link link-hover">
+                                        <a href="{{ route('invoices.show', $document->invoice->showRouteParameters()) }}" class="link link-hover">
                                             {{ formatDocumentNumber($document->invoice->number ?? $document->invoice->id) }}
                                         </a>
                                     </td>
@@ -207,7 +207,7 @@
                                         {{ formatNumber(($document->invoice->amount ?? 0) - ($document->invoice->subtraction ?? 0)) }}
                                     </td>
                                     <td class="px-4 py-3 text-center">
-                                        <a href="{{ route('invoices.show', $document->invoice) }}" class="btn btn-sm btn-info">{{ __('Show') }}</a>
+                                        <a href="{{ route('invoices.show', $document->invoice->showRouteParameters()) }}" class="btn btn-sm btn-info">{{ __('Show') }}</a>
                                     </td>
                                 </tr>
                             </tbody>

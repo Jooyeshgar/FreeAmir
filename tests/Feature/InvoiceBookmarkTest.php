@@ -46,7 +46,7 @@ class InvoiceBookmarkTest extends TestCase
         $invoice = $this->invoice();
         $invoice->update(['amount' => -3, 'subtraction' => 103]);
 
-        $response = $this->actingAs($this->user)->get(route('invoices.show', $invoice))->assertOk();
+        $response = $this->actingAs($this->user)->get(route('invoices.show', $invoice->showRouteParameters()))->assertOk();
         $dom = new \DOMDocument;
         @$dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
         $xpath = new \DOMXPath($dom);
@@ -103,7 +103,7 @@ class InvoiceBookmarkTest extends TestCase
         $documents = Document::count();
         $transactions = Transaction::count();
         $indexUrl = route('invoices.index', ['invoice_type' => $type->valueName(), 'service_buy' => $serviceBuy ? 1 : null]);
-        $detailUrl = route('invoices.show', $invoice);
+        $detailUrl = route('invoices.show', $invoice->showRouteParameters());
 
         $this->actingAs($this->user)->get($indexUrl)->assertOk()
             ->assertSee(route('invoices.bookmark', $invoice), false)

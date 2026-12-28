@@ -46,12 +46,12 @@
                     <td class="px-4 py-2">{{ $conflict->invoice_type?->label() ?? $conflict->type->label() }}</td>
                     <td class="px-4 py-2">
                         @if ($conflict->invoice)
-                            <a href="{{ route('invoices.show', $conflict->invoice) }}"
+                            <a href="{{ route('invoices.show', $conflict->invoice->showRouteParameters()) }}"
                                 class="text-primary link link-hover">
                                 {{ formatDocumentNumber($conflict->invoice->number) }}
                             </a>
                         @else
-                            <a href="{{ route('invoices.show', $conflict) }}" class="text-primary link link-hover">
+                            <a href="{{ route('invoices.show', $conflict->showRouteParameters()) }}" class="text-primary link link-hover">
                                 {{ formatDocumentNumber($conflict->number) }}
                             </a>
                         @endif

@@ -24,7 +24,7 @@
                             $documentableRoute = match (true) {
                                 $documentable instanceof \App\Models\Invoice => [
                                     'name' => 'invoices.show',
-                                    'params' => $documentable,
+                                    'params' => $documentable->showRouteParameters(),
                                 ],
                                 $documentable instanceof \App\Models\AncillaryCost => [
                                     'name' => 'invoices.ancillary-costs.show',

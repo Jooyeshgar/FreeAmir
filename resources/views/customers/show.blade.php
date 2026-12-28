@@ -421,7 +421,7 @@
                                     <span class="badge badge-ghost">{{ $order->date ? formatDate($order->date) : '-' }}</span>
                                 </td>
                                 <td class="px-4 py-3 font-semibold">
-                                    <a class="link link-hover" href="{{ route('invoices.show', $order) }}">
+                                    <a class="link link-hover" href="{{ route('invoices.show', $order->showRouteParameters()) }}">
                                         {{ isset($order->number) ? formatDocumentNumber($order->number) : $order->id ?? '-' }}
                                     </a>
                                     @if ($order->title)
@@ -447,7 +447,7 @@
                                     {{ formatNumber(($order->amount ?? 0) - ($order->subtraction ?? 0)) }}
                                 </td>
                                 <td class="px-4 py-3 text-center">
-                                    <a href="{{ route('invoices.show', $order) }}" class="btn btn-sm btn-info">{{ __('Show') }}</a>
+                                    <a href="{{ route('invoices.show', $order->showRouteParameters()) }}" class="btn btn-sm btn-info">{{ __('Show') }}</a>
                                 </td>
                             </tr>
                         @empty
