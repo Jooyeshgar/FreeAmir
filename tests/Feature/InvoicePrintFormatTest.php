@@ -67,12 +67,12 @@ class InvoicePrintFormatTest extends TestCase
         $invoice = $this->preInvoice();
         $this->assertSame(InvoiceStatus::PRE_INVOICE, $invoice->status);
         $this->assertSame([InvoicePrintFormat::PRE_INVOICE, InvoicePrintFormat::SIMPLE], InvoicePrintFormat::availableFor($invoice));
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee('value="pre_invoice"', false)->assertSee('value="simple"', false)->assertDontSee('value="official"', false);
 
         $approved = $this->approvedInvoice();
         $this->assertSame([InvoicePrintFormat::OFFICIAL], InvoicePrintFormat::availableFor($approved));
-        $this->get(route('invoices.show', $approved))->assertOk()
+        $this->get(route('invoices.show', [$approved->invoice_type->valueName(), $approved]))->assertOk()
             ->assertSee('value="official"', false)->assertDontSee('value="pre_invoice"', false)->assertDontSee('value="simple"', false);
 
         $opening = new Invoice(['invoice_type' => InvoiceType::BEGINNING_INVENTORY, 'status' => InvoiceStatus::PENDING]);
@@ -177,10 +177,10 @@ class InvoicePrintFormatTest extends TestCase
     public function test_an_invoice_accepted_without_a_known_moadian_status_is_not_called_unsent(): void
     {
         $invoice = $this->approvedInvoice();
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertSee('Not sent');
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertSee('Not sent');
 
         MoadianHistory::create(['invoice_id' => $invoice->id, 'data' => ['uid' => 'sample', 'referenceNumber' => 'sample']]);
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertDontSee('Not sent')->assertSee('UNKNOWN');
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertDontSee('Not sent')->assertSee('UNKNOWN');
     }
 
     public function test_actions_follow_the_invoice_status(): void
@@ -188,7 +188,7 @@ class InvoicePrintFormatTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.void'), Permission::findOrCreate('invoices.send-moadian'));
 
         $invoice = $this->preInvoice();
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee(route('invoices.change-status', [$invoice, 'ready_to_approve']))
             ->assertSee(route('invoices.change-status', [$invoice, 'rejected']))
             ->assertSee(route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]))
@@ -199,7 +199,7 @@ class InvoicePrintFormatTest extends TestCase
             ->assertDontSee(route('invoices.void-form', $invoice));
 
         $approved = $this->approvedInvoice();
-        $this->get(route('invoices.show', $approved))->assertOk()
+        $this->get(route('invoices.show', [$approved->invoice_type->valueName(), $approved]))->assertOk()
             ->assertSee(route('invoices.send-moadian', $approved))
             ->assertSee(route('invoices.void-form', $approved))
             ->assertSee(route('invoices.change-status', [$approved, 'unapproved']))
@@ -212,10 +212,10 @@ class InvoicePrintFormatTest extends TestCase
     public function test_accounting_document_is_shown_only_to_users_who_may_open_documents(): void
     {
         $invoice = $this->approvedInvoice();
-        $this->get(route('invoices.show', $invoice))->assertOk()->assertDontSee('Accounting document:');
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->assertDontSee('Accounting document:');
 
         $this->user->givePermissionTo(Permission::findOrCreate('documents.show'));
-        $this->get(route('invoices.show', $invoice))->assertOk()
+        $this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()
             ->assertSee('Accounting document:')->assertSee(route('documents.show', $invoice->document));
     }
 
@@ -332,7 +332,7 @@ class InvoicePrintFormatTest extends TestCase
     {
         $purchase = $this->buy([$this->productItem($this->createProduct(), 2, 100)])['invoice']->fresh();
 
-        $this->get(route('invoices.show', $purchase))->assertOk()
+        $this->get(route('invoices.show', [$purchase->invoice_type->valueName(), $purchase]))->assertOk()
             ->assertSee(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => false]));
     }
 
@@ -341,7 +341,7 @@ class InvoicePrintFormatTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('payments.store'));
         $primaryActions = function (Invoice $invoice): array {
             $dom = new \DOMDocument;
-            @$dom->loadHTML('<?xml encoding="utf-8">'.$this->get(route('invoices.show', $invoice))->assertOk()->getContent());
+            @$dom->loadHTML('<?xml encoding="utf-8">'.$this->get(route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]))->assertOk()->getContent());
             $nodes = (new \DOMXPath($dom))->query('//*[@data-invoice-actions]//*[contains(@class, "btn-primary")][not(ancestor::dialog)]');
 
             return array_map(fn ($node): string => trim($node->textContent), iterator_to_array($nodes));

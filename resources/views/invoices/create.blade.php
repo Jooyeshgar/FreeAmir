@@ -4,7 +4,7 @@
         ? __('Create') . ' ' . __('Service Buy Invoice')
         : __('Create Invoice'))">
     <div>
-        <form action="{{ route('invoices.store') }}" method="POST">
+        <form action="{{ route('invoices.store', ['invoice_type' => $invoice_type]) }}" method="POST">
             @csrf
             @if ($returnTo = \App\Services\OnboardingService::safeReturnUrl(old('return_to', request('return_to'))))
                 <input type="hidden" name="return_to" value="{{ $returnTo }}">

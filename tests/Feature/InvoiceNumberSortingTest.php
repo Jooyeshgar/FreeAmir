@@ -304,7 +304,7 @@ class InvoiceNumberSortingTest extends TestCase
         config(['amir.inventory' => $this->customer->subject_id, 'amir.cust_subject' => $this->customer->subject_id]);
         $createUrl = route('invoices.create', ['invoice_type' => 'buy', 'service_buy' => '1']);
 
-        $this->actingAs($this->user)->from($createUrl)->post(route('invoices.store'), $payload)
+        $this->actingAs($this->user)->from($createUrl)->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload)
             ->assertRedirect($createUrl)
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasNoErrors()
@@ -313,7 +313,7 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertStringContainsString('تداخل دارد', session('number_order_warning'));
         $this->assertDatabaseMissing('invoices', ['number' => 10]);
 
-        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => 'stale'])
+        $this->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload + ['confirm_number_order' => 'stale'])
             ->assertSessionHas('number_order_warning');
         $this->assertDatabaseMissing('invoices', ['number' => 10]);
 
@@ -322,7 +322,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee('value="'.$token.'"', false)
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
-        $this->post(route('invoices.store'), $payload + ['confirm_number_order' => $token])
+        $this->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload + ['confirm_number_order' => $token])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
 
@@ -338,10 +338,10 @@ class InvoiceNumberSortingTest extends TestCase
         $this->invoice(InvoiceType::BUY, 9, '2026-06-10');
         $payload = $this->servicePurchasePayload();
 
-        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload + ['approve' => '1'])
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload + ['approve' => '1'])
             ->assertSessionHas('number_order_approve', true);
 
-        $this->post(route('invoices.store'), $payload)
+        $this->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload)
             ->assertSessionHas('number_order_approve', false);
     }
 
@@ -375,7 +375,7 @@ class InvoiceNumberSortingTest extends TestCase
         $payload = $this->servicePurchasePayload() + ['invoice_id' => $invoice->id];
         $editUrl = route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]);
 
-        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), $payload)
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)
             ->assertRedirect($editUrl)
             ->assertSessionHas('number_order_warning')
             ->assertSessionHasInput('date', $payload['date']);
@@ -386,7 +386,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee('value="'.$token.'"', false)
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
-        $this->put(route('invoices.update', $invoice), $payload + ['confirm_number_order' => $token])
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload + ['confirm_number_order' => $token])
             ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);
@@ -407,7 +407,7 @@ class InvoiceNumberSortingTest extends TestCase
             'confirm_number_order' => '1',
         ]);
 
-        $this->actingAs($this->user)->from('/back')->post(route('invoices.store'), $payload)
+        $this->actingAs($this->user)->from('/back')->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload)
             ->assertRedirect('/back')
             ->assertSessionHasErrors('invoice_number');
 
@@ -427,7 +427,7 @@ class InvoiceNumberSortingTest extends TestCase
         $warehouse = Warehouse::create(['name' => 'Warehouse', 'code' => 'MAIN']);
         $editUrl = route('invoices.edit', [$invoice->invoice_type->valueName(), $invoice]);
 
-        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', $invoice), [
+        $this->actingAs($this->user)->from($editUrl)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [
             'invoice_id' => $invoice->id,
             'invoice_type' => 'sell',
             'invoice_number' => 8,

@@ -82,6 +82,54 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->setStock($this->emptyWarehouse, 0);
     }
 
+    public function test_store_route_type_controls_creation_and_redirect(): void
+    {
+        app()->setLocale('en');
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+
+        foreach ([InvoiceType::SELL, InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::RETURN_BUY, InvoiceType::BEGINNING_INVENTORY] as $type) {
+            $payload = $this->formPayload($type, 1, $this->mainWarehouse, false);
+            unset($payload['invoice_type']);
+            if ($type === InvoiceType::BUY) {
+                $payload['invoice_type'] = 'sell';
+            }
+            if (in_array($type, [InvoiceType::RETURN_SELL, InvoiceType::RETURN_BUY], true)) {
+                $payload['include_last_years_invoices'] = '1';
+            }
+
+            $this->post(route('invoices.store', ['invoice_type' => $type->valueName()]), $payload)
+                ->assertSessionHasNoErrors()
+                ->assertRedirect(route('invoices.index', ['invoice_type' => $type->valueName()]));
+            $this->assertDatabaseHas('invoices', [
+                'number' => $payload['invoice_number'],
+                'invoice_type' => $type->value,
+            ]);
+        }
+    }
+
+    public function test_store_route_rejects_unsupported_types_and_the_legacy_url(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
+
+        foreach (['unknown', 'void', 'inventory_adjustment'] as $type) {
+            $this->post('/invoices/'.$type, ['invoice_type' => 'sell'])->assertStatus(404);
+        }
+        $this->post('/invoices', ['invoice_type' => 'sell'])->assertStatus(405);
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_store_route_keeps_specific_and_wildcard_permissions(): void
+    {
+        app()->setLocale('en');
+        $url = route('invoices.store', ['invoice_type' => 'sell']);
+        $payload = $this->formPayload(InvoiceType::SELL, 1, $this->mainWarehouse, false);
+        $this->post($url, $payload)->assertForbidden();
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->post($url, $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('invoices', ['number' => $payload['invoice_number'], 'invoice_type' => InvoiceType::SELL->value]);
+    }
+
     public function test_buy_and_sell_use_selected_warehouse_and_unapproval_reverses_each_change(): void
     {
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
@@ -558,6 +606,7 @@ class WarehouseInvoiceStockTest extends TestCase
                 'returned_invoice_id' => $buy?->id,
             ]))
                 ->assertOk()
+                ->assertSee('action="'.route('invoices.store', ['invoice_type' => $type->valueName()]).'"', false)
                 ->assertSee(__('Select Supplier'))
                 ->assertDontSee('name="warehouse_id"', false);
 
@@ -568,7 +617,7 @@ class WarehouseInvoiceStockTest extends TestCase
             unset($payload['warehouse_id']);
             $payload['transactions'][0]['item_id'] = 'service-'.$service->id;
 
-            $this->post(route('invoices.store'), $payload)->assertSessionHasNoErrors();
+            $this->post(route('invoices.store', ['invoice_type' => $type->valueName()]), $payload)->assertSessionHasNoErrors();
             $invoice = Invoice::where('invoice_type', $type)->where('number', $payload['invoice_number'])->firstOrFail();
             $this->assertNull($invoice->warehouse_id);
 
@@ -586,7 +635,7 @@ class WarehouseInvoiceStockTest extends TestCase
             $invoice->update(['warehouse_id' => $this->mainWarehouse->id]);
             $payload['invoice_id'] = $invoice->id;
             $payload['title'] = 'Updated service invoice';
-            $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+            $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
 
             $invoice->refresh();
             $this->assertSame('Updated service invoice', $invoice->title);

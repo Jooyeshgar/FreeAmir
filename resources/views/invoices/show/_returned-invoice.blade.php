@@ -11,7 +11,7 @@
                         {{ __('Title') }}
                         {{ __('Invoice') }}</h3>
                     <p class="text-sm md:text-base lg:text-lg break-words font-semibold text-gray-800 dark:text-slate-100">
-                        <a href="{{ route('invoices.show', $returnedInvoice) }}"
+                        <a href="{{ route('invoices.show', [$returnedInvoice->invoice_type->valueName(), $returnedInvoice]) }}"
                             class="link link-hover link-primary">
                             {{ $returnedInvoice?->title }}
                             ({{ $returnedInvoice?->invoice_type->label() }}
