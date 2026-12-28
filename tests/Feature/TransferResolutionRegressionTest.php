@@ -104,22 +104,30 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(10, $this->product->fresh()->quantity);
     }
 
-    public function test_product_invoice_cannot_be_approved_without_an_explicit_warehouse(): void
+    public function test_product_invoice_can_be_unapproved_without_an_explicit_warehouse(): void
     {
         $invoice = $this->invoice(InvoiceType::BUY, 5, null, approve: false);
         $this->assertNull($invoice->warehouse_id);
 
-        try {
-            app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved');
-            $this->fail('A product invoice without a warehouse was approved.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('warehouse_id', $exception->errors());
-        }
+        app(InvoiceService::class)->changeInvoiceStatus($invoice, 'approved');
 
-        $this->assertFalse($invoice->fresh()->status->isApproved());
-        $this->assertNull($invoice->fresh()->document_id);
+        $approved = $invoice->fresh();
+        $this->assertTrue($approved->status->isApproved());
+        $this->assertNotNull($approved->document_id);
+        $this->assertNull($approved->warehouse_id);
+        $this->assertEquals(5, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(5, $this->product->fresh()->quantity);
+
+        app(InvoiceService::class)->changeInvoiceStatus($approved, 'unapproved');
+
+        $unapproved = $invoice->fresh();
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $unapproved->status);
+        $this->assertNull($unapproved->document_id);
+        $this->assertNull($unapproved->warehouse_id);
         $this->assertEquals(0, $this->stock($this->source));
         $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(0, $this->product->fresh()->quantity);
     }
 
     public function test_transfer_resolution_reverses_an_approved_cost_and_adjustment_with_circular_dependencies(): void
