@@ -14,7 +14,6 @@
     @include('invoices.index.partials.search-form', [
         'invoiceType' => 'sell',
         'isSellWorkflow' => true,
-        'showServiceBuy' => false,
         'showMoadian' => true,
         'showVoided' => true,
     ])

@@ -111,8 +111,9 @@ class WarehouseInvoiceStockTest extends TestCase
     {
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.store'));
 
-        foreach (['unknown', 'void', 'inventory_adjustment'] as $type) {
-            $this->post('/invoices/'.$type, ['invoice_type' => 'sell'])->assertStatus(404);
+        $this->post('/invoices/unknown', ['invoice_type' => 'sell'])->assertStatus(404);
+        foreach (['void', 'inventory_adjustment'] as $type) {
+            $this->post('/invoices/'.$type, ['invoice_type' => 'sell'])->assertStatus(405);
         }
         $this->post('/invoices', ['invoice_type' => 'sell'])->assertStatus(405);
         $this->assertDatabaseCount('invoices', 0);

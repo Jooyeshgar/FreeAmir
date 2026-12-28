@@ -340,14 +340,20 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class)->except(['show', 'edit', 'update', 'destroy']);
+    Route::get('invoices/create', [Controllers\InvoiceController::class, 'create'])->name('invoices.create.select');
+    Route::get('invoices/{invoice_type}/create', [Controllers\InvoiceController::class, 'create'])
+        ->whereIn('invoice_type', array_diff(\App\Enums\InvoiceType::valueNames(), [\App\Enums\InvoiceType::VOID->valueName()]))
+        ->name('invoices.create');
+    Route::post('invoices/{invoice_type}', [Controllers\InvoiceController::class, 'store'])
+        ->whereIn('invoice_type', array_diff(\App\Enums\InvoiceType::valueNames(), [\App\Enums\InvoiceType::VOID->valueName(), \App\Enums\InvoiceType::INVENTORY_ADJUSTMENT->valueName()]))
+        ->name('invoices.store');
+    Route::get('invoices/{invoice_type}/{invoice}/edit', [Controllers\InvoiceController::class, 'edit'])
+        ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())
+        ->name('invoices.edit');
     Route::get('invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'show'])
         ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())
         ->whereNumber('invoice')
         ->name('invoices.show');
-    Route::get('invoices/{invoice_type}/{invoice}/edit', [Controllers\InvoiceController::class, 'edit'])
-        ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())
-        ->name('invoices.edit');
     Route::match(['put', 'patch'], 'invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'update'])
         ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())
         ->whereNumber('invoice')
@@ -356,6 +362,8 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())
         ->whereNumber('invoice')
         ->name('invoices.destroy');
+    Route::get('invoices/{invoice_type?}/{service_buy?}', [Controllers\InvoiceController::class, 'index'])
+        ->whereIn('invoice_type', \App\Enums\InvoiceType::valueNames())->where('service_buy', 'service_buy')->name('invoices.index');
     Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
     Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
     Route::post('invoices/{invoice}/moadian-check-status', [Controllers\MoadianHistoryController::class, 'checkStatus'])->name('invoices.moadian-check-status');
@@ -453,10 +461,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
             Route::post('/seed-demo-data', [Controllers\ReportsController::class, 'seedDemoData'])->name('seed-demo-data');
             Route::post('/refresh-database', [Controllers\ReportsController::class, 'refreshDatabase'])->name('refresh-database');
         });
-    });
-
-    Route::group(['prefix' => 'invoices', 'as' => 'invoices.index'], function () {
-        Route::get('', [Controllers\InvoiceController::class, 'index']);
     });
 
     Route::prefix('customers/{customer}/comments')->as('comments.')->controller(Controllers\CommentController::class)->group(function () {

@@ -51,8 +51,8 @@ class InvoiceNumberSortingTest extends TestCase
         $middle = $this->invoice(InvoiceType::SELL, 3, '2026-06-10');
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
 
-        $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'))->assertRedirect('/invoices?invoice_type=sell');
+        $this->actingAs($this->user)->from('/invoices/sell')
+            ->post(route('invoices.sort-numbers'))->assertRedirect('/invoices/sell');
 
         $this->assertNumbers([$early, $middle, $late], [1, 2, 3]);
         app(InvoiceNumberService::class)->sort();
@@ -323,7 +323,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
         $this->post(route('invoices.store', ['invoice_type' => $payload['invoice_type']]), $payload + ['confirm_number_order' => $token])
-            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => 'service_buy']))
             ->assertSessionHasNoErrors();
 
         $invoice = Invoice::where('number', 10)->firstOrFail();
@@ -387,7 +387,7 @@ class InvoiceNumberSortingTest extends TestCase
             ->assertSee("invoice_number: '".formatDocumentNumber(10)."'", false);
 
         $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload + ['confirm_number_order' => $token])
-            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => '1']))
+            ->assertRedirect(route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => 'service_buy']))
             ->assertSessionHasNoErrors();
         $this->assertEquals(10, $invoice->refresh()->number);
         $this->assertEquals(3, $invoice->items()->sole()->quantity);

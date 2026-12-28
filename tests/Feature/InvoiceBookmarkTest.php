@@ -41,6 +41,70 @@ class InvoiceBookmarkTest extends TestCase
         $this->customer = Customer::create(['name' => 'Bookmark customer', 'fiscal_year_id' => $this->fiscalYear->id]);
     }
 
+    public function test_typed_invoice_lists_share_the_index_permission(): void
+    {
+        $wildcardViewer = $this->viewer('invoices.*');
+        $nonViewer = $this->viewer('invoices.show');
+
+        foreach (['sell', 'buy', 'return_sell', 'return_buy', 'void', 'beginning_inventory'] as $type) {
+            $url = '/invoices/'.$type;
+            $this->assertSame(url($url), route('invoices.index', ['invoice_type' => $type]));
+            $this->actingAs($this->user)->get($url)->assertOk();
+            $this->actingAs($wildcardViewer)->get($url)->assertOk();
+            $this->actingAs($nonViewer)->get($url)->assertForbidden();
+        }
+    }
+
+    public function test_invoice_type_is_selected_only_from_the_path(): void
+    {
+        $sell = $this->invoice(InvoiceType::SELL);
+        $this->invoice(InvoiceType::BUY);
+
+        $this->actingAs($this->user)->get('/invoices')->assertOk()
+            ->assertSee(__('Please select invoice type to show invoices'));
+        $this->get('/invoices?invoice_type=sell')->assertOk()
+            ->assertSee(__('Please select invoice type to show invoices'));
+        $this->get('/invoices/sell?invoice_type=buy&status=unapproved')->assertOk()
+            ->assertViewHas('invoices', fn ($invoices) => $invoices->pluck('id')->all() === [$sell->id])
+            ->assertSee('action="'.url('/invoices/sell').'"', false)
+            ->assertSee('name="filters[invoice_type]" value="sell"', false)
+            ->assertDontSee('name="invoice_type"', false);
+        $this->get('/invoices/sell/'.$sell->id)->assertOk()->assertViewHas('invoice');
+        $this->get('/invoices/'.$sell->id)->assertNotFound();
+
+        $this->actingAs($this->viewer('invoices.all'))->get('/invoices/all')->assertOk()
+            ->assertViewHas('invoices', fn ($invoices) => $invoices->total() === 2);
+    }
+
+    public function test_service_purchase_lists_select_services_from_the_path(): void
+    {
+        $wildcardViewer = $this->viewer('invoices.*');
+        $nonViewer = $this->viewer('invoices.show');
+
+        foreach ([InvoiceType::BUY, InvoiceType::RETURN_BUY] as $type) {
+            $productInvoice = $this->invoice($type);
+            $serviceInvoice = $this->invoice($type, true);
+            $baseUrl = '/invoices/'.$type->valueName();
+            $serviceUrl = $baseUrl.'/service_buy';
+
+            $this->assertSame(url($serviceUrl), route('invoices.index', [
+                'invoice_type' => $type->valueName(), 'service_buy' => 'service_buy',
+            ]));
+            $this->actingAs($this->user)->get($serviceUrl.'?status=unapproved&service_buy=0')->assertOk()
+                ->assertViewHas('invoices', fn ($invoices) => $invoices->pluck('id')->all() === [$serviceInvoice->id])
+                ->assertSee('action="'.url($serviceUrl).'"', false)
+                ->assertSee('name="filters[service_buy]" value="1"', false)
+                ->assertSee($serviceUrl.'?status=approved', false)
+                ->assertDontSee('name="service_buy"', false);
+            $this->get($baseUrl.'?service_buy=1')->assertOk()
+                ->assertViewHas('invoices', fn ($invoices) => $invoices->pluck('id')->all() === [$productInvoice->id]);
+            $this->actingAs($wildcardViewer)->get($serviceUrl)->assertOk();
+            $this->actingAs($nonViewer)->get($serviceUrl)->assertForbidden();
+        }
+
+        $this->actingAs($this->user)->get('/invoices/sell/service_buy')->assertNotFound();
+    }
+
     public function test_invoice_show_does_not_subtract_invoice_deductions_from_the_stored_total_again(): void
     {
         $invoice = $this->invoice();
@@ -102,7 +166,7 @@ class InvoiceBookmarkTest extends TestCase
         $original = $invoice->getAttributes();
         $documents = Document::count();
         $transactions = Transaction::count();
-        $indexUrl = route('invoices.index', ['invoice_type' => $type->valueName(), 'service_buy' => $serviceBuy ? 1 : null]);
+        $indexUrl = route('invoices.index', ['invoice_type' => $type->valueName(), 'service_buy' => $serviceBuy ? 'service_buy' : null]);
         $detailUrl = route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]);
 
         $this->actingAs($this->user)->get($indexUrl)->assertOk()
@@ -178,7 +242,7 @@ class InvoiceBookmarkTest extends TestCase
         $this->invoice($type, $serviceBuy);
 
         $response = $this->actingAs($this->user)->get(route('invoices.index', [
-            'invoice_type' => $type->valueName(), 'bookmarked' => 1, 'service_buy' => $serviceBuy ? 1 : null,
+            'invoice_type' => $type->valueName(), 'bookmarked' => 1, 'service_buy' => $serviceBuy ? 'service_buy' : null,
         ]));
 
         $response->assertOk()->assertViewHas('invoices', fn ($invoices) => $invoices->pluck('id')->all() === [$included->id]
@@ -266,7 +330,7 @@ class InvoiceBookmarkTest extends TestCase
         }
         $unbookmarked = $this->invoice();
         $this->actingAs($this->user)->get(route('invoices.index', ['invoice_type' => 'sell', 'bookmarked' => 1]))
-            ->assertOk()->assertSee('bookmarked=1&amp;page=2', false)
+            ->assertOk()->assertSee('/invoices/sell?bookmarked=1&amp;page=2', false)
             ->assertViewHas('invoices', fn ($invoices) => $invoices->total() === 26);
 
         $response = $this->get(route('invoices.export', ['invoice_type' => 'sell', 'bookmarked' => 1]));

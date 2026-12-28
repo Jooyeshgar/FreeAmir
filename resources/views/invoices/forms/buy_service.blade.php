@@ -252,7 +252,7 @@
 </x-card>
 
 <div class="mt-4 flex gap-2 justify-start sm:justify-end">
-    <a href="{{ route('invoices.index', ['invoice_type' => 'buy']) }}"
+    <a href="{{ route('invoices.index', ['invoice_type' => 'buy', 'service_buy' => 'service_buy']) }}"
         type="submit"
         class="btn btn-sm lg:btn-md btn-default rounded-md dark:bg-slate-700 dark:text-slate-100 dark:border-slate-600 dark:hover:bg-slate-600">{{ __('cancel') }}</a>
     <button id="submitForm" type="submit"

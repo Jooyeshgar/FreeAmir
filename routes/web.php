@@ -220,10 +220,11 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         ->whereIn('invoice_type', array_diff(InvoiceType::valueNames(), [InvoiceType::VOID->valueName(), InvoiceType::INVENTORY_ADJUSTMENT->valueName()]))
         ->name('invoices.store');
     Route::get('invoices/{invoice_type}/{invoice}/edit', [Controllers\InvoiceController::class, 'edit'])->whereIn('invoice_type', InvoiceType::valueNames())->name('invoices.edit');
-    Route::resource('invoices', Controllers\InvoiceController::class)->except(['create', 'store', 'show', 'edit', 'update', 'destroy']);
     Route::get('invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'show'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.show');
     Route::match(['put', 'patch'], 'invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'update'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.update');
     Route::delete('invoices/{invoice_type}/{invoice}', [Controllers\InvoiceController::class, 'destroy'])->whereIn('invoice_type', InvoiceType::valueNames())->whereNumber('invoice')->name('invoices.destroy');
+    Route::get('invoices/{invoice_type?}/{service_buy?}', [Controllers\InvoiceController::class, 'index'])
+        ->whereIn('invoice_type', InvoiceType::valueNames())->where('service_buy', 'service_buy')->name('invoices.index');
     Route::patch('invoices/{invoice}/bookmark', [Controllers\InvoiceController::class, 'updateBookmark'])->name('invoices.bookmark');
     Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
     Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
@@ -340,10 +341,6 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
             Route::post('/seed-demo-data', [Controllers\ReportsController::class, 'seedDemoData'])->name('seed-demo-data');
             Route::post('/refresh-database', [Controllers\ReportsController::class, 'refreshDatabase'])->name('refresh-database');
         });
-    });
-
-    Route::group(['prefix' => 'invoices', 'as' => 'invoices.index'], function () {
-        Route::get('', [Controllers\InvoiceController::class, 'index']);
     });
 
     Route::prefix('customers/{customer}/comments')->as('comments.')->controller(Controllers\CommentController::class)->group(function () {

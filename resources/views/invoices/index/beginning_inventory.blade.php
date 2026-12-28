@@ -24,7 +24,6 @@
 @include('invoices.index.partials.search-form', [
     'invoiceType' => 'beginning_inventory',
     'isSellWorkflow' => false,
-    'showServiceBuy' => false,
     'showMoadian' => false,
     'showVoided' => false,
 ])
@@ -120,4 +119,4 @@
     </table>
 </div>
 
-{{ $invoices->withQueryString()->links() }}
+{{ $invoices->appends(request()->except(['invoice_type', 'service_buy']))->links() }}

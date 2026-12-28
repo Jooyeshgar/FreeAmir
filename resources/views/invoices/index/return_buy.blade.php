@@ -20,7 +20,6 @@
     @include('invoices.index.partials.search-form', [
         'invoiceType' => 'return_buy',
         'isSellWorkflow' => false,
-        'showServiceBuy' => true,
         'showMoadian' => false,
         'showVoided' => false,
     ])

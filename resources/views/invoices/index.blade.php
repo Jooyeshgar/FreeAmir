@@ -2,7 +2,7 @@
     <x-show-message-bags />
     <div class="card bg-base-100 shadow-xl">
         <div class="card-body">
-            @switch(request('invoice_type'))
+            @switch(request()->route('invoice_type'))
                 @case('sell')
                     @include('invoices.index.sell')
                 @break
