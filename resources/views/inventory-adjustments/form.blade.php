@@ -20,6 +20,8 @@
             <x-show-message-bags />
             <x-card class_body="p-4">
                 <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <x-text-input input_name="number" title="{{ __('Invoice Number') }}" inputmode="numeric"
+                        input_value="{{ old('number', isset($invoice) ? (int) $invoice->number : '') }}" placeholder="{{ __('Automatic') }}" />
                     @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
                         <x-text-input data-jdp title="{{ __('date') }}" input_name="date" placeholder="{{ __('date') }}" readonly
                             input_value="{{ old('date') ?? convertToJalali($invoice->date ?? $date, true) }}"

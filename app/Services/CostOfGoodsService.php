@@ -9,12 +9,17 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\Scopes\FiscalYearScope;
+use Illuminate\Support\Collection;
 
 class CostOfGoodsService
 {
     public static function averageCostOnDate(Product $product, string $date): float
     {
-        $history = self::averageCostHistory($product);
+        return self::costFromHistory($product, $date, self::averageCostHistory($product));
+    }
+
+    public static function costFromHistory(Product $product, string $date, array $history): float
+    {
         foreach (array_reverse($history, true) as $movementDate => $cost) {
             if ($movementDate <= $date) {
                 return $cost;
@@ -42,6 +47,11 @@ class CostOfGoodsService
             ->with('invoice.items')
             ->get();
 
+        return self::movementHistory($items, $losses);
+    }
+
+    public static function movementHistory(Collection $items, Collection $losses): array
+    {
         $events = $items->map(fn (InvoiceItem $item) => [
             'date' => $item->invoice->date->toDateString(),
             'document' => $item->invoice->document_id ?? $item->invoice_id,
