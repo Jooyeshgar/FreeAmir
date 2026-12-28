@@ -427,15 +427,6 @@ class FiscalYearService
                             $idMappings['products'] ?? []
                         );
                     }
-
-                    if (isset($importData['warehouse_transfers'])) {
-                        self::_importWarehouseTransfers(
-                            $importData['warehouse_transfers'],
-                            $idMappings['warehouses'] ?? [],
-                            $idMappings['products'] ?? [],
-                            $targetYearId
-                        );
-                    }
                 }
                 if (in_array('services', $sectionsToImport)) {
                     if (isset($importData['service_groups'])) {
@@ -481,6 +472,15 @@ class FiscalYearService
                             ]);
                         }
                     }
+                }
+                if (in_array('products', $sectionsToImport) && isset($importData['warehouse_transfers'])) {
+                    self::_importWarehouseTransfers(
+                        $importData['warehouse_transfers'],
+                        $idMappings['warehouses'] ?? [],
+                        $idMappings['products'] ?? [],
+                        $targetYearId,
+                        $idMappings['documents'] ?? []
+                    );
                 }
                 if (in_array('products', $sectionsToImport) && ! empty($importData['inventory-adjustments'])) {
                     self::_importInventoryAdjustments($importData['inventory-adjustments'], $importData['documents'] ?? [], $idMappings, $targetYearId);
@@ -2202,9 +2202,11 @@ class FiscalYearService
         }
     }
 
-    protected static function _importWarehouseTransfers(array $transfersData, array $warehouseMapping, array $productMapping, int $targetYearId): void
+    protected static function _importWarehouseTransfers(array $transfersData, array $warehouseMapping, array $productMapping, int $targetYearId, array $documentMapping): void
     {
-        foreach ($transfersData as $transferData) {
+        // Preserve the effective order when the imported transfer IDs change.
+        $transfers = collect($transfersData)->sortBy(fn ($transfer) => $transfer['posting_order'] ?? $transfer['id'])->values();
+        foreach ($transfers as $index => $transferData) {
             $oldProductId = $transferData['product_id'] ?? null;
             $oldFromWarehouseId = $transferData['from_warehouse_id'] ?? null;
             $oldToWarehouseId = $transferData['to_warehouse_id'] ?? null;
@@ -2213,12 +2215,15 @@ class FiscalYearService
             }
 
             $transfer = new WarehouseTransfer;
-            $transfer->fill(collect($transferData)->except(['id', 'fiscal_year_id', 'product_id', 'from_warehouse_id', 'to_warehouse_id', 'transferred_by', 'unit_cost'])->toArray());
+            $transfer->fill(collect($transferData)->except(['last_document_id', 'posting_order', 'id', 'fiscal_year_id', 'product_id', 'from_warehouse_id', 'to_warehouse_id', 'transferred_by', 'unit_cost'])->toArray());
             $transfer->fiscal_year_id = $targetYearId;
             $transfer->product_id = $productMapping[$oldProductId];
             $transfer->from_warehouse_id = $warehouseMapping[$oldFromWarehouseId];
             $transfer->to_warehouse_id = $warehouseMapping[$oldToWarehouseId];
             $transfer->transferred_by = Auth::id();
+            $cutoff = $transferData['last_document_id'] ?? null;
+            $transfer->last_document_id = $cutoff !== null && (int) $cutoff === 0 ? 0 : ($documentMapping[$cutoff] ?? null);
+            $transfer->posting_order = $index + 1;
             $transfer->forceFill(collect($transferData)->only(['created_at', 'updated_at'])->all());
             $transfer->save();
         }
@@ -2320,7 +2325,8 @@ class FiscalYearService
     protected static function _importDocuments(array $documentsData, int $targetYearId): array
     {
         $mapping = [];
-        foreach ($documentsData as $docData) {
+        // Document IDs break posting-time ties in transfer cutoffs.
+        foreach (collect($documentsData)->sortBy('id') as $docData) {
             $newDoc = new Document;
             $newDoc->fill(collect($docData)->except(['id'])->toArray());
             $newDoc->forceFill(collect($docData)->only(['created_at', 'updated_at'])->all());

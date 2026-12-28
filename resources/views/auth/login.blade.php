@@ -18,8 +18,8 @@
                         <x-checkbox name="remember" id="remember" value="1" :title="__('Remember Me')" :checked="old('remember', '0')" />
                     </div>
                     <div class="mx-auto mt-4 flex w-full max-w-xs flex-col gap-2 sm:flex-row sm:items-center">
-                        <button type="submit" class="btn btn-sm w-full bg-blue-500 px-4 text-white hover:bg-blue-600 sm:w-auto sm:shrink-0 md:btn-md">{{ __('Login') }}</button>
-                        <a href="{{ route('password.request') }}" class="btn btn-sm w-full whitespace-nowrap bg-gray-300 px-4 text-black hover:bg-gray-400 sm:min-w-0 sm:flex-1 md:btn-md">{{ __('Forgot Password') }}</a>
+                        <button type="submit" class="btn btn-sm w-full whitespace-nowrap bg-blue-500 px-3 text-white hover:bg-blue-600 sm:min-w-0 sm:flex-1 md:btn-md">{{ __('Login') }}</button>
+                        <a href="{{ route('password.request') }}" class="btn btn-sm w-full whitespace-nowrap bg-gray-300 px-3 text-black hover:bg-gray-400 sm:min-w-0 sm:flex-1 md:btn-md">{{ __('Forgot Password') }}</a>
                     </div>
                 </form>
 

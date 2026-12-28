@@ -3,14 +3,14 @@
 namespace App\Services;
 
 use App\Enums\InvoiceStatus;
-use App\Models\AncillaryCost;
+use App\Models\Document;
 use App\Models\FiscalYear;
-use App\Models\InventoryAdjustment;
-use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -74,21 +74,102 @@ class WarehouseService
                 'to_warehouse_id' => $to->id,
                 'quantity' => $quantity,
                 'description' => $description,
+                'last_document_id' => Document::max('id') ?? 0,
+                'posting_order' => $this->nextPostingOrder($product->fiscal_year_id),
                 'transferred_by' => auth()->id(),
                 'transferred_at' => $date ?? now()->toDateString(),
             ]);
+
+            // Current balances include future receipts. Replay when inserting before another movement.
+            $nextDay = $transfer->transferred_at->copy()->addDay()->toDateString();
+            if ($transfer->transferred_at->lt(today())
+                || WarehouseTransfer::where('product_id', $product->id)->where('is_active', true)
+                    ->where('transferred_at', '>=', $nextDay)->exists()
+                || $product->invoiceItems()->whereHas('invoice', fn ($query) => $query
+                    ->where('status', InvoiceStatus::APPROVED)->where('date', '>=', $nextDay))->exists()) {
+                ProductService::recalculateQuantity($product, validateOnly: true, postingTransfer: $transfer);
+            }
 
             return $transfer;
         });
     }
 
-    public function deleteTransfer(WarehouseTransfer $transfer): void
+    public static function postedAt(WarehouseTransfer $transfer): CarbonInterface
     {
+        return $transfer->reactivated_at ?? $transfer->created_at ?? $transfer->transferred_at;
+    }
+
+    public static function postedAfterDocument(CarbonInterface $at, int $documentId): \Closure
+    {
+        return self::postedAfter($at, fn ($same) => $same->whereNull('last_document_id')->orWhere('last_document_id', '>=', $documentId));
+    }
+
+    public static function postedAfter(CarbonInterface $at, \Closure $sameSecond): \Closure
+    {
+        $postedAt = 'COALESCE(reactivated_at, created_at, transferred_at)';
+
+        return fn (Builder $query) => $query->where(fn ($later) => $later->whereRaw("$postedAt > ?", [$at])
+            ->orWhere(fn ($same) => $same->whereRaw("$postedAt = ?", [$at])->where($sameSecond)));
+    }
+
+    public static function transfersAwaitingActivation(): Builder
+    {
+        return WarehouseTransfer::where('is_active', false)->orderBy('transferred_at')
+            ->orderByRaw('COALESCE(posting_order, id)')->orderBy('id');
+    }
+
+    public function activateTransfer(WarehouseTransfer $transfer): void
+    {
+        abort_unless(auth()->user()?->canAny(['warehouses.transfer-activate', 'warehouses.*']), 403);
+
         DB::transaction(function () use ($transfer): void {
+            $year = FiscalYear::lockForUpdate()->findOrFail($transfer->fiscal_year_id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($year);
+            $product = Product::lockForUpdate()->findOrFail($transfer->product_id);
+            $transfer = WarehouseTransfer::lockForUpdate()->findOrFail($transfer->id);
+            if ($transfer->is_active) {
+                return;
+            }
+
+            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
+            $source = $stocks->get($transfer->from_warehouse_id);
+            if ((float) $source->quantity < (float) $transfer->quantity) {
+                throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
+            }
+
+            $source->decrement('quantity', $transfer->quantity);
+            $stocks->get($transfer->to_warehouse_id)->increment('quantity', $transfer->quantity);
+            $transfer->update([
+                'is_active' => true,
+                'reactivated_at' => now(),
+                'last_document_id' => Document::max('id') ?? 0,
+                'posting_order' => $this->nextPostingOrder($transfer->fiscal_year_id),
+            ]);
+            ProductService::recalculateQuantity($product, validateOnly: true, postingTransfer: $transfer);
+        }, 5);
+    }
+
+    // The fiscal-year row is locked by both callers.
+    private function nextPostingOrder(int $fiscalYearId): int
+    {
+        return (int) WarehouseTransfer::where('fiscal_year_id', $fiscalYearId)
+            ->selectRaw('MAX(COALESCE(posting_order, id)) as maximum')->value('maximum') + 1;
+    }
+
+    public function deleteTransfer(WarehouseTransfer $transfer, bool $deactivate = false): void
+    {
+        DB::transaction(function () use ($transfer, $deactivate): void {
             $fiscalYear = FiscalYear::query()->whereKey($transfer->fiscal_year_id)->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $product = Product::query()->whereKey($transfer->product_id)->lockForUpdate()->firstOrFail();
             $transfer = WarehouseTransfer::query()->whereKey($transfer->id)->lockForUpdate()->firstOrFail();
+            if (! $transfer->is_active) {
+                if (! $deactivate) {
+                    $transfer->delete();
+                }
+
+                return;
+            }
             $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
             $destination = $stocks->get($transfer->to_warehouse_id);
             $quantity = (float) $transfer->quantity;
@@ -97,38 +178,17 @@ class WarehouseService
                 throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
             }
 
-            if ($this->hasLaterStockMovements($transfer)) {
+            if (app(TransferConflictService::class)->direct($transfer)->isNotEmpty()) {
                 throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
             }
 
-            $transfer->delete();
+            if ($deactivate) {
+                $transfer->update(['is_active' => false]);
+            } else {
+                $transfer->delete();
+            }
             ProductService::recalculateQuantity($product);
         }, 5);
-    }
-
-    private function hasLaterStockMovements(WarehouseTransfer $transfer): bool
-    {
-        $warehouseIds = [$transfer->from_warehouse_id, $transfer->to_warehouse_id];
-        $at = $transfer->created_at ?? $transfer->transferred_at;
-
-        // Later postings can use the transferred stock and its valuation. Reversing the
-        // earlier transfer would invalidate those postings.
-        return WarehouseTransfer::query()->where('product_id', $transfer->product_id)
-            ->where(fn ($query) => $query->whereIn('from_warehouse_id', $warehouseIds)->orWhereIn('to_warehouse_id', $warehouseIds))
-            ->where(fn ($query) => $query->where('created_at', '>', $at)
-                ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $at)->where('id', '>', $transfer->id)))
-            ->exists()
-            || InventoryAdjustment::query()->where('product_id', $transfer->product_id)
-                ->whereIn('warehouse_id', $warehouseIds)
-                ->where('approved_at', '>', $at)->exists()
-            || Invoice::query()->where('status', InvoiceStatus::APPROVED)
-                ->where(fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
-                ->whereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $transfer->product_id))
-                ->whereHas('document', fn ($query) => $query->where('created_at', '>', $at))->exists()
-            || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
-                ->whereHas('items', fn ($query) => $query->where('product_id', $transfer->product_id))
-                ->whereHas('invoice', fn ($query) => $query->whereIn('warehouse_id', $warehouseIds)->orWhereNull('warehouse_id'))
-                ->whereHas('document', fn ($query) => $query->where('updated_at', '>', $at))->exists();
     }
 
     public static function remainingAverageCost(float $quantityBefore, float $averageCost, float $quantity, float $unitCost): float

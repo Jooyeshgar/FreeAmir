@@ -58,7 +58,7 @@
 
             <div class="flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
                 <h2 class="text-base font-bold text-base-content">{{ __('Transfer History') }}</h2>
-                <span class="badge badge-ghost">{{ localizeNumber($transfers->total()) }} {{ __('records') }}</span>
+                <span class="badge badge-ghost">{{ trans_choice(':count record|:count records', $transfers->total(), ['count' => localizeNumber($transfers->total())]) }}</span>
             </div>
 
             <div class="overflow-x-auto">
@@ -72,6 +72,7 @@
                             <th>{{ __('Quantity') }}</th>
                             <th>{{ __('User') }}</th>
                             <th>{{ __('Description') }}</th>
+                            <th>{{ __('Status') }}</th>
                             <th>{{ __('Actions') }}</th>
                         </tr>
                     </thead>
@@ -91,19 +92,40 @@
                                 <td>{{ formatNumber($transfer->quantity) }}</td>
                                 <td>{{ $transfer->transferor?->name ?: '—' }}</td>
                                 <td class="max-w-xs whitespace-normal">{{ $transfer->description ?: '—' }}</td>
-                                <td>
-                                    @canany(['warehouses.transfer-destroy', 'warehouses.*'])
-                                        <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-sm btn-error" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
-                                        </form>
-                                    @endcanany
+                                <td class="whitespace-nowrap">
+                                    <span @class(['badge whitespace-nowrap', 'badge-success' => $transfer->is_active, 'badge-warning' => ! $transfer->is_active])>{{ $transfer->is_active ? __('Active') : __('Inactive') }}</span>
+                                </td>
+                                <td class="whitespace-nowrap">
+                                    <div class="inline-flex w-max flex-nowrap items-center gap-2">
+                                        @if (! $transfer->is_active)
+                                            @canany(['warehouses.transfer-activate', 'warehouses.*'])
+                                                <form method="POST" action="{{ route('warehouses.transfer-activate', $transfer) }}">
+                                                    @csrf
+                                                    <button class="btn btn-sm btn-success w-auto shrink-0 whitespace-nowrap" @disabled($fiscalYearClosed)>{{ __('Activate') }}</button>
+                                                </form>
+                                            @endcanany
+                                        @endif
+                                        @canany(['warehouses.transfer-destroy', 'warehouses.*'])
+                                            @if ($conflictingTransferIds->contains($transfer->id))
+                                                @canany(['warehouses.transfer-conflicts', 'warehouses.*'])
+                                                    <a href="{{ route('warehouses.transfer-conflicts', $transfer) }}" class="btn btn-sm btn-accent">{{ __('Fix Conflict') }}</a>
+                                                @else
+                                                    <button type="button" class="btn btn-sm btn-accent" disabled>{{ __('Fix Conflict') }}</button>
+                                                @endcanany
+                                            @else
+                                                <form method="POST" action="{{ route('warehouses.transfer-destroy', $transfer) }}" onsubmit="return confirm(@js(__('Are you sure?')))">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-sm btn-error w-auto shrink-0 whitespace-nowrap" @disabled($fiscalYearClosed)>{{ __('Delete') }}</button>
+                                                </form>
+                                            @endif
+                                        @endcanany
+                                    </div>
                                 </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
+                                <td colspan="9" class="py-12 text-center text-base-content/50">{{ __('No transfer history found.') }}</td>
                             </tr>
                         @endforelse
                     </tbody>

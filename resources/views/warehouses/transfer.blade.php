@@ -11,7 +11,7 @@
                     <x-user-guide-link source="warehouse/warehouses/warehouses.md" />
                 </div>
                 <x-show-message-bags />
-                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
                         <label class="label">{{ __('Product') }}</label>
                         <x-select-box url="{{ route('warehouses.search-products') }}"
@@ -22,6 +22,13 @@
                     </div>
                     <div>
                         <x-input name="quantity" title="{{ __('Quantity') }}" />
+                    </div>
+                    <div>
+                        @if (in_array(app()->getLocale(), ['fa', 'fa_IR'], true))
+                            <x-date-picker name="date" :title="__('Transfer date')" :value="old('date', convertToJalali($date, true))" required />
+                        @else
+                            <x-input name="date" type="date" :title="__('Transfer date')" :value="old('date', $date->toDateString())" required />
+                        @endif
                     </div>
                     <div>
                         <label class="label">{{ __('From warehouse') }}</label>
@@ -40,11 +47,11 @@
                         <select class="select select-bordered w-full" name="to_warehouse_id">
                             <option value="">{{ __('Target Warehouse') }}</option>
                             @foreach ($warehouses as $warehouse)
-                                <option value="{{ $warehouse->id }}">{{ $warehouse->name }}</option>
+                                <option value="{{ $warehouse->id }}" @selected((string) old('to_warehouse_id') === (string) $warehouse->id)>{{ $warehouse->name }}</option>
                             @endforeach
                         </select>
                     </div>
-                    <div class="sm:col-span-2">
+                    <div class="sm:col-span-3">
                         <x-textarea name="description" title="{{ __('Description') }}" />
                     </div>
                 </div>
