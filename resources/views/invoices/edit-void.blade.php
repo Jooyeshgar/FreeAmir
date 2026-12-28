@@ -1,6 +1,6 @@
 <x-app-layout :title="__('Edit invoice')">
     @php($moadianEdit = \App\Services\InvoiceService::isEligibleForMoadianEdit($invoice))
-    <form action="{{ route('invoices.update', $invoice) }}" method="POST" class="card-body"
+    <form action="{{ route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]) }}" method="POST" class="card-body"
         @if ($moadianEdit)
             data-moadian-edit-confirmation="{{ __('Save these changes in FreeAmir only? The submitted Moadian version and its history will remain unchanged.') }}"
             onsubmit="return confirm(this.dataset.moadianEditConfirmation)"
