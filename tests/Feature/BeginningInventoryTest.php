@@ -408,6 +408,7 @@ class BeginningInventoryTest extends TestCase
 
         $this->get(route('invoices.index', ['invoice_type' => 'beginning_inventory']))
             ->assertOk()
+            ->assertSee('href="'.route('invoices.show', [$invoice->invoice_type->valueName(), $invoice]).'" target="_blank" rel="noopener"', false)
             ->assertSee(route('invoices.change-status', [$invoice, 'approved']), false)
             ->assertSee(__('Approve'));
 
