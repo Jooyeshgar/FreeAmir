@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\InvoiceType;
 use App\Http\Controllers;
 use Illuminate\Support\Facades\Route;
 
@@ -213,7 +214,10 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
         Route::delete('{invoice}/ancillary-costs/{ancillary_cost}', [Controllers\AncillaryCostController::class, 'destroy'])->name('invoices.ancillary-costs.destroy');
     });
     Route::get('invoices/moadian-histories', [Controllers\MoadianHistoryController::class, 'index'])->name('invoices.moadian-histories.index');
-    Route::resource('invoices', Controllers\InvoiceController::class);
+    Route::post('invoices/{invoice_type}', [Controllers\InvoiceController::class, 'store'])
+        ->whereIn('invoice_type', array_diff(InvoiceType::valueNames(), [InvoiceType::VOID->valueName(), InvoiceType::INVENTORY_ADJUSTMENT->valueName()]))
+        ->name('invoices.store');
+    Route::resource('invoices', Controllers\InvoiceController::class)->except('store');
     Route::patch('invoices/{invoice}/bookmark', [Controllers\InvoiceController::class, 'updateBookmark'])->name('invoices.bookmark');
     Route::get('invoices/{invoice}/moadian-histories', [Controllers\MoadianHistoryController::class, 'show'])->name('invoices.moadian-histories.show');
     Route::post('invoices/{invoice}/send-moadian', [Controllers\InvoiceController::class, 'sendMoadian'])->name('invoices.send-moadian');
