@@ -365,7 +365,7 @@ class BeginningInventoryTest extends TestCase
     public function test_invoice_type_tampering_is_rejected_on_update(): void
     {
         $invoice = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 900, false);
-        $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), [
+        $response = $this->from(route('invoices.edit', $invoice))->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [
             'title' => 'Tampered',
             'date' => convertToJalali(now(), true),
             'invoice_type' => 'sell',

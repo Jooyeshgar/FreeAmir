@@ -118,6 +118,51 @@ class InvoiceActivationTest extends TestCase
         $this->detailActionsRoundTripAccountingAndInventory(InvoiceType::RETURN_SELL);
     }
 
+    public function test_typed_update_routes_accept_put_and_patch_with_existing_permissions(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $buy = $this->buy([$this->productItem($product, 1, 100)], false)['invoice'];
+        $sell = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+
+        foreach ([$buy, $sell] as $invoice) {
+            $type = $invoice->invoice_type->valueName();
+            $url = route('invoices.update', ['invoice_type' => $type, 'invoice' => $invoice]);
+            $this->assertSame(url("/invoices/{$type}/{$invoice->id}"), $url);
+            $this->get(route('invoices.edit', $invoice))->assertOk()->assertSee('action="'.$url.'"', false);
+            $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 1, 150);
+            $payload['document_number'] = $invoice->number;
+            $this->put($url, $payload)->assertSessionHas('success')->assertSessionHasNoErrors();
+            $this->assertSame($payload['title'], $invoice->fresh()->title);
+        }
+
+        $this->user->revokePermissionTo('invoices.update');
+        $url = route('invoices.update', ['invoice_type' => 'sell', 'invoice' => $sell]);
+        $payload = $this->moadianInvoiceUpdatePayload($sell, $product, 1, 150);
+        $payload['document_number'] = $sell->number;
+        $payload['title'] = 'Patched sale';
+        $this->patch($url, $payload)->assertForbidden();
+
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $this->patch($url, $payload)->assertSessionHas('success')->assertSessionHasNoErrors();
+        $this->assertSame('Patched sale', $sell->fresh()->title);
+    }
+
+    public function test_update_rejects_mismatched_unknown_and_legacy_urls(): void
+    {
+        $product = $this->createProduct(['quantity' => 10]);
+        $invoice = $this->sell([$this->productItem($product, 1, 150)], false)['invoice'];
+        $payload = $this->moadianInvoiceUpdatePayload($invoice, $product, 1, 150);
+        $before = $invoice->getAttributes();
+
+        foreach (['PUT', 'PATCH'] as $method) {
+            $this->json($method, "/invoices/buy/{$invoice->id}", $payload)->assertNotFound();
+            $this->json($method, "/invoices/unknown/{$invoice->id}", $payload)->assertNotFound();
+            $this->json($method, "/invoices/{$invoice->id}", $payload)->assertStatus(405);
+        }
+
+        $this->assertSame($before, $invoice->fresh()->getAttributes());
+    }
+
     public function test_edit_is_blocked_for_invoices_sent_to_moadian(): void
     {
         $product = $this->createProduct(['quantity' => 10]);
@@ -129,7 +174,7 @@ class InvoiceActivationTest extends TestCase
 
             $this->from($url)->get(route('invoices.edit', $invoice))->assertRedirect($url)
                 ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
-            $this->from($url)->put(route('invoices.update', $invoice), [])->assertRedirect($url)
+            $this->from($url)->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), [])->assertRedirect($url)
                 ->assertSessionHas('error', 'Editing is not allowed for invoices sent to Moadian.');
         }
     }
@@ -261,17 +306,17 @@ class InvoiceActivationTest extends TestCase
         $otherCustomer = Customer::factory()->withGroup($this->customer->group)->withSubject()->create([
             'fiscal_year_id' => $this->fiscalYearId,
         ]);
-        $this->put(route('invoices.update', $invoice), array_replace($payload, ['customer_id' => $otherCustomer->id]))
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), array_replace($payload, ['customer_id' => $otherCustomer->id]))
             ->assertSessionHasErrors('customer_id');
         $this->assertSame($this->customer->id, $invoice->fresh()->customer_id);
         $this->assertSame($oldInvoiceDocumentId, $invoice->fresh()->document_id);
         $this->assertEqualsWithDelta(9, (float) $product->fresh()->quantity, 0.001);
 
         $excessStock = $this->moadianInvoiceUpdatePayload($invoice, $product, 11, 125);
-        $this->put(route('invoices.update', $invoice), $excessStock)
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $excessStock)
             ->assertSessionHasErrors('transactions.0.quantity');
 
-        $this->put(route('invoices.update', $invoice), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $invoice->invoice_type->valueName(), 'invoice' => $invoice]), $payload)->assertSessionHasNoErrors();
 
         $updated = $invoice->fresh(['document.transactions', 'items', 'payments', 'moadianHistories']);
         $paymentAfter = $updated->payments()->sole();
@@ -308,7 +353,7 @@ class InvoiceActivationTest extends TestCase
         $payload['date'] = now()->addDay()->toDateString();
 
         $this->get(route('invoices.edit', $return))->assertOk();
-        $this->put(route('invoices.update', $return), $payload)->assertSessionHasNoErrors();
+        $this->put(route('invoices.update', ['invoice_type' => $return->invoice_type->valueName(), 'invoice' => $return]), $payload)->assertSessionHasNoErrors();
 
         $updated = $return->fresh(['document.transactions', 'moadianHistories']);
         $this->assertSame('Updated return Moadian invoice', $updated->title);
@@ -327,7 +372,7 @@ class InvoiceActivationTest extends TestCase
         $sale->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $this->grantMoadianInvoiceEditPermission();
         $before = $this->accountingAndInventoryState();
-        $updateUrl = route('invoices.update', $sale);
+        $updateUrl = route('invoices.update', ['invoice_type' => $sale->invoice_type->valueName(), 'invoice' => $sale]);
 
         $this->put($updateUrl, $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
             ->assertSessionHasErrors('transactions');
@@ -350,7 +395,7 @@ class InvoiceActivationTest extends TestCase
         $this->sell([$this->productItem($product, 2, 150)]);
         $return->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
         $this->grantMoadianInvoiceEditPermission();
-        $updateUrl = route('invoices.update', $return);
+        $updateUrl = route('invoices.update', ['invoice_type' => $return->invoice_type->valueName(), 'invoice' => $return]);
         $quantityAt = $return->items()->sole()->quantity_at;
         $productCost = $product->fresh()->average_cost;
         $this->assertEquals(0, $product->fresh()->quantity);
@@ -384,7 +429,7 @@ class InvoiceActivationTest extends TestCase
         $this->user->syncPermissions([Permission::findOrCreate('moadian.edit-sent-invoices')]);
 
         $this->followingRedirects()
-            ->put(route('invoices.update', $sale), $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
+            ->put(route('invoices.update', ['invoice_type' => $sale->invoice_type->valueName(), 'invoice' => $sale]), $this->moadianInvoiceUpdatePayload($sale, $product, 2, 150))
             ->assertOk()
             ->assertSeeText('Invoice updated successfully.');
 
