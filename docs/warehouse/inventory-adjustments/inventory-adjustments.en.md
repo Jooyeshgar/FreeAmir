@@ -16,7 +16,11 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 3. All adjustments recognize final loss using the expense account configured in the active fiscal year’s **Inventory adjustment** setting. Configure a separate permanent asset account in **Scrap inventory** when recording recovery.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
+Enter an **Invoice Number** manually when creating or editing a draft, or leave it blank on creation to generate a number automatically. This is the number shown in the adjustment list and conflict list. The accounting document has its own number. An adjustment number must be unique within the fiscal year for adjustments. Explicitly sorting invoice numbers renumbers all adjustments, including manual numbers, from 1 in date and ID order.
+
 ## Approve the adjustment
+
+In the list and details, hover over a disabled operation or focus it with the keyboard to see why approval, unapproval, editing, deletion, or activation is blocked. Warnings that require confirmation allow the operation to continue after confirmation.
 
 Use **Start date** and **End date** to filter the list by invoice date. Select **Approve** in the **Actions** column if you have permission. The draft affects inventory and accounting only after approval. The source warehouse must have enough stock for every row, and the invoice date must fall within the open fiscal year. Approval uses the product average on the invoice date for an untouched unit cost and the entered cost for a manual correction. Clear an entered unit cost to return to the automatic average. If rounding the average cost to two decimal places causes a small inventory value difference, the app shows a warning before posting and proceeds after confirmation.
 
