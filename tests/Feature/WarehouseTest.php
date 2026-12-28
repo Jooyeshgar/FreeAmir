@@ -295,12 +295,12 @@ class WarehouseTest extends TestCase
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertNotFound();
     }
 
-    public function test_delete_transfer_requires_permission_and_sufficient_destination_stock(): void
+    public function test_delete_transfer_requires_permission_and_rebuilds_stale_destination_stock(): void
     {
         $source = $this->makeWarehouse();
         $destination = $this->makeWarehouse();
         $product = Product::factory()->create(['fiscal_year_id' => $this->fiscalYearId, 'quantity' => 5, 'average_cost' => 100]);
-        $sourceStock = WarehouseProductStock::create(['product_id' => $product->id, 'warehouse_id' => $source->id, 'quantity' => 5]);
+        $sourceStock = $this->recordOpeningStock($product, $source, 5, 100);
         $transfer = app(WarehouseService::class)->transfer($product, $source, $destination, 2);
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertDontSee(route('warehouses.transfer-destroy', $transfer));
         $this->delete(route('warehouses.transfer-destroy', $transfer))->assertForbidden();
@@ -308,10 +308,10 @@ class WarehouseTest extends TestCase
         $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'warehouses.*']));
         $this->get(route('warehouses.transfer-history'))->assertOk()->assertSee(route('warehouses.transfer-destroy', $transfer));
         WarehouseProductStock::where('warehouse_id', $destination->id)->update(['quantity' => 1]);
-        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasErrors('quantity');
-        $this->assertModelExists($transfer);
-        $this->assertEquals(3, $sourceStock->fresh()->quantity);
-        $this->assertEquals(1, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
+        $this->assertModelMissing($transfer);
+        $this->assertEquals(5, $sourceStock->fresh()->quantity);
+        $this->assertEquals(0, WarehouseProductStock::where('warehouse_id', $destination->id)->value('quantity'));
     }
 
     public function test_delete_transfer_does_not_remove_other_transfers_or_invalidate_later_movements(): void
