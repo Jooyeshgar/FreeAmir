@@ -125,11 +125,11 @@
                 $actionClass = 'btn btn-sm w-auto shrink-0 whitespace-nowrap';
                 $fiscalYearClosedMessage = __('This fiscal year is already closed.');
             @endphp
-            <div id="adjustment-actions" dir="rtl" class="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto py-1"
+            <div id="adjustment-actions" dir="{{ app()->isLocale('fa') ? 'rtl' : 'ltr' }}" class="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto py-1"
                 x-data="{
                     tooltipText: '',
                     tooltipStyle: {},
-                    tooltipDirection: 'rtl',
+                    tooltipDirection: @js(app()->isLocale('fa') ? 'rtl' : 'ltr'),
                     activeTrigger: null,
                     hideTooltip() {
                         this.tooltipText = '';

@@ -487,12 +487,22 @@ class InventoryAdjustmentService
                 $decision->addMessage('error', __('This document is managed by its inventory adjustment.'));
             }
 
+            $related = $invoice->inventoryAdjustments->flatMap(fn ($line) => $items->get($line->product_id, collect())->pluck('invoice'))
+                ->unique('id')->sortBy('id')->values();
+            $key = [$invoice->date, $invoice->id];
+            $subsequent = $related->filter(fn ($other) => $other->status->isApproved() && [$other->date, $other->id] > $key);
+            if (! $posted) {
+                $prior = $related->filter(fn ($other) => ! $other->status->isApproved() && [$other->date, $other->id] < $key);
+                InvoiceService::addInvoiceDependencyMessage($decision, 'prior_unapproved_buy', $prior);
+            }
+            InvoiceService::addInvoiceDependencyMessage($decision, 'subsequent_approved', $subsequent);
+
             foreach ($invoice->inventoryAdjustments as $line) {
                 $id = $line->product_id;
                 $movements = $items->get($id, collect());
                 $productLosses = $losses->get($id, collect());
                 $this->dependencies($decision, $invoice, $line, $movements->pluck('invoice'),
-                    $costs->get($id, collect())->pluck('ancillaryCost'), $transfers->get($id, collect()), $productLosses);
+                    $costs->get($id, collect())->pluck('ancillaryCost'), $transfers->get($id, collect()), $productLosses, $subsequent->isNotEmpty());
                 if ($posted) {
                     continue;
                 }
@@ -520,7 +530,7 @@ class InventoryAdjustmentService
     }
 
     private function dependencies(InvoiceStatusDecision $decision, Invoice $invoice, InventoryAdjustment $line,
-        BaseCollection $invoices, BaseCollection $costs, BaseCollection $transfers, BaseCollection $losses): void
+        BaseCollection $invoices, BaseCollection $costs, BaseCollection $transfers, BaseCollection $losses, bool $hasSubsequentInvoice): void
     {
         $at = $line->approved_at;
         $key = [$invoice->date, $invoice->id];
@@ -529,13 +539,6 @@ class InventoryAdjustmentService
         foreach ($invoices as $other) {
             if ($other->is($invoice)) {
                 continue;
-            }
-            if ($other->status->isApproved() && [$other->date, $other->id] > $key) {
-                $decision->addMessage('error', __('invoices.status_change.blocked_by_subsequent', ['invoices' => $other->number]));
-                $decision->addConflict($other);
-            } elseif (! $at && ! $other->status->isApproved() && [$other->date, $other->id] < $key) {
-                $decision->addMessage('warning', __('invoices.status_change.prior_unapproved', ['invoices' => $other->number]));
-                $decision->addConflict($other);
             }
             if ($at && $other->status->isApproved() && $other->document && [$other->document->created_at, $other->document_id] > $posting) {
                 $external = true;
@@ -558,7 +561,7 @@ class InventoryAdjustmentService
         if (! $at && $transfers->contains(fn ($transfer) => $transfer->transferred_at->gt($invoice->date))) {
             $decision->addMessage('error', __('The adjustment date must follow subsequent warehouse transfers.'));
         }
-        if ($at && ($external || $losses->contains(function ($loss) use ($invoice, $line, $at) {
+        if ($at && ! $hasSubsequentInvoice && ($external || $losses->contains(function ($loss) use ($invoice, $line, $at) {
             // Draft line IDs can be assigned in a different order from approval documents.
             if ($loss->invoice_id === $invoice->id) {
                 return false;

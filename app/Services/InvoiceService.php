@@ -1570,17 +1570,7 @@ class InvoiceService
             $rule = $group['rule'];
             $invoices = $group['invoices'];
 
-            $invoiceList = $invoices->map(fn ($inv) => $inv->invoice_type->valueName().': '.$inv->number)->implode(', ');
-
-            if ($rule === 'subsequent_approved') {
-                $decision->addMessage('error', __('invoices.status_change.blocked_by_subsequent', ['invoices' => $invoiceList]));
-                $invoices->each(fn ($i) => $decision->addConflict($i));
-            }
-
-            if ($rule === 'prior_unapproved_buy') {
-                $decision->addMessage('warning', __('invoices.status_change.prior_unapproved', ['invoices' => $invoiceList]));
-                $invoices->each(fn ($i) => $decision->addConflict($i));
-            }
+            self::addInvoiceDependencyMessage($decision, $rule, $invoices);
         }
 
         if ($nextStatus->isApproved()) {
@@ -1593,6 +1583,19 @@ class InvoiceService
         }
 
         return $decision;
+    }
+
+    public static function addInvoiceDependencyMessage(InvoiceStatusDecision $decision, string $rule, Collection $invoices): void
+    {
+        if ($invoices->isEmpty()) {
+            return;
+        }
+
+        $invoiceList = $invoices->map(fn ($invoice) => $invoice->invoice_type->valueName().': '.$invoice->number)->implode(', ');
+        $subsequent = $rule === 'subsequent_approved';
+        $message = $subsequent ? 'invoices.status_change.blocked_by_subsequent' : 'invoices.status_change.prior_unapproved';
+        $decision->addMessage($subsequent ? 'error' : 'warning', __($message, ['invoices' => $invoiceList]));
+        $invoices->each(fn ($invoice) => $decision->addConflict($invoice));
     }
 
     private static function checkReturnInvoiceRelationForStatusChange(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, ?array $reversedConflictInvoiceIds): void

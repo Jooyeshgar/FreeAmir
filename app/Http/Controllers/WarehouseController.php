@@ -192,9 +192,7 @@ class WarehouseController extends Controller
         $conflictingTransferIds = collect();
 
         if (! $fiscalYearClosed && $request->user()->canAny(['warehouses.transfer-destroy', 'warehouses.*'])) {
-            $conflictingTransferIds = $transfers->getCollection()
-                ->filter(fn (WarehouseTransfer $transfer) => $transfer->is_active && $service->direct($transfer)->isNotEmpty())
-                ->pluck('id');
+            $conflictingTransferIds = $service->conflictingIds($transfers->getCollection());
         }
 
         return view('warehouses.transfer-history', [

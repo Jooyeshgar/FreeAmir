@@ -17,6 +17,7 @@ use App\Models\WarehouseTransfer;
 use App\Services\FiscalYearService;
 use App\Services\GroupActionService;
 use App\Services\ProductService;
+use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -326,6 +327,15 @@ class WarehouseTest extends TestCase
         $first = $service->transfer($product, $source, $destination, 4);
         $second = $service->transfer($product, $source, $third, 2);
 
+        $conflicts = app(TransferConflictService::class);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->assertEquals([$first->id], $conflicts->conflictingIds(collect([$first, $second]))->all());
+        $this->assertCount(1, DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->withSession(['locale' => 'fa'])->get(route('warehouses.transfer-history'))->assertOk()
+            ->assertSee('۲ رکورد')->assertDontSee('۲ رکوردها');
         $this->get(route('warehouses.transfer-history'))->assertOk()
             ->assertSee('href="'.route('warehouses.transfer-conflicts', $first).'"', false)
             ->assertDontSee('action="'.route('warehouses.transfer-destroy', $first).'"', false)

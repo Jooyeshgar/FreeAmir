@@ -400,6 +400,8 @@ class InventoryAdjustmentTest extends TestCase
         $this->withSession(['locale' => 'en'])->get(route('inventory_adjustment.index', ['start_date' => $date, 'end_date' => $date]))
             ->assertOk()->assertSee('type="date" name="start_date"', false)->assertSee('type="date" name="end_date"', false)
             ->assertSee(route('inventory_adjustment.show', $draft));
+        $this->get(route('inventory_adjustment.show', $draft))->assertOk()->assertSee('id="adjustment-actions" dir="ltr"', false);
+        $this->withSession(['locale' => 'fa'])->get(route('inventory_adjustment.show', $draft))->assertOk()->assertSee('id="adjustment-actions" dir="rtl"', false);
     }
 
     public function test_adjustment_deletion_requires_unapproval_and_removes_lines_and_attachment(): void
@@ -1133,7 +1135,13 @@ class InventoryAdjustmentTest extends TestCase
         $this->travel(1)->hours();
         (new InvoiceService)->changeInvoiceStatus($this->purchase('2026-12-13', 2, 200), 'approved');
 
-        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasErrors('status');
+        $preview = $this->get(route('inventory_adjustment.show', $draft))->assertOk()->viewData('changeStatusValidation');
+        $errors = $preview->messages->where('type', 'error')->pluck('text')->all();
+        $this->assertCount(1, $errors);
+        $listed = $this->get(route('inventory_adjustment.index'))->assertOk()->viewData('invoices')->first();
+        $this->assertSame($errors, $listed->changeStatusValidation->messages->where('type', 'error')->pluck('text')->all());
+        $this->post(route('inventory_adjustment.unapprove', $draft))->assertSessionHasErrors(['status' => $errors[0]]);
+        $this->assertSame($errors, session('errors')->get('status'));
         $this->assertSame(InvoiceStatus::APPROVED, $draft->invoice->status);
         $this->assertModelExists($posted);
         $this->assertEquals(5, $this->stock()->quantity);

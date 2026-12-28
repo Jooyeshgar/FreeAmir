@@ -58,7 +58,7 @@
 
             <div class="flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
                 <h2 class="text-base font-bold text-base-content">{{ __('Transfer History') }}</h2>
-                <span class="badge badge-ghost">{{ localizeNumber($transfers->total()) }} {{ $transfers->total() === 1 ? __('record') : __('records') }}</span>
+                <span class="badge badge-ghost">{{ trans_choice(':count record|:count records', $transfers->total(), ['count' => localizeNumber($transfers->total())]) }}</span>
             </div>
 
             <div class="overflow-x-auto">
