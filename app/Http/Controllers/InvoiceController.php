@@ -206,13 +206,17 @@ class InvoiceController extends Controller
      *
      * @return View|Factory|RedirectResponse
      */
-    public function create(Request $request)
+    public function create(Request $request, ?string $invoice_type = null)
     {
-        if (InvoiceType::tryFromName($request->invoice_type) === InvoiceType::INVENTORY_ADJUSTMENT) {
+        if ($invoice_type === null) {
+            return view('invoices.select-type');
+        }
+
+        if ($invoice_type === InvoiceType::INVENTORY_ADJUSTMENT->valueName()) {
             return redirect()->route('inventory_adjustment.create', $request->only(['product_id', 'warehouse_id']));
         }
 
-        $isBeginningInventory = $request->invoice_type === 'beginning_inventory';
+        $isBeginningInventory = $invoice_type === 'beginning_inventory';
 
         if (! $isBeginningInventory && empty(config('amir.inventory'))) {
             return redirect()->route('configs.index')->with('error', __('Inventory Subject is not configured. Please set it in configurations.'));
@@ -232,9 +236,9 @@ class InvoiceController extends Controller
             'return_sell' => InvoiceType::SELL,
         ];
 
-        if (isset($returnInvoiceTypeMap[$request->invoice_type])) {
+        if (isset($returnInvoiceTypeMap[$invoice_type])) {
             // If it's return invoice, we need to load the returned Invoices items (products/services) and customers to form
-            $returnInvoiceType = $returnInvoiceTypeMap[$request->invoice_type];
+            $returnInvoiceType = $returnInvoiceTypeMap[$invoice_type];
 
             $returnInvoices = Invoice::where('invoice_type', $returnInvoiceType)->where('status', InvoiceStatus::APPROVED)->with(['customer', 'items'])->get();
 
@@ -290,12 +294,11 @@ class InvoiceController extends Controller
 
         $transactions = InvoiceService::prepareTransactions();
 
-        $isServiceBuy = $request->invoice_type === 'buy' && $request->service_buy == '1';
-        $isReturnServiceBuy = $request->invoice_type === 'return_buy' && $request->service_buy == '1';
+        $isServiceBuy = $invoice_type === 'buy' && $request->service_buy == '1';
+        $isReturnServiceBuy = $invoice_type === 'return_buy' && $request->service_buy == '1';
 
         $total = count($transactions);
 
-        $invoice_type = in_array($request->invoice_type, ['buy', 'sell', 'return_buy', 'return_sell', 'beginning_inventory']) ? $request->invoice_type : 'sell';
         $isReturnInvoice = in_array($invoice_type, ['return_buy', 'return_sell'], true);
         $prefilledReturnedInvoiceId = null;
         $lockReturnedInvoiceSelection = false;
