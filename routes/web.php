@@ -147,6 +147,11 @@ Route::group(['middleware' => ['auth', 'check-permission', 'ensure-feature-enabl
     Route::post('warehouses/transfer', [Controllers\WarehouseController::class, 'transfer'])->name('warehouses.transfer.store');
     Route::post('warehouses/transfer-history/{transfer}/activate', [Controllers\WarehouseController::class, 'activateTransfer'])->name('warehouses.transfer-activate');
     Route::get('warehouses/transfer-history/{transfer}/conflicts', [Controllers\WarehouseController::class, 'transferConflicts'])->name('warehouses.transfer-conflicts');
+    Route::get('warehouses/transfer-history/{transfer}/conflicts/{type}', [Controllers\WarehouseController::class, 'showMoreTransferConflictsByType'])
+        ->whereIn('type', ['transfers', 'invoices', 'adjustments', 'costs'])
+        ->withoutMiddleware('check-permission')
+        ->middleware('check-permission:warehouses.transfer-conflicts')
+        ->name('warehouses.transfer-conflicts.more');
     Route::post('warehouses/transfer-history/{transfer}/resolve', [Controllers\WarehouseController::class, 'resolveTransfer'])->name('warehouses.transfer-resolve');
     Route::delete('warehouses/transfer-history/{transfer}', [Controllers\WarehouseController::class, 'deleteTransfer'])->name('warehouses.transfer-destroy');
     Route::get('warehouses/transfer-history', [Controllers\WarehouseController::class, 'transferHistory'])->name('warehouses.transfer-history');

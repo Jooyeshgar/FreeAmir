@@ -278,7 +278,7 @@ class ProductService
         }
     }
 
-    public static function subProductsQuantities(array $invoiceItems, InvoiceType $invoice_type): void
+    public static function subProductsQuantities(array $invoiceItems, InvoiceType $invoice_type, bool $checkWarehouseShortage = true): void
     {
         foreach ($invoiceItems as $invoiceItem) {
             // itemable_type cannot be 'product' when unapproving invoices
@@ -297,7 +297,8 @@ class ProductService
                 self::resolveWarehouseId($invoiceItem, $product),
                 (float) $invoiceItem['quantity'],
                 in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid(),
-                true
+                true,
+                $checkWarehouseShortage
             );
 
             if (in_array($invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::BEGINNING_INVENTORY], true) || $invoice_type->isVoid()) {
@@ -419,7 +420,7 @@ class ProductService
         }
     }
 
-    private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false): void
+    private static function adjustForInvoice(Product $product, ?int $warehouseId, float $quantity, bool $incoming, bool $reverse = false, bool $checkWarehouseShortage = true): void
     {
         $warehouse = $warehouseId ? Warehouse::findOrFail($warehouseId) : null;
         if (! $warehouse) {
@@ -451,7 +452,9 @@ class ProductService
 
         $quantityBefore = (float) $stock->quantity;
         $quantityAfter = $quantityBefore + $delta;
-        self::ensureWarehouseQuantityAvailable($product, $quantityAfter);
+        if ($checkWarehouseShortage) {
+            self::ensureWarehouseQuantityAvailable($product, $quantityAfter);
+        }
 
         $stock->quantity = $quantityAfter;
         $stock->save();

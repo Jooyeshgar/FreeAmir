@@ -6,6 +6,7 @@ use App\Enums\FiscalYearSection;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Http\Requests\StoreInvoiceRequest;
+use App\Models\AncillaryCost;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Document;
@@ -855,6 +856,352 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->mainWarehouse, 10);
         $this->assertStock($this->emptyWarehouse, 0);
         $this->assertStock($third, 0);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_conflicts_paginate_like_invoice_conflicts_and_detect_sent_invoice_beyond_page_one(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.transfer-conflicts'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $this->createInvoice(InvoiceType::BUY, 1000, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 500);
+        $this->travel(1)->seconds();
+
+        $baseDate = now()->toDateString();
+        $createdAt = now();
+        for ($i = 1; $i <= 205; $i++) {
+            $documentId = DB::table('documents')->insertGetId([
+                'number' => 1000 + $i,
+                'date' => $baseDate,
+                'creator_id' => $this->user->id,
+                'title' => "Sale Doc {$i}",
+                'fiscal_year_id' => $this->fiscalYearId,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            $invoiceId = DB::table('invoices')->insertGetId([
+                'number' => 1000 + $i,
+                'date' => $baseDate,
+                'invoice_type' => InvoiceType::SELL->value,
+                'customer_id' => $this->customer->id,
+                'warehouse_id' => $this->emptyWarehouse->id,
+                'creator_id' => $this->user->id,
+                'document_id' => $documentId,
+                'fiscal_year_id' => $this->fiscalYearId,
+                'status' => InvoiceStatus::APPROVED->value,
+                'amount' => 100,
+                'vat' => 0,
+                'subtraction' => 0,
+                'title' => "Sale {$i}",
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            DB::table('invoice_items')->insert([
+                'invoice_id' => $invoiceId,
+                'itemable_type' => Product::class,
+                'itemable_id' => $this->product->id,
+                'quantity' => 1,
+                'unit_price' => 100,
+                'discount' => 0,
+                'vat' => 0,
+                'amount' => 100,
+                'quantity_at' => 0,
+                'cog_after' => 100,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+        }
+
+        $entries = app(TransferConflictService::class)->ordered($transfer);
+        $this->assertCount(205, $entries);
+        $sentInvoice = Invoice::findOrFail($entries->last()->id);
+        $sentInvoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $summaryUrl = route('warehouses.transfer-conflicts', $transfer);
+        $moreUrl = route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'invoices']);
+
+        $summary = $this->get($summaryUrl)->assertOk();
+
+        $pageOneEntries = $summary->viewData('invoices');
+        $this->assertSame(205, $pageOneEntries->total());
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $pageOneEntries);
+        $this->assertFalse($pageOneEntries->pluck('id')->contains($sentInvoice->id));
+        $this->assertSame([$sentInvoice->id], $summary->viewData('sent')->pluck('id')->all());
+        $summary->assertSee('href="'.$moreUrl.'"', false)
+            ->assertSee(__('Show All Invoices').' ('.localizeNumber(205).')')
+            ->assertSee('<span class="badge badge-ghost">'.localizeNumber(205).'</span>', false)
+            ->assertSee((string) $sentInvoice->number)
+            ->assertSee('name="snapshot" value="'.$summary->viewData('snapshot').'"', false);
+        $this->assertSame(
+            TransferConflictService::PREVIEW_PER_PAGE,
+            substr_count($summary->getContent(), 'href="'.url('/invoices/'))
+        );
+
+        $morePageOne = $this->get($moreUrl)->assertOk()
+            ->assertSee('href="'.$summaryUrl.'"', false)
+            ->assertSee(__('Back to All Conflicts'))
+            ->assertSee('?page=2', false);
+        $morePageOneIds = $morePageOne->viewData('entries')->pluck('id')->all();
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $morePageOneIds);
+
+        $morePageTwo = $this->get($moreUrl.'?page=2')->assertOk();
+        $morePageTwoIds = $morePageTwo->viewData('entries')->pluck('id')->all();
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $morePageTwoIds);
+        $this->assertEmpty(array_intersect($morePageOneIds, $morePageTwoIds));
+
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'transfers']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'adjustments']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'costs']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'invalid']))->assertNotFound();
+
+        $this->user->revokePermissionTo('warehouses.transfer-conflicts');
+        $this->get($moreUrl)->assertForbidden();
+    }
+
+    public function test_transfer_conflicts_paginate_transfers_and_costs_with_more_links(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $buy = $this->createInvoice(InvoiceType::BUY, 100, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 50);
+        $this->travel(1)->seconds();
+
+        for ($i = 0; $i < 6; $i++) {
+            $warehouse->transfer($this->product, $this->emptyWarehouse, $this->mainWarehouse, 1);
+            $this->createAncillaryCost($buy, true);
+        }
+
+        $summary = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
+        $this->assertSame(6, $summary->viewData('transfers')->total());
+        $this->assertCount(5, $summary->viewData('transfers'));
+        $this->assertSame(6, $summary->viewData('costs')->total());
+        $this->assertCount(5, $summary->viewData('costs'));
+
+        $transfersMore = route('warehouses.transfer-conflicts.more', ['transfer' => $root, 'type' => 'transfers']);
+        $costsMore = route('warehouses.transfer-conflicts.more', ['transfer' => $root, 'type' => 'costs']);
+
+        $summary->assertSee('href="'.$transfersMore.'"', false)
+            ->assertSee(__('Show All Warehouse Transfers').' ('.localizeNumber(6).')')
+            ->assertSee('href="'.$costsMore.'"', false)
+            ->assertSee(__('Show All Ancillary Costs').' ('.localizeNumber(6).')');
+
+        $this->assertCount(1, $this->get($transfersMore.'?page=2')->assertOk()->viewData('entries'));
+        $this->assertCount(1, $this->get($costsMore.'?page=2')->assertOk()->viewData('entries'));
+    }
+
+    public function test_transfer_resolution_deactivates_dependent_purchase_invoice_and_its_ancillary_cost(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $earlierBuy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+        $this->travel(1)->seconds();
+
+        $laterBuy = $this->createInvoice(InvoiceType::BUY, 5, $this->emptyWarehouse, false);
+        $laterBuy->items()->update(['unit_price' => 120, 'amount' => 600]);
+        $laterBuy->update(['amount' => 600]);
+        $this->approve($laterBuy);
+        $cost = $this->createAncillaryCost($laterBuy, true);
+        $laterSell = $this->createInvoice(InvoiceType::SELL, 2, $this->emptyWarehouse, false);
+        $this->approve($laterSell);
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk()
+            ->assertSee(route('invoices.show', $laterBuy))
+            ->assertSee(route('invoices.ancillary-costs.show', [$laterBuy, $cost]))
+            ->assertSee(route('invoices.show', $laterSell));
+
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($earlierBuy->refresh()->status->isApproved());
+        $this->assertTrue($laterBuy->refresh()->status->isApprovedInactive());
+        $this->assertNull($laterBuy->document_id);
+        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
+        $this->assertNull($cost->document_id);
+        $this->assertTrue($laterSell->refresh()->status->isApprovedInactive());
+        $this->assertNull($laterSell->document_id);
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_resolution_handles_ancillary_cost_cycle_after_later_sale_and_transfer(): void
+    {
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $third = $this->warehouse('Third');
+        $service = app(WarehouseService::class);
+
+        $this->travelTo(now()->startOfDay()->addDays(1));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $cost = $this->createAncillaryCost($buy, true);
+        $this->assertTrue($cost->refresh()->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $root = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $sale = $this->createInvoice(InvoiceType::SELL, 2, $this->emptyWarehouse, false);
+        $this->approve($sale);
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $laterTransfer = $service->transfer($this->product, $this->emptyWarehouse, $third, 1);
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        DB::table('documents')->where('id', $cost->document_id)->update(['updated_at' => now()]);
+
+        // Standalone validation still blocks while the later sale is approved.
+        $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->refresh())['allowed']);
+        $this->assertTrue(AncillaryCostService::getChangeStatusValidation($cost, [$sale->id])['allowed']);
+
+        $entries = app(TransferConflictService::class)->ordered($root);
+        $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof Invoice && $entry->is($sale)));
+        $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof WarehouseTransfer && $entry->is($laterTransfer)));
+        $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof AncillaryCost && $entry->is($cost)));
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
+        $this->post(route('warehouses.transfer-resolve', $root), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($root);
+        $this->assertFalse($laterTransfer->refresh()->is_active);
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
+        $this->assertNull($cost->document_id);
+        $this->assertTrue($buy->refresh()->status->isApproved());
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertStock($third, 0);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_resolution_handles_backdated_sale_and_transient_shortage_without_oversell(): void
+    {
+        $this->product->update(['oversell' => false]);
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $service = app(WarehouseService::class);
+        $day1 = now()->startOfDay()->toDateString();
+        $day3 = now()->startOfDay()->addDays(2)->toDateString();
+        $day5 = now()->startOfDay()->addDays(4)->toDateString();
+
+        $this->travelTo(now()->startOfDay());
+        $opening = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true, date: $day1);
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $root = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        $this->travelTo(now()->startOfDay()->addDays(2));
+        $laterBuy = $this->createInvoice(InvoiceType::BUY, 10, $this->emptyWarehouse, false, date: $day5);
+        $laterBuy->items()->update(['unit_price' => 120, 'amount' => 1200]);
+        $laterBuy->update(['amount' => 1200]);
+        $this->approve($laterBuy);
+
+        $this->travelTo(now()->startOfDay()->addDays(3));
+        $backdatedSale = $this->createInvoice(InvoiceType::SELL, 12, $this->emptyWarehouse, false, date: $day3);
+        $this->approve($backdatedSale);
+
+        // Removing the later buy first would drop emptyWarehouse from 3 to -7.
+        $this->assertStock($this->emptyWarehouse, 3);
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
+        $this->post(route('warehouses.transfer-resolve', $root), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($root);
+        $this->assertTrue($opening->refresh()->status->isApproved());
+        $this->assertTrue($laterBuy->refresh()->status->isApprovedInactive());
+        $this->assertNull($laterBuy->document_id);
+        $this->assertTrue($backdatedSale->refresh()->status->isApprovedInactive());
+        $this->assertNull($backdatedSale->document_id);
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfer_resolution_handles_deadlock_between_ancillary_costs_with_inverted_dates(): void
+    {
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $service = app(WarehouseService::class);
+        $day1 = now()->startOfDay()->toDateString();
+        $day4 = now()->startOfDay()->addDays(3)->toDateString();
+        $day5 = now()->startOfDay()->addDays(4)->toDateString();
+
+        $this->travelTo(now()->startOfDay());
+        $buyA = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true, date: $day1);
+        $earlierPurchaseLaterCost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $buyA->id,
+            'customer_id' => $this->customer->id,
+            'fiscal_year_id' => $this->fiscalYearId,
+            'date' => $day1,
+            'type' => 'Shipping',
+            'amount' => 100,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 100]],
+        ], true)['ancillaryCost'];
+        $this->assertTrue($earlierPurchaseLaterCost->refresh()->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $root = $service->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        $this->travelTo(now()->startOfDay()->addDays(2));
+        $laterBuy = $this->createInvoice(InvoiceType::BUY, 5, $this->emptyWarehouse, false, date: $day4);
+        $laterBuy->items()->update(['unit_price' => 120, 'amount' => 600]);
+        $laterBuy->update(['amount' => 600]);
+        $this->approve($laterBuy);
+        $laterCost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $laterBuy->id,
+            'customer_id' => $this->customer->id,
+            'fiscal_year_id' => $this->fiscalYearId,
+            'date' => $day4,
+            'type' => 'Shipping',
+            'amount' => 50,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 50]],
+        ], true)['ancillaryCost'];
+        $this->assertTrue($laterCost->refresh()->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDays(3));
+        DB::table('ancillary_costs')->where('id', $earlierPurchaseLaterCost->id)->update(['date' => $day5]);
+        DB::table('documents')->where('id', $earlierPurchaseLaterCost->document_id)->update(['updated_at' => now()]);
+
+        // Confirm mutual standalone deadlock before resolution.
+        $this->assertFalse(AncillaryCostService::getChangeStatusValidation($laterCost->refresh())['allowed']);
+        $this->assertFalse(AncillaryCostService::getChangeStatusValidation($earlierPurchaseLaterCost->refresh())['allowed']);
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
+        $this->post(route('warehouses.transfer-resolve', $root), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($root);
+        $this->assertTrue($buyA->refresh()->status->isApproved());
+        $this->assertTrue($laterBuy->refresh()->status->isApprovedInactive());
+        $this->assertTrue($laterCost->refresh()->status->isApprovedInactive());
+        $this->assertTrue($earlierPurchaseLaterCost->refresh()->status->isApprovedInactive());
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 

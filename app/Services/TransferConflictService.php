@@ -10,12 +10,16 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\WarehouseTransfer;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TransferConflictService
 {
+    public const PREVIEW_PER_PAGE = 5;
+
     public function direct(WarehouseTransfer $transfer, bool $lock = false, array $seen = []): Collection
     {
         [$transfers, $invoices, $costs] = $this->directQueries($transfer, $seen);
@@ -160,9 +164,22 @@ class TransferConflictService
         return hash_hmac('sha256', json_encode([$root->getRawOriginal(), $versions], JSON_THROW_ON_ERROR), config('app.key'));
     }
 
+    public function paginate(Collection $entries, int $perPage = self::PREVIEW_PER_PAGE, ?int $page = null): LengthAwarePaginator
+    {
+        $page ??= Paginator::resolveCurrentPage();
+
+        return new LengthAwarePaginator(
+            $entries->forPage($page, $perPage)->values(),
+            $entries->count(),
+            $perPage,
+            $page,
+            ['path' => request()->url(), 'query' => request()->query()]
+        );
+    }
+
     public function resolve(WarehouseTransfer $root, WarehouseService $warehouse, string $snapshot): void
     {
-        DB::transaction(function () use ($root, $warehouse, $snapshot) {
+        DB::transaction(function () use ($root, $snapshot) {
             $year = FiscalYear::lockForUpdate()->findOrFail($root->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($year);
             $root = WarehouseTransfer::where('is_active', true)->lockForUpdate()->findOrFail($root->id);
@@ -176,29 +193,99 @@ class TransferConflictService
                 ])->redirectTo(route('warehouses.transfer-conflicts', $root));
             }
 
-            $reversed = [];
-            foreach ($entries as $entry) {
-                if ($entry instanceof WarehouseTransfer) {
-                    $warehouse->deleteTransfer($entry, deactivate: true);
+            $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->values();
+            $costs = $entries->whereInstanceOf(AncillaryCost::class)->values();
+            $invoices = $entries->whereInstanceOf(Invoice::class)->values();
 
-                    continue;
-                }
-
+            if ($costs->isNotEmpty() || $invoices->isNotEmpty()) {
                 abort_unless(auth()->user()->canAny(['invoices.group-action', 'invoices.*']), 403);
-                if ($entry instanceof AncillaryCost) {
-                    $validation = AncillaryCostService::getChangeStatusValidation($entry);
-                    if (! $validation['allowed']) {
-                        throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
-                    }
-                    app(AncillaryCostService::class)->changeAncillaryCostStatus($entry, 'unapprove');
-                } else {
-                    app(InvoiceService::class)->unapproveConflictDependent($entry, $reversed);
-                    $reversed[] = $entry->id;
-                }
-                $entry->forceFill(['status' => InvoiceStatus::APPROVED_INACTIVE])->save();
+            }
+            if ($invoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
             }
 
-            $warehouse->deleteTransfer($root);
+            (new EloquentCollection($costs))->loadMissing('items');
+            (new EloquentCollection($invoices))->loadMissing('inventoryAdjustments');
+
+            $batchCostIds = $costs->pluck('id')->all();
+            $batchInvoiceIds = $invoices->pluck('id')->all();
+            $batchTransferIds = $transfers->pluck('id')->push($root->id)->unique()->all();
+            $affectedProductIds = collect([$root->product_id])
+                ->concat($transfers->pluck('product_id'))
+                ->concat($costs->flatMap(fn (AncillaryCost $cost) => $cost->items->pluck('product_id')))
+                ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')))
+                ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->inventoryAdjustments->pluck('product_id')))
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
+
+            // Phase 1: deactivate dependent transfers first without intermediate stock replays.
+            foreach ($transfers as $transfer) {
+                $transfer->update(['is_active' => false]);
+            }
+
+            // Phase 2: reverse ancillary costs in deterministic date/ID order, ignoring only intra-batch blockers.
+            $sortedCosts = $costs->sort(
+                fn (AncillaryCost $a, AncillaryCost $b): int => ($b->date->toDateString() <=> $a->date->toDateString()) ?: ($b->id <=> $a->id)
+            )->values();
+            $ancillaryCostService = app(AncillaryCostService::class);
+            foreach ($sortedCosts as $cost) {
+                $validation = AncillaryCostService::getChangeStatusValidation($cost, $batchInvoiceIds, $batchCostIds);
+                if (! $validation['allowed']) {
+                    throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
+                }
+                $ancillaryCostService->changeAncillaryCostStatus($cost, 'unapprove');
+                $cost->forceFill(['status' => InvoiceStatus::APPROVED_INACTIVE])->save();
+            }
+
+            // Phase 3: reverse invoices and adjustments in deterministic order (matching GroupActionService),
+            // deferring warehouse shortage checks and product recalculation until the end of the transaction.
+            $sortedInvoices = $invoices->sort(function (Invoice $a, Invoice $b): int {
+                $dateComparison = $b->date->toDateString() <=> $a->date->toDateString();
+                if ($dateComparison !== 0) {
+                    return $dateComparison;
+                }
+
+                if ($a->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT && $b->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+                    $approvedComparison = ($b->inventoryAdjustments->max('approved_at')?->getTimestamp() ?? 0)
+                        <=> ($a->inventoryAdjustments->max('approved_at')?->getTimestamp() ?? 0);
+                    if ($approvedComparison !== 0) {
+                        return $approvedComparison;
+                    }
+
+                    return (($b->document_id ?? 0) <=> ($a->document_id ?? 0)) ?: ($b->id <=> $a->id);
+                }
+
+                return $b->id <=> $a->id;
+            })->values();
+
+            $invoiceService = app(InvoiceService::class);
+            $reversed = [];
+            foreach ($sortedInvoices as $invoice) {
+                $invoiceService->unapproveConflictDependent(
+                    $invoice,
+                    $reversed,
+                    $batchInvoiceIds,
+                    $batchCostIds,
+                    $batchTransferIds,
+                    checkWarehouseShortage: false,
+                    deferAdjustmentRecalculation: true
+                );
+                $reversed[] = $invoice->id;
+                $invoice->forceFill(['status' => InvoiceStatus::APPROVED_INACTIVE])->save();
+            }
+
+            // Phase 4: confirm no direct conflict remains outside the batch, then remove the root transfer.
+            if ($this->direct($root)->isNotEmpty()) {
+                throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
+            }
+            $root->delete();
+
+            // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
+            foreach ($affectedProductIds as $productId) {
+                ProductService::recalculateQuantity(Product::findOrFail($productId), allowExistingTransferShortages: true);
+            }
         }, 5);
     }
 }
