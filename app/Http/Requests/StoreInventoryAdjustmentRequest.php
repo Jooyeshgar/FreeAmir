@@ -34,6 +34,7 @@ class StoreInventoryAdjustmentRequest extends FormRequest
         }
 
         $this->merge([
+            'number' => is_string($this->number) ? toEnglish($this->number) : $this->number,
             'transactions' => $rows,
             'expense_subject_id' => Config::where('key', 'inventory_adjustment')->value('value'),
         ]);
@@ -45,6 +46,7 @@ class StoreInventoryAdjustmentRequest extends FormRequest
 
         return [
             'edit_version' => [Rule::requiredIf($this->route('adjustment') !== null), 'string', 'size:64'],
+            'number' => ['nullable', 'integer', 'min:1', 'max:99999999999999'],
             'date' => ['required', 'string'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('fiscal_year_id', $year)],
             'reason' => ['required', Rule::enum(InventoryAdjustmentReason::class)->only(InventoryAdjustmentReason::reasons())],

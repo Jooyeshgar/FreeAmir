@@ -865,7 +865,7 @@ class WarehouseDashboardService
             $warehouseChanges[$productId][$warehouseId] = ($warehouseChanges[$productId][$warehouseId] ?? 0) - (float) $adjustment->quantity;
         }
 
-        $transfers = WarehouseTransfer::query()->whereIn('product_id', $productIds)
+        $transfers = WarehouseTransfer::query()->where('is_active', true)->whereIn('product_id', $productIds)
             ->whereDate('transferred_at', '>', $date)->get(['product_id', 'from_warehouse_id', 'to_warehouse_id', 'quantity']);
         foreach ($transfers as $transfer) {
             $productId = $transfer->product_id;

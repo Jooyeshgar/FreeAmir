@@ -154,7 +154,7 @@ class ProductController extends Controller
     public function recalculateQuantity(Product $product): RedirectResponse
     {
         $ambiguous = false;
-        $quantity = ProductService::recalculateQuantity($product, $ambiguous);
+        $quantity = ProductService::recalculateQuantity($product, ambiguous: $ambiguous);
 
         $response = redirect()->route('products.show', $product)->with('success', __('Product stock recalculated successfully: :quantity.', [
             'quantity' => formatNumber($quantity),
