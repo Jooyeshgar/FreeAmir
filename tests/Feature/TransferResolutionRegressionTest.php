@@ -366,6 +366,40 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(110, $this->product->fresh()->average_cost);
     }
 
+    public function test_standalone_adjustment_unapproval_ignores_document_metadata_update_on_earlier_cost(): void
+    {
+        $purchase = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $this->travel(1)->days();
+        $cost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $purchase->id,
+            'customer_id' => $this->customer->id,
+            'fiscal_year_id' => $purchase->fiscal_year_id,
+            'date' => now()->toDateString(),
+            'type' => 'Shipping',
+            'amount' => 100,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 100]],
+        ], true)['ancillaryCost'];
+        $this->assertSame(InvoiceStatus::APPROVED, $cost->fresh()->status);
+        $this->travel(1)->days();
+        $adjustments = app(InventoryAdjustmentService::class);
+        [$adjustment] = $adjustments->saveDraft(null, $this->user, [
+            'date' => now()->toDateString(),
+            'warehouse_id' => $this->source->id,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'transactions' => [['product_id' => $this->product->id, 'quantity' => 1]],
+        ]);
+        $adjustments->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $this->user, true);
+        $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->fresh()->status);
+        $this->travel(1)->days();
+        DocumentService::updateDocument($cost->document, ['title' => 'Updated shipping cost', 'documentable' => $cost]);
+
+        $adjustments->changeStatus($adjustment->invoice->fresh(), InvoiceStatus::UNAPPROVED, $this->user);
+
+        $this->assertSame(InvoiceStatus::UNAPPROVED, $adjustment->invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $cost->fresh()->status);
+    }
+
     public function test_transfer_resolution_reverses_an_approved_cost_and_adjustment_with_circular_dependencies(): void
     {
         $purchase = $this->invoice(InvoiceType::BUY, 10, $this->source);

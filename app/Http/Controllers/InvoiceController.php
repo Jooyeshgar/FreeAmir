@@ -1005,7 +1005,8 @@ class InvoiceController extends Controller
 
     public function conflicts(Invoice $invoice)
     {
-        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts, $transferConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true);
+        $entries = $this->groupActionService->invoiceTransferConflicts($invoice);
+        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts, $transferConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true, $entries);
         $conflicts = [
             'invoices' => $invoicesConflicts,
             'ancillaryCosts' => $ancillaryConflicts,
@@ -1014,10 +1015,11 @@ class InvoiceController extends Controller
         ];
 
         $sentToMoadian = $invoice->isSentToMoadian();
-        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice);
-        $allowedToResolve = ! $sentToMoadian && $conflicts['products']->every(fn ($product) => $product->oversell === 1);
+        $sentDependents = $this->groupActionService->sentDependentInvoices($invoice, $entries);
+        $canDeactivateTransfers = $conflicts['transfers']->total() === 0 || (auth()->user()?->canAny(['warehouses.transfer-activate', 'warehouses.*']) ?? false);
+        $allowedToResolve = ! $sentToMoadian && $canDeactivateTransfers && $conflicts['products']->every(fn ($product) => $product->oversell === 1);
 
-        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'sentToMoadian', 'sentDependents'));
+        return view('invoices.conflicts.group', compact('invoice', 'conflicts', 'allowedToResolve', 'canDeactivateTransfers', 'sentToMoadian', 'sentDependents'));
     }
 
     public function showMoreConflictsByType(Invoice $invoice, string $type)

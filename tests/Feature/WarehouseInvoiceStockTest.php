@@ -1234,7 +1234,6 @@ class WarehouseInvoiceStockTest extends TestCase
 
         $this->travelTo(now()->startOfDay()->addDays(3));
         DB::table('ancillary_costs')->where('id', $earlierPurchaseLaterCost->id)->update(['date' => $day5]);
-        DB::table('documents')->where('id', $earlierPurchaseLaterCost->document_id)->update(['updated_at' => now()]);
 
         // Confirm mutual standalone deadlock before resolution.
         $this->assertFalse(AncillaryCostService::getChangeStatusValidation($laterCost->refresh())['allowed']);

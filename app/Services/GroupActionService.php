@@ -269,9 +269,9 @@ class GroupActionService
     /**
      * Dependent invoices whose Moadian submissions will remain after deactivation in Amir.
      */
-    public function sentDependentInvoices(Invoice $invoice): Collection
+    public function sentDependentInvoices(Invoice $invoice, ?Collection $entries = null): Collection
     {
-        return $this->invoiceTransferConflicts($invoice)->whereInstanceOf(Invoice::class)->unique('id')
+        return ($entries ?? $this->invoiceTransferConflicts($invoice))->whereInstanceOf(Invoice::class)->unique('id')
             ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApproved() && $conflict->isSentToMoadian())
             ->values();
     }
@@ -284,6 +284,7 @@ class GroupActionService
             $year = FiscalYear::lockForUpdate()->findOrFail($invoice->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($year);
             $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
+            $invoice->load(['moadianHistories' => fn ($query) => $query->lockForUpdate()]);
             $entries = $this->invoiceTransferConflicts($invoice, lock: true);
 
             if ($entries->whereInstanceOf(WarehouseTransfer::class)->isNotEmpty()) {
@@ -355,7 +356,7 @@ class GroupActionService
         }, 5);
     }
 
-    private function invoiceTransferConflicts(Invoice $invoice, bool $lock = false): Collection
+    public function invoiceTransferConflicts(Invoice $invoice, bool $lock = false): Collection
     {
         $service = app(TransferConflictService::class);
         $entries = collect();
@@ -404,9 +405,9 @@ class GroupActionService
      * - Product conflicts (products referenced in conflicts)
      * - Active warehouse transfers
      */
-    public function findAllConflictsRecursively(Invoice $invoice, bool $paginate = false): array
+    public function findAllConflictsRecursively(Invoice $invoice, bool $paginate = false, ?Collection $entries = null): array
     {
-        $entries = $this->invoiceTransferConflicts($invoice);
+        $entries ??= $this->invoiceTransferConflicts($invoice);
         $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->sortBy([['transferred_at', 'desc'], ['id', 'desc']])->values();
 
         // Find all conflicting invoices recursively.

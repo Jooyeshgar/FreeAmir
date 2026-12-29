@@ -899,6 +899,59 @@ class BeginningInventoryTest extends TestCase
         $this->assertEqualsWithDelta(1, (float) $product->warehouseStocks()->where('warehouse_id', $this->otherWarehouse->id)->value('quantity'), 0.001);
     }
 
+    public function test_opening_conflicts_require_transfer_activate_permission_to_deactivate_transfers(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'));
+        [$product, $customer] = $this->costingContext();
+        $opening = $this->createBeginningInventory($product, 10, $this->mainWarehouse, 100, true, 1, '2026-01-01');
+        $transfer = app(WarehouseService::class)->transfer($product, $this->mainWarehouse, $this->otherWarehouse, 5, date: '2026-01-02');
+        $sale = $this->createApprovedInvoice($product, $customer, InvoiceType::SELL, $this->otherWarehouse, 4, 200, 1, '2026-01-03');
+
+        $this->get(route('invoices.conflicts', $opening))->assertOk()
+            ->assertSeeText(__('You do not have permission to deactivate and reactivate dependent warehouse transfers.'))
+            ->assertDontSee(route('invoices.group-action', $opening), false);
+        $this->post(route('invoices.group-action', $opening))->assertForbidden();
+        $this->assertSame(InvoiceStatus::APPROVED, $opening->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
+        $this->assertTrue($transfer->fresh()->is_active);
+
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.transfer-activate'));
+        $this->get(route('invoices.conflicts', $opening))->assertOk()
+            ->assertSeeText(__('Dependent warehouse transfers will be deactivated and can be activated again later.'))
+            ->assertSee(route('invoices.group-action', $opening), false);
+        $this->post(route('invoices.group-action', $opening))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $opening->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $sale->fresh()->status);
+        $this->assertFalse($transfer->fresh()->is_active);
+    }
+
+    public function test_invoice_conflicts_ancillary_costs_more_link_works_with_dependent_transfers(): void
+    {
+        [$product, $customer] = $this->costingContext();
+        $buy = $this->createApprovedInvoice($product, $customer, InvoiceType::BUY, $this->mainWarehouse, 10, 100, 1, '2026-01-01');
+        for ($i = 0; $i < 6; $i++) {
+            AncillaryCostService::createAncillaryCost($this->user, [
+                'invoice_id' => $buy->id,
+                'customer_id' => $customer->id,
+                'fiscal_year_id' => $this->fiscalYear->id,
+                'date' => '2026-01-01',
+                'type' => 'Shipping',
+                'amount' => 10,
+                'vatPrice' => 0,
+                'ancillaryCosts' => [['product_id' => $product->id, 'amount' => 10]],
+            ], true);
+        }
+        app(WarehouseService::class)->transfer($product, $this->mainWarehouse, $this->otherWarehouse, 5, date: '2026-01-02');
+        $moreUrl = route('invoices.conflicts.more', [$buy, 'ancillary']);
+
+        $this->get(route('invoices.conflicts', $buy))->assertOk()
+            ->assertSee($moreUrl, false)
+            ->assertSeeText(__('Show All Ancillary Costs').' (6)')
+            ->assertDontSee('conflicts/ancillaryCosts', false);
+        $this->get($moreUrl)->assertOk();
+        $this->get($moreUrl.'?page=2')->assertOk();
+    }
+
     public function test_other_fiscal_years_do_not_block_opening_inventory(): void
     {
         [$product, $customer] = $this->costingContext();

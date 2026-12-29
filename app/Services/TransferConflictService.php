@@ -92,7 +92,8 @@ class TransferConflictService
                     ->orWhere(fn ($same) => $same->where('date', $invoice->date)->where('id', '>', $invoice->id));
                 if ($adjustment) {
                     $q->orWhereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
-                        ->orWhere(fn ($same) => $same->where('created_at', $at)->where('id', '>', $invoice->document_id)));
+                        ->orWhere(fn ($same) => $same->where('created_at', $at)
+                            ->when($invoice->document_id !== null, fn ($q) => $q->where('id', '>', $invoice->document_id))));
                 }
             })->when(InvoiceService::subsequentBlockingTypes($invoice), fn ($q, $types) => $q->whereIn('invoice_type', $types))
             ->when($lock, fn ($q) => $q->lockForUpdate())->get();
@@ -107,7 +108,8 @@ class TransferConflictService
                 if ($adjustment) {
                     $q->orWhere(fn ($cost) => $cost->whereHas('items', fn ($i) => $i->whereIn('product_id', $products))
                         ->whereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
-                            ->orWhere(fn ($same) => $same->where('created_at', $at)->where('id', '>', $invoice->document_id))));
+                            ->orWhere(fn ($same) => $same->where('created_at', $at)
+                                ->when($invoice->document_id !== null, fn ($q) => $q->where('id', '>', $invoice->document_id)))));
                 }
             });
         }
@@ -221,6 +223,9 @@ class TransferConflictService
         $costs = $entries->whereInstanceOf(AncillaryCost::class)->values();
         $invoices = $entries->whereInstanceOf(Invoice::class)->values();
 
+        if ($root === null && $transfers->isNotEmpty()) {
+            abort_unless(auth()->user()?->canAny(['warehouses.transfer-activate', 'warehouses.*']), 403);
+        }
         if ($costs->isNotEmpty() || $invoices->isNotEmpty()) {
             abort_unless(auth()->user()->canAny(['invoices.group-action', 'invoices.*']), 403);
         }

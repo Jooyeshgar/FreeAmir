@@ -4272,6 +4272,7 @@
     "You do not have permission to access the API.": "شما اجازه دسترسی به API را ندارید.",
     "You do not have permission to approve invoices.": "شما اجازه تأیید فاکتور را ندارید.",
     "You do not have permission to create accounting documents.": "شما مجوز ثبت سند حسابداری را ندارید.",
+    "You do not have permission to deactivate and reactivate dependent warehouse transfers.": "شما اجازه غیرفعال‌سازی و فعال‌سازی مجدد انتقال‌های وابسته انبار را ندارید.",
     "You do not have permission to edit this personnel request.": "شما اجازه ویرایش این درخواست پرسنلی را ندارید.",
     "You may only assign roles and companies available to you.": "شما فقط می‌توانید نقش‌ها و شرکت‌هایی را که در دسترس شما هستند، اختصاص دهید.",
     "You may only assign roles and fiscal years available to you.": "فقط می‌توانید نقش‌ها و سال‌های مالی در دسترس خود را اختصاص دهید.",
