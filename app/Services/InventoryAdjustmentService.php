@@ -429,8 +429,8 @@ class InventoryAdjustmentService
             ->exists()
             || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
                 ->whereHas('items', fn ($items) => $items->where('product_id', $line->product_id))
-                ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
-                    ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
+                ->whereHas('document', fn ($documents) => $documents->where('created_at', '>', $at)
+                    ->orWhere(fn ($sameTime) => $sameTime->where('created_at', $at)
                         ->when($document, fn ($query) => $query->where('id', '>', $document->id))))
                 ->exists()
             || InventoryAdjustment::query()->where('product_id', $line->product_id)->where('invoice_id', '!=', $line->invoice_id)
@@ -547,7 +547,7 @@ class InventoryAdjustmentService
         foreach ($costs as $cost) {
             $parent = [$cost->invoice->date, $cost->invoice_id];
             if ($at) {
-                if ($cost->status->isApproved() && $cost->document && [$cost->document->updated_at, $cost->document_id] > $posting) {
+                if ($cost->status->isApproved() && $cost->document && [$cost->document->created_at, $cost->document_id] > $posting) {
                     $external = true;
                 }
             } elseif ($cost->status->isApproved() && $parent > $key) {

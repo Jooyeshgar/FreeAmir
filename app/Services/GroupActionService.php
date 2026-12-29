@@ -5,10 +5,12 @@ namespace App\Services;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\AncillaryCost;
+use App\Models\FiscalYear;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
@@ -267,9 +269,9 @@ class GroupActionService
     /**
      * Dependent invoices whose Moadian submissions will remain after deactivation in Amir.
      */
-    public function sentDependentInvoices(Invoice $invoice): Collection
+    public function sentDependentInvoices(Invoice $invoice, ?Collection $entries = null): Collection
     {
-        return collect($this->getConflictingInvoices($invoice))->unique('id')
+        return ($entries ?? $this->invoiceTransferConflicts($invoice))->whereInstanceOf(Invoice::class)->unique('id')
             ->filter(fn ($conflict) => $conflict->isNot($invoice) && $conflict->status->isApproved() && $conflict->isSentToMoadian())
             ->values();
     }
@@ -278,17 +280,31 @@ class GroupActionService
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($invoice);
 
-        // Find all conflicting invoices recursively (only invoices, not products or ancillary costs)
-        $conflictingInvoices = $this->getConflictingInvoices($invoice);
+        DB::transaction(function () use ($invoice) {
+            $year = FiscalYear::lockForUpdate()->findOrFail($invoice->fiscal_year_id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($year);
+            $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
+            $invoice->load(['moadianHistories' => fn ($query) => $query->lockForUpdate()]);
+            [$entries, $reviewedTransferIds] = $this->invoiceConflictBatch($invoice, lock: true);
 
-        // Reverse the approval order so later inventory movements are undone first.
-        $sortedInvoices = collect($conflictingInvoices)->unique('id')
-            ->filter(fn ($conflict) => $conflict->status->isApproved())->sortBy([
+            if ($reviewedTransferIds !== []) {
+                if ($invoice->isSentToMoadian()) {
+                    throw ValidationException::withMessages(['invoice' => __('The status of invoices sent to Moadian cannot be changed here.')]);
+                }
+
+                app(TransferConflictService::class)->inactivateEntries(
+                    $entries, app(WarehouseService::class), $year, reviewedTransferIds: $reviewedTransferIds,
+                );
+
+                return;
+            }
+
+            // Reverse the approval order so later inventory movements are undone first.
+            $sortedInvoices = $entries->whereInstanceOf(Invoice::class)->sortBy([
                 ['date', 'desc'],
                 ['id', 'desc'],
             ])->values()->all();
 
-        DB::transaction(function () use ($invoice, $sortedInvoices) {
             if (collect($sortedInvoices)->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
                 InvoiceService::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
             }
@@ -342,35 +358,147 @@ class GroupActionService
         }, 5);
     }
 
+    public function invoiceTransferConflicts(Invoice $invoice, bool $lock = false): Collection
+    {
+        return $this->invoiceConflictBatch($invoice, $lock)[0];
+    }
+
+    /** @return array{Collection, list<int>} Entries to reverse and IDs of transfers checked for shortages. */
+    private function invoiceConflictBatch(Invoice $invoice, bool $lock): array
+    {
+        $service = app(TransferConflictService::class);
+        $entries = collect();
+        $processedInvoices = [];
+        $pending = collect($this->getConflictingInvoices($invoice, $processedInvoices))
+            ->filter(fn (Invoice $candidate) => $candidate->status->isApproved())->unique('id')->values();
+        if (! WarehouseTransfer::where('is_active', true)->exists()) {
+            return [$pending, []];
+        }
+
+        $candidates = $pending->flatMap(fn (Invoice $entry) => $service->dependentTransfers($entry, $lock)->all());
+        if ($candidates->isEmpty()) {
+            return [$pending, []];
+        }
+
+        $initialIds = $pending->pluck('id')->flip();
+        $seen = [];
+        while ($pending->isNotEmpty()) {
+            $entry = $pending->shift();
+            $key = $entry::class.':'.$entry->id;
+            if ($entries->has($key)) {
+                continue;
+            }
+            $seen[$entry::class][] = $entry->id;
+            if ($entry instanceof Invoice) {
+                $entry = $lock ? Invoice::lockForUpdate()->findOrFail($entry->id) : $entry;
+                if (! $entry->status->isApproved()) {
+                    continue;
+                }
+                $pending = $pending->concat($this->getConflictingInvoices($entry, $processedInvoices));
+                $pending = $pending->concat($entry->ancillaryCosts()->where('status', InvoiceStatus::APPROVED)
+                    ->when($lock, fn ($query) => $query->lockForUpdate())->get());
+                if (! $initialIds->has($entry->id)) {
+                    $candidates = $candidates->concat($service->dependentTransfers($entry, $lock));
+                }
+            } else {
+                $pending = $pending->concat($service->dependents($entry, $lock, $seen));
+            }
+            $entries->put($key, $entry);
+        }
+
+        $invoices = $entries->whereInstanceOf(Invoice::class);
+        $transfers = $this->uncoveredTransfers($invoices, $candidates, $lock);
+
+        return [$entries->values()->concat($transfers), $candidates->pluck('id')->unique()->values()->all()];
+    }
+
+    /** Replay later transfers against the balances left by reversing the invoice batch. */
+    private function uncoveredTransfers(Collection $invoices, Collection $candidates, bool $lock): Collection
+    {
+        $uncovered = collect();
+        foreach ($candidates->groupBy('product_id') as $productId => $group) {
+            $product = Product::when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($productId);
+            $warehouse = app(WarehouseService::class);
+            $changes = $warehouse->reversalDeltas($product, [], $invoices);
+            if (! array_filter($changes, fn ($delta) => $delta < 0)) {
+                continue;
+            }
+
+            // Include downstream transfers, even when neither warehouse was on the original invoice.
+            $transfers = WarehouseTransfer::where('product_id', $productId)->where('is_active', true)
+                ->whereDate('transferred_at', '>=', $group->min('transferred_at')->toDateString())
+                ->orderBy('transferred_at')->orderByRaw('COALESCE(reactivated_at, created_at, transferred_at)')->orderByRaw('COALESCE(posting_order, id)')
+                ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+            $stocks = WarehouseProductStock::where('product_id', $productId)
+                ->when($lock, fn ($query) => $query->lockForUpdate())->pluck('quantity', 'warehouse_id');
+            foreach ($warehouse->reversalDeltas($product, $transfers, []) as $id => $delta) {
+                $stocks[$id] = round(($stocks[$id] ?? 0) + $delta, 2);
+            }
+            $affected = $group->pluck('id')->flip();
+            $downstream = [];
+            foreach ($transfers as $transfer) {
+                $from = $transfer->from_warehouse_id;
+                $to = $transfer->to_warehouse_id;
+                $quantity = (float) $transfer->quantity;
+                if (($affected->has($transfer->id) || isset($downstream[$from]))
+                    && ($changes[$from] ?? 0) < 0 && round($stocks[$from] + $changes[$from], 2) < $quantity) {
+                    $uncovered->push($transfer);
+                    $changes[$from] += $quantity;
+                    $changes[$to] = ($changes[$to] ?? 0) - $quantity;
+                    $downstream[$to] = true;
+                }
+                $stocks[$from] = round($stocks[$from] - $quantity, 2);
+                $stocks[$to] = round($stocks[$to] + $quantity, 2);
+            }
+        }
+
+        return $uncovered;
+    }
+
     /**
      * Find all conflicting invoices, their ancillary costs, and referenced products
      *
-     * Returns an array with three elements:
+     * Returns an array with four elements:
      * - Invoice conflicts (excluding the original invoice)
      * - AncillaryCost conflicts (from conflicting invoices)
      * - Product conflicts (products referenced in conflicts)
+     * - Active warehouse transfers
      */
-    public function findAllConflictsRecursively(Invoice $invoice, bool $paginate = false): array
+    public function findAllConflictsRecursively(Invoice $invoice, bool $paginate = false, ?Collection $entries = null): array
     {
-        // Find all conflicting invoices recursively
-        $conflictingInvoices = $this->findConflictingInvoices($invoice);
+        $entries ??= $this->invoiceTransferConflicts($invoice);
+        $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->sortBy([['transferred_at', 'desc'], ['id', 'desc']])->values();
+
+        // Find all conflicting invoices recursively.
+        $invoiceOnly = $transfers->isEmpty() && $entries->whereInstanceOf(AncillaryCost::class)->isEmpty();
+        $conflictingInvoices = $invoiceOnly
+            ? $this->findConflictingInvoices($invoice)
+            : $entries->whereInstanceOf(Invoice::class)->all();
 
         // Exclude the original invoice from results
         $conflictingInvoices = array_filter($conflictingInvoices, fn ($inv) => $inv->id !== $invoice->id);
 
         // Find ancillary costs and products from conflicting invoices
-        $conflictingAncillaryCosts = $this->findConflictingAncillaryCostsFromInvoices($conflictingInvoices);
+        $conflictingAncillaryCosts = $invoiceOnly
+            ? $this->findConflictingAncillaryCostsFromInvoices($conflictingInvoices)
+            : $entries->whereInstanceOf(AncillaryCost::class)->all();
         $conflictingProducts = $this->findConflictingProductsFromInvoices($conflictingInvoices);
 
         if ($paginate) {
+            $transferPage = $this->paginateConflictItems($transfers, 5);
+            (new EloquentCollection($transferPage->getCollection()))->loadMissing(['product', 'fromWarehouse', 'toWarehouse']);
+
             return [
                 $this->paginateConflictItems(collect($conflictingInvoices)->sortByDesc('date'), 5),
                 $this->paginateConflictItems(collect($conflictingAncillaryCosts)->sortByDesc('date'), 5),
                 $this->paginateConflictItems(collect($conflictingProducts), 5),
+                $transferPage,
             ];
         }
 
-        return [$conflictingInvoices, $conflictingAncillaryCosts, $conflictingProducts];
+        (new EloquentCollection($transfers))->loadMissing(['product', 'fromWarehouse', 'toWarehouse']);
+
+        return [$conflictingInvoices, $conflictingAncillaryCosts, $conflictingProducts, $transfers];
     }
 
     /**
