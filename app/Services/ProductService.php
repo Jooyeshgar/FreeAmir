@@ -542,11 +542,11 @@ class ProductService
         return ['processed' => $processed, 'failed' => $failed];
     }
 
-    public static function recalculateQuantity(Product $product, bool $validateOnly = false, ?Invoice $postingInvoice = null, ?WarehouseTransfer $postingTransfer = null): float
+    public static function recalculateQuantity(Product $product, bool $validateOnly = false, ?Invoice $postingInvoice = null, ?WarehouseTransfer $postingTransfer = null, bool $allowExistingTransferShortages = false): float
     {
         app(FiscalYearMutationGuard::class)->ensureOpen($product);
 
-        return DB::transaction(function () use ($product, $validateOnly, $postingInvoice, $postingTransfer): float {
+        return DB::transaction(function () use ($product, $validateOnly, $postingInvoice, $postingTransfer, $allowExistingTransferShortages): float {
             $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
             $stocks = WarehouseProductStock::query()
                 ->where('product_id', $product->id)
@@ -669,7 +669,7 @@ class ProductService
                 }
             }
 
-            [$warehouseQuantities] = self::replayWarehouseQuantities($events, $initialQuantities, $fallbackWarehouseId, $warehouseIds, $approvedShortages);
+            [$warehouseQuantities] = self::replayWarehouseQuantities($events, $initialQuantities, $fallbackWarehouseId, $warehouseIds, $approvedShortages, $allowExistingTransferShortages);
 
             if ($validateOnly) {
                 return (float) $product->quantity;
@@ -692,7 +692,7 @@ class ProductService
         });
     }
 
-    private static function replayWarehouseQuantities(Collection $events, array $warehouseQuantities, ?int $fallbackWarehouseId, Collection $warehouseIds, ?array $approvedShortages = null): array
+    private static function replayWarehouseQuantities(Collection $events, array $warehouseQuantities, ?int $fallbackWarehouseId, Collection $warehouseIds, ?array $approvedShortages = null, bool $allowExistingTransferShortages = false): array
     {
         $shortages = [];
         foreach ($events->groupBy(fn (array $event) => $event['key'][0].' '.$event['key'][1]) as $pending) {
@@ -703,12 +703,18 @@ class ProductService
                 if ($index === false) {
                     $index = $pending->search(fn (array $event) => ! $event['transfer'] && ! $event['adjustment']
                         && ($approvedShortages === null || $shortage($event) <= ($approvedShortages[$event['invoice']->id] ?? 0)));
+                    if ($index === false && $allowExistingTransferShortages && $approvedShortages === null) {
+                        // Transfer removal must be possible even when other active transfers lack stock.
+                        $index = $pending->search(fn (array $event) => $event['transfer'] !== null);
+                    }
                     if ($index === false) {
                         throw ValidationException::withMessages(['quantity' => __('The source warehouse does not have enough stock.')]);
                     }
 
                     $event = $pending->get($index);
-                    $shortages[$event['invoice']->id] = $shortage($event);
+                    if ($event['invoice']) {
+                        $shortages[$event['invoice']->id] = $shortage($event);
+                    }
                 }
 
                 $event = $pending->pull($index);

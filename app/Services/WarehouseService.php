@@ -170,14 +170,6 @@ class WarehouseService
 
                 return;
             }
-            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
-            $destination = $stocks->get($transfer->to_warehouse_id);
-            $quantity = (float) $transfer->quantity;
-
-            if ((float) $destination->quantity < $quantity) {
-                throw ValidationException::withMessages(['quantity' => __('The destination warehouse does not have enough stock to delete this transfer.')]);
-            }
-
             if (app(TransferConflictService::class)->direct($transfer)->isNotEmpty()) {
                 throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
             }
@@ -187,7 +179,7 @@ class WarehouseService
             } else {
                 $transfer->delete();
             }
-            ProductService::recalculateQuantity($product);
+            ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
         }, 5);
     }
 

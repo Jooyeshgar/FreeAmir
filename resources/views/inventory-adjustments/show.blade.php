@@ -218,7 +218,7 @@
                                 </span>
                             @endif
                         @else
-                            <form method="post" action="{{ route($ability, $adjustment) }}"
+                            <form method="post" action="{{ route($ability, $adjustment) }}" class="flex shrink-0 flex-nowrap items-center gap-2"
                                 @if ($warning)
                                     data-confirm-message="{{ __('This invoice has warnings for change its status, are you sure to change status?') }}"
                                     data-warning="{{ $statusTip }}" onsubmit="return window.confirm(this.dataset.warning + '\n\n' + this.dataset.confirmMessage)"
@@ -226,6 +226,10 @@
                                 @csrf
                                 @if ($warning)
                                     <input type="hidden" name="confirm" value="1">
+                                @endif
+                                @if ($posted)
+                                    <button type="submit" name="inactive" value="1" class="{{ $actionClass }} {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
+                                        data-tip="{{ $statusTip }}">{{ __('Approve inactive') }}</button>
                                 @endif
                                 <button type="submit" class="{{ $actionClass }} {{ $statusColor }} {{ $warning ? 'btn-outline tooltip' : '' }}"
                                     data-tip="{{ $statusTip }}">{{ $label }}</button>
