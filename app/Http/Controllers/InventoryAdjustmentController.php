@@ -229,9 +229,10 @@ class InventoryAdjustmentController extends Controller
         return redirect()->route('inventory_adjustment.show', $adjustment);
     }
 
-    public function unapprove(InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
+    public function unapprove(Request $request, InventoryAdjustment $adjustment, InventoryAdjustmentService $service): RedirectResponse
     {
-        $service->changeStatus($adjustment->invoice, InvoiceStatus::UNAPPROVED, null);
+        $status = $request->boolean('inactive') ? InvoiceStatus::APPROVED_INACTIVE : InvoiceStatus::UNAPPROVED;
+        $service->changeStatus($adjustment->invoice, $status, $request->user());
 
         return redirect()->route('inventory_adjustment.show', $adjustment);
     }

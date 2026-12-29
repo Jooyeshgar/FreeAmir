@@ -315,12 +315,37 @@ class InventoryAdjustmentTest extends TestCase
             ->assertDontSee('lg:btn-md', false);
         $actions = str($response->getContent())->after('id="adjustment-actions"')->before('</section>');
         preg_match_all('/class="(btn btn-sm [^"]+)"/', (string) $actions, $matches);
-        $this->assertCount(4, $matches[1]);
+        $this->assertCount(5, $matches[1]);
         foreach ($matches[1] as $classes) {
             $this->assertStringContainsString('w-auto shrink-0 whitespace-nowrap', $classes);
         }
         $response->assertSee('badge badge-sm md:badge-md lg:badge-lg h-auto whitespace-nowrap py-1', false);
         $response->assertSee('ویرایش')->assertDontSee('ویرایش فاکتور');
+    }
+
+    public function test_approved_adjustment_can_be_deactivated_and_reactivated_from_details(): void
+    {
+        $adjustment = $this->createDraft();
+        $showUrl = route('inventory_adjustment.show', $adjustment);
+        $this->get($showUrl)->assertOk()->assertDontSee('name="inactive"', false);
+
+        $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
+        $documentId = $adjustment->invoice->fresh()->document_id;
+
+        $this->get($showUrl)->assertOk()
+            ->assertSee('name="inactive" value="1"', false)
+            ->assertSee(__('Approve inactive'));
+        $this->post(route('inventory_adjustment.unapprove', $adjustment), ['inactive' => 1])
+            ->assertRedirect($showUrl)->assertSessionHasNoErrors();
+
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $adjustment->invoice->fresh()->status);
+        $this->assertDatabaseMissing('documents', ['id' => $documentId]);
+        $this->assertEquals(5, $this->stock()->quantity);
+        $this->get($showUrl)->assertOk()->assertDontSee('name="inactive"', false)->assertSee(__('Activate'));
+
+        $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
+        $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->fresh()->status);
+        $this->assertEquals(3, $this->stock()->quantity);
     }
 
     public function test_conflict_action_label_stays_on_one_line_on_large_screens(): void
@@ -340,6 +365,7 @@ class InventoryAdjustmentTest extends TestCase
         $this->get(route('inventory_adjustment.show', $adjustment))
             ->assertOk()
             ->assertSee('w-auto shrink-0 whitespace-nowrap btn-accent', false)
+            ->assertDontSee('name="inactive"', false)
             ->assertDontSee('w-32', false)
             ->assertSee('رفع تعارض و غیرفعال‌سازی فاکتور');
     }

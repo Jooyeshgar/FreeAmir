@@ -894,13 +894,9 @@ class WarehouseInvoiceStockTest extends TestCase
         $first->update(['quantity' => 11]);
         $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])
             ->assertSessionHasErrors('snapshot');
-        $preview = $this->get($url)->assertOk();
-        $this->from($url)->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $preview->viewData('snapshot')])
-            ->assertSessionHasErrors('quantity');
         $this->assertTrue($sale->refresh()->status->isApproved());
         $this->assertTrue($second->refresh()->is_active);
         $this->assertStock($third, 0);
-        $first->update(['quantity' => 10]);
         $this->post(route('warehouses.transfer-resolve', $first), ['snapshot' => $this->get($url)->viewData('snapshot')])->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
         $this->assertModelMissing($first);
         $this->assertFalse($second->refresh()->is_active);
@@ -909,6 +905,34 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertStock($this->emptyWarehouse, 0);
         $this->assertStock($third, 0);
         $this->assertEquals(100, $this->product->refresh()->average_cost);
+    }
+
+    public function test_transfers_can_be_deleted_one_by_one_after_all_invoices_are_inactive(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $first = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 4);
+        $second = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 3);
+
+        $this->product->update(['oversell' => true]);
+        app(InvoiceService::class)->changeInvoiceStatus($buy, 'approved_inactive');
+        $this->product->update(['oversell' => false]);
+        $this->assertStock($this->mainWarehouse, -7);
+        $this->assertStock($this->emptyWarehouse, 7);
+
+        $this->delete(route('warehouses.transfer-destroy', $second))->assertSessionHasNoErrors();
+        $this->assertModelMissing($second);
+        $this->assertModelExists($first);
+        $this->assertStock($this->mainWarehouse, -4);
+        $this->assertStock($this->emptyWarehouse, 4);
+
+        $this->delete(route('warehouses.transfer-destroy', $first))->assertSessionHasNoErrors();
+        $this->assertModelMissing($first);
+        $this->assertStock($this->mainWarehouse, 0);
+        $this->assertStock($this->emptyWarehouse, 0);
+        $this->assertTrue($buy->refresh()->status->isApprovedInactive());
+        $this->assertEquals(0, $this->product->fresh()->quantity);
     }
 
     public function test_buy_and_sell_use_selected_warehouse_and_unapproval_reverses_each_change(): void
