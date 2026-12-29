@@ -756,19 +756,25 @@ class WarehouseInvoiceStockTest extends TestCase
             ->contains(fn ($entry) => $entry instanceof Invoice && $entry->is($importedSale)));
     }
 
-    public function test_transfer_resolution_reverses_later_ancillary_cost_without_deactivating_earlier_purchase(): void
+    public function test_transfer_deletion_preserves_later_ancillary_cost_on_earlier_purchase(): void
     {
         $this->freezeTime();
-        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'));
         $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
         $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
         $cost = $this->createAncillaryCost($buy, true);
-        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk()
-            ->assertSee(route('invoices.ancillary-costs.show', [$buy, $cost]));
-        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])->assertSessionHasNoErrors()->assertRedirect(route('warehouses.transfer-history'));
-        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
+
+        $service = app(TransferConflictService::class);
+        $this->assertEmpty($service->direct($transfer));
+        $this->assertEmpty($service->conflictingIds(collect([$transfer])));
+        $this->delete(route('warehouses.transfer-destroy', $transfer))->assertSessionHasNoErrors();
+
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($cost->refresh()->status->isApproved());
         $this->assertTrue($buy->refresh()->status->isApproved());
-        $this->assertEquals(100, $this->product->refresh()->average_cost);
+        $this->assertEquals(110, $this->product->refresh()->average_cost);
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
     }
 
     public function test_transfer_deletion_ignores_metadata_update_of_same_day_earlier_ancillary_cost(): void
@@ -1012,14 +1018,15 @@ class WarehouseInvoiceStockTest extends TestCase
             Permission::findOrCreate('warehouses.*'),
             Permission::findOrCreate('invoices.group-action'),
         );
-        $buy = $this->createInvoice(InvoiceType::BUY, 100, $this->mainWarehouse, true);
+        $this->createInvoice(InvoiceType::BUY, 100, $this->mainWarehouse, true);
         $warehouse = app(WarehouseService::class);
         $root = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 50);
         $this->travel(1)->seconds();
 
+        $laterBuy = $this->createInvoice(InvoiceType::BUY, 10, $this->emptyWarehouse, true);
         for ($i = 0; $i < 6; $i++) {
             $warehouse->transfer($this->product, $this->emptyWarehouse, $this->mainWarehouse, 1);
-            $this->createAncillaryCost($buy, true);
+            $this->createAncillaryCost($laterBuy, true);
         }
 
         $summary = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();

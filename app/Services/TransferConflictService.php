@@ -23,11 +23,10 @@ class TransferConflictService
 
     public function direct(WarehouseTransfer $transfer, bool $lock = false, array $seen = []): Collection
     {
-        [$transfers, $invoices, $costs] = $this->directQueries($transfer, $seen);
+        [$transfers, $invoices] = $this->directQueries($transfer, $seen);
 
         return $transfers->when($lock, fn ($q) => $q->lockForUpdate())->get()->toBase()
-            ->concat($invoices->when($lock, fn ($q) => $q->lockForUpdate())->get())
-            ->concat($costs->when($lock, fn ($q) => $q->lockForUpdate())->get());
+            ->concat($invoices->when($lock, fn ($q) => $q->lockForUpdate())->get());
     }
 
     /** Check all visible active transfers with one query, using the same predicates as direct(). */
@@ -73,14 +72,7 @@ class TransferConflictService
                         ->orWhereHas('inventoryAdjustments', fn ($line) => $line
                             ->where('approved_at', $transfer->last_document_id === null ? '>=' : '>', $at)))));
 
-        $costs = AncillaryCost::with(['invoice', 'items', 'document'])->where('status', InvoiceStatus::APPROVED)
-            ->when($seen[AncillaryCost::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
-            ->whereHas('items', fn ($q) => $q->where('product_id', $transfer->product_id))
-            ->whereHas('invoice', $warehouse)
-            ->where(fn ($q) => $q->whereDate('date', '>', $date)
-                ->orWhere(fn ($same) => $same->whereDate('date', $date)->whereHas('document', $later)));
-
-        return [$transfers, $invoices, $costs];
+        return [$transfers, $invoices];
     }
 
     private function dependents(Invoice|AncillaryCost $entry, bool $lock, array $seen = []): Collection
