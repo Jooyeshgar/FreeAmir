@@ -1512,7 +1512,7 @@ class InvoiceService
             ]);
         }
 
-        if (self::hasLaterWarehouseTransfer($invoice, self::getProductIdsFromInvoice($invoice))) {
+        if (self::hasLaterWarehouseTransfer($invoice, self::getProductIdsFromInvoice($invoice)) && ! self::isOpeningReactivation($invoice, $nextStatus)) {
             throw ValidationException::withMessages(['invoice' => __('The invoice has subsequent warehouse transfers.')]);
         }
 
@@ -1524,7 +1524,7 @@ class InvoiceService
         }
     }
 
-    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision): void
+    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, array $reviewedTransferIds = []): void
     {
         if ($invoice->invoice_type->isBeginningInventory()) {
             // Product average cost is shared across warehouses. Even unrelated
@@ -1548,6 +1548,13 @@ class InvoiceService
                     $decision->addMessage('error', __('invoices.status_change.opening_date_must_precede_movements'));
                     $earlierMovements->each(fn ($conflict) => $decision->addConflict($conflict));
                 }
+            }
+
+            // Group reversal has already checked these transfers against the whole locked batch.
+            // Only funded transfers remain active among them.
+            if (! $nextStatus->isApproved() && app(TransferConflictService::class)
+                ->dependentTransfers($invoice, seen: [WarehouseTransfer::class => $reviewedTransferIds])->isNotEmpty()) {
+                $decision->addMessage('error', __('Dependent warehouse transfers must be deactivated before changing the beginning inventory.'));
             }
 
             // Other warehouses' openings still have to be undone in reverse
@@ -1651,7 +1658,15 @@ class InvoiceService
         }
     }
 
-    private static function hasLaterWarehouseTransfer(Invoice $invoice, array $productIds): bool
+    private static function isOpeningReactivation(Invoice $invoice, InvoiceStatus $nextStatus): bool
+    {
+        // Group reversal can retain funded transfers. Replaying the remaining opening
+        // history before reapproval checks that those transfers are still funded.
+        return $invoice->invoice_type->isBeginningInventory()
+            && $invoice->status->isApprovedInactive() && $nextStatus->isApproved();
+    }
+
+    private static function hasLaterWarehouseTransfer(Invoice $invoice, array $productIds, array $reviewedTransferIds = []): bool
     {
         $postedAt = $invoice->document?->created_at;
         $date = $invoice->date->toDateString();
@@ -1659,6 +1674,7 @@ class InvoiceService
         return WarehouseTransfer::withoutGlobalScopes()
             ->where('fiscal_year_id', $invoice->fiscal_year_id)
             ->whereIn('product_id', $productIds)
+            ->whereNotIn('id', $reviewedTransferIds)
             ->where('is_active', true)
             ->where(function ($query) use ($date, $postedAt, $invoice) {
                 $query->whereDate('transferred_at', '>', $date);
@@ -1746,13 +1762,14 @@ class InvoiceService
      * Decide upon the invoice status change by aggregating rules and messages
      * Returns an InvoiceStatusDecision DTO with messages and conflicts
      */
-    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
+    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null, array $reviewedTransferIds = []): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
-        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision);
+        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision, $reviewedTransferIds);
 
-        if (self::hasLaterWarehouseTransfer($invoice, $productIds)) {
+        if (self::hasLaterWarehouseTransfer($invoice, $productIds, $reviewedTransferIds)
+            && ! self::isOpeningReactivation($invoice, $nextStatus)) {
             $decision->addMessage('error', __('The invoice has subsequent warehouse transfers.'));
         }
 

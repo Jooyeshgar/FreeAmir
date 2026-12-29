@@ -481,7 +481,7 @@ class ProductService
         return $invoiceWarehouseId ?? self::fallbackWarehouseId($product->fiscal_year_id);
     }
 
-    private static function fallbackWarehouseId(int $fiscalYearId): ?int
+    public static function fallbackWarehouseId(int $fiscalYearId): ?int
     {
         return Warehouse::query()->where('fiscal_year_id', $fiscalYearId)->orderBy('id')->value('id');
     }

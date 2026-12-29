@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use App\Services\AncillaryCostService;
 use App\Services\DocumentService;
 use App\Services\FiscalYearService;
 use App\Services\InventoryAdjustmentService;
@@ -153,6 +154,111 @@ class InventoryAdjustmentTest extends TestCase
         $this->assertEquals(0, $this->stock($destination)->quantity);
         $this->assertEquals(5, $this->product->refresh()->quantity);
         $this->assertEquals(100, $this->product->average_cost);
+    }
+
+    public function test_transfer_resolution_handles_deadlock_between_adjustment_and_ancillary_cost(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.*'));
+        $destination = Warehouse::create(['name' => 'Destination', 'code' => 'DEST']);
+        $customer = Customer::factory()->withGroup()->withSubject()->create(['fiscal_year_id' => $this->year->id]);
+        $day1 = now()->startOfDay()->toDateString();
+        $day3 = now()->startOfDay()->addDays(2)->toDateString();
+        $day4 = now()->startOfDay()->addDays(3)->toDateString();
+        $day5 = now()->startOfDay()->addDays(4)->toDateString();
+
+        $this->travelTo(now()->startOfDay());
+        $buy = InvoiceService::createInvoice(
+            $this->user,
+            [
+                'title' => 'Opening Buy',
+                'date' => $day1,
+                'invoice_type' => InvoiceType::BUY,
+                'customer_id' => $customer->id,
+                'warehouse_id' => $this->warehouse->id,
+                'document_number' => 501,
+                'number' => 501,
+            ],
+            [[
+                'itemable_type' => 'product',
+                'itemable_id' => $this->product->id,
+                'quantity' => 5,
+                'unit' => 100,
+                'discount' => 0,
+                'vat' => 0,
+            ]],
+            true
+        )['invoice'];
+        $cost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $buy->id,
+            'customer_id' => $customer->id,
+            'fiscal_year_id' => $this->year->id,
+            'date' => $day1,
+            'type' => 'Shipping',
+            'amount' => 50,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 50]],
+        ], true)['ancillaryCost'];
+        $this->assertTrue($cost->refresh()->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDay());
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->warehouse, $destination, 5);
+
+        $this->travelTo(now()->startOfDay()->addDays(2));
+        $sale = InvoiceService::createInvoice(
+            $this->user,
+            [
+                'title' => 'Later Sale',
+                'date' => $day3,
+                'invoice_type' => InvoiceType::SELL,
+                'customer_id' => $customer->id,
+                'warehouse_id' => $destination->id,
+                'document_number' => 502,
+                'number' => 502,
+            ],
+            [[
+                'itemable_type' => 'product',
+                'itemable_id' => $this->product->id,
+                'quantity' => 1,
+                'unit' => 150,
+                'discount' => 0,
+                'vat' => 0,
+            ]],
+            false
+        )['invoice'];
+        (new InvoiceService)->changeInvoiceStatus($sale, 'approved');
+        $this->assertTrue($sale->refresh()->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDays(3));
+        $adjustment = $this->createDraft(['warehouse_id' => $destination->id, 'date' => formatDate($day4), 'quantity' => 1]);
+        $this->post(route('inventory_adjustment.approve', $adjustment))->assertSessionHasNoErrors();
+        $this->assertTrue($adjustment->refresh()->invoice->status->isApproved());
+
+        $this->travelTo(now()->startOfDay()->addDays(4));
+        DB::table('ancillary_costs')->where('id', $cost->id)->update(['date' => $day5]);
+        DB::table('documents')->where('id', $cost->document_id)->update(['created_at' => now()]);
+
+        // Confirm mutual standalone deadlock before resolution.
+        $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->refresh())['allowed']);
+        try {
+            (new InvoiceService)->changeInvoiceStatus($adjustment->invoice->refresh(), 'unapproved');
+            $this->fail('Expected standalone adjustment unapproval to be blocked by the later ancillary cost posting.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('status', $exception->errors());
+        }
+
+        $preview = $this->get(route('warehouses.transfer-conflicts', $transfer))->assertOk();
+        $this->post(route('warehouses.transfer-resolve', $transfer), ['snapshot' => $preview->viewData('snapshot')])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('warehouses.transfer-history'));
+
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($buy->refresh()->status->isApproved());
+        $this->assertTrue($sale->refresh()->status->isApprovedInactive());
+        $this->assertTrue($adjustment->refresh()->invoice->status->isApprovedInactive());
+        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
+        $this->assertEquals(10, $this->stock()->quantity);
+        $this->assertEquals(0, $this->stock($destination)->quantity);
+        $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
     public function test_bulk_reactivation_restores_transfer_chain_before_dependent_adjustment(): void

@@ -37,16 +37,24 @@
                             <td colspan="8" class="text-center py-4">
                                 <a href="{{ route('invoices.conflicts.more', [
                                     'invoice' => $invoice,
-                                    'type' => $type,
+                                    'type' => $type === 'ancillaryCosts' ? 'ancillary' : $type,
                                 ]) }}"
                                     class="btn btn-sm btn-primary">
-                                    {{ __('Show All ' . ucfirst($type)) }} ({{ $conflict->total() }})
+                                    {{ match ($type) {
+                                        'transfers' => __('Show All Warehouse Transfers'),
+                                        'ancillaryCosts' => __('Show All Ancillary Costs'),
+                                        default => __('Show All ' . ucfirst($type)),
+                                    } }} ({{ $conflict->total() }})
                                 </a>
                             </td>
                         </tr>
                     </div>
                 @endif
             @endforeach
+
+            @if ($conflicts['transfers']->total())
+                <x-show-messages type="warning" message="{{ __($canDeactivateTransfers ? 'Dependent warehouse transfers will be deactivated and can be activated again later.' : 'You do not have permission to deactivate and reactivate dependent warehouse transfers.') }}" />
+            @endif
 
             @if ($allowedToResolve)
                 <div class="px-4 py-2 text-left">

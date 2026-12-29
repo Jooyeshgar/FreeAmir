@@ -215,23 +215,59 @@ class WarehouseController extends Controller
         abort_unless($transfer->is_active, 404);
         $transfer->load(['product', 'fromWarehouse', 'toWarehouse']);
         $entries = $service->ordered($transfer);
-        $transfers = $entries->whereInstanceOf(WarehouseTransfer::class);
-        (new Collection($transfers))->load(['product', 'fromWarehouse', 'toWarehouse']);
         $invoices = $entries->whereInstanceOf(Invoice::class);
-        (new Collection($invoices))->load(['warehouse', 'inventoryAdjustment', 'moadianHistories']);
+        (new Collection($invoices))->load('moadianHistories');
         [$adjustments, $ordinary] = $invoices->partition(fn ($invoice) => $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT);
+
+        $transfersPage = $service->paginate($entries->whereInstanceOf(WarehouseTransfer::class)->values(), page: 1);
+        $invoicesPage = $service->paginate($ordinary->values(), page: 1);
+        $adjustmentsPage = $service->paginate($adjustments->values(), page: 1);
+        $costsPage = $service->paginate($entries->whereInstanceOf(AncillaryCost::class)->values(), page: 1);
+
+        (new Collection($transfersPage->getCollection()))->load(['product', 'fromWarehouse', 'toWarehouse']);
+        (new Collection($invoicesPage->getCollection()->concat($adjustmentsPage->getCollection())))->load(['warehouse', 'inventoryAdjustment']);
 
         return view('warehouses.transfer-conflicts', [
             'transfer' => $transfer,
             'snapshot' => $service->snapshot($transfer, $entries),
-            'transfers' => $transfers,
-            'invoices' => $ordinary,
-            'adjustments' => $adjustments,
-            'costs' => $entries->whereInstanceOf(AncillaryCost::class),
-            'sent' => $ordinary->filter->isSentToMoadian(),
+            'transfers' => $transfersPage,
+            'invoices' => $invoicesPage,
+            'adjustments' => $adjustmentsPage,
+            'costs' => $costsPage,
+            'sent' => $ordinary->filter->isSentToMoadian()->values(),
             'canResolve' => ! FiscalYear::findOrFail($transfer->fiscal_year_id)->isClosed()
                 && ($entries->every(fn ($entry) => $entry instanceof WarehouseTransfer) || auth()->user()->canAny(['invoices.group-action', 'invoices.*']))
                 && ($adjustments->isEmpty() || auth()->user()->canAny(['inventory_adjustment.unapprove', 'inventory_adjustment.*'])),
+        ]);
+    }
+
+    public function showMoreTransferConflictsByType(WarehouseTransfer $transfer, string $type, TransferConflictService $service): View
+    {
+        abort_unless($transfer->is_active, 404);
+        $transfer->load(['product', 'fromWarehouse', 'toWarehouse']);
+        $entries = $service->ordered($transfer);
+
+        [$title, $filtered] = match ($type) {
+            'transfers' => ['Warehouse transfers', $entries->whereInstanceOf(WarehouseTransfer::class)],
+            'invoices' => ['Invoices', $entries->whereInstanceOf(Invoice::class)->reject(fn ($invoice) => $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT)],
+            'adjustments' => ['Inventory adjustments', $entries->whereInstanceOf(Invoice::class)->filter(fn ($invoice) => $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT)],
+            'costs' => ['Ancillary costs', $entries->whereInstanceOf(AncillaryCost::class)],
+            default => abort(404),
+        };
+
+        $paginated = $service->paginate($filtered->values());
+
+        if ($type === 'transfers') {
+            (new Collection($paginated->getCollection()))->load(['product', 'fromWarehouse', 'toWarehouse']);
+        } elseif ($type === 'invoices' || $type === 'adjustments') {
+            (new Collection($paginated->getCollection()))->load(['warehouse', 'inventoryAdjustment']);
+        }
+
+        return view('warehouses.transfer-conflicts-more', [
+            'transfer' => $transfer,
+            'type' => $type,
+            'title' => $title,
+            'entries' => $paginated,
         ]);
     }
 
