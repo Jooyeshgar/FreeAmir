@@ -179,7 +179,7 @@ class TransferConflictService
 
     public function resolve(WarehouseTransfer $root, WarehouseService $warehouse, string $snapshot): void
     {
-        DB::transaction(function () use ($root, $snapshot) {
+        DB::transaction(function () use ($root, $warehouse, $snapshot) {
             $year = FiscalYear::lockForUpdate()->findOrFail($root->fiscal_year_id);
             app(FiscalYearMutationGuard::class)->ensureOpen($year);
             $root = WarehouseTransfer::where('is_active', true)->lockForUpdate()->findOrFail($root->id);
@@ -283,8 +283,9 @@ class TransferConflictService
             $root->delete();
 
             // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
+            $removedTransfers = $transfers->push($root)->groupBy('product_id');
             foreach ($affectedProductIds as $productId) {
-                ProductService::recalculateQuantity(Product::findOrFail($productId), allowExistingTransferShortages: true);
+                $warehouse->recalculateAfterTransferRemoval(Product::findOrFail($productId), $removedTransfers->get($productId, []));
             }
         }, 5);
     }

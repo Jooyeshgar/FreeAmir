@@ -1904,6 +1904,7 @@
     "Invoices and ancillary costs that still need approval": "Invoices and ancillary costs that still need approval",
     "Invoices Count": "Invoices Count",
     "Invoices this month": "Invoices this month",
+    "Invoices without a warehouse": "Invoices without a warehouse",
     "Invoices, add customer": "Invoices, add customer",
     "invoices.status_change.ancillary_cost_items_out_of_sync": "Some ancillary costs (:ancillary_costs) are not synchronized with the invoice items. Please edit those ancillary costs to synchronize them.",
     "invoices.status_change.blocked_by_return_invoice": "Cannot change the invoice status because this invoice has a return invoice (:invoice)",

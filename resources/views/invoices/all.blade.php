@@ -38,6 +38,8 @@
                         </div>
                         <x-checkbox name="bookmarked" id="bookmarked" :title="__('Bookmarked invoices')" value="1"
                             :checked="request()->boolean('bookmarked')" />
+                        <x-checkbox name="without_warehouse" id="without_warehouse" :title="__('Invoices without a warehouse')" value="1"
+                            :checked="request()->boolean('without_warehouse')" />
                         <div>
                             <button type="submit" class="btn btn-sm btn-neutral">{{ __('Search') }}</button>
                         </div>

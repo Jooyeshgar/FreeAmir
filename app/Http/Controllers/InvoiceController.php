@@ -136,6 +136,10 @@ class InvoiceController extends Controller
 
         $this->applyInvoiceFilters($builder, $request, $invoiceType, false, false);
 
+        if ($request->boolean('without_warehouse')) {
+            $builder->whereNull('warehouse_id');
+        }
+
         $invoices = $builder->paginate(50);
 
         return view('invoices.all', ['invoices' => $invoices]);

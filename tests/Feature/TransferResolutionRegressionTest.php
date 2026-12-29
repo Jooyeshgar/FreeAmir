@@ -130,6 +130,57 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(0, $this->product->fresh()->quantity);
     }
 
+    public function test_deleting_a_transfer_without_invoice_history_reverses_its_quantity(): void
+    {
+        $this->product->update(['quantity' => 10]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+
+        $this->assertEquals(5, $this->stock($this->source));
+        $this->assertEquals(5, $this->stock($this->destination));
+        $warehouse->deleteTransfer($transfer);
+
+        $this->assertModelMissing($transfer);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_resolving_transfers_without_invoice_history_restores_the_original_stock(): void
+    {
+        $this->product->update(['quantity' => 10]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $third = Warehouse::create(['name' => 'Third', 'code' => 'THIRD']);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $later = $warehouse->transfer($this->product, $this->destination, $third, 3);
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertFalse($later->fresh()->is_active);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(0, $this->stock($third));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_all_invoices_can_be_filtered_by_missing_warehouse(): void
+    {
+        $withoutWarehouse = $this->invoice(InvoiceType::BUY, 5, null, approve: false);
+        $withWarehouse = $this->invoice(InvoiceType::BUY, 5, $this->source, approve: false);
+
+        $unfiltered = $this->get(route('invoices.all'))->assertOk();
+        $this->assertEqualsCanonicalizing([$withoutWarehouse->id, $withWarehouse->id], $unfiltered->viewData('invoices')->pluck('id')->all());
+
+        $filtered = $this->get(route('invoices.all', ['without_warehouse' => 1]))->assertOk();
+        $this->assertSame([$withoutWarehouse->id], $filtered->viewData('invoices')->pluck('id')->all());
+        $filtered->assertSee('name="without_warehouse"', false);
+    }
+
     public function test_transfer_resolution_reverses_an_approved_cost_and_adjustment_with_circular_dependencies(): void
     {
         $purchase = $this->invoice(InvoiceType::BUY, 10, $this->source);

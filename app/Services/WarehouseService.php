@@ -179,8 +179,31 @@ class WarehouseService
             } else {
                 $transfer->delete();
             }
-            ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
+            $this->recalculateAfterTransferRemoval($product, [$transfer]);
         }, 5);
+    }
+
+    /** Restore stock after removing active transfers, within the caller's transaction. */
+    public function recalculateAfterTransferRemoval(Product $product, iterable $removedTransfers): void
+    {
+        $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
+        if ($product->invoiceItems()->whereHas('invoice', fn ($query) => $query
+            ->whereIn('status', [InvoiceStatus::APPROVED, InvoiceStatus::APPROVED_INACTIVE]))->exists()) {
+            ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
+
+            return;
+        }
+
+        // Legacy balances with no posted invoice history cannot be reconstructed by replay.
+        foreach ($removedTransfers as $transfer) {
+            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
+            $source = $stocks->get($transfer->from_warehouse_id);
+            $destination = $stocks->get($transfer->to_warehouse_id);
+            $source->quantity = (float) $source->quantity + (float) $transfer->quantity;
+            $destination->quantity = (float) $destination->quantity - (float) $transfer->quantity;
+            $source->save();
+            $destination->save();
+        }
     }
 
     public static function remainingAverageCost(float $quantityBefore, float $averageCost, float $quantity, float $unitCost): float
