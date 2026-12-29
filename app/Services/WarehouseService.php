@@ -231,11 +231,8 @@ class WarehouseService
         return $deltas;
     }
 
-    private function matchesHistory(Product $product, array $deltas): bool
+    private function matchesHistory(Product $product, array $deltas, Collection $invoices): bool
     {
-        $invoices = Invoice::where('status', InvoiceStatus::APPROVED)
-            ->withWhereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
-            ->with('inventoryAdjustments')->get();
         if ($invoices->isEmpty()) {
             return false;
         }
@@ -245,6 +242,38 @@ class WarehouseService
         $reverse = $this->reversalDeltas($product, [], $invoices);
 
         return round($product->quantity + array_sum($deltas) + array_sum($reverse), 2) == 0;
+    }
+
+    private function restoreLegacySaleSnapshots(Product $product, Collection $history, Collection $removedInvoices): void
+    {
+        // Sales in other warehouses can remain approved.
+        // Follow the same date/id order as InvoiceService::shiftLaterSellSnapshots, updating each item once.
+        $sales = $history->where('invoice_type', InvoiceType::SELL);
+        if ($sales->isEmpty()) {
+            return;
+        }
+
+        $removed = $removedInvoices->keyBy('id');
+        $pending = [];
+        $delta = 0.0;
+        foreach ($sales->concat($removed)->sortBy([['date', 'asc'], ['id', 'asc']]) as $invoice) {
+            if ($removed->has($invoice->id)) {
+                $pending[] = $invoice;
+
+                continue;
+            }
+
+            if ($pending !== []) {
+                $delta += array_sum($this->reversalDeltas($product, [], $pending));
+                $pending = [];
+            }
+
+            if (round($delta, 2) != 0.0) {
+                foreach ($invoice->items as $item) {
+                    $item->update(['quantity_at' => round($item->quantity_at + $delta, 2)]);
+                }
+            }
+        }
     }
 
     private function restoredAverageCost(Product $product, Collection $removedInvoices): float
@@ -281,7 +310,10 @@ class WarehouseService
     {
         $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
         $deltas = $this->reversalDeltas($product, $removedTransfers, $removedInvoices);
-        if ($this->matchesHistory($product, $deltas)) {
+        $history = Invoice::where('status', InvoiceStatus::APPROVED)
+            ->withWhereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
+            ->with('inventoryAdjustments')->get();
+        if ($this->matchesHistory($product, $deltas, $history)) {
             ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
 
             return;
@@ -310,6 +342,7 @@ class WarehouseService
         }
 
         if ($removedInvoices->isNotEmpty()) {
+            $this->restoreLegacySaleSnapshots($product, $history, $removedInvoices);
             $product->quantity = round((float) $product->quantity + array_sum($deltas), 2);
             $product->average_cost = $product->quantity == 0.0 ? 0.0 : $this->restoredAverageCost($product, $removedInvoices);
             $product->save();

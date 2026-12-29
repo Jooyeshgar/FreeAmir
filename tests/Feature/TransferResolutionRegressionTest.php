@@ -24,6 +24,7 @@ use App\Services\GroupActionService;
 use App\Services\InventoryAdjustmentService;
 use App\Services\InvoiceService;
 use App\Services\TransferConflictService;
+use App\Services\WarehouseDashboardService;
 use App\Services\WarehouseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -400,6 +401,54 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(0, $this->stock($this->destination));
         $this->assertEquals(10, $this->product->fresh()->quantity);
         $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_reversing_a_sale_restores_the_legacy_stock_snapshot_in_another_warehouse(): void
+    {
+        $this->product->update(['quantity' => 20, 'average_cost' => 175]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 20]);
+        $third = Warehouse::create(['name' => 'Third', 'code' => 'THIRD']);
+        $warehouse = app(WarehouseService::class);
+        $warehouse->transfer($this->product, $this->source, $third, 5);
+        $this->travel(1)->days();
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $removed = $this->invoice(InvoiceType::SELL, 2, $this->destination);
+        $this->travel(1)->days();
+        $kept = $this->invoice(InvoiceType::SELL, 1, $third);
+        $this->assertEquals(18, $kept->items->sole()->quantity_at);
+
+        $this->resolve($root);
+
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $removed->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $kept->fresh()->status);
+        $this->assertEquals(19, $this->product->fresh()->quantity);
+        $this->assertEquals(20, $kept->fresh()->items->sole()->quantity_at);
+        $this->assertEquals(19, app(WarehouseDashboardService::class)->dashboard()['summary']['total_stock_quantity']);
+    }
+
+    public function test_legacy_sale_snapshots_include_only_earlier_reversals_on_the_same_day(): void
+    {
+        $this->product->update(['quantity' => 20]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 20]);
+        $third = Warehouse::create(['name' => 'Third', 'code' => 'THIRD']);
+        $warehouse = app(WarehouseService::class);
+        $warehouse->transfer($this->product, $this->source, $third, 5);
+        $this->travel(1)->days();
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $first = $this->invoice(InvoiceType::SELL, 1, $third);
+        $this->invoice(InvoiceType::SELL, 2, $this->destination);
+        $middle = $this->invoice(InvoiceType::SELL, 1, $third);
+        $this->invoice(InvoiceType::SELL, 3, $this->destination);
+        $last = $this->invoice(InvoiceType::SELL, 1, $third);
+
+        $this->resolve($root);
+
+        $this->assertEquals(20, $first->fresh()->items->sole()->quantity_at);
+        $this->assertEquals(19, $middle->fresh()->items->sole()->quantity_at);
+        $this->assertEquals(18, $last->fresh()->items->sole()->quantity_at);
+        $this->assertEquals(17, $this->product->fresh()->quantity);
     }
 
     public function test_deleting_transfer_on_legacy_product_with_old_inactive_invoice_preserves_legacy_stock(): void
