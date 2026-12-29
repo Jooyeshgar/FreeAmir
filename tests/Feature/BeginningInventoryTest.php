@@ -856,6 +856,66 @@ class BeginningInventoryTest extends TestCase
         }
     }
 
+    public function test_reversing_destination_opening_keeps_funded_transfer_without_transfer_permission(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'));
+        $source = $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 100, true, 1, '2026-01-01');
+        $destination = $this->createBeginningInventory($this->product, 5, $this->otherWarehouse, 200, true, 2, '2026-01-02');
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->otherWarehouse, 3, date: '2026-01-03');
+
+        $this->get(route('invoices.conflicts', $destination))->assertOk()
+            ->assertViewHas('conflicts', fn ($conflicts) => $conflicts['transfers']->total() === 0)
+            ->assertSee(route('invoices.group-action', $destination), false);
+        $this->post(route('invoices.group-action', $destination))->assertSessionHasNoErrors()
+            ->assertRedirect(route('invoices.show', $destination));
+
+        $this->assertSame(InvoiceStatus::APPROVED, $source->fresh()->status);
+        $this->assertDatabaseHas('documents', ['id' => $source->document_id]);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $destination->fresh()->status);
+        $this->assertNull($destination->fresh()->document_id);
+        $this->assertDatabaseMissing('documents', ['id' => $destination->document_id]);
+        $this->assertDatabaseMissing('transactions', ['document_id' => $destination->document_id]);
+        $this->assertTrue($transfer->fresh()->is_active);
+        $this->assertEquals(5, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+        $this->assertEquals(2, $this->product->warehouseStocks()->whereBelongsTo($this->mainWarehouse)->value('quantity'));
+        $this->assertEquals(3, $this->product->warehouseStocks()->whereBelongsTo($this->otherWarehouse)->value('quantity'));
+
+        $this->assertTrue(app(GroupActionService::class)->approveInactiveInvoices()->isEmpty());
+        $this->assertSame(InvoiceStatus::APPROVED, $destination->fresh()->status);
+        $this->assertTrue($transfer->fresh()->is_active);
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(150, $this->product->fresh()->average_cost);
+        $this->assertEquals(2, $this->product->warehouseStocks()->whereBelongsTo($this->mainWarehouse)->value('quantity'));
+        $this->assertEquals(8, $this->product->warehouseStocks()->whereBelongsTo($this->otherWarehouse)->value('quantity'));
+    }
+
+    public function test_opening_reversal_only_deactivates_the_transfer_that_exceeds_remaining_stock(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.group-action'), Permission::findOrCreate('warehouses.transfer-activate'));
+        $third = $this->warehouse('Third');
+        $this->createBeginningInventory($this->product, 5, $this->mainWarehouse, 100, true, 1, '2026-01-01');
+        $opening = $this->createBeginningInventory($this->product, 5, $this->otherWarehouse, 200, true, 2, '2026-01-02');
+        $warehouse = app(WarehouseService::class);
+        $incoming = $warehouse->transfer($this->product, $this->mainWarehouse, $this->otherWarehouse, 3, date: '2026-01-03');
+        $covered = $warehouse->transfer($this->product, $this->otherWarehouse, $third, 2, date: '2026-01-04');
+        $short = $warehouse->transfer($this->product, $this->otherWarehouse, $third, 2, date: '2026-01-05');
+
+        $this->assertOpeningRejected(fn () => app(InvoiceService::class)->changeInvoiceStatus($opening, 'unapproved'));
+        $this->get(route('invoices.conflicts', $opening))->assertOk()->assertViewHas('conflicts', fn ($conflicts) => $conflicts['transfers']->pluck('id')->all() === [$short->id]);
+        $this->post(route('invoices.group-action', $opening))->assertSessionHasNoErrors();
+
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $opening->fresh()->status);
+        $this->assertTrue($incoming->fresh()->is_active);
+        $this->assertTrue($covered->fresh()->is_active);
+        $this->assertFalse($short->fresh()->is_active);
+        $this->assertEquals(5, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+        $this->assertEquals(2, $this->product->warehouseStocks()->whereBelongsTo($this->mainWarehouse)->value('quantity'));
+        $this->assertEquals(1, $this->product->warehouseStocks()->whereBelongsTo($this->otherWarehouse)->value('quantity'));
+        $this->assertEquals(2, $this->product->warehouseStocks()->whereBelongsTo($third)->value('quantity'));
+    }
+
     public function test_opening_conflict_pages_paginate_dependent_transfers(): void
     {
         $opening = $this->createBeginningInventory($this->product, 10, $this->mainWarehouse, 100, true, 1, '2026-01-01');

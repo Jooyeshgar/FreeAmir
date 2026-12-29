@@ -285,14 +285,16 @@ class GroupActionService
             app(FiscalYearMutationGuard::class)->ensureOpen($year);
             $invoice = Invoice::lockForUpdate()->findOrFail($invoice->id);
             $invoice->load(['moadianHistories' => fn ($query) => $query->lockForUpdate()]);
-            [$entries, $hasTransferCandidates] = $this->invoiceConflictBatch($invoice, lock: true);
+            [$entries, $reviewedTransferIds] = $this->invoiceConflictBatch($invoice, lock: true);
 
-            if ($hasTransferCandidates) {
+            if ($reviewedTransferIds !== []) {
                 if ($invoice->isSentToMoadian()) {
                     throw ValidationException::withMessages(['invoice' => __('The status of invoices sent to Moadian cannot be changed here.')]);
                 }
 
-                app(TransferConflictService::class)->inactivateEntries($entries, app(WarehouseService::class), $year);
+                app(TransferConflictService::class)->inactivateEntries(
+                    $entries, app(WarehouseService::class), $year, reviewedTransferIds: $reviewedTransferIds,
+                );
 
                 return;
             }
@@ -361,7 +363,7 @@ class GroupActionService
         return $this->invoiceConflictBatch($invoice, $lock)[0];
     }
 
-    /** @return array{Collection, bool} Entries and whether transfer-aware stock reversal is needed. */
+    /** @return array{Collection, list<int>} Entries to reverse and IDs of transfers checked for shortages. */
     private function invoiceConflictBatch(Invoice $invoice, bool $lock): array
     {
         $service = app(TransferConflictService::class);
@@ -370,12 +372,12 @@ class GroupActionService
         $pending = collect($this->getConflictingInvoices($invoice, $processedInvoices))
             ->filter(fn (Invoice $candidate) => $candidate->status->isApproved())->unique('id')->values();
         if (! WarehouseTransfer::where('is_active', true)->exists()) {
-            return [$pending, false];
+            return [$pending, []];
         }
 
         $candidates = $pending->flatMap(fn (Invoice $entry) => $service->dependentTransfers($entry, $lock)->all());
         if ($candidates->isEmpty()) {
-            return [$pending, false];
+            return [$pending, []];
         }
 
         $initialIds = $pending->pluck('id')->flip();
@@ -407,7 +409,7 @@ class GroupActionService
         $invoices = $entries->whereInstanceOf(Invoice::class);
         $transfers = $this->uncoveredTransfers($invoices, $candidates, $lock);
 
-        return [$entries->values()->concat($transfers), true];
+        return [$entries->values()->concat($transfers), $candidates->pluck('id')->unique()->values()->all()];
     }
 
     /** Replay later transfers against the balances left by reversing the invoice batch. */

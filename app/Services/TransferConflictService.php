@@ -217,7 +217,7 @@ class TransferConflictService
     }
 
     /** Inactivate a complete invoice/transfer dependency batch in the caller's transaction. */
-    public function inactivateEntries(Collection $entries, WarehouseService $warehouse, FiscalYear $year, ?WarehouseTransfer $root = null): void
+    public function inactivateEntries(Collection $entries, WarehouseService $warehouse, FiscalYear $year, ?WarehouseTransfer $root = null, array $reviewedTransferIds = []): void
     {
         $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->values();
         $costs = $entries->whereInstanceOf(AncillaryCost::class)->values();
@@ -257,7 +257,7 @@ class TransferConflictService
         InventoryAdjustment::whereIn('invoice_id', $batchInvoiceIds)->update(['approved_at' => null]);
 
         foreach ($invoices as $invoice) {
-            $this->validateInvoiceReversal($invoice, $batchInvoiceIds);
+            $this->validateInvoiceReversal($invoice, $batchInvoiceIds, $reviewedTransferIds);
         }
 
         $adjustments = new EloquentCollection($invoices->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->values());
@@ -300,7 +300,7 @@ class TransferConflictService
         $root?->delete();
     }
 
-    private function validateInvoiceReversal(Invoice $invoice, array $batchInvoiceIds): void
+    private function validateInvoiceReversal(Invoice $invoice, array $batchInvoiceIds, array $reviewedTransferIds): void
     {
         $productIds = $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')->all();
         $original = $invoice->invoice_type->isVoid() && in_array($invoice->returned_invoice_id, $batchInvoiceIds, true)
@@ -310,7 +310,9 @@ class TransferConflictService
         // document. Preserve that relationship for the existing status validator.
         $original?->update(['status' => InvoiceStatus::APPROVED]);
         try {
-            $decision = InvoiceService::decideInvoiceStatusChange($invoice, $productIds, InvoiceStatus::UNAPPROVED, $batchInvoiceIds);
+            $decision = InvoiceService::decideInvoiceStatusChange(
+                $invoice, $productIds, InvoiceStatus::UNAPPROVED, $batchInvoiceIds, $reviewedTransferIds,
+            );
         } finally {
             $original?->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
         }
