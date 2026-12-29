@@ -75,7 +75,7 @@ class TransferConflictService
         return [$transfers, $invoices];
     }
 
-    private function dependents(Invoice|AncillaryCost $entry, bool $lock, array $seen = []): Collection
+    public function dependents(Invoice|AncillaryCost $entry, bool $lock, array $seen = []): Collection
     {
         $invoice = $entry instanceof Invoice ? $entry : $entry->invoice;
         $products = $entry instanceof Invoice
@@ -275,19 +275,7 @@ class TransferConflictService
             $cost->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
         }
 
-        // Remove the postings without applying individual stock deltas. Stock and
-        // average cost are rebuilt once from the remaining approved history below.
-        foreach ($invoices->sortByDesc(fn (Invoice $invoice) => [$invoice->date->toDateString(), $invoice->id]) as $invoice) {
-            $this->removeInvoicePosting($invoice);
-        }
-
-        // Phase 4: confirm no direct conflict remains outside the batch, then remove the root transfer.
-        if ($root && $this->direct($root)->isNotEmpty()) {
-            throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
-        }
-        $root?->delete();
-
-        // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
+        // Rebuild while loss snapshots are available. All batch records are already inactive.
         $removedTransfers = $transfers->groupBy('product_id');
         foreach ($affectedProductIds as $productId) {
             $removedInvoices = $invoices->filter(fn (Invoice $invoice) => $invoice->items
@@ -300,6 +288,16 @@ class TransferConflictService
                 $removedInvoices,
             );
         }
+
+        foreach ($invoices->sortByDesc(fn (Invoice $invoice) => [$invoice->date->toDateString(), $invoice->id]) as $invoice) {
+            $this->removeInvoicePosting($invoice);
+        }
+
+        // Confirm no direct conflict remains outside the batch, then remove the root transfer.
+        if ($root && $this->direct($root)->isNotEmpty()) {
+            throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
+        }
+        $root?->delete();
     }
 
     private function validateInvoiceReversal(Invoice $invoice, array $batchInvoiceIds): void

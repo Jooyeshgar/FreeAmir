@@ -627,6 +627,7 @@
     "Cancel / take back": "Cancel / take back",
     "Cancel cheque :serial": "Cancel cheque :serial",
     "Cancelled": "Cancelled",
+    "Cannot restore the previous average cost of product :name from its inventory history.": "Cannot restore the previous average cost of product :name from its inventory history.",
     "Cannot add demo data to a non-empty database.": "Cannot add demo data to a non-empty database.",
     "Cannot add new ancillary cost for approved invoice because of COGS calculations.": "Cannot add new ancillary cost for approved invoice because of COGS calculations.",
     "cannot be approved because it has conflicts with": "cannot be approved because it has conflicts with",

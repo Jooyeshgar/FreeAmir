@@ -29,7 +29,7 @@
     </table>
 @else
     <table class="table w-full mt-4 overflow-auto">
-        <caption class="font-semibold pt-5 text-right">{{ __(ucfirst($type)) }}</caption>
+        <caption class="font-semibold pt-5 text-right">{{ in_array($type, ['ancillaryCosts', 'ancillary'], true) ? __('Ancillary Costs') : __(ucfirst($type)) }}</caption>
         <thead>
             <tr>
                 <th class="px-2 py-2 w-1">{{ __('Index') }}</th>

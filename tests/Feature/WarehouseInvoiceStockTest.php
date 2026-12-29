@@ -1187,6 +1187,30 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
+    public function test_invoice_resolution_follows_inverted_ancillary_dates_with_a_funded_transfer(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.*'));
+        $first = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $firstCost = $this->createAncillaryCost($first, true);
+        $this->travel(1)->days();
+        $second = $this->createInvoice(InvoiceType::BUY, 5, $this->mainWarehouse, true);
+        $secondCost = $this->createAncillaryCost($second, true);
+        $firstCost->update(['date' => now()->addDays(3)->toDateString()]);
+        $this->travel(1)->days();
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        $this->get(route('invoices.conflicts', $second))->assertOk()
+            ->assertSee(route('documents.show', $firstCost->document));
+        app(GroupActionService::class)->inactivateDependentInvoices($second);
+
+        $this->assertTrue($transfer->fresh()->is_active);
+        $this->assertSame(InvoiceStatus::APPROVED, $first->fresh()->status);
+        foreach ([$firstCost, $secondCost, $second] as $entry) {
+            $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $entry->fresh()->status);
+        }
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
     public function test_transfer_resolution_handles_deadlock_between_ancillary_costs_with_inverted_dates(): void
     {
         $this->user->givePermissionTo(

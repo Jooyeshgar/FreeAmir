@@ -947,8 +947,9 @@ class BeginningInventoryTest extends TestCase
         $this->get(route('invoices.conflicts', $buy))->assertOk()
             ->assertSee($moreUrl, false)
             ->assertSeeText(__('Show All Ancillary Costs').' (6)')
-            ->assertDontSee('conflicts/ancillaryCosts', false);
-        $this->get($moreUrl)->assertOk();
+            ->assertDontSee('conflicts/ancillaryCosts', false)
+            ->assertSeeText(__('Ancillary Costs'))->assertDontSeeText('AncillaryCosts');
+        $this->get($moreUrl)->assertOk()->assertSeeText(__('Ancillary Costs'));
         $this->get($moreUrl.'?page=2')->assertOk();
     }
 

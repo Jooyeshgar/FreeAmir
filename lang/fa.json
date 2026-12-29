@@ -627,6 +627,7 @@
     "Cancel / take back": "ابطال / پس‌گرفتن",
     "Cancel cheque :serial": "ابطال چک :serial",
     "Cancelled": "باطل‌شده",
+    "Cannot restore the previous average cost of product :name from its inventory history.": "بازیابی میانگین بهای تمام‌شدهٔ قبلی کالای :name از سوابق موجودی امکان‌پذیر نیست.",
     "Cannot add demo data to a non-empty database.": "نمی‌توان داده‌های نمایشی را به پایگاه داده‌ای که خالی نیست اضافه کرد.",
     "Cannot add new ancillary cost for approved invoice because of COGS calculations.": "نمیتوان برای فاکتور تایید شده هزینه جانبی جدیدی ایجاد کرد به علت محاسبات بهای تمام شده.",
     "cannot be approved because it has conflicts with": "نمی تواند تایید شود زیرا با موارد زیر در تعارض است",

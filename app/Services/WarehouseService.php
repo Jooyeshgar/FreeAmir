@@ -7,12 +7,14 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Models\Document;
 use App\Models\FiscalYear;
+use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -185,30 +187,18 @@ class WarehouseService
         }, 5);
     }
 
-    /** Restore stock after removing active transfers, within the caller's transaction. */
-    public function recalculateAfterTransferRemoval(Product $product, iterable $removedTransfers, iterable $removedInvoices = []): void
+    /** Net quantities to add back per warehouse, without temporary shortages between reversals. */
+    public function reversalDeltas(Product $product, iterable $removedTransfers, iterable $removedInvoices): array
     {
-        $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
-        if ($product->invoiceItems()->whereHas('invoice', fn ($query) => $query
-            ->where('status', InvoiceStatus::APPROVED))->exists()) {
-            ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
-
-            return;
-        }
-
-        // Legacy balances without remaining approved invoice history cannot be reconstructed by replay.
         $deltas = [];
-        $productDelta = 0.0;
-        $hasRemovedInvoices = false;
         foreach ($removedTransfers as $transfer) {
             $quantity = (float) $transfer->quantity;
             $deltas[$transfer->from_warehouse_id] = ($deltas[$transfer->from_warehouse_id] ?? 0.0) + $quantity;
             $deltas[$transfer->to_warehouse_id] = ($deltas[$transfer->to_warehouse_id] ?? 0.0) - $quantity;
         }
 
-        $fallbackWarehouseId = ProductService::fallbackWarehouseId($product->fiscal_year_id);
+        $fallbackWarehouseId = null;
         foreach ($removedInvoices as $invoice) {
-            $hasRemovedInvoices = true;
             if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
                 foreach ($invoice->inventoryAdjustments->where('product_id', $product->id) as $line) {
                     if ($line->destination !== InventoryAdjustmentReason::LOSS) {
@@ -216,7 +206,6 @@ class WarehouseService
                     }
                     $quantity = (float) $line->quantity;
                     $deltas[$line->warehouse_id] = ($deltas[$line->warehouse_id] ?? 0.0) + $quantity;
-                    $productDelta += $quantity;
                 }
 
                 continue;
@@ -230,14 +219,72 @@ class WarehouseService
                 continue;
             }
 
-            $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
+            $warehouseId = $invoice->warehouse_id ?? ($fallbackWarehouseId ??= ProductService::fallbackWarehouseId($product->fiscal_year_id));
             if (! $warehouseId) {
                 throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
             }
             $incoming = in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY], true);
             $delta = $incoming ? -$quantity : $quantity;
             $deltas[$warehouseId] = ($deltas[$warehouseId] ?? 0.0) + $delta;
-            $productDelta += $delta;
+        }
+
+        return $deltas;
+    }
+
+    private function matchesHistory(Product $product, array $deltas): bool
+    {
+        $invoices = Invoice::where('status', InvoiceStatus::APPROVED)
+            ->withWhereHas('items', fn ($query) => $query->where('itemable_type', Product::class)->where('itemable_id', $product->id))
+            ->with('inventoryAdjustments')->get();
+        if ($invoices->isEmpty()) {
+            return false;
+        }
+
+        // Transfers redistribute units without changing the product total. A nonzero
+        // difference represents stock that invoice replay cannot reconstruct.
+        $reverse = $this->reversalDeltas($product, [], $invoices);
+
+        return round($product->quantity + array_sum($deltas) + array_sum($reverse), 2) == 0;
+    }
+
+    private function restoredAverageCost(Product $product, Collection $removedInvoices): float
+    {
+        // A sale preserves the average. A loss stores its pre-posting cost until its document is removed.
+        foreach ($removedInvoices->sortBy('document_id') as $invoice) {
+            if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+                $loss = $invoice->inventoryAdjustments->where('product_id', $product->id)
+                    ->firstWhere('destination', InventoryAdjustmentReason::LOSS);
+                if (! $loss) {
+                    continue;
+                }
+                $cost = $loss->product_cost_before;
+            } elseif ($invoice->invoice_type === InvoiceType::SELL) {
+                $cost = $invoice->items->where('itemable_type', Product::class)->firstWhere('itemable_id', $product->id)?->cog_after;
+            } else {
+                // A purchase stores only its resulting average. Never infer the prior cost from its unit price.
+                $history = CostOfGoodsService::averageCostHistory($product);
+                $cost = $history === [] ? null : end($history);
+            }
+
+            if ($cost === null) {
+                throw ValidationException::withMessages(['average_cost' => __('Cannot restore the previous average cost of product :name from its inventory history.', ['name' => $product->name])]);
+            }
+
+            return (float) $cost;
+        }
+
+        return (float) $product->average_cost;
+    }
+
+    /** Restore stock after removing active transfers, within the caller's transaction. */
+    public function recalculateAfterTransferRemoval(Product $product, iterable $removedTransfers, Collection $removedInvoices = new Collection): void
+    {
+        $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
+        $deltas = $this->reversalDeltas($product, $removedTransfers, $removedInvoices);
+        if ($this->matchesHistory($product, $deltas)) {
+            ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
+
+            return;
         }
 
         if ($deltas !== []) {
@@ -262,11 +309,9 @@ class WarehouseService
             }
         }
 
-        if (round($productDelta, 2) != 0.0 || $hasRemovedInvoices) {
-            $product->quantity = round((float) $product->quantity + $productDelta, 2);
-            if ($product->quantity == 0.0) {
-                $product->average_cost = 0.0;
-            }
+        if ($removedInvoices->isNotEmpty()) {
+            $product->quantity = round((float) $product->quantity + array_sum($deltas), 2);
+            $product->average_cost = $product->quantity == 0.0 ? 0.0 : $this->restoredAverageCost($product, $removedInvoices);
             $product->save();
         }
     }
