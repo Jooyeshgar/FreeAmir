@@ -104,6 +104,80 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(10, $this->product->fresh()->quantity);
     }
 
+    public function test_transfer_conflicts_use_effective_dates_before_posting_timestamps(): void
+    {
+        $opening = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $earlierDate = now()->toDateString();
+        $future = $this->invoice(InvoiceType::BUY, 3, $this->source, now()->addDays(2)->toDateString());
+        $this->travel(1)->days();
+        $root = app(WarehouseService::class)->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(2)->days();
+        $backdated = $this->invoice(InvoiceType::BUY, 2, $this->source, $earlierDate);
+
+        $service = app(TransferConflictService::class);
+        $this->assertSame([$future->id], $service->direct($root)->pluck('id')->all());
+        $this->assertSame([$root->id], $service->conflictingIds(collect([$root]))->all());
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $future->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $opening->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $backdated->fresh()->status);
+        $this->assertEquals(12, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+    }
+
+    public function test_transfer_dependencies_use_transfer_dates_before_posting_timestamps(): void
+    {
+        $this->invoice(InvoiceType::BUY, 20, $this->source);
+        $earlierDate = now()->toDateString();
+        $warehouse = app(WarehouseService::class);
+        $future = $warehouse->transfer($this->product, $this->source, $this->destination, 3, date: now()->addDays(2)->toDateString());
+        $this->travel(1)->days();
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(2)->days();
+        $backdated = $warehouse->transfer($this->product, $this->source, $this->destination, 2, date: $earlierDate);
+
+        $this->assertSame([$future->id], app(TransferConflictService::class)->direct($root)->pluck('id')->all());
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertFalse($future->fresh()->is_active);
+        $this->assertTrue($backdated->fresh()->is_active);
+        $this->assertEquals(18, $this->stock($this->source));
+        $this->assertEquals(2, $this->stock($this->destination));
+    }
+
+    public function test_transfer_resolution_rolls_back_when_an_invoice_has_an_external_reference_conflict_outside_the_batch(): void
+    {
+        $opening = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $this->travel(1)->days();
+        $root = app(WarehouseService::class)->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $sale = $this->invoice(InvoiceType::SELL, 2, $this->destination);
+        $documentId = $sale->document_id;
+
+        // Legacy imports may contain duplicate external references.
+        Invoice::whereKey([$opening->id, $sale->id])->update(['external_reference_id' => 'duplicate']);
+        $this->assertSame([$sale->id], app(TransferConflictService::class)->ordered($root)->pluck('id')->all());
+
+        try {
+            $this->resolve($root);
+            $this->fail('Expected the independent reference validation to reject the batch.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('external_reference_id', $exception->errors());
+        }
+
+        $this->assertTrue($root->fresh()->is_active);
+        $this->assertSame(InvoiceStatus::APPROVED, $opening->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $sale->fresh()->status);
+        $this->assertSame($documentId, $sale->fresh()->document_id);
+        $this->assertEquals(5, $this->stock($this->source));
+        $this->assertEquals(3, $this->stock($this->destination));
+    }
+
     public function test_product_invoice_can_be_unapproved_without_an_explicit_warehouse(): void
     {
         $invoice = $this->invoice(InvoiceType::BUY, 5, null, approve: false);

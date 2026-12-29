@@ -771,6 +771,30 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
+    public function test_transfer_deletion_ignores_metadata_update_of_same_day_earlier_ancillary_cost(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'));
+        $buy = $this->createInvoice(InvoiceType::BUY, 10, $this->mainWarehouse, true);
+        $cost = $this->createAncillaryCost($buy, true);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 5);
+
+        $this->travel(1)->days();
+        DB::table('documents')->where('id', $cost->document_id)->update(['updated_at' => now()]);
+
+        $service = app(TransferConflictService::class);
+        $this->assertEmpty($service->direct($transfer));
+        $this->assertEmpty($service->conflictingIds(collect([$transfer])));
+        $warehouse->deleteTransfer($transfer);
+
+        $this->assertModelMissing($transfer);
+        $this->assertTrue($cost->refresh()->status->isApproved());
+        $this->assertEquals(110, $this->product->refresh()->average_cost);
+        $this->assertStock($this->mainWarehouse, 10);
+        $this->assertStock($this->emptyWarehouse, 0);
+    }
+
     public function test_transfer_confirmation_requires_review_of_a_new_moadian_warning(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'), Permission::findOrCreate('invoices.group-action'));
@@ -1057,7 +1081,7 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
-    public function test_transfer_resolution_handles_ancillary_cost_cycle_after_later_sale_and_transfer(): void
+    public function test_transfer_resolution_preserves_earlier_ancillary_cost_after_document_metadata_update(): void
     {
         $this->user->givePermissionTo(
             Permission::findOrCreate('warehouses.*'),
@@ -1086,12 +1110,11 @@ class WarehouseInvoiceStockTest extends TestCase
 
         // Standalone validation still blocks while the later sale is approved.
         $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->refresh())['allowed']);
-        $this->assertTrue(AncillaryCostService::getChangeStatusValidation($cost, [$sale->id])['allowed']);
 
         $entries = app(TransferConflictService::class)->ordered($root);
         $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof Invoice && $entry->is($sale)));
         $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof WarehouseTransfer && $entry->is($laterTransfer)));
-        $this->assertTrue($entries->contains(fn ($entry) => $entry instanceof AncillaryCost && $entry->is($cost)));
+        $this->assertFalse($entries->contains(fn ($entry) => $entry instanceof AncillaryCost && $entry->is($cost)));
 
         $preview = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
         $this->post(route('warehouses.transfer-resolve', $root), ['snapshot' => $preview->viewData('snapshot')])
@@ -1101,13 +1124,13 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertModelMissing($root);
         $this->assertFalse($laterTransfer->refresh()->is_active);
         $this->assertTrue($sale->refresh()->status->isApprovedInactive());
-        $this->assertTrue($cost->refresh()->status->isApprovedInactive());
-        $this->assertNull($cost->document_id);
+        $this->assertTrue($cost->refresh()->status->isApproved());
+        $this->assertNotNull($cost->document_id);
         $this->assertTrue($buy->refresh()->status->isApproved());
         $this->assertStock($this->mainWarehouse, 10);
         $this->assertStock($this->emptyWarehouse, 0);
         $this->assertStock($third, 0);
-        $this->assertEquals(100, $this->product->refresh()->average_cost);
+        $this->assertEquals(110, $this->product->refresh()->average_cost);
     }
 
     public function test_transfer_resolution_handles_backdated_sale_and_transient_shortage_without_oversell(): void

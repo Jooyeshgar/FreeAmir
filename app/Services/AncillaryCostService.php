@@ -377,7 +377,7 @@ class AncillaryCostService
         return $document;
     }
 
-    public static function getChangeStatusValidation(AncillaryCost $ancillaryCost, array $ignoredInvoiceIds = [], array $ignoredCostIds = []): array
+    public static function getChangeStatusValidation(AncillaryCost $ancillaryCost): array
     {
         if (app(FiscalYearMutationGuard::class)->resolveFiscalYear($ancillaryCost)?->isClosed()) {
             return ['allowed' => false, 'reason' => __('This fiscal year is already closed.')];
@@ -386,7 +386,7 @@ class AncillaryCostService
         // When unapproving, skip the sync check — the user must be able to unapprove
         // so they can then edit and re-sync the items.
         if ($ancillaryCost->status->isApproved()) {
-            return self::getUnapproveValidation($ancillaryCost, $ignoredInvoiceIds, $ignoredCostIds);
+            return self::getUnapproveValidation($ancillaryCost);
         }
 
         return self::getApproveValidation($ancillaryCost);
@@ -408,7 +408,7 @@ class AncillaryCostService
         }
     }
 
-    private static function getUnapproveValidation(AncillaryCost $ancillaryCost, array $ignoredInvoiceIds = [], array $ignoredCostIds = []): array
+    private static function getUnapproveValidation(AncillaryCost $ancillaryCost): array
     {
         try {
             $productIds = self::getProductIdsFromAncillaryCost($ancillaryCost);
@@ -416,8 +416,8 @@ class AncillaryCostService
             // Skip sync check on unapprove — items may be out of sync with the invoice
             // (e.g. invoice was edited after approval), and that is exactly the reason
             // the user needs to unapprove: so they can edit and re-sync.
-            self::validateRelatedAncillaryCostStatus($ancillaryCost, $productIds, $ignoredCostIds);
-            self::validateNoApprovedInvoicesAfterAncillaryCostWithSameProducts($ancillaryCost, $productIds, $ignoredInvoiceIds);
+            self::validateRelatedAncillaryCostStatus($ancillaryCost, $productIds);
+            self::validateNoApprovedInvoicesAfterAncillaryCostWithSameProducts($ancillaryCost, $productIds);
 
             return ['allowed' => true, 'reason' => null];
         } catch (\Throwable $e) {
@@ -460,7 +460,7 @@ class AncillaryCostService
         }
     }
 
-    private static function validateNoApprovedInvoicesAfterAncillaryCostWithSameProducts(AncillaryCost $ancillaryCost, array $productIds, array $ignoredInvoiceIds = []): void
+    private static function validateNoApprovedInvoicesAfterAncillaryCostWithSameProducts(AncillaryCost $ancillaryCost, array $productIds): void
     {
         // Ancillary costs change the purchase's COG snapshot, so protect every posted movement after that purchase, even if the cost is dated later.
         $invoice = $ancillaryCost->invoice;
@@ -471,7 +471,6 @@ class AncillaryCostService
                 });
         })
             ->where('status', InvoiceStatus::APPROVED)
-            ->when($ignoredInvoiceIds, fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->whereHas('items', fn ($q) => $q->whereIn('itemable_id', $productIds)->where('itemable_type', Product::class));
 
         if ($query->exists()) {
@@ -494,10 +493,9 @@ class AncillaryCostService
         }
     }
 
-    private static function validateRelatedAncillaryCostStatus(AncillaryCost $ancillaryCost, array $productIds, array $ignoredCostIds = []): void
+    private static function validateRelatedAncillaryCostStatus(AncillaryCost $ancillaryCost, array $productIds): void
     {
         $query = AncillaryCost::where('id', '!=', $ancillaryCost->id)
-            ->when($ignoredCostIds, fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->where('date', '>', $ancillaryCost->date)
             ->whereHas('items', fn ($q) => $q->whereIn('product_id', $productIds))
             ->where('status', InvoiceStatus::APPROVED);

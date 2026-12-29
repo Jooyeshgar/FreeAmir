@@ -248,40 +248,6 @@ class InventoryAdjustmentService
         }, 5);
     }
 
-    /** Reverse an approved adjustment as part of an atomic conflict-resolution batch. */
-    public function reverseConflictDependent(
-        Invoice $invoice,
-        array $ignoredInvoiceIds = [],
-        array $ignoredCostIds = [],
-        array $ignoredTransferIds = [],
-        bool $deferRecalculation = false,
-    ): void {
-        self::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
-
-        DB::transaction(function () use ($invoice, $ignoredInvoiceIds, $ignoredCostIds, $ignoredTransferIds, $deferRecalculation): void {
-            $fiscalYear = FiscalYear::query()->lockForUpdate()->findOrFail($invoice->fiscal_year_id);
-            $this->fiscalYearGuard->ensureOpen($fiscalYear);
-            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
-            if (! $invoice->status->isApproved()) {
-                return;
-            }
-
-            $lines = $invoice->inventoryAdjustments()->lockForUpdate()->get();
-            $products = Product::whereKey($lines->pluck('product_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-
-            $this->reverse(
-                $invoice,
-                $lines,
-                $products,
-                InvoiceStatus::APPROVED_INACTIVE,
-                $ignoredInvoiceIds,
-                $ignoredCostIds,
-                $ignoredTransferIds,
-                $deferRecalculation
-            );
-        }, 5);
-    }
-
     private function post(Invoice $invoice, Collection $lines, Collection $products, User $user): void
     {
         $primary = $lines->firstOrFail();
@@ -405,19 +371,11 @@ class InventoryAdjustmentService
         return $transactions;
     }
 
-    private function reverse(
-        Invoice $invoice,
-        Collection $lines,
-        Collection $products,
-        InvoiceStatus $status,
-        array $ignoredInvoiceIds = [],
-        array $ignoredCostIds = [],
-        array $ignoredTransferIds = [],
-        bool $deferRecalculation = false,
-    ): void {
+    private function reverse(Invoice $invoice, Collection $lines, Collection $products, InvoiceStatus $status): void
+    {
         $document = $invoice->document;
         foreach ($lines as $line) {
-            if ($this->hasLaterExternalMovements($line, $document, $ignoredInvoiceIds, $ignoredCostIds, $ignoredTransferIds)) {
+            if ($this->hasLaterExternalMovements($line, $document)) {
                 throw ValidationException::withMessages(['status' => __('This invoice cannot be unapproved after subsequent stock movements for this product.')]);
             }
         }
@@ -429,9 +387,7 @@ class InventoryAdjustmentService
                 'approver_id' => null,
                 'product_cost_before' => null,
             ])->save();
-            if (! $deferRecalculation) {
-                ProductService::recalculateQuantity($products[$line->product_id]);
-            }
+            ProductService::recalculateQuantity($products[$line->product_id]);
         }
         if ($document) {
             DocumentService::deleteInventoryAdjustmentPosting($lines->firstOrFail(), $document);
@@ -458,19 +414,13 @@ class InventoryAdjustmentService
             ->orderBy('warehouse_id')->lockForUpdate()->get()->keyBy('warehouse_id');
     }
 
-    private function hasLaterExternalMovements(
-        InventoryAdjustment $line,
-        ?Document $document,
-        array $ignoredInvoiceIds = [],
-        array $ignoredCostIds = [],
-        array $ignoredTransferIds = [],
-    ): bool {
+    private function hasLaterExternalMovements(InventoryAdjustment $line, ?Document $document): bool
+    {
         $at = $line->approved_at;
 
         // Effective dates drive invoice conflicts. Also check actual posting order,
         // since a later posting can carry an earlier effective date.
         return Invoice::query()->whereKeyNot($line->invoice_id)->where('status', InvoiceStatus::APPROVED)
-            ->when($ignoredInvoiceIds, fn ($query, $ids) => $query->whereNotIn('id', $ids))
             ->whereHas('items', fn ($items) => $items->where('itemable_type', Product::class)
                 ->where('itemable_id', $line->product_id))
             ->whereHas('document', fn ($documents) => $documents->where('created_at', '>', $at)
@@ -478,14 +428,12 @@ class InventoryAdjustmentService
                     ->where('created_at', $at)->where('id', '>', $document->id))))
             ->exists()
             || AncillaryCost::query()->where('status', InvoiceStatus::APPROVED)
-                ->when($ignoredCostIds, fn ($query, $ids) => $query->whereNotIn('id', $ids))
                 ->whereHas('items', fn ($items) => $items->where('product_id', $line->product_id))
                 ->whereHas('document', fn ($documents) => $documents->where('updated_at', '>', $at)
                     ->orWhere(fn ($sameTime) => $sameTime->where('updated_at', $at)
                         ->when($document, fn ($query) => $query->where('id', '>', $document->id))))
                 ->exists()
             || InventoryAdjustment::query()->where('product_id', $line->product_id)->where('invoice_id', '!=', $line->invoice_id)
-                ->when($ignoredInvoiceIds, fn ($query, $ids) => $query->whereNotIn('invoice_id', $ids))
                 ->where(fn ($query) => $query->where('approved_at', '>', $at)
                     ->orWhere(fn ($sameTime) => $sameTime->where('approved_at', $at)
                         ->where(function ($order) use ($document, $line) {
@@ -499,7 +447,6 @@ class InventoryAdjustmentService
                         })))
                 ->exists()
             || WarehouseTransfer::query()->where('is_active', true)->where('product_id', $line->product_id)
-                ->when($ignoredTransferIds, fn ($query, $ids) => $query->whereNotIn('id', $ids))
                 ->where(WarehouseService::postedAfterDocument($at, $document?->id ?? 0))
                 ->exists();
     }

@@ -998,53 +998,15 @@ class InvoiceService
     }
 
     /** @param list<int> $reversedConflictInvoiceIds Invoices already reversed in the current group transaction. */
-    public function unapproveConflictDependent(
-        Invoice $invoice,
-        array $reversedConflictInvoiceIds,
-        array $ignoredInvoiceIds = [],
-        array $ignoredCostIds = [],
-        array $ignoredTransferIds = [],
-        bool $checkWarehouseShortage = true,
-        bool $deferAdjustmentRecalculation = false,
-    ): void {
-        $this->applyInvoiceStatusChange(
-            $invoice,
-            'unapproved',
-            null,
-            $reversedConflictInvoiceIds,
-            ignoredInvoiceIds: $ignoredInvoiceIds,
-            ignoredCostIds: $ignoredCostIds,
-            ignoredTransferIds: $ignoredTransferIds,
-            checkWarehouseShortage: $checkWarehouseShortage,
-            deferAdjustmentRecalculation: $deferAdjustmentRecalculation,
-        );
+    public function unapproveConflictDependent(Invoice $invoice, array $reversedConflictInvoiceIds): void
+    {
+        $this->applyInvoiceStatusChange($invoice, 'unapproved', null, $reversedConflictInvoiceIds);
     }
 
-    private function applyInvoiceStatusChange(
-        Invoice $invoice,
-        string $status,
-        ?User $user,
-        ?array $reversedConflictInvoiceIds = null,
-        ?string $documentNumber = null,
-        bool $confirmInventoryAdjustment = false,
-        array $ignoredInvoiceIds = [],
-        array $ignoredCostIds = [],
-        array $ignoredTransferIds = [],
-        bool $checkWarehouseShortage = true,
-        bool $deferAdjustmentRecalculation = false,
-    ): void {
+    private function applyInvoiceStatusChange(Invoice $invoice, string $status, ?User $user, ?array $reversedConflictInvoiceIds = null, ?string $documentNumber = null, bool $confirmInventoryAdjustment = false): void
+    {
         if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
-            if ($status === 'unapproved' && ($deferAdjustmentRecalculation || $ignoredInvoiceIds !== [] || $ignoredCostIds !== [] || $ignoredTransferIds !== [])) {
-                app(InventoryAdjustmentService::class)->reverseConflictDependent(
-                    $invoice,
-                    $ignoredInvoiceIds,
-                    $ignoredCostIds,
-                    $ignoredTransferIds,
-                    $deferAdjustmentRecalculation
-                );
-            } else {
-                app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmInventoryAdjustment);
-            }
+            app(InventoryAdjustmentService::class)->changeStatus($invoice, InvoiceStatus::fromName($status), $user, $confirmInventoryAdjustment);
             $invoice->refresh();
 
             return;
@@ -1055,7 +1017,7 @@ class InvoiceService
 
         $enforcesExternalReferenceUniqueness = in_array($status, ['ready_to_approve', 'approved', 'unapproved'], true);
 
-        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber, $ignoredInvoiceIds, $checkWarehouseShortage) {
+        DB::transaction(function () use ($invoice, $status, $enforcesExternalReferenceUniqueness, $user, $reversedConflictInvoiceIds, $documentNumber) {
             // Acquire the fiscal-year lock before the invoice lock to match CreateInvoiceTool's lock order.
             if ($enforcesExternalReferenceUniqueness && ! $invoice->invoice_type->isVoid() && $invoice->external_reference_id !== null) {
                 self::lockExternalReferenceScope((int) $invoice->fiscal_year_id);
@@ -1109,7 +1071,7 @@ class InvoiceService
                 'rejected' => $invoice->update(['status' => InvoiceStatus::REJECTED]),
                 'approved' => $this->approveInvoice($invoice, $user ?? auth()->user(), null, $documentNumber),
                 'approved_inactive' => $this->deactivateInvoice($invoice),
-                'unapproved' => $this->unapproveInvoice($invoice, $checkWarehouseShortage, $ignoredInvoiceIds),
+                'unapproved' => $this->unapproveInvoice($invoice),
                 default => null,
             };
 
@@ -1162,9 +1124,9 @@ class InvoiceService
     /**
      * Unapprove the given invoice: delete document, revert quantities and COG, and unapprove ancillary costs.
      */
-    private function unapproveInvoice(Invoice $invoice, bool $checkWarehouseShortage = true, array $ignoredInvoiceIds = []): void
+    private function unapproveInvoice(Invoice $invoice): void
     {
-        self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED, $ignoredInvoiceIds);
+        self::assertInventoryOrder($invoice, InvoiceStatus::UNAPPROVED);
         $invoice->status = InvoiceStatus::UNAPPROVED;
         $reversedDocumentId = $invoice->document_id;
 
@@ -1176,7 +1138,7 @@ class InvoiceService
         if (! $invoice->invoice_type->isBeginningInventory()) {
             self::unapproveAncillaryCostsOfInvoice($invoice);
         }
-        ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type, $checkWarehouseShortage);
+        ProductService::subProductsQuantities($invoice->items->toArray(), $invoice->invoice_type);
         CostOfGoodsService::updateProductsAverageCost($invoice, $reversedDocumentId);
         self::shiftLaterSellSnapshots($invoice, false);
     }
@@ -1341,12 +1303,12 @@ class InvoiceService
         return $productIds;
     }
 
-    private static function assertInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, array $ignoredInvoiceIds = []): void
+    private static function assertInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus): void
     {
         // Serialize opening changes and ordinary posting in the same fiscal year.
         FiscalYear::whereKey($invoice->fiscal_year_id)->lockForUpdate()->firstOrFail();
         $decision = new InvoiceStatusDecision;
-        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision, $ignoredInvoiceIds);
+        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision);
 
         if ($decision->hasErrors()) {
             throw ValidationException::withMessages([
@@ -1354,7 +1316,7 @@ class InvoiceService
             ]);
         }
 
-        $adjustments = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::INVENTORY_ADJUSTMENT], $ignoredInvoiceIds);
+        $adjustments = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::INVENTORY_ADJUSTMENT]);
         if ($adjustments->isNotEmpty()) {
             throw ValidationException::withMessages([
                 'invoice' => __('invoices.status_change.blocked_by_subsequent', ['invoices' => $adjustments->pluck('number')->implode(', ')]),
@@ -1362,15 +1324,13 @@ class InvoiceService
         }
     }
 
-    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, array $ignoredInvoiceIds = []): void
+    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision): void
     {
         if ($invoice->invoice_type->isBeginningInventory()) {
             // Product average cost is shared across warehouses. Even unrelated
             // products' movements must be inactive for this conservative rule.
             $posted = Invoice::normalInventoryMovements()
-                ->where('status', InvoiceStatus::APPROVED)
-                ->when($ignoredInvoiceIds, fn ($query, $ids) => $query->whereNotIn('id', $ids))
-                ->get();
+                ->where('status', InvoiceStatus::APPROVED)->get();
 
             if ($posted->isNotEmpty()) {
                 $decision->addMessage('error', __('invoices.status_change.opening_requires_inactive_movements'));
@@ -1392,7 +1352,7 @@ class InvoiceService
 
             // Other warehouses' openings still have to be undone in reverse
             // date/ID order when they contribute to the same product average.
-            $laterOpenings = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::BEGINNING_INVENTORY], $ignoredInvoiceIds);
+            $laterOpenings = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::BEGINNING_INVENTORY]);
             if ($laterOpenings->isNotEmpty()) {
                 $decision->addMessage('error', __('invoices.status_change.blocked_by_subsequent'));
                 $laterOpenings->each(fn ($conflict) => $decision->addConflict($conflict));
@@ -1526,14 +1486,13 @@ class InvoiceService
      *
      * @throws Exception If one or more related invoices are found that would prevent the status change
      */
-    private static function findConflictingInvoices(Invoice $invoice, array $productIds, InvoiceStatus $nextStatus, ?array $invoiceTypes = [], array $ignoredInvoiceIds = []): Collection
+    private static function findConflictingInvoices(Invoice $invoice, array $productIds, InvoiceStatus $nextStatus, ?array $invoiceTypes = []): Collection
     {
         if (empty($productIds)) {
             return collect();
         }
 
         $query = Invoice::query()->whereKeyNot($invoice->id)
-            ->when($ignoredInvoiceIds, fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->where(function ($q) use ($invoice) {
                 $q->where('date', '>', $invoice->date)
                     ->orWhere(function ($sub) use ($invoice) {
