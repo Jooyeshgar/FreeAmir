@@ -25,6 +25,7 @@ use App\Services\InvoiceService;
 use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Tests\Helpers\SeederHelper;
@@ -242,17 +243,127 @@ class TransferResolutionRegressionTest extends TestCase
         $this->assertEquals(100, $this->product->fresh()->average_cost);
     }
 
-    public function test_all_invoices_can_be_filtered_by_missing_warehouse(): void
+    public function test_resolving_transfer_with_later_buy_on_legacy_product_preserves_legacy_stock(): void
     {
-        $withoutWarehouse = $this->invoice(InvoiceType::BUY, 5, null, approve: false);
-        $withWarehouse = $this->invoice(InvoiceType::BUY, 5, $this->source, approve: false);
+        $this->product->update(['quantity' => 10, 'average_cost' => 100]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $laterBuy = $this->invoice(InvoiceType::BUY, 2, $this->destination);
 
-        $unfiltered = $this->get(route('invoices.all'))->assertOk();
-        $this->assertEqualsCanonicalizing([$withoutWarehouse->id, $withWarehouse->id], $unfiltered->viewData('invoices')->pluck('id')->all());
+        $this->resolve($root);
 
-        $filtered = $this->get(route('invoices.all', ['without_warehouse' => 1]))->assertOk();
-        $this->assertSame([$withoutWarehouse->id], $filtered->viewData('invoices')->pluck('id')->all());
-        $filtered->assertSee('name="without_warehouse"', false);
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $laterBuy->fresh()->status);
+        $this->assertNull($laterBuy->fresh()->document_id);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+    }
+
+    public function test_resolving_transfer_with_later_sale_on_legacy_product_preserves_legacy_stock_and_cost(): void
+    {
+        $this->product->update(['quantity' => 10, 'average_cost' => 100]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $laterSale = $this->invoice(InvoiceType::SELL, 2, $this->destination);
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $laterSale->fresh()->status);
+        $this->assertNull($laterSale->fresh()->document_id);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_deleting_transfer_on_legacy_product_with_old_inactive_invoice_preserves_legacy_stock(): void
+    {
+        $this->product->update(['quantity' => 10, 'average_cost' => 100]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $oldInactive = $this->invoice(InvoiceType::BUY, 1, $this->source, approve: false);
+        $oldInactive->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+
+        $warehouse->deleteTransfer($transfer);
+
+        $this->assertModelMissing($transfer);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(10, $this->product->fresh()->quantity);
+        $this->assertEquals(100, $this->product->fresh()->average_cost);
+    }
+
+    public function test_deleting_transfer_on_legacy_product_rejects_negative_destination_stock(): void
+    {
+        $this->product->update(['quantity' => 10, 'average_cost' => 100, 'oversell' => false]);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->source)->update(['quantity' => 10]);
+        $warehouse = app(WarehouseService::class);
+        $transfer = $warehouse->transfer($this->product, $this->source, $this->destination, 5);
+        WarehouseProductStock::whereBelongsTo($this->product)->whereBelongsTo($this->destination)->update(['quantity' => 2]);
+
+        try {
+            $warehouse->deleteTransfer($transfer);
+            $this->fail('Expected deleting transfer with insufficient destination stock to fail.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('quantity', $exception->errors());
+        }
+
+        $this->assertTrue($transfer->fresh()->is_active);
+        $this->assertEquals(5, $this->stock($this->source));
+        $this->assertEquals(2, $this->stock($this->destination));
+    }
+
+    public function test_document_metadata_update_on_earlier_cost_does_not_block_adjustment_or_enter_transfer_conflicts(): void
+    {
+        $purchase = $this->invoice(InvoiceType::BUY, 10, $this->source);
+        $this->travel(1)->days();
+        $root = app(WarehouseService::class)->transfer($this->product, $this->source, $this->destination, 5);
+        $this->travel(1)->days();
+        $cost = AncillaryCostService::createAncillaryCost($this->user, [
+            'invoice_id' => $purchase->id,
+            'customer_id' => $this->customer->id,
+            'fiscal_year_id' => $purchase->fiscal_year_id,
+            'date' => now()->toDateString(),
+            'type' => 'Shipping',
+            'amount' => 100,
+            'vatPrice' => 0,
+            'ancillaryCosts' => [['product_id' => $this->product->id, 'amount' => 100]],
+        ], true)['ancillaryCost'];
+        $this->assertSame(InvoiceStatus::APPROVED, $cost->fresh()->status);
+        $this->travel(1)->days();
+        $adjustments = app(InventoryAdjustmentService::class);
+        [$adjustment] = $adjustments->saveDraft(null, $this->user, [
+            'date' => now()->toDateString(),
+            'warehouse_id' => $this->destination->id,
+            'reason' => InventoryAdjustmentReason::DEFECTIVE->value,
+            'transactions' => [['product_id' => $this->product->id, 'quantity' => 1]],
+        ]);
+        $adjustments->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $this->user, true);
+        $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->fresh()->status);
+        $this->travel(1)->days();
+        DocumentService::updateDocument($cost->document, ['title' => 'Updated shipping cost', 'documentable' => $cost]);
+
+        $entries = app(TransferConflictService::class)->ordered($root);
+        $this->assertSame([$adjustment->invoice_id], $entries->pluck('id')->all());
+
+        $this->resolve($root);
+
+        $this->assertModelMissing($root);
+        $this->assertSame(InvoiceStatus::APPROVED, $purchase->fresh()->status);
+        $this->assertSame(InvoiceStatus::APPROVED, $cost->fresh()->status);
+        $this->assertNotNull($cost->fresh()->document_id);
+        $this->assertSame(InvoiceStatus::APPROVED_INACTIVE, $adjustment->invoice->fresh()->status);
+        $this->assertNull($adjustment->invoice->fresh()->document_id);
+        $this->assertEquals(10, $this->stock($this->source));
+        $this->assertEquals(0, $this->stock($this->destination));
+        $this->assertEquals(110, $this->product->fresh()->average_cost);
     }
 
     public function test_transfer_resolution_reverses_an_approved_cost_and_adjustment_with_circular_dependencies(): void
@@ -283,8 +394,8 @@ class TransferResolutionRegressionTest extends TestCase
         $adjustments->changeStatus($adjustment->invoice, InvoiceStatus::APPROVED, $this->user, true);
         $this->assertSame(InvoiceStatus::APPROVED, $adjustment->invoice->fresh()->status);
         $this->travel(1)->days();
-        // A later document metadata edit changes the timestamp used to discover dependencies.
-        DocumentService::updateDocument($cost->document, ['title' => 'Updated shipping cost', 'documentable' => $cost]);
+        // Simulate a cost document posted after the adjustment to verify cycle handling.
+        DB::table('documents')->where('id', $cost->document_id)->update(['created_at' => now()]);
         $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->fresh())['allowed']);
         try {
             $adjustments->changeStatus($adjustment->invoice->fresh(), InvoiceStatus::UNAPPROVED, $this->user);

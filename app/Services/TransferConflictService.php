@@ -106,8 +106,8 @@ class TransferConflictService
                 $q->where('invoice_id', $invoice->id);
                 if ($adjustment) {
                     $q->orWhere(fn ($cost) => $cost->whereHas('items', fn ($i) => $i->whereIn('product_id', $products))
-                        ->whereHas('document', fn ($doc) => $doc->where('updated_at', '>', $at)
-                            ->orWhere(fn ($same) => $same->where('updated_at', $at)->where('id', '>', $invoice->document_id))));
+                        ->whereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
+                            ->orWhere(fn ($same) => $same->where('created_at', $at)->where('id', '>', $invoice->document_id))));
                 }
             });
         }
@@ -271,7 +271,15 @@ class TransferConflictService
             // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
             $removedTransfers = $transfers->push($root)->groupBy('product_id');
             foreach ($affectedProductIds as $productId) {
-                $warehouse->recalculateAfterTransferRemoval(Product::findOrFail($productId), $removedTransfers->get($productId, []));
+                $removedInvoices = $invoices->filter(fn (Invoice $invoice) => $invoice->items
+                    ->where('itemable_type', Product::class)
+                    ->contains('itemable_id', $productId)
+                    || $invoice->inventoryAdjustments->contains('product_id', $productId));
+                $warehouse->recalculateAfterTransferRemoval(
+                    Product::findOrFail($productId),
+                    $removedTransfers->get($productId, []),
+                    $removedInvoices,
+                );
             }
         }, 5);
     }

@@ -234,13 +234,13 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->travelTo(now()->startOfDay()->addDays(4));
         DB::table('ancillary_costs')->where('id', $cost->id)->update(['date' => $day5]);
-        DB::table('documents')->where('id', $cost->document_id)->update(['updated_at' => now()]);
+        DB::table('documents')->where('id', $cost->document_id)->update(['created_at' => now()]);
 
         // Confirm mutual standalone deadlock before resolution.
         $this->assertFalse(AncillaryCostService::getChangeStatusValidation($cost->refresh())['allowed']);
         try {
             (new InvoiceService)->changeInvoiceStatus($adjustment->invoice->refresh(), 'unapproved');
-            $this->fail('Expected standalone adjustment unapproval to be blocked by the later ancillary cost update.');
+            $this->fail('Expected standalone adjustment unapproval to be blocked by the later ancillary cost posting.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('status', $exception->errors());
         }

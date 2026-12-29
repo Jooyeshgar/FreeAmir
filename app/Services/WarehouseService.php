@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\InventoryAdjustmentReason;
 use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceType;
 use App\Models\Document;
 use App\Models\FiscalYear;
 use App\Models\Product;
@@ -184,25 +186,88 @@ class WarehouseService
     }
 
     /** Restore stock after removing active transfers, within the caller's transaction. */
-    public function recalculateAfterTransferRemoval(Product $product, iterable $removedTransfers): void
+    public function recalculateAfterTransferRemoval(Product $product, iterable $removedTransfers, iterable $removedInvoices = []): void
     {
         $product = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
         if ($product->invoiceItems()->whereHas('invoice', fn ($query) => $query
-            ->whereIn('status', [InvoiceStatus::APPROVED, InvoiceStatus::APPROVED_INACTIVE]))->exists()) {
+            ->where('status', InvoiceStatus::APPROVED))->exists()) {
             ProductService::recalculateQuantity($product, allowExistingTransferShortages: true);
 
             return;
         }
 
-        // Legacy balances with no posted invoice history cannot be reconstructed by replay.
+        // Legacy balances without remaining approved invoice history cannot be reconstructed by replay.
+        $deltas = [];
+        $productDelta = 0.0;
+        $hasRemovedInvoices = false;
         foreach ($removedTransfers as $transfer) {
-            $stocks = $this->lockedStocks($product, $transfer->fromWarehouse, $transfer->toWarehouse);
-            $source = $stocks->get($transfer->from_warehouse_id);
-            $destination = $stocks->get($transfer->to_warehouse_id);
-            $source->quantity = (float) $source->quantity + (float) $transfer->quantity;
-            $destination->quantity = (float) $destination->quantity - (float) $transfer->quantity;
-            $source->save();
-            $destination->save();
+            $quantity = (float) $transfer->quantity;
+            $deltas[$transfer->from_warehouse_id] = ($deltas[$transfer->from_warehouse_id] ?? 0.0) + $quantity;
+            $deltas[$transfer->to_warehouse_id] = ($deltas[$transfer->to_warehouse_id] ?? 0.0) - $quantity;
+        }
+
+        $fallbackWarehouseId = ProductService::fallbackWarehouseId($product->fiscal_year_id);
+        foreach ($removedInvoices as $invoice) {
+            $hasRemovedInvoices = true;
+            if ($invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT) {
+                foreach ($invoice->inventoryAdjustments->where('product_id', $product->id) as $line) {
+                    if ($line->destination !== InventoryAdjustmentReason::LOSS) {
+                        continue;
+                    }
+                    $quantity = (float) $line->quantity;
+                    $deltas[$line->warehouse_id] = ($deltas[$line->warehouse_id] ?? 0.0) + $quantity;
+                    $productDelta += $quantity;
+                }
+
+                continue;
+            }
+
+            $quantity = (float) $invoice->items
+                ->where('itemable_type', Product::class)
+                ->where('itemable_id', $product->id)
+                ->sum('quantity');
+            if ($quantity == 0.0) {
+                continue;
+            }
+
+            $warehouseId = $invoice->warehouse_id ?? $fallbackWarehouseId;
+            if (! $warehouseId) {
+                throw ValidationException::withMessages(['warehouse_id' => __('The selected warehouse is invalid.')]);
+            }
+            $incoming = in_array($invoice->invoice_type, [InvoiceType::BUY, InvoiceType::RETURN_SELL, InvoiceType::VOID, InvoiceType::BEGINNING_INVENTORY], true);
+            $delta = $incoming ? -$quantity : $quantity;
+            $deltas[$warehouseId] = ($deltas[$warehouseId] ?? 0.0) + $delta;
+            $productDelta += $delta;
+        }
+
+        if ($deltas !== []) {
+            $warehouses = Warehouse::whereKey(array_keys($deltas))->orderBy('id')->get();
+            $stocks = $this->lockedStocks($product, ...$warehouses);
+            foreach ($deltas as $warehouseId => $delta) {
+                if (round($delta, 2) == 0.0) {
+                    continue;
+                }
+                $stock = $stocks->get($warehouseId);
+                $after = round((float) $stock->quantity + $delta, 2);
+                if (! $product->oversell && $delta < 0 && $after < 0) {
+                    throw ValidationException::withMessages([
+                        'quantity' => __('The selected warehouse does not have enough stock for product :name (code: :code).', [
+                            'name' => $product->name,
+                            'code' => $product->code,
+                        ]),
+                    ]);
+                }
+                $stock->quantity = $after;
+                $stock->save();
+            }
+        }
+
+        if (round($productDelta, 2) != 0.0 || $hasRemovedInvoices) {
+            $product->quantity = round((float) $product->quantity + $productDelta, 2);
+            if ($product->quantity == 0.0) {
+                $product->average_cost = 0.0;
+            }
+            $product->save();
         }
     }
 
