@@ -10,12 +10,16 @@ use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\WarehouseTransfer;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TransferConflictService
 {
+    public const PREVIEW_PER_PAGE = 5;
+
     public function direct(WarehouseTransfer $transfer, bool $lock = false, array $seen = []): Collection
     {
         [$transfers, $invoices, $costs] = $this->directQueries($transfer, $seen);
@@ -158,6 +162,19 @@ class TransferConflictService
         ]])->sortKeys();
 
         return hash_hmac('sha256', json_encode([$root->getRawOriginal(), $versions], JSON_THROW_ON_ERROR), config('app.key'));
+    }
+
+    public function paginate(Collection $entries, int $perPage = self::PREVIEW_PER_PAGE, ?int $page = null): LengthAwarePaginator
+    {
+        $page ??= Paginator::resolveCurrentPage();
+
+        return new LengthAwarePaginator(
+            $entries->forPage($page, $perPage)->values(),
+            $entries->count(),
+            $perPage,
+            $page,
+            ['path' => request()->url(), 'query' => request()->query()]
+        );
     }
 
     public function resolve(WarehouseTransfer $root, WarehouseService $warehouse, string $snapshot): void

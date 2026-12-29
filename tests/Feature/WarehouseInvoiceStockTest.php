@@ -858,6 +858,163 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
+    public function test_all_invoices_can_be_filtered_to_invoices_without_a_warehouse(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.all'));
+        $main = $this->createInvoice(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $empty = $this->createInvoice(InvoiceType::BUY, 1, $this->emptyWarehouse, false);
+        $withoutWarehouse = $this->createInvoice(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $withoutWarehouse->update(['warehouse_id' => null]);
+
+        $all = $this->get(route('invoices.all'))->assertOk();
+        $this->assertEqualsCanonicalizing([$main->id, $empty->id, $withoutWarehouse->id], $all->viewData('invoices')->pluck('id')->all());
+
+        $all->assertSee('name="without_warehouse"', false);
+
+        $filtered = $this->get(route('invoices.all', ['without_warehouse' => 1]))->assertOk();
+        $this->assertSame([$withoutWarehouse->id], $filtered->viewData('invoices')->pluck('id')->all());
+
+        $unfiltered = $this->get(route('invoices.all', ['without_warehouse' => 0]))->assertOk();
+        $this->assertEqualsCanonicalizing([$main->id, $empty->id, $withoutWarehouse->id], $unfiltered->viewData('invoices')->pluck('id')->all());
+    }
+
+    public function test_transfer_conflicts_paginate_like_invoice_conflicts_and_detect_sent_invoice_beyond_page_one(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.transfer-conflicts'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $this->createInvoice(InvoiceType::BUY, 1000, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 500);
+        $this->travel(1)->seconds();
+
+        $baseDate = now()->toDateString();
+        $createdAt = now();
+        for ($i = 1; $i <= 205; $i++) {
+            $documentId = DB::table('documents')->insertGetId([
+                'number' => 1000 + $i,
+                'date' => $baseDate,
+                'creator_id' => $this->user->id,
+                'title' => "Sale Doc {$i}",
+                'fiscal_year_id' => $this->fiscalYearId,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            $invoiceId = DB::table('invoices')->insertGetId([
+                'number' => 1000 + $i,
+                'date' => $baseDate,
+                'invoice_type' => InvoiceType::SELL->value,
+                'customer_id' => $this->customer->id,
+                'warehouse_id' => $this->emptyWarehouse->id,
+                'creator_id' => $this->user->id,
+                'document_id' => $documentId,
+                'fiscal_year_id' => $this->fiscalYearId,
+                'status' => InvoiceStatus::APPROVED->value,
+                'amount' => 100,
+                'vat' => 0,
+                'subtraction' => 0,
+                'title' => "Sale {$i}",
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            DB::table('invoice_items')->insert([
+                'invoice_id' => $invoiceId,
+                'itemable_type' => Product::class,
+                'itemable_id' => $this->product->id,
+                'quantity' => 1,
+                'unit_price' => 100,
+                'discount' => 0,
+                'vat' => 0,
+                'amount' => 100,
+                'quantity_at' => 0,
+                'cog_after' => 100,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+        }
+
+        $entries = app(TransferConflictService::class)->ordered($transfer);
+        $this->assertCount(205, $entries);
+        $sentInvoice = Invoice::findOrFail($entries->last()->id);
+        $sentInvoice->moadianHistories()->create(['data' => ['status' => 'SUCCESS']]);
+
+        $summaryUrl = route('warehouses.transfer-conflicts', $transfer);
+        $moreUrl = route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'invoices']);
+
+        $summary = $this->get($summaryUrl)->assertOk();
+
+        $pageOneEntries = $summary->viewData('invoices');
+        $this->assertSame(205, $pageOneEntries->total());
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $pageOneEntries);
+        $this->assertFalse($pageOneEntries->pluck('id')->contains($sentInvoice->id));
+        $this->assertSame([$sentInvoice->id], $summary->viewData('sent')->pluck('id')->all());
+        $summary->assertSee('href="'.$moreUrl.'"', false)
+            ->assertSee(__('Show All Invoices').' ('.localizeNumber(205).')')
+            ->assertSee('<span class="badge badge-ghost">'.localizeNumber(205).'</span>', false)
+            ->assertSee((string) $sentInvoice->number)
+            ->assertSee('name="snapshot" value="'.$summary->viewData('snapshot').'"', false);
+        $this->assertSame(
+            TransferConflictService::PREVIEW_PER_PAGE,
+            substr_count($summary->getContent(), 'href="'.url('/invoices/'))
+        );
+
+        $morePageOne = $this->get($moreUrl)->assertOk()
+            ->assertSee('href="'.$summaryUrl.'"', false)
+            ->assertSee(__('Back to All Conflicts'))
+            ->assertSee('?page=2', false);
+        $morePageOneIds = $morePageOne->viewData('entries')->pluck('id')->all();
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $morePageOneIds);
+
+        $morePageTwo = $this->get($moreUrl.'?page=2')->assertOk();
+        $morePageTwoIds = $morePageTwo->viewData('entries')->pluck('id')->all();
+        $this->assertCount(TransferConflictService::PREVIEW_PER_PAGE, $morePageTwoIds);
+        $this->assertEmpty(array_intersect($morePageOneIds, $morePageTwoIds));
+
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'transfers']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'adjustments']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'costs']))->assertOk();
+        $this->get(route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => 'invalid']))->assertNotFound();
+
+        $this->user->revokePermissionTo('warehouses.transfer-conflicts');
+        $this->get($moreUrl)->assertForbidden();
+    }
+
+    public function test_transfer_conflicts_paginate_transfers_and_costs_with_more_links(): void
+    {
+        $this->freezeTime();
+        $this->user->givePermissionTo(
+            Permission::findOrCreate('warehouses.*'),
+            Permission::findOrCreate('invoices.group-action'),
+        );
+        $buy = $this->createInvoice(InvoiceType::BUY, 100, $this->mainWarehouse, true);
+        $warehouse = app(WarehouseService::class);
+        $root = $warehouse->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 50);
+        $this->travel(1)->seconds();
+
+        for ($i = 0; $i < 6; $i++) {
+            $warehouse->transfer($this->product, $this->emptyWarehouse, $this->mainWarehouse, 1);
+            $this->createAncillaryCost($buy, true);
+        }
+
+        $summary = $this->get(route('warehouses.transfer-conflicts', $root))->assertOk();
+        $this->assertSame(6, $summary->viewData('transfers')->total());
+        $this->assertCount(5, $summary->viewData('transfers'));
+        $this->assertSame(6, $summary->viewData('costs')->total());
+        $this->assertCount(5, $summary->viewData('costs'));
+
+        $transfersMore = route('warehouses.transfer-conflicts.more', ['transfer' => $root, 'type' => 'transfers']);
+        $costsMore = route('warehouses.transfer-conflicts.more', ['transfer' => $root, 'type' => 'costs']);
+
+        $summary->assertSee('href="'.$transfersMore.'"', false)
+            ->assertSee(__('Show All Warehouse Transfers').' ('.localizeNumber(6).')')
+            ->assertSee('href="'.$costsMore.'"', false)
+            ->assertSee(__('Show All Ancillary Costs').' ('.localizeNumber(6).')');
+
+        $this->assertCount(1, $this->get($transfersMore.'?page=2')->assertOk()->viewData('entries'));
+        $this->assertCount(1, $this->get($costsMore.'?page=2')->assertOk()->viewData('entries'));
+    }
+
     public function test_transfers_can_be_deleted_one_by_one_after_all_invoices_are_inactive(): void
     {
         $this->user->givePermissionTo(Permission::findOrCreate('warehouses.*'));
