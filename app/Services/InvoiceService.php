@@ -1324,7 +1324,7 @@ class InvoiceService
         }
     }
 
-    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision): void
+    private static function checkBeginningInventoryOrder(Invoice $invoice, InvoiceStatus $nextStatus, InvoiceStatusDecision $decision, array $reviewedTransferIds = []): void
     {
         if ($invoice->invoice_type->isBeginningInventory()) {
             // Product average cost is shared across warehouses. Even unrelated
@@ -1348,6 +1348,13 @@ class InvoiceService
                     $decision->addMessage('error', __('invoices.status_change.opening_date_must_precede_movements'));
                     $earlierMovements->each(fn ($conflict) => $decision->addConflict($conflict));
                 }
+            }
+
+            // Group reversal has already checked these transfers against the whole locked batch.
+            // Only funded transfers remain active among them.
+            if (! $nextStatus->isApproved() && app(TransferConflictService::class)
+                ->dependentTransfers($invoice, seen: [WarehouseTransfer::class => $reviewedTransferIds])->isNotEmpty()) {
+                $decision->addMessage('error', __('Dependent warehouse transfers must be deactivated before changing the beginning inventory.'));
             }
 
             // Other warehouses' openings still have to be undone in reverse
@@ -1548,11 +1555,11 @@ class InvoiceService
      * Decide upon the invoice status change by aggregating rules and messages
      * Returns an InvoiceStatusDecision DTO with messages and conflicts
      */
-    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null): InvoiceStatusDecision
+    public static function decideInvoiceStatusChange(Invoice $invoice, array $productIds, $nextStatus, ?array $reversedConflictInvoiceIds = null, array $reviewedTransferIds = []): InvoiceStatusDecision
     {
         $decision = new InvoiceStatusDecision;
 
-        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision);
+        self::checkBeginningInventoryOrder($invoice, $nextStatus, $decision, $reviewedTransferIds);
 
         if ($invoice->invoice_type->isBeginningInventory()) {
             return $decision;

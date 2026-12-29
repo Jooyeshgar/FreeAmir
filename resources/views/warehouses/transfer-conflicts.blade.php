@@ -3,83 +3,43 @@
         <h1 class="card-title flex-wrap">{{ __('Transfer deletion conflicts') }} <bdi dir="ltr">#{{ localizeNumber($transfer->id) }}</bdi></h1>
         <x-show-message-bags />
 
-        <dl class="grid gap-3 rounded-box bg-base-200 p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-                <dt class="text-sm text-base-content/65">{{ __('Product') }}</dt>
-                <dd class="font-semibold">{{ $transfer->product->name }}</dd>
-            </div>
-            <div>
-                <dt class="text-sm text-base-content/65">{{ __('From warehouse') }}</dt>
-                <dd class="font-semibold">{{ $transfer->fromWarehouse->name }}</dd>
-            </div>
-            <div>
-                <dt class="text-sm text-base-content/65">{{ __('To warehouse') }}</dt>
-                <dd class="font-semibold">{{ $transfer->toWarehouse->name }}</dd>
-            </div>
-            <div>
-                <dt class="text-sm text-base-content/65">{{ __('Quantity') }}</dt>
-                <dd class="font-semibold">{{ formatNumber($transfer->quantity) }}</dd>
-            </div>
-        </dl>
+        @include('warehouses.partials.transfer-conflicts-header', ['transfer' => $transfer])
 
         @if ($sent->isNotEmpty())
             <x-show-messages type="warning" message="{{ __('Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.', ['numbers' => $sent->pluck('number')->implode(', ')]) }}" />
         @endif
 
-        @foreach (['Warehouse transfers' => $transfers, 'Invoices' => $invoices, 'Inventory adjustments' => $adjustments, 'Ancillary costs' => $costs] as $title => $entries)
+        @php
+            $sections = [
+                'transfers' => ['Warehouse transfers', 'Show All Warehouse Transfers', $transfers],
+                'invoices' => ['Invoices', 'Show All Invoices', $invoices],
+                'adjustments' => ['Inventory adjustments', 'Show All Inventory Adjustments', $adjustments],
+                'costs' => ['Ancillary costs', 'Show All Ancillary Costs', $costs],
+            ];
+        @endphp
+
+        @foreach ($sections as $type => [$title, $showAllLabel, $entries])
             <section class="overflow-hidden rounded-box border border-base-200">
                 <div class="flex flex-wrap items-center gap-2 bg-base-200/50 px-4 py-3">
                     <h2 class="font-bold">{{ __($title) }}</h2>
-                    <span class="badge badge-ghost">{{ localizeNumber($entries->count()) }}</span>
+                    <span class="badge badge-ghost">{{ localizeNumber($entries->total()) }}</span>
                     @if ($entries->isEmpty())
                         <span class="text-sm text-base-content/60">{{ __('No records found.') }}</span>
                     @endif
                 </div>
                 @if ($entries->isNotEmpty())
-                    <div class="overflow-x-auto">
-                        <table class="table table-sm w-full">
-                            <thead>
-                                <tr>
-                                    <th>{{ __('Document Number') }}</th>
-                                    @if ($entries === $transfers)
-                                        <th>{{ __('Product') }}</th>
-                                        <th>{{ __('From warehouse') }}</th>
-                                        <th>{{ __('To warehouse') }}</th>
-                                        <th>{{ __('Quantity') }}</th>
-                                    @elseif ($entries === $costs)
-                                        <th>{{ __('Amount') }}</th>
-                                    @else
-                                        <th>{{ __('Invoice Type') }}</th>
-                                        <th>{{ __('Warehouse') }}</th>
-                                    @endif
-                                    <th>{{ __('Date') }}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($entries as $entry)
-                                    <tr class="hover">
-                                        @if ($entries === $transfers)
-                                            <td><a class="font-semibold text-primary hover:underline" href="{{ route('warehouses.transfer-history', ['transfer_id' => $entry->id]) }}">{{ localizeNumber($entry->id) }}</a></td>
-                                            <td>{{ $entry->product->name }}</td>
-                                            <td>{{ $entry->fromWarehouse->name }}</td>
-                                            <td>{{ $entry->toWarehouse->name }}</td>
-                                            <td>{{ formatNumber($entry->quantity) }}</td>
-                                            <td class="whitespace-nowrap">{{ formatDate($entry->transferred_at) }}</td>
-                                        @elseif ($entries === $costs)
-                                            <td><a class="font-semibold text-primary hover:underline" href="{{ route('invoices.ancillary-costs.show', [$entry->invoice_id, $entry]) }}">{{ formatDocumentNumber($entry->number ?? $entry->id) }}</a></td>
-                                            <td>{{ formatNumber($entry->amount) }}</td>
-                                            <td class="whitespace-nowrap">{{ formatDate($entry->date) }}</td>
-                                        @else
-                                            <td><a class="font-semibold text-primary hover:underline" href="{{ $entries === $adjustments ? route('inventory_adjustment.show', $entry->inventoryAdjustment) : route('invoices.show', $entry) }}">{{ formatDocumentNumber($entry->number) }}</a></td>
-                                            <td>{{ $entry->invoice_type->label() }}</td>
-                                            <td>{{ $entry->warehouse?->name ?? '—' }}</td>
-                                            <td class="whitespace-nowrap">{{ formatDate($entry->date) }}</td>
-                                        @endif
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
+                    @include('warehouses.partials.transfer-conflicts-table', [
+                        'entries' => $entries,
+                        'type' => $type,
+                    ])
+
+                    @if ($entries->hasPages())
+                        <div class="border-t border-base-200 px-4 py-3 text-center">
+                            <a href="{{ route('warehouses.transfer-conflicts.more', ['transfer' => $transfer, 'type' => $type]) }}" class="btn btn-sm btn-primary">
+                                {{ __($showAllLabel) }} ({{ localizeNumber($entries->total()) }})
+                            </a>
+                        </div>
+                    @endif
                 @endif
             </section>
         @endforeach
