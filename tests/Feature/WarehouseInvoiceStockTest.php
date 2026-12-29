@@ -859,6 +859,26 @@ class WarehouseInvoiceStockTest extends TestCase
         $this->assertEquals(100, $this->product->refresh()->average_cost);
     }
 
+    public function test_all_invoices_can_be_filtered_to_invoices_without_a_warehouse(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.all'));
+        $main = $this->createInvoice(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $empty = $this->createInvoice(InvoiceType::BUY, 1, $this->emptyWarehouse, false);
+        $withoutWarehouse = $this->createInvoice(InvoiceType::BUY, 1, $this->mainWarehouse, false);
+        $withoutWarehouse->update(['warehouse_id' => null]);
+
+        $all = $this->get(route('invoices.all'))->assertOk();
+        $this->assertEqualsCanonicalizing([$main->id, $empty->id, $withoutWarehouse->id], $all->viewData('invoices')->pluck('id')->all());
+
+        $all->assertSee('name="without_warehouse"', false);
+
+        $filtered = $this->get(route('invoices.all', ['without_warehouse' => 1]))->assertOk();
+        $this->assertSame([$withoutWarehouse->id], $filtered->viewData('invoices')->pluck('id')->all());
+
+        $unfiltered = $this->get(route('invoices.all', ['without_warehouse' => 0]))->assertOk();
+        $this->assertEqualsCanonicalizing([$main->id, $empty->id, $withoutWarehouse->id], $unfiltered->viewData('invoices')->pluck('id')->all());
+    }
+
     public function test_transfer_conflicts_paginate_like_invoice_conflicts_and_detect_sent_invoice_beyond_page_one(): void
     {
         $this->freezeTime();
