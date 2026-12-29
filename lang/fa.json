@@ -1160,6 +1160,8 @@
     "Demo payroll": "حقوق و دستمزد نمایشی",
     "Demo request": "درخواست نمایشی",
     "Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.": "فاکتورهای وابستهٔ ارسال‌شده به سامانهٔ مودیان: :numbers. پس از رفع تعارض در امیر، ارسال این فاکتورها در سامانهٔ مودیان به قوت خود باقی می‌ماند.",
+    "Dependent warehouse transfers must be deactivated before changing the beginning inventory.": "پیش از تغییر موجودی ابتدای دوره باید انتقال‌های وابسته انبار غیرفعال شوند.",
+    "Dependent warehouse transfers will be deactivated and can be activated again later.": "انتقال‌های وابسته انبار غیرفعال می‌شوند و امکان فعال‌سازی مجدد آن‌ها وجود دارد.",
     "Dependent records will be deactivated. Only the original transfer will be deleted.": "موارد وابسته غیرفعال می‌شوند و فقط انتقال اصلی حذف می‌شود.",
     "Deposit cheque :serial": "واگذاری چک :serial به بانک",
     "Deposit to bank": "واگذاری به بانک",

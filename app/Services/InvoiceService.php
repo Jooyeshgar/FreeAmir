@@ -1350,6 +1350,10 @@ class InvoiceService
                 }
             }
 
+            if (! $nextStatus->isApproved() && app(TransferConflictService::class)->dependentTransfers($invoice)->isNotEmpty()) {
+                $decision->addMessage('error', __('Dependent warehouse transfers must be deactivated before changing the beginning inventory.'));
+            }
+
             // Other warehouses' openings still have to be undone in reverse
             // date/ID order when they contribute to the same product average.
             $laterOpenings = self::findConflictingInvoices($invoice, self::getProductIdsFromInvoice($invoice), $nextStatus, [InvoiceType::BEGINNING_INVENTORY]);

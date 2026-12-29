@@ -117,7 +117,16 @@ class TransferConflictService
             return $result;
         }
 
-        return $result->concat(WarehouseTransfer::where('is_active', true)->whereIn('product_id', $products)
+        return $result->concat($this->dependentTransfers($invoice, $lock, $seen));
+    }
+
+    public function dependentTransfers(Invoice $invoice, bool $lock = false, array $seen = []): Collection
+    {
+        $products = $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id');
+        $adjustment = $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT;
+        $at = $invoice->document?->created_at ?? $invoice->created_at;
+
+        return WarehouseTransfer::where('is_active', true)->whereIn('product_id', $products)
             ->when($seen[WarehouseTransfer::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids))
             ->when(! $adjustment && $invoice->warehouse_id, fn ($q) => $q->where(fn ($w) => $w
                 ->where('from_warehouse_id', $invoice->warehouse_id)->orWhere('to_warehouse_id', $invoice->warehouse_id)))
@@ -131,7 +140,7 @@ class TransferConflictService
                     $q->orWhere($postedAfter);
                 }
             })
-            ->when($lock, fn ($q) => $q->lockForUpdate())->get());
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
     }
 
     /** Postorder puts dependencies before their parent, even across product and warehouse boundaries. */
@@ -201,87 +210,91 @@ class TransferConflictService
                 ])->redirectTo(route('warehouses.transfer-conflicts', $root));
             }
 
-            $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->values();
-            $costs = $entries->whereInstanceOf(AncillaryCost::class)->values();
-            $invoices = $entries->whereInstanceOf(Invoice::class)->values();
-
-            if ($costs->isNotEmpty() || $invoices->isNotEmpty()) {
-                abort_unless(auth()->user()->canAny(['invoices.group-action', 'invoices.*']), 403);
-            }
-            if ($invoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
-                InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
-            }
-
-            (new EloquentCollection($costs))->loadMissing('items');
-            (new EloquentCollection($invoices))->loadMissing('inventoryAdjustments');
-
-            $batchCostIds = $costs->pluck('id')->all();
-            $batchInvoiceIds = $invoices->pluck('id')->all();
-            $affectedProductIds = collect([$root->product_id])
-                ->concat($transfers->pluck('product_id'))
-                ->concat($costs->flatMap(fn (AncillaryCost $cost) => $cost->items->pluck('product_id')))
-                ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')))
-                ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->inventoryAdjustments->pluck('product_id')))
-                ->filter()
-                ->unique()
-                ->sort()
-                ->values();
-
-            // Hide the reviewed batch from standalone dependency checks inside this transaction.
-            // The original models retain their posting data for validation and document reversal. Any failure rolls all of these changes back.
-            foreach ($transfers as $transfer) {
-                $transfer->update(['is_active' => false]);
-            }
-            $root->update(['is_active' => false]);
-            Invoice::whereKey($batchInvoiceIds)->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
-            AncillaryCost::whereKey($batchCostIds)->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
-            InventoryAdjustment::whereIn('invoice_id', $batchInvoiceIds)->update(['approved_at' => null]);
-
-            foreach ($invoices as $invoice) {
-                $this->validateInvoiceReversal($invoice, $batchInvoiceIds);
-            }
-
-            $adjustments = new EloquentCollection($invoices->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->values());
-            if ($adjustments->isNotEmpty()) {
-                $this->validateAdjustments($adjustments, $year);
-            }
-
-            $sortedCosts = $costs->sortByDesc(fn (AncillaryCost $cost) => [$cost->date->toDateString(), $cost->id]);
-            foreach ($sortedCosts as $cost) {
-                $validation = AncillaryCostService::getChangeStatusValidation($cost);
-                if (! $validation['allowed']) {
-                    throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
-                }
-                app(AncillaryCostService::class)->changeAncillaryCostStatus($cost, 'unapprove');
-                $cost->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
-            }
-
-            // Remove the postings without applying individual stock deltas. Stock and
-            // average cost are rebuilt once from the remaining approved history below.
-            foreach ($invoices->sortByDesc(fn (Invoice $invoice) => [$invoice->date->toDateString(), $invoice->id]) as $invoice) {
-                $this->removeInvoicePosting($invoice);
-            }
-
-            // Phase 4: confirm no direct conflict remains outside the batch, then remove the root transfer.
-            if ($this->direct($root)->isNotEmpty()) {
-                throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
-            }
-            $root->delete();
-
-            // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
-            $removedTransfers = $transfers->push($root)->groupBy('product_id');
-            foreach ($affectedProductIds as $productId) {
-                $removedInvoices = $invoices->filter(fn (Invoice $invoice) => $invoice->items
-                    ->where('itemable_type', Product::class)
-                    ->contains('itemable_id', $productId)
-                    || $invoice->inventoryAdjustments->contains('product_id', $productId));
-                $warehouse->recalculateAfterTransferRemoval(
-                    Product::findOrFail($productId),
-                    $removedTransfers->get($productId, []),
-                    $removedInvoices,
-                );
-            }
+            $this->inactivateEntries($entries->push($root), $warehouse, $year, $root);
         }, 5);
+    }
+
+    /** Inactivate a complete invoice/transfer dependency batch in the caller's transaction. */
+    public function inactivateEntries(Collection $entries, WarehouseService $warehouse, FiscalYear $year, ?WarehouseTransfer $root = null): void
+    {
+        $transfers = $entries->whereInstanceOf(WarehouseTransfer::class)->values();
+        $costs = $entries->whereInstanceOf(AncillaryCost::class)->values();
+        $invoices = $entries->whereInstanceOf(Invoice::class)->values();
+
+        if ($costs->isNotEmpty() || $invoices->isNotEmpty()) {
+            abort_unless(auth()->user()->canAny(['invoices.group-action', 'invoices.*']), 403);
+        }
+        if ($invoices->contains('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)) {
+            InventoryAdjustmentService::authorizeStatusChange(InvoiceStatus::UNAPPROVED);
+        }
+
+        (new EloquentCollection($costs))->loadMissing('items');
+        (new EloquentCollection($invoices))->loadMissing('inventoryAdjustments');
+
+        $batchCostIds = $costs->pluck('id')->all();
+        $batchInvoiceIds = $invoices->pluck('id')->all();
+        $affectedProductIds = $transfers->pluck('product_id')
+            ->concat($costs->flatMap(fn (AncillaryCost $cost) => $cost->items->pluck('product_id')))
+            ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')))
+            ->concat($invoices->flatMap(fn (Invoice $invoice) => $invoice->inventoryAdjustments->pluck('product_id')))
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        // Hide the reviewed batch from standalone dependency checks inside this transaction.
+        // The original models retain their posting data for validation and document reversal. Any failure rolls all of these changes back.
+        foreach ($transfers as $transfer) {
+            $transfer->update(['is_active' => false]);
+        }
+        Invoice::whereKey($batchInvoiceIds)->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+        AncillaryCost::whereKey($batchCostIds)->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+        InventoryAdjustment::whereIn('invoice_id', $batchInvoiceIds)->update(['approved_at' => null]);
+
+        foreach ($invoices as $invoice) {
+            $this->validateInvoiceReversal($invoice, $batchInvoiceIds);
+        }
+
+        $adjustments = new EloquentCollection($invoices->where('invoice_type', InvoiceType::INVENTORY_ADJUSTMENT)->values());
+        if ($adjustments->isNotEmpty()) {
+            $this->validateAdjustments($adjustments, $year);
+        }
+
+        $sortedCosts = $costs->sortByDesc(fn (AncillaryCost $cost) => [$cost->date->toDateString(), $cost->id]);
+        foreach ($sortedCosts as $cost) {
+            $validation = AncillaryCostService::getChangeStatusValidation($cost);
+            if (! $validation['allowed']) {
+                throw ValidationException::withMessages(['ancillary_cost' => $validation['reason']]);
+            }
+            app(AncillaryCostService::class)->changeAncillaryCostStatus($cost, 'unapprove');
+            $cost->update(['status' => InvoiceStatus::APPROVED_INACTIVE]);
+        }
+
+        // Remove the postings without applying individual stock deltas. Stock and
+        // average cost are rebuilt once from the remaining approved history below.
+        foreach ($invoices->sortByDesc(fn (Invoice $invoice) => [$invoice->date->toDateString(), $invoice->id]) as $invoice) {
+            $this->removeInvoicePosting($invoice);
+        }
+
+        // Phase 4: confirm no direct conflict remains outside the batch, then remove the root transfer.
+        if ($root && $this->direct($root)->isNotEmpty()) {
+            throw ValidationException::withMessages(['quantity' => __('This transfer cannot be deleted after subsequent stock movements in either warehouse.')]);
+        }
+        $root?->delete();
+
+        // Phase 5: rebuild stock, quantity, average cost, and snapshots once per affected product.
+        $removedTransfers = $transfers->groupBy('product_id');
+        foreach ($affectedProductIds as $productId) {
+            $removedInvoices = $invoices->filter(fn (Invoice $invoice) => $invoice->items
+                ->where('itemable_type', Product::class)
+                ->contains('itemable_id', $productId)
+                || $invoice->inventoryAdjustments->contains('product_id', $productId));
+            $warehouse->recalculateAfterTransferRemoval(
+                Product::findOrFail($productId),
+                $removedTransfers->get($productId, []),
+                $removedInvoices,
+            );
+        }
     }
 
     private function validateInvoiceReversal(Invoice $invoice, array $batchInvoiceIds): void

@@ -1160,6 +1160,8 @@
     "Demo payroll": "Demo payroll",
     "Demo request": "Demo request",
     "Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.": "Dependent invoices sent to Moadian: :numbers. Their submissions remain registered in Moadian after resolving conflicts in Amir.",
+    "Dependent warehouse transfers must be deactivated before changing the beginning inventory.": "Dependent warehouse transfers must be deactivated before changing the beginning inventory.",
+    "Dependent warehouse transfers will be deactivated and can be activated again later.": "Dependent warehouse transfers will be deactivated and can be activated again later.",
     "Dependent records will be deactivated. Only the original transfer will be deleted.": "Dependent records will be deactivated. Only the original transfer will be deleted.",
     "Deposit cheque :serial": "Deposit cheque :serial",
     "Deposit to bank": "Deposit to bank",

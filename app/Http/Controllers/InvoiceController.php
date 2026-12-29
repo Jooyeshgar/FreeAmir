@@ -1005,11 +1005,12 @@ class InvoiceController extends Controller
 
     public function conflicts(Invoice $invoice)
     {
-        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true);
+        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts, $transferConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true);
         $conflicts = [
             'invoices' => $invoicesConflicts,
             'ancillaryCosts' => $ancillaryConflicts,
             'products' => $productsConflicts,
+            'transfers' => $transferConflicts,
         ];
 
         $sentToMoadian = $invoice->isSentToMoadian();
@@ -1021,12 +1022,13 @@ class InvoiceController extends Controller
 
     public function showMoreConflictsByType(Invoice $invoice, string $type)
     {
-        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true);
+        [$invoicesConflicts, $ancillaryConflicts, $productsConflicts, $transferConflicts] = $this->groupActionService->findAllConflictsRecursively($invoice, true);
 
         $conflicts = match ($type) {
             'invoices' => $invoicesConflicts,
             'ancillary' => $ancillaryConflicts,
             'products' => $productsConflicts,
+            'transfers' => $transferConflicts,
             default => abort(404),
         };
 

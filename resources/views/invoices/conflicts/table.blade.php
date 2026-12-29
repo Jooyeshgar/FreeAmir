@@ -1,6 +1,9 @@
 @props(['conflicts', 'invoice', 'type'])
 
-@if ($type === 'products')
+@if ($type === 'transfers')
+    <h3 class="font-semibold pt-5">{{ __('Warehouse transfers') }}</h3>
+    @include('warehouses.partials.transfer-conflicts-table', ['entries' => $conflicts])
+@elseif ($type === 'products')
     <table class="table w-full mt-4 overflow-auto">
         <caption class="font-semibold pt-5 text-right">{{ __('Products') }}</caption>
         <thead>
