@@ -513,57 +513,6 @@ main {
     }
 }
 
-/* Preserve table spacing, padding, and readable sizes on small and medium screens so text never collides. */
-@media (max-width: 1023.98px) {
-    .admin-shell main .table {
-        font-size: 0.875rem !important;
-    }
-
-    .admin-shell main .table-lg :not(thead, tfoot) tr {
-        font-size: 1.125rem !important;
-    }
-
-    .admin-shell main .table :where(thead, tfoot) {
-        font-size: 0.875rem !important;
-    }
-
-    .admin-shell main .table:not(.table-sm) :where(th, td) {
-        padding-block: 0.75rem;
-        padding-inline: 1rem;
-    }
-
-    .admin-shell main .table-lg :where(th, td) {
-        padding-block: 1rem;
-        padding-inline: 1.25rem;
-    }
-
-    .admin-shell main .table :is(.text-base, .sm\:text-base, .md\:text-base) {
-        font-size: 1rem !important;
-    }
-
-    .admin-shell main .table :is(.text-sm, .sm\:text-sm, .md\:text-sm) {
-        font-size: 0.875rem !important;
-    }
-
-    .admin-shell main .table :is(.text-xs, .sm\:text-xs, .md\:text-xs) {
-        font-size: 0.75rem !important;
-    }
-
-    .admin-shell main .table .btn {
-        min-height: 2.5rem;
-        height: 2.5rem;
-        padding-inline: 1rem;
-        font-size: 0.875rem !important;
-    }
-
-    .admin-shell main .table .btn-sm {
-        min-height: 2rem;
-        height: 2rem;
-        padding-inline: 0.75rem;
-        font-size: 0.875rem !important;
-    }
-}
-
 #originalTransactions .removeButton {
     display: none;
 }

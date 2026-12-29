@@ -186,7 +186,14 @@
                 </div>
                 <x-impersonation-banner within-sticky-header />
             </header>
-            <main class="relative w-full min-w-0 px-6 pb-7 pt-6 sm:px-6 sm:pt-10 lg:px-8 xl:px-10 xl:pb-10">
+            <main class="relative w-full min-w-0 px-6 pb-7 pt-6 sm:px-6 sm:pt-10 lg:px-8 xl:px-10 xl:pb-10
+                max-lg:[&_.table]:text-[0.875rem]! max-lg:[&_.table_:where(thead,tfoot)]:text-[0.875rem]!
+                max-lg:[&_.table_:is(.text-base,.sm\:text-base,.md\:text-base)]:text-[1rem]!
+                max-lg:[&_.table_:is(.text-sm,.sm\:text-sm,.md\:text-sm)]:text-[0.875rem]!
+                max-lg:[&_.table_:is(.text-xs,.sm\:text-xs,.md\:text-xs)]:text-[0.75rem]!
+                max-lg:[&_.table_.btn]:text-[0.875rem]!
+                max-lg:[&_.table_.btn:not(.btn-sm)]:h-10! max-lg:[&_.table_.btn:not(.btn-sm)]:min-h-10! max-lg:[&_.table_.btn:not(.btn-sm)]:px-4!
+                max-lg:[&_.table_.btn-sm]:h-8! max-lg:[&_.table_.btn-sm]:min-h-8! max-lg:[&_.table_.btn-sm]:px-3!">
                 {{ $slot }}</main>
             <footer
                 class="flex w-full flex-wrap justify-between gap-2 border-t border-slate-200 px-4 py-5 text-[10px] text-slate-400 sm:px-6 xl:px-8 dark:border-slate-800">
