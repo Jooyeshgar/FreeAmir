@@ -1881,6 +1881,8 @@
     "Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.": "شماره فاکتور :number با ترتیب تاریخ فاکتورها هم‌خوان نیست. فاکتور شماره :other به تاریخ :date به سامانه مودیان ارسال شده و شماره آن قابل تغییر نیست.",
     "Invoice Number is invalid.": "شماره فاکتور نامعتبر است.",
     "Invoice numbers sorted successfully.": "شماره فاکتورها با موفقیت مرتب شد.",
+    "The active fiscal year has changed. Reload the page before sorting invoice numbers.": "سال مالی فعال تغییر کرده است. پیش از مرتب‌سازی شماره فاکتورها، صفحه را دوباره بارگذاری کنید.",
+    "This group cannot be sorted without breaking the date order of invoices sent to Moadian.": "مرتب‌سازی این گروه با حفظ ترتیب تاریخ و شماره‌های ثابت فاکتورهای ارسال‌شده به سامانه مودیان امکان‌پذیر نیست.",
     "The invoice numbering preview is out of date. Preview the numbers again before confirming.": "پیش‌نمایش شماره فاکتورها دیگر معتبر نیست. پیش از تأیید، دوباره پیش‌نمایش را ببینید.",
     "Invoice or document": "فاکتور یا سند",
     "Invoice payment": "پرداخت فاکتور",

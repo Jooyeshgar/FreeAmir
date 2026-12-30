@@ -319,7 +319,7 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee(__('Invoice Number'))
             ->assertSee('badge badge-outline whitespace-nowrap', false)
             ->assertSee(route('invoices.bookmark', $draft->invoice))
-            ->assertSee(route('invoices.sort-numbers.preview'))
+            ->assertSee(route('invoices.sort-numbers.preview', ['fiscal_year_id' => $this->year->id]))
             ->assertSee(route('invoices.sort-numbers'))
             ->assertSee('target="_blank" rel="noopener">'.__('Show'), false)
             ->assertSee(route('inventory_adjustment.edit', $draft))
