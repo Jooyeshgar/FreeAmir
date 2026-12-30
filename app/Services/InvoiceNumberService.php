@@ -9,6 +9,7 @@ use App\Models\Invoice;
 use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class InvoiceNumberService
 {
@@ -172,13 +173,22 @@ class InvoiceNumberService
     }
 
     /** Reassign invoice numbers in the active fiscal year by date and reference relationships. Numbering is intentionally explicit and never automatic. */
-    public function sort(array $groups = self::GROUPS): array
+    public function sort(array $groups, array $previewTokens): array
     {
-        return DB::transaction(function () use ($groups): array {
+        return DB::transaction(function () use ($groups, $previewTokens): array {
             $fiscalYear = FiscalYear::query()->whereKey(getActiveFiscalYear())->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoices = Invoice::query()->with('moadianHistories')->lockForUpdate()->orderBy('date')->orderBy('id')->get();
             $plan = $this->plan($invoices, $groups);
+
+            // Validate every selected group under lock before changing even temporary numbers.
+            foreach ($plan['ranges'] as $key => $range) {
+                if (! hash_equals($range['token'], $previewTokens[$key] ?? '')) {
+                    throw ValidationException::withMessages([
+                        'preview_tokens' => __('The invoice numbering preview is out of date. Preview the numbers again before confirming.'),
+                    ]);
+                }
+            }
 
             $temporaryNumber = (int) ceil($invoices->max(fn (Invoice $invoice) => abs((float) $invoice->number)) ?? 0) + $invoices->count() + 1;
             // Invoice numbers are unique within a type. Clear the old values first so a reorder can never collide with an existing number.
@@ -197,7 +207,7 @@ class InvoiceNumberService
     /**
      * Build target assignments, group counts, and resulting min/max number ranges for the given invoices.
      *
-     * @return array{targets: list<array{0: Invoice, 1: int}>, counts: array<string, int>, ranges: array<string, array{count: int, from: int|string|null, to: int|string|null}>}
+     * @return array{targets: list<array{0: Invoice, 1: int}>, counts: array<string, int>, ranges: array<string, array{count: int, from: int|string|null, to: int|string|null, token: string}>}
      */
     private function plan(Collection $invoices, array $selectedGroups = self::GROUPS): array
     {
@@ -236,7 +246,7 @@ class InvoiceNumberService
 
             $counts[$key] = $ordered->count();
             if ($ordered->isEmpty()) {
-                $ranges[$key] = ['count' => 0, 'from' => null, 'to' => null];
+                $ranges[$key] = ['count' => 0, 'from' => null, 'to' => null, 'token' => $this->previewToken($key, [])];
 
                 continue;
             }
@@ -246,53 +256,47 @@ class InvoiceNumberService
             $first = $ordered->first();
             $firstNumber = (float) $first->number;
             $keepFirst = ! $first->isSentToMoadian()
-                && $firstNumber >= 1
+                && $firstNumber > 0
                 && floor($firstNumber) !== $firstNumber
                 && ! in_array($firstNumber, $kept, true);
             $next = max(1, (int) floor($firstNumber));
-            $resultingNumbers = [];
+            $assignments = [];
 
             foreach ($ordered as $invoice) {
-                if ($invoice->isSentToMoadian()) {
-                    $resultingNumbers[] = $invoice->number;
-
-                    continue;
+                $sent = $invoice->isSentToMoadian();
+                if ($sent || ($keepFirst && $invoice->id === $first->id)) {
+                    $number = $invoice->number;
+                    $next = max($next, (int) floor((float) $number) + 1);
+                } else {
+                    while (in_array((float) $next, $kept, true)) {
+                        $next++;
+                    }
+                    $number = $next++;
+                    if ((float) $invoice->number !== (float) $number) {
+                        $targets[] = [$invoice, $number];
+                    }
                 }
-                if ($keepFirst && $invoice->id === $first->id) {
-                    $resultingNumbers[] = $invoice->number;
-                    $next = (int) floor($firstNumber) + 1;
-
-                    continue;
-                }
-                while (in_array((float) $next, $kept, true)) {
-                    $next++;
-                }
-                if ((float) $invoice->number !== (float) $next) {
-                    $targets[] = [$invoice, $next];
-                }
-                $resultingNumbers[] = $next;
-                $next++;
+                $assignments[$invoice->id] = [$invoice->number, $number, $sent];
             }
 
-            $min = $resultingNumbers[0];
-            $max = $resultingNumbers[0];
-            foreach ($resultingNumbers as $number) {
-                if ((float) $number < (float) $min) {
-                    $min = $number;
-                }
-                if ((float) $number > (float) $max) {
-                    $max = $number;
-                }
-            }
+            $resultingNumbers = array_column($assignments, 1);
 
             $ranges[$key] = [
                 'count' => $counts[$key],
-                'from' => $this->normalizeRangeNumber($min),
-                'to' => $this->normalizeRangeNumber($max),
+                'from' => $this->normalizeRangeNumber(min($resultingNumbers)),
+                'to' => $this->normalizeRangeNumber(max($resultingNumbers)),
+                'token' => $this->previewToken($key, $assignments),
             ];
         }
 
         return ['targets' => $targets, 'counts' => $counts, 'ranges' => $ranges];
+    }
+
+    private function previewToken(string $group, array $assignments): string
+    {
+        $payload = json_encode([getActiveFiscalYear(), $group, $assignments], JSON_THROW_ON_ERROR);
+
+        return hash_hmac('sha256', $payload, (string) config('app.key'));
     }
 
     private function normalizeRangeNumber(int|float|string $number): int|string
