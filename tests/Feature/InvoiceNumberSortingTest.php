@@ -52,7 +52,7 @@ class InvoiceNumberSortingTest extends TestCase
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
 
         $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'))->assertRedirect('/invoices?invoice_type=sell');
+            ->post(route('invoices.sort-numbers'), ['groups' => ['sales']])->assertRedirect('/invoices?invoice_type=sell');
 
         $this->assertNumbers([$early, $middle, $late], [2, 3, 4]);
         app(InvoiceNumberService::class)->sort();
@@ -143,7 +143,9 @@ class InvoiceNumberSortingTest extends TestCase
                 ->assertOk()
                 ->assertSee(route('invoices.sort-numbers.preview'), false)
                 ->assertSee(route('invoices.sort-numbers'), false)
+                ->assertSee('name="groups[]"', false)
                 ->assertSeeText(__('Sort invoice numbers'))
+                ->assertSeeText(__('Invoices sent to Moadian will keep their existing numbers.'))
                 ->assertSeeText(__('From number'))
                 ->assertSeeText(__('To number'))
                 ->assertSeeText(__('cancel'))
@@ -174,7 +176,7 @@ class InvoiceNumberSortingTest extends TestCase
                 'groups' => [
                     [
                         'key' => 'sales',
-                        'label' => __('Sell'),
+                        'label' => __('Sell, Return sell and void'),
                         'count' => 2,
                         'from' => 250,
                         'to' => 251,
@@ -183,7 +185,7 @@ class InvoiceNumberSortingTest extends TestCase
                     ],
                     [
                         'key' => 'purchases',
-                        'label' => __('Buy'),
+                        'label' => __('Buy, Service buy, Return buy and Return service buy'),
                         'count' => 2,
                         'from' => 80,
                         'to' => 81,
@@ -215,10 +217,47 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertNumbers([$sale1, $sale2, $buy1, $buy2, $adjustment], [250, 300, 80, 95, 20]);
 
         $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'))
+            ->post(route('invoices.sort-numbers'), ['groups' => InvoiceNumberService::GROUPS])
             ->assertRedirect('/invoices?invoice_type=sell');
 
         $this->assertNumbers([$sale1, $sale2, $buy1, $buy2, $adjustment], [250, 251, 80, 81, 20]);
+    }
+
+    public function test_sorting_only_selected_groups_preserves_all_other_invoice_numbers(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $saleReturn = $this->invoice(InvoiceType::RETURN_SELL, 300, '2026-06-03', $sale);
+        $saleVoid = $this->invoice(InvoiceType::VOID, 310, '2026-06-04', $sale);
+        $purchase = $this->invoice(InvoiceType::BUY, 80, '2026-06-01');
+        $purchaseReturn = $this->invoice(InvoiceType::RETURN_BUY, 95, '2026-06-03', $purchase);
+        $inventory = $this->invoice(InvoiceType::BEGINNING_INVENTORY, 5, '2026-06-01');
+        $laterInventory = $this->invoice(InvoiceType::BEGINNING_INVENTORY, 12, '2026-06-02');
+        $adjustment = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 20, '2026-06-01');
+        $laterAdjustment = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 35, '2026-06-02');
+
+        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['sales']])->assertRedirect();
+        $this->assertNumbers([$sale, $saleVoid, $saleReturn], [250, 251, 252]);
+        $this->assertNumbers([$purchase, $purchaseReturn, $inventory, $laterInventory, $adjustment, $laterAdjustment], [80, 95, 5, 12, 20, 35]);
+
+        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['purchases', 'inventory_adjustments']])->assertRedirect();
+        $this->assertNumbers([$purchase, $purchaseReturn, $adjustment, $laterAdjustment], [80, 81, 20, 21]);
+        $this->assertNumbers([$sale, $saleVoid, $saleReturn, $inventory, $laterInventory], [250, 251, 252, 5, 12]);
+
+        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['beginning_inventory']])->assertRedirect();
+        $this->assertNumbers([$inventory, $laterInventory], [5, 6]);
+    }
+
+    public function test_sort_rejects_missing_empty_or_invalid_group_selection(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $later = $this->invoice(InvoiceType::SELL, 300, '2026-06-02');
+
+        $this->actingAs($this->user)->postJson(route('invoices.sort-numbers'))->assertUnprocessable()->assertJsonValidationErrors('groups');
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => []])->assertUnprocessable()->assertJsonValidationErrors('groups');
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => ['sales', 'unknown']])->assertUnprocessable()->assertJsonValidationErrors('groups.1');
+        $this->assertNumbers([$sale, $later], [250, 300]);
     }
 
     public function test_preview_requires_permission_allows_wildcard_and_rejects_closed_year(): void

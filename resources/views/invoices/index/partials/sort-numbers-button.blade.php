@@ -15,12 +15,14 @@
             loading: false,
             error: '',
             groups: [],
+            selectedGroups: [],
             requestId: 0,
             async openPreview() {
                 const currentRequest = ++this.requestId;
                 this.loading = true;
                 this.error = '';
                 this.groups = [];
+                this.selectedGroups = [];
                 this.$refs.sortNumbersModal.showModal();
                 try {
                     const response = await fetch(this.$root.dataset.previewUrl, {
@@ -52,10 +54,13 @@
                 {{ __('Sort invoice numbers') }}
             </button>
             <dialog x-ref="sortNumbersModal" class="modal" aria-labelledby="sort-numbers-modal-title" @close="requestId++">
-                <div class="modal-box max-w-lg text-start">
+                <div class="modal-box max-w-2xl text-start">
                     <h3 id="sort-numbers-modal-title" class="text-lg font-bold">{{ __('Sort invoice numbers') }}</h3>
                     <p class="mt-3 text-sm text-base-content/80">
-                        {{ __('Sort all invoice numbers in the active fiscal year? Existing printed invoice numbers will change.') }}
+                        {{ __('Select the invoice groups to sort in the active fiscal year. Existing printed invoice numbers in the selected groups may change.') }}
+                    </p>
+                    <p class="mt-2 text-sm text-base-content/80">
+                        {{ __('Invoices sent to Moadian will keep their existing numbers.') }}
                     </p>
 
                     <div x-show="loading" class="mt-4 flex items-center gap-2 text-sm text-base-content/70">
@@ -65,36 +70,41 @@
 
                     <div x-show="!loading && error" x-cloak class="alert alert-error mt-4 text-sm" role="alert" x-text="error"></div>
 
-                    <div x-show="!loading && !error" x-cloak class="mt-4 overflow-x-auto">
-                        <table class="table table-zebra table-sm w-full">
-                            <thead>
-                                <tr>
-                                    <th>{{ __('Group') }}</th>
-                                    <th>{{ __('From number') }}</th>
-                                    <th>{{ __('To number') }}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <template x-for="group in groups" :key="group.key">
+                    <form method="POST" action="{{ route('invoices.sort-numbers') }}">
+                        @csrf
+                        <div x-show="!loading && !error" x-cloak class="mt-4 overflow-x-auto">
+                            <table class="table table-zebra table-sm w-full">
+                                <thead>
                                     <tr>
-                                        <td x-text="group.label"></td>
-                                        <td x-text="group.from_formatted"></td>
-                                        <td x-text="group.to_formatted"></td>
+                                        <th>{{ __('Group') }}</th>
+                                        <th>{{ __('From number') }}</th>
+                                        <th>{{ __('To number') }}</th>
                                     </tr>
-                                </template>
-                            </tbody>
-                        </table>
-                    </div>
+                                </thead>
+                                <tbody>
+                                    <template x-for="group in groups" :key="group.key">
+                                        <tr>
+                                            <td>
+                                                <label class="flex items-center gap-2">
+                                                    <input type="checkbox" name="groups[]" class="checkbox checkbox-sm shrink-0" :value="group.key" x-model="selectedGroups" :disabled="group.count === 0">
+                                                    <span x-text="group.label"></span>
+                                                </label>
+                                            </td>
+                                            <td x-text="group.from_formatted"></td>
+                                            <td x-text="group.to_formatted"></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
 
-                    <div class="modal-action">
-                        <button type="button" class="btn" @click="closePreview()">{{ __('cancel') }}</button>
-                        <form method="POST" action="{{ route('invoices.sort-numbers') }}">
-                            @csrf
-                            <button type="submit" class="btn btn-secondary" :disabled="loading || Boolean(error)">
+                        <div class="modal-action">
+                            <button type="button" class="btn" @click="closePreview()">{{ __('cancel') }}</button>
+                            <button type="submit" class="btn btn-secondary" :disabled="loading || Boolean(error) || selectedGroups.length === 0">
                                 {{ __('Confirm') }}
                             </button>
-                        </form>
-                    </div>
+                        </div>
+                    </form>
                 </div>
                 <form method="dialog" class="modal-backdrop">
                     <button aria-label="{{ __('Close') }}"></button>
