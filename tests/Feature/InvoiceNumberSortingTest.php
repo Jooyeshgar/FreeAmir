@@ -225,8 +225,14 @@ class InvoiceNumberSortingTest extends TestCase
     {
         Permission::findOrCreate('invoices.sort-numbers');
         $wildcard = Permission::findOrCreate('invoices.*');
+        $previewPermission = Permission::findOrCreate('invoices.sort-numbers.preview');
 
         $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))->assertForbidden();
+
+        $this->user->givePermissionTo($previewPermission);
+        $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))->assertOk();
+        $this->actingAs($this->user)->post(route('invoices.sort-numbers'))->assertForbidden();
+        $this->user->revokePermissionTo($previewPermission);
 
         $this->user->givePermissionTo($wildcard);
         $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))->assertOk();
