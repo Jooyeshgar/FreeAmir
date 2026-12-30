@@ -40,6 +40,7 @@ use DB;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -1189,10 +1190,50 @@ class InvoiceController extends Controller
         return redirect()->route('invoices.show', $invoice)->with($msgType, $msg);
     }
 
-    public function sortNumbers(InvoiceNumberService $invoiceNumberService): RedirectResponse
+    public function previewSortNumbers(Request $request, InvoiceNumberService $invoiceNumberService): JsonResponse
+    {
+        if ($request->query('fiscal_year_id') !== (string) getActiveFiscalYear()) {
+            throw ValidationException::withMessages([
+                'fiscal_year' => __('The active fiscal year has changed. Reload the page before sorting invoice numbers.'),
+            ]);
+        }
+
+        app(FiscalYearMutationGuard::class)->ensureOpen();
+        $labels = [
+            'sales' => __('Sell, Return sell and void'),
+            'purchases' => __('Buy, Service buy, Return buy and Return service buy'),
+            'beginning_inventory' => __('Beginning Inventory'),
+            'inventory_adjustments' => __('Inventory Adjustment'),
+        ];
+        $preview = $invoiceNumberService->preview();
+
+        return response()->json([
+            'groups' => collect($labels)->map(function (string $label, string $key) use ($preview): array {
+                $range = $preview[$key];
+
+                return [
+                    'key' => $key,
+                    'label' => $label,
+                    ...$range,
+                    'from_formatted' => $range['from'] !== null ? formatDocumentNumber($range['from']) : '-',
+                    'to_formatted' => $range['to'] !== null ? formatDocumentNumber($range['to']) : '-',
+                ];
+            })->values()->all(),
+        ]);
+    }
+
+    public function sortNumbers(Request $request, InvoiceNumberService $invoiceNumberService): RedirectResponse
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
-        $invoiceNumberService->sort();
+        $validated = $request->validate([
+            'groups' => ['required', 'array', 'list', 'min:1'],
+            'groups.*' => ['required', 'string', 'distinct', Rule::in(InvoiceNumberService::GROUPS)],
+            'preview_tokens' => ['required', 'array'],
+            'preview_tokens.*' => ['required', 'string'],
+        ], [
+            'preview_tokens.required' => __('The invoice numbering preview is out of date. Preview the numbers again before confirming.'),
+        ]);
+        $invoiceNumberService->sort($validated['groups'], $validated['preview_tokens']);
 
         return redirect()->back()->with('success', __('Invoice numbers sorted successfully.'));
     }

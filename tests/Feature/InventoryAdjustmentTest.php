@@ -319,6 +319,7 @@ class InventoryAdjustmentTest extends TestCase
             ->assertSee(__('Invoice Number'))
             ->assertSee('badge badge-outline whitespace-nowrap', false)
             ->assertSee(route('invoices.bookmark', $draft->invoice))
+            ->assertSee(route('invoices.sort-numbers.preview', ['fiscal_year_id' => $this->year->id]))
             ->assertSee(route('invoices.sort-numbers'))
             ->assertSee('target="_blank" rel="noopener">'.__('Show'), false)
             ->assertSee(route('inventory_adjustment.edit', $draft))
@@ -396,6 +397,7 @@ class InventoryAdjustmentTest extends TestCase
 
         $this->get(route('inventory_adjustment.index'))->assertOk()
             ->assertSee(__('Sort invoice numbers'))
+            ->assertDontSee(route('invoices.sort-numbers.preview'))
             ->assertDontSee(route('invoices.sort-numbers'))
             ->assertDontSee(route('inventory_adjustment.approve', $draft))
             ->assertSee('data-tip="'.__('This fiscal year is already closed.').'"', false);
