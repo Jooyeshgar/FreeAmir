@@ -31,6 +31,7 @@ use App\Services\TransferConflictService;
 use App\Services\WarehouseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
@@ -1020,6 +1021,37 @@ class WarehouseInvoiceStockTest extends TestCase
 
         $this->user->revokePermissionTo('warehouses.transfer-conflicts');
         $this->get($moreUrl)->assertForbidden();
+    }
+
+    public function test_transfer_conflicts_ordered_hydrates_each_same_day_sale_once_in_postorder(): void
+    {
+        $this->freezeTime();
+        $this->createInvoice(InvoiceType::BUY, 100, $this->mainWarehouse, true);
+        $transfer = app(WarehouseService::class)->transfer($this->product, $this->mainWarehouse, $this->emptyWarehouse, 50);
+        $this->travel(1)->seconds();
+
+        $sales = [];
+        for ($i = 0; $i < 5; $i++) {
+            $sale = $this->createInvoice(InvoiceType::SELL, 1, $this->emptyWarehouse, false);
+            $this->approve($sale);
+            $this->assertTrue($sale->refresh()->status->isApproved());
+            $sales[] = $sale;
+        }
+        $expectedOrder = array_reverse(array_map(fn (Invoice $sale) => $sale->id, $sales));
+
+        $retrieved = 0;
+        Event::listen('eloquent.retrieved: '.Invoice::class, function () use (&$retrieved): void {
+            $retrieved++;
+        });
+
+        $entries = app(TransferConflictService::class)->ordered($transfer);
+        $this->assertSame($expectedOrder, $entries->pluck('id')->all());
+        $this->assertSame(5, $retrieved);
+
+        $retrieved = 0;
+        $lockedEntries = DB::transaction(fn () => app(TransferConflictService::class)->ordered($transfer, lock: true));
+        $this->assertSame($expectedOrder, $lockedEntries->pluck('id')->all());
+        $this->assertSame(5, $retrieved);
     }
 
     public function test_transfer_conflicts_paginate_transfers_and_costs_with_more_links(): void

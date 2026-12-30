@@ -77,6 +77,16 @@ class TransferConflictService
 
     public function dependents(Invoice|AncillaryCost $entry, bool $lock, array $seen = []): Collection
     {
+        $result = collect();
+        foreach ($this->dependentsQueries($entry, $seen) as $query) {
+            $result = $result->concat($query->when($lock, fn ($q) => $q->lockForUpdate())->get());
+        }
+
+        return $result;
+    }
+
+    private function dependentsQueries(Invoice|AncillaryCost $entry, array $seen = []): array
+    {
         $invoice = $entry instanceof Invoice ? $entry : $entry->invoice;
         $products = $entry instanceof Invoice
             ? $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id')
@@ -95,34 +105,36 @@ class TransferConflictService
                         ->orWhere(fn ($same) => $same->where('created_at', $at)
                             ->when($invoice->document_id !== null, fn ($q) => $q->where('id', '>', $invoice->document_id))));
                 }
-            })
-            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+            });
 
         $costs = AncillaryCost::with(['invoice', 'items', 'document'])->where('status', InvoiceStatus::APPROVED)
             ->when($seen[AncillaryCost::class] ?? [], fn ($q, $ids) => $q->whereNotIn('id', $ids));
         if ($entry instanceof AncillaryCost) {
             $costs->where('date', '>', $entry->date)->whereHas('items', fn ($q) => $q->whereIn('product_id', $products));
-        } else {
-            $costs->where(function ($q) use ($invoice, $adjustment, $products, $at) {
-                $q->where('invoice_id', $invoice->id);
-                if ($adjustment) {
-                    $q->orWhere(fn ($cost) => $cost->whereHas('items', fn ($i) => $i->whereIn('product_id', $products))
-                        ->whereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
-                            ->orWhere(fn ($same) => $same->where('created_at', $at)
-                                ->when($invoice->document_id !== null, fn ($q) => $q->where('id', '>', $invoice->document_id)))));
-                }
-            });
+
+            return [$invoices, $costs];
         }
 
-        $result = $invoices->toBase()->concat($costs->when($lock, fn ($q) => $q->lockForUpdate())->get());
-        if ($entry instanceof AncillaryCost) {
-            return $result;
-        }
+        $costs->where(function ($q) use ($invoice, $adjustment, $products, $at) {
+            $q->where('invoice_id', $invoice->id);
+            if ($adjustment) {
+                $q->orWhere(fn ($cost) => $cost->whereHas('items', fn ($i) => $i->whereIn('product_id', $products))
+                    ->whereHas('document', fn ($doc) => $doc->where('created_at', '>', $at)
+                        ->orWhere(fn ($same) => $same->where('created_at', $at)
+                            ->when($invoice->document_id !== null, fn ($q) => $q->where('id', '>', $invoice->document_id)))));
+            }
+        });
 
-        return $result->concat($this->dependentTransfers($invoice, $lock, $seen));
+        return [$invoices, $costs, $this->dependentTransfersQuery($invoice, $seen)];
     }
 
     public function dependentTransfers(Invoice $invoice, bool $lock = false, array $seen = []): Collection
+    {
+        return $this->dependentTransfersQuery($invoice, $seen)
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+    }
+
+    private function dependentTransfersQuery(Invoice $invoice, array $seen = [])
     {
         $products = $invoice->items->where('itemable_type', Product::class)->pluck('itemable_id');
         $adjustment = $invoice->invoice_type === InvoiceType::INVENTORY_ADJUSTMENT;
@@ -141,32 +153,80 @@ class TransferConflictService
                 if ($adjustment) {
                     $q->orWhere($postedAfter);
                 }
-            })
-            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+            });
+    }
+
+    private function dependencyQueries(WarehouseTransfer|Invoice|AncillaryCost $entry, array $seen = []): array
+    {
+        return $entry instanceof WarehouseTransfer
+            ? $this->directQueries($entry, $seen)
+            : $this->dependentsQueries($entry, $seen);
     }
 
     /** Postorder puts dependencies before their parent, even across product and warehouse boundaries. */
     public function ordered(WarehouseTransfer $root, bool $lock = false): Collection
     {
+        $rootKey = $root::class.':'.$root->id;
+        $nodes = [$rootKey => $root];
+        $known = [$root::class => [$root->id => true]];
         $seen = [];
-        $seenIds = [];
+        $seenByClass = [];
         $ordered = collect();
-        $visit = function ($entry) use (&$visit, &$seen, &$seenIds, $ordered, $lock) {
-            $key = $entry::class.':'.$entry->id;
-            if (isset($seen[$key])) {
-                return;
+        $stack = [[$rootKey, null]];
+
+        while ($stack !== []) {
+            $top = array_key_last($stack);
+            [$key, $children] = $stack[$top];
+
+            if ($children === null) {
+                if (isset($seen[$key])) {
+                    array_pop($stack);
+
+                    continue;
+                }
+                $seen[$key] = true;
+                $entry = $nodes[$key];
+                $seenByClass[$entry::class][$entry->id] = true;
+                $seenIds = array_map('array_keys', $seenByClass);
+                $childKeys = [];
+                foreach ($this->dependencyQueries($entry, $seenIds) as $query) {
+                    $model = $query->getModel();
+                    $class = $model::class;
+                    $pendingIds = array_keys(array_diff_key($known[$class] ?? [], $seenByClass[$class] ?? []));
+                    if ($pendingIds !== []) {
+                        $existingIds = (clone $query)
+                            ->setEagerLoads([])
+                            ->whereKey($pendingIds)
+                            ->toBase()
+                            ->pluck($model->getQualifiedKeyName());
+                        foreach ($existingIds as $existingId) {
+                            $childKeys[] = $class.':'.$existingId;
+                        }
+                        $query->whereKeyNot($pendingIds);
+                    }
+                    foreach ($query->when($lock, fn ($q) => $q->lockForUpdate())->get() as $child) {
+                        $childKey = $child::class.':'.$child->id;
+                        $nodes[$childKey] = $child;
+                        $known[$child::class][$child->id] = true;
+                        $childKeys[] = $childKey;
+                    }
+                }
+                $stack[$top][1] = array_reverse($childKeys);
             }
-            $seen[$key] = true;
-            $seenIds[$entry::class][] = $entry->id;
-            $children = $entry instanceof WarehouseTransfer
-                ? $this->direct($entry, $lock, $seenIds)
-                : $this->dependents($entry, $lock, $seenIds);
-            foreach ($children as $child) {
-                $visit($child);
+
+            if ($stack[$top][1] !== []) {
+                $nextKey = array_pop($stack[$top][1]);
+                if (! isset($seen[$nextKey])) {
+                    $stack[] = [$nextKey, null];
+                }
+
+                continue;
             }
-            $ordered->push($entry);
-        };
-        $visit($root);
+
+            array_pop($stack);
+            $ordered->push($nodes[$key]);
+        }
+
         $ordered->pop();
 
         return $ordered;
