@@ -7,11 +7,11 @@ use App\Enums\PersonnelRequestType;
 use App\Models\Employee;
 use App\Models\PersonnelRequest;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Creates, changes and cancels an employee's own personnel requests.
- * Shared by the employee portal and the AI assistant so both apply the same rules.
+ * Personnel request rules shared by HR, the employee portal and the AI assistant.
  */
 class PersonnelRequestService
 {
@@ -80,19 +80,22 @@ class PersonnelRequestService
         string $endTime,
         ?string $reason,
     ): PersonnelRequest {
-        app(FiscalYearMutationGuard::class)->ensureOpen($personnelRequest);
-        $this->ensureEditable($employee, $personnelRequest, __('Only pending requests can be edited.'));
+        return DB::transaction(function () use ($employee, $personnelRequest, $type, $gregorianDate, $startTime, $endTime, $reason): PersonnelRequest {
+            $lockedRequest = PersonnelRequest::lockForUpdate()->findOrFail($personnelRequest->id);
+            app(FiscalYearMutationGuard::class)->ensureOpen($lockedRequest);
+            $this->ensureEditable($employee, $lockedRequest, __('Only pending requests can be edited.'));
 
-        [$start, $end] = $this->resolveRange($employee, $type, $gregorianDate, $startTime, $endTime);
+            [$start, $end] = $this->resolveRange($employee, $type, $gregorianDate, $startTime, $endTime);
 
-        $personnelRequest->update([
-            'request_type' => $type,
-            'start_date' => $start,
-            'end_date' => $end,
-            'reason' => $reason,
-        ]);
+            $lockedRequest->update([
+                'request_type' => $type,
+                'start_date' => $start,
+                'end_date' => $end,
+                'reason' => $reason,
+            ]);
 
-        return $personnelRequest;
+            return $lockedRequest;
+        });
     }
 
     public function delete(Employee $employee, PersonnelRequest $personnelRequest): void

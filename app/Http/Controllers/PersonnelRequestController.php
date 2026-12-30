@@ -12,6 +12,7 @@ use App\Models\PersonnelRequest;
 use App\Models\PublicHoliday;
 use App\Services\AttendanceService;
 use App\Services\FiscalYearMutationGuard;
+use App\Services\PersonnelRequestService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ class PersonnelRequestController extends Controller
 {
     private const FLEXIBLE_TIME_REGEX = '/^(\d{1,2}):(\d{1,2})$/';
 
-    public function __construct(private readonly AttendanceService $attendanceService) {}
+    public function __construct(private readonly AttendanceService $attendanceService, private readonly PersonnelRequestService $personnelRequestService) {}
 
     public function index(Request $request): View
     {
@@ -264,14 +265,6 @@ class PersonnelRequestController extends Controller
 
     public function update(Request $request, PersonnelRequest $personnelRequest): RedirectResponse
     {
-        app(FiscalYearMutationGuard::class)->ensureOpen($personnelRequest);
-
-        if (! $personnelRequest->status?->isPending()) {
-            throw ValidationException::withMessages([
-                __('Only pending requests can be edited.'),
-            ]);
-        }
-
         $this->applyDailyRequestShiftTimes($request, $personnelRequest->employee);
 
         $validated = $request->validate([
@@ -282,29 +275,15 @@ class PersonnelRequestController extends Controller
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $validated['start_time'] = $this->normalizeFlexibleTime($validated['start_time'], 'start_time');
-        $validated['end_time'] = $this->normalizeFlexibleTime($validated['end_time'], 'end_time');
-
-        $gregorianDate = str_replace('/', '-', convertToGregorian($validated['request_date']));
-        $validated['start_date'] = $gregorianDate.' '.$validated['start_time'];
-        $validated['end_date'] = $gregorianDate.' '.$validated['end_time'];
-        $validated['request_type'] = PersonnelRequestType::fromName($validated['request_type']);
-
-        if (strtotime($validated['end_date']) < strtotime($validated['start_date'])) {
-            throw ValidationException::withMessages([
-                'end_time' => __('End time must be after or equal to start time.'),
-            ]);
-        }
-
-        $this->attendanceService->validateHourlyLeaveWithinShift(
+        $this->personnelRequestService->update(
             $personnelRequest->employee,
-            $validated['request_type'],
-            $gregorianDate,
+            $personnelRequest,
+            PersonnelRequestType::fromName($validated['request_type']),
+            str_replace('/', '-', convertToGregorian($validated['request_date'])),
             $validated['start_time'],
             $validated['end_time'],
+            array_key_exists('reason', $validated) ? $validated['reason'] : $personnelRequest->reason,
         );
-
-        $personnelRequest->update($validated);
 
         $tab = $request->get('tab', 'leaves');
 

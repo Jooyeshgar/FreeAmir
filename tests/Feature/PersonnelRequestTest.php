@@ -18,6 +18,7 @@ use Carbon\Carbon;
 use Database\Seeders\PersonnelRequestSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -1156,6 +1157,52 @@ class PersonnelRequestTest extends TestCase
         $this->assertSame(0, $log->delay);
         $this->assertSame(0, $log->early_leave);
         $this->assertSame(0, $log->auto_overtime);
+    }
+
+    public static function editRoutes(): array
+    {
+        return [
+            'accountant' => ['hr.personnel-requests.update'],
+            'employee' => ['employee-portal.personnel-requests.update'],
+        ];
+    }
+
+    #[DataProvider('editRoutes')]
+    public function test_stale_edit_cannot_overwrite_approved_leave(string $editRoute): void
+    {
+        $this->configureFlexibleShift();
+        $date = '2026-07-20';
+        $log = $this->makeAttendanceLog($date, '10:00', '16:30');
+        $pending = $this->makePersonnelRequest([
+            'request_type' => PersonnelRequestType::LEAVE_HOURLY,
+            'start_date' => $date.' 08:30:00',
+            'end_date' => $date.' 10:00:00',
+        ]);
+
+        $this->patch(route('hr.personnel-requests.approve', $pending))->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        if ($editRoute === 'employee-portal.personnel-requests.update') {
+            $employeeUser = User::factory()->create();
+            $employeeUser->givePermissionTo(Permission::firstOrCreate(['name' => 'employee-portal.dashboard']));
+            $this->employee->update(['user_id' => $employeeUser->id]);
+            $this->actingAs($employeeUser);
+        }
+
+        // Resume an edit whose route binding ran before the approval committed.
+        Route::bind('personnel_request', fn () => $pending);
+        $this->put(route($editRoute, $pending), $this->validPayload([
+            'request_type' => PersonnelRequestType::LEAVE_HOURLY,
+            'request_date' => convertToJalali($date, true),
+            'start_time' => '07:30',
+            'end_time' => '10:00',
+        ]))->assertSessionHasErrors(['status' => __('Only pending requests can be edited.')]);
+
+        $approved = $pending->fresh();
+        $this->assertSame(PersonnelRequestStatus::APPROVED, $approved->status);
+        $this->assertSame($this->user->id, $approved->approved_by);
+        $this->assertSame($date.' 08:30:00', $approved->start_date->toDateTimeString());
+        $this->assertSame($date.' 10:00:00', $approved->end_date->toDateTimeString());
+        $this->assertSame(90, $log->fresh()->paid_leave);
     }
 
     public function test_conflicting_hourly_leave_can_be_edited_and_then_approved(): void
