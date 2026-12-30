@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class InvoiceNumberService
 {
+    public const GROUPS = ['sales', 'purchases', 'beginning_inventory', 'inventory_adjustments'];
+
     public static function decimalNumber(int|float|string $number): string
     {
         if (is_float($number)) {
@@ -170,13 +172,13 @@ class InvoiceNumberService
     }
 
     /** Reassign invoice numbers in the active fiscal year by date and reference relationships. Numbering is intentionally explicit and never automatic. */
-    public function sort(): array
+    public function sort(array $groups = self::GROUPS): array
     {
-        return DB::transaction(function (): array {
+        return DB::transaction(function () use ($groups): array {
             $fiscalYear = FiscalYear::query()->whereKey(getActiveFiscalYear())->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoices = Invoice::query()->with('moadianHistories')->lockForUpdate()->orderBy('date')->orderBy('id')->get();
-            $plan = $this->plan($invoices);
+            $plan = $this->plan($invoices, $groups);
 
             $temporaryNumber = (int) ceil($invoices->max(fn (Invoice $invoice) => abs((float) $invoice->number)) ?? 0) + $invoices->count() + 1;
             // Invoice numbers are unique within a type. Clear the old values first so a reorder can never collide with an existing number.
@@ -197,7 +199,7 @@ class InvoiceNumberService
      *
      * @return array{targets: list<array{0: Invoice, 1: int}>, counts: array<string, int>, ranges: array<string, array{count: int, from: int|string|null, to: int|string|null}>}
      */
-    private function plan(Collection $invoices): array
+    private function plan(Collection $invoices, array $selectedGroups = self::GROUPS): array
     {
         $byId = $invoices->keyBy('id');
         $groups = ['sales' => collect(), 'purchases' => collect(), 'beginning_inventory' => collect(), 'inventory_adjustments' => collect()];
@@ -228,6 +230,10 @@ class InvoiceNumberService
         $counts = [];
         $ranges = [];
         foreach ($orderedGroups as $key => $ordered) {
+            if (! in_array($key, $selectedGroups, true)) {
+                continue;
+            }
+
             $counts[$key] = $ordered->count();
             if ($ordered->isEmpty()) {
                 $ranges[$key] = ['count' => 0, 'from' => null, 'to' => null];

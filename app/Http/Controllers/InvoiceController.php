@@ -1194,8 +1194,8 @@ class InvoiceController extends Controller
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
         $labels = [
-            'sales' => __('Sell'),
-            'purchases' => __('Buy'),
+            'sales' => __('Sell, Return sell and void'),
+            'purchases' => __('Buy, Service buy, Return buy and Return service buy'),
             'beginning_inventory' => __('Beginning Inventory'),
             'inventory_adjustments' => __('Inventory Adjustment'),
         ];
@@ -1218,10 +1218,14 @@ class InvoiceController extends Controller
         ]);
     }
 
-    public function sortNumbers(InvoiceNumberService $invoiceNumberService): RedirectResponse
+    public function sortNumbers(Request $request, InvoiceNumberService $invoiceNumberService): RedirectResponse
     {
         app(FiscalYearMutationGuard::class)->ensureOpen();
-        $invoiceNumberService->sort();
+        $validated = $request->validate([
+            'groups' => ['required', 'array', 'list', 'min:1'],
+            'groups.*' => ['required', 'string', 'distinct', Rule::in(InvoiceNumberService::GROUPS)],
+        ]);
+        $invoiceNumberService->sort($validated['groups']);
 
         return redirect()->back()->with('success', __('Invoice numbers sorted successfully.'));
     }
