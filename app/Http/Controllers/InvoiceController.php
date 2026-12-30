@@ -40,6 +40,7 @@ use DB;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -1187,6 +1188,34 @@ class InvoiceController extends Controller
         [$msgType, $msg] = $this->invoiceMessage($voidInvoice, 'voided', true);
 
         return redirect()->route('invoices.show', $invoice)->with($msgType, $msg);
+    }
+
+    public function previewSortNumbers(InvoiceNumberService $invoiceNumberService): JsonResponse
+    {
+        app(FiscalYearMutationGuard::class)->ensureOpen();
+        $labels = [
+            'sales' => __('Sell'),
+            'purchases' => __('Buy'),
+            'beginning_inventory' => __('Beginning Inventory'),
+            'inventory_adjustments' => __('Inventory Adjustment'),
+        ];
+        $preview = $invoiceNumberService->preview();
+
+        return response()->json([
+            'groups' => collect($labels)->map(function (string $label, string $key) use ($preview): array {
+                $range = $preview[$key];
+
+                return [
+                    'key' => $key,
+                    'label' => $label,
+                    'count' => $range['count'],
+                    'from' => $range['from'],
+                    'to' => $range['to'],
+                    'from_formatted' => $range['from'] !== null ? formatDocumentNumber($range['from']) : '-',
+                    'to_formatted' => $range['to'] !== null ? formatDocumentNumber($range['to']) : '-',
+                ];
+            })->values()->all(),
+        ]);
     }
 
     public function sortNumbers(InvoiceNumberService $invoiceNumberService): RedirectResponse
