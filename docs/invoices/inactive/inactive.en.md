@@ -70,5 +70,3 @@ To activate one invoice, open its number and use **Activate** on its details pag
 - Compare the amounts and number of payment records; do not enter duplicate payments. After reactivation, check the **Approved** invoice status and the separate payment icon.
 
 The [general invoices guide](../README.en.md), [purchase ancillary costs guide](../purchases/ancillary-costs/ancillary-costs.en.md), and [inventory costing guide](../../warehouse/products/inventory-costing.en.md) explain the related checks.
-
-This guide covers the behavior added in [merge request !440](https://vc.jooyeshgar.net/JPE/FreeAmir/-/merge_requests/440) for [issue #438](https://vc.jooyeshgar.net/JPE/FreeAmir/-/issues/438).
