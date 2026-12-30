@@ -16,7 +16,7 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 3. All adjustments recognize final loss using the expense account configured in the active fiscal year’s **Inventory adjustment** setting. Configure a separate permanent asset account in **Scrap inventory** when recording recovery.
 4. If you have evidence, attach a JPG, PNG, or PDF file up to 10 MB. Then select **Save draft**.
 
-Enter an **Invoice Number** manually when creating or editing a draft, or leave it blank on creation to generate a number automatically. This is the number shown in the adjustment list and conflict list. The accounting document has its own number. An adjustment number must be unique within the fiscal year for adjustments. Explicitly sorting invoice numbers renumbers all adjustments, including manual numbers, from 1 in date and ID order.
+Enter an **Invoice Number** manually when creating or editing a draft, or leave it blank on creation to generate a number automatically. This is the number shown in the adjustment list and conflict list. The accounting document has its own number. An adjustment number must be unique within the fiscal year for adjustments. Explicitly sorting invoice numbers previews the new ranges for each group before confirmation and renumbers all adjustments, including manual numbers, in date and ID order starting from the first invoice's number.
 
 ## Approve the adjustment
 
