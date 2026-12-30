@@ -1208,6 +1208,7 @@ class InvoiceController extends Controller
                 return [
                     'key' => $key,
                     'label' => $label,
+                    'token' => $range['token'],
                     'count' => $range['count'],
                     'from' => $range['from'],
                     'to' => $range['to'],
@@ -1224,8 +1225,12 @@ class InvoiceController extends Controller
         $validated = $request->validate([
             'groups' => ['required', 'array', 'list', 'min:1'],
             'groups.*' => ['required', 'string', 'distinct', Rule::in(InvoiceNumberService::GROUPS)],
+            'preview_tokens' => ['required', 'array'],
+            'preview_tokens.*' => ['required', 'string'],
+        ], [
+            'preview_tokens.required' => __('The invoice numbering preview is out of date. Preview the numbers again before confirming.'),
         ]);
-        $invoiceNumberService->sort($validated['groups']);
+        $invoiceNumberService->sort($validated['groups'], $validated['preview_tokens']);
 
         return redirect()->back()->with('success', __('Invoice numbers sorted successfully.'));
     }

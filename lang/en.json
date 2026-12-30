@@ -1881,6 +1881,7 @@
     "Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.": "Invoice number :number would break the date order of the numbering sequence because invoice :other (dated :date) was sent to Moadian and keeps its number.",
     "Invoice Number is invalid.": "Invoice Number is invalid.",
     "Invoice numbers sorted successfully.": "Invoice numbers sorted successfully.",
+    "The invoice numbering preview is out of date. Preview the numbers again before confirming.": "The invoice numbering preview is out of date. Preview the numbers again before confirming.",
     "Invoice or document": "Invoice or document",
     "Invoice payment": "Invoice payment",
     "Invoice payment cheque registered successfully.": "Invoice payment cheque registered successfully.",

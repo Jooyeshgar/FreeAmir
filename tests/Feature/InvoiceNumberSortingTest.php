@@ -51,11 +51,12 @@ class InvoiceNumberSortingTest extends TestCase
         $middle = $this->invoice(InvoiceType::SELL, 3, '2026-06-10');
         $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
 
-        $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'), ['groups' => ['sales']])->assertRedirect('/invoices?invoice_type=sell');
+        $tokens = $this->previewTokens();
+        $this->from('/invoices?invoice_type=sell')
+            ->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])->assertRedirect('/invoices?invoice_type=sell');
 
         $this->assertNumbers([$early, $middle, $late], [2, 3, 4]);
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
         $this->assertNumbers([$early, $middle, $late], [2, 3, 4]);
     }
 
@@ -65,11 +66,11 @@ class InvoiceNumberSortingTest extends TestCase
         $middle = $this->invoice(InvoiceType::SELL, 280, '2026-06-10');
         $late = $this->invoice(InvoiceType::SELL, 310, '2026-06-20');
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
         $this->assertNumbers([$early, $middle, $late], [250, 251, 252]);
 
         $early->update(['number' => 1]);
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
         $this->assertNumbers([$early, $middle, $late], [1, 2, 3]);
     }
 
@@ -86,7 +87,7 @@ class InvoiceNumberSortingTest extends TestCase
         $inventory = $this->invoice(InvoiceType::BEGINNING_INVENTORY, 70, '2026-05-01');
         $unlinked = $this->invoice(InvoiceType::RETURN_BUY, 80, '2026-06-25');
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $this->assertNumbers([$sale, $earlyReturn, $lateReturn, $otherSale, $void], [70, 71, 72, 73, 74]);
         $this->assertNumbers([$purchase, $purchaseReturn, $otherPurchase, $unlinked], [70, 71, 72, 73]);
@@ -109,7 +110,7 @@ class InvoiceNumberSortingTest extends TestCase
         $active = $this->invoice(InvoiceType::SELL, 30, '2026-06-01');
         $activeLater = $this->invoice(InvoiceType::SELL, 50, '2026-06-02');
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $this->assertNumbers([$active, $activeLater, $previous, $foreign], [30, 31, 10, 20]);
     }
@@ -170,12 +171,17 @@ class InvoiceNumberSortingTest extends TestCase
         $buy2 = $this->invoice(InvoiceType::BUY, 95, '2026-06-06');
         $adjustment = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 20, '2026-06-03');
 
-        $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))
-            ->assertOk()
+        $response = $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))->assertOk();
+        $tokens = array_column($response->json('groups'), 'token', 'key');
+        foreach (InvoiceNumberService::GROUPS as $group) {
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $tokens[$group]);
+        }
+        $response
             ->assertExactJson([
                 'groups' => [
                     [
                         'key' => 'sales',
+                        'token' => $tokens['sales'],
                         'label' => __('Sell, Return sell and void'),
                         'count' => 2,
                         'from' => 250,
@@ -185,6 +191,7 @@ class InvoiceNumberSortingTest extends TestCase
                     ],
                     [
                         'key' => 'purchases',
+                        'token' => $tokens['purchases'],
                         'label' => __('Buy, Service buy, Return buy and Return service buy'),
                         'count' => 2,
                         'from' => 80,
@@ -194,6 +201,7 @@ class InvoiceNumberSortingTest extends TestCase
                     ],
                     [
                         'key' => 'beginning_inventory',
+                        'token' => $tokens['beginning_inventory'],
                         'label' => __('Beginning Inventory'),
                         'count' => 0,
                         'from' => null,
@@ -203,6 +211,7 @@ class InvoiceNumberSortingTest extends TestCase
                     ],
                     [
                         'key' => 'inventory_adjustments',
+                        'token' => $tokens['inventory_adjustments'],
                         'label' => __('Inventory Adjustment'),
                         'count' => 1,
                         'from' => 20,
@@ -217,7 +226,7 @@ class InvoiceNumberSortingTest extends TestCase
         $this->assertNumbers([$sale1, $sale2, $buy1, $buy2, $adjustment], [250, 300, 80, 95, 20]);
 
         $this->actingAs($this->user)->from('/invoices?invoice_type=sell')
-            ->post(route('invoices.sort-numbers'), ['groups' => InvoiceNumberService::GROUPS])
+            ->post(route('invoices.sort-numbers'), ['groups' => InvoiceNumberService::GROUPS, 'preview_tokens' => $tokens])
             ->assertRedirect('/invoices?invoice_type=sell');
 
         $this->assertNumbers([$sale1, $sale2, $buy1, $buy2, $adjustment], [250, 251, 80, 81, 20]);
@@ -236,16 +245,99 @@ class InvoiceNumberSortingTest extends TestCase
         $adjustment = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 20, '2026-06-01');
         $laterAdjustment = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 35, '2026-06-02');
 
-        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['sales']])->assertRedirect();
+        $tokens = $this->previewTokens();
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => ['sales' => $tokens['sales']]])->assertRedirect();
         $this->assertNumbers([$sale, $saleVoid, $saleReturn], [250, 251, 252]);
         $this->assertNumbers([$purchase, $purchaseReturn, $inventory, $laterInventory, $adjustment, $laterAdjustment], [80, 95, 5, 12, 20, 35]);
 
-        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['purchases', 'inventory_adjustments']])->assertRedirect();
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['purchases', 'inventory_adjustments'], 'preview_tokens' => $tokens])->assertRedirect();
         $this->assertNumbers([$purchase, $purchaseReturn, $adjustment, $laterAdjustment], [80, 81, 20, 21]);
         $this->assertNumbers([$sale, $saleVoid, $saleReturn, $inventory, $laterInventory], [250, 251, 252, 5, 12]);
 
-        $this->actingAs($this->user)->post(route('invoices.sort-numbers'), ['groups' => ['beginning_inventory']])->assertRedirect();
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['beginning_inventory'], 'preview_tokens' => $tokens])->assertRedirect();
         $this->assertNumbers([$inventory, $laterInventory], [5, 6]);
+    }
+
+    public function test_confirmation_rejects_a_changed_range_until_the_user_previews_again(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $first = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $last = $this->invoice(InvoiceType::SELL, 300, '2026-06-05');
+        $tokens = $this->previewTokens();
+        $earlier = $this->invoice(InvoiceType::SELL, 240, '2026-05-30');
+
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])
+            ->assertSessionHasErrors('preview_tokens');
+        $this->assertNumbers([$earlier, $first, $last], [240, 250, 300]);
+
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $this->previewTokens()])
+            ->assertSessionHas('success');
+        $this->assertNumbers([$earlier, $first, $last], [240, 241, 242]);
+    }
+
+    public function test_confirmation_cannot_follow_a_fiscal_year_switch_even_with_the_same_range(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $later = $this->invoice(InvoiceType::SELL, 300, '2026-06-05');
+        $tokens = $this->previewTokens();
+
+        $other = FiscalYear::factory()->create(['year' => 1404, 'company_id' => $this->year->company_id]);
+        $other->users()->attach($this->user);
+        config(['active-fiscal-year-id' => $other->id]);
+        $this->customer = Customer::create(['name' => 'Other customer', 'fiscal_year_id' => $other->id]);
+        $otherSale = $this->invoice(InvoiceType::SELL, 250, '2025-06-01');
+        $otherLater = $this->invoice(InvoiceType::SELL, 300, '2025-06-05');
+        config(['active-fiscal-year-id' => $this->year->id]);
+
+        $this->withCookies(['active-fiscal-year-id' => $other->id])
+            ->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])
+            ->assertSessionHasErrors('preview_tokens');
+        $this->assertSame($other->id, getActiveFiscalYear());
+        $this->assertNumbers([$sale, $later, $otherSale, $otherLater], [250, 300, 250, 300]);
+    }
+
+    public function test_confirmation_checks_each_selected_group_even_when_the_range_is_unchanged(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $later = $this->invoice(InvoiceType::SELL, 300, '2026-06-05');
+        $purchase = $this->invoice(InvoiceType::BUY, 80, '2026-06-01');
+        $laterPurchase = $this->invoice(InvoiceType::BUY, 95, '2026-06-05');
+        $tokens = $this->previewTokens();
+        $groups = ['sales', 'purchases'];
+
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => $groups])
+            ->assertUnprocessable()->assertJsonValidationErrors('preview_tokens');
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => $groups, 'preview_tokens' => ['sales' => $tokens['sales']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('preview_tokens');
+
+        $laterPurchase->update(['number' => 100]);
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => $groups, 'preview_tokens' => $tokens])
+            ->assertUnprocessable()->assertJsonValidationErrors('preview_tokens');
+        $this->assertNumbers([$sale, $later, $purchase, $laterPurchase], [250, 300, 80, 100]);
+
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])
+            ->assertSessionHas('success');
+        $this->assertNumbers([$sale, $later, $purchase, $laterPurchase], [250, 251, 80, 100]);
+    }
+
+    public function test_an_invoice_sent_to_moadian_after_preview_requires_a_fresh_confirmation(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $first = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $sent = $this->invoice(InvoiceType::SELL, 255, '2026-06-10');
+        $later = $this->invoice(InvoiceType::SELL, 300, '2026-06-20');
+        $tokens = $this->previewTokens();
+        MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'SUCCESS']]);
+
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])
+            ->assertSessionHasErrors(['preview_tokens' => __('The invoice numbering preview is out of date. Preview the numbers again before confirming.')]);
+        $this->assertNumbers([$first, $sent, $later], [250, 255, 300]);
+
+        $this->post(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $this->previewTokens()])
+            ->assertSessionHas('success');
+        $this->assertNumbers([$first, $sent, $later], [250, 255, 256]);
     }
 
     public function test_sort_rejects_missing_empty_or_invalid_group_selection(): void
@@ -287,7 +379,7 @@ class InvoiceNumberSortingTest extends TestCase
         $invoice = $this->invoice(InvoiceType::SELL, 25, '2026-06-01');
         $this->year->update(['closed_at' => now()]);
         try {
-            app(InvoiceNumberService::class)->sort();
+            $this->sortAll();
             $this->fail('A closed fiscal year must reject renumbering.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('fiscal_year', $exception->errors());
@@ -301,20 +393,20 @@ class InvoiceNumberSortingTest extends TestCase
         $earlier = $this->invoice(InvoiceType::INVENTORY_ADJUSTMENT, 1, '2026-06-01');
         $purchase = $this->invoice(InvoiceType::BUY, 7, '2026-06-02');
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $this->assertNumbers([$earlier, $later, $purchase], [1, 2, 7]);
     }
 
     public function test_sorting_an_empty_year_is_allowed(): void
     {
-        $this->assertSame(['sales' => 0, 'purchases' => 0, 'beginning_inventory' => 0, 'inventory_adjustments' => 0], app(InvoiceNumberService::class)->sort());
+        $this->assertSame(['sales' => 0, 'purchases' => 0, 'beginning_inventory' => 0, 'inventory_adjustments' => 0], $this->sortAll());
     }
 
     public function test_manual_numbers_keep_existing_type_specific_validation_after_sorting(): void
     {
         $this->invoice(InvoiceType::SELL, 25, '2026-06-01');
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $request = StoreInvoiceRequest::create('/invoices', 'POST', ['invoice_type' => 'sell']);
         $rules = ['invoice_number' => $request->rules()['invoice_number']];
@@ -399,10 +491,10 @@ class InvoiceNumberSortingTest extends TestCase
         $sent = $this->invoice(InvoiceType::SELL, 3, '2026-06-10');
         MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'UNKNOWN']]);
 
-        $preview = app(InvoiceNumberService::class)->preview();
+        $preview = $this->previewRanges();
         $this->assertSame(['count' => 3, 'from' => 2, 'to' => 4], $preview['sales']);
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $this->assertNumbers([$sent], [3]);
         $this->assertNumbers([$early, $late], [2, 4]);
@@ -419,13 +511,16 @@ class InvoiceNumberSortingTest extends TestCase
         $sentReturn = $this->invoice(InvoiceType::RETURN_BUY, 50, '2026-06-05', $buy);
         MoadianHistory::create(['invoice_id' => $sentReturn->id, 'data' => ['status' => 'SUCCESS']]);
 
-        $preview = app(InvoiceNumberService::class)->preview();
-        $this->assertSame(['count' => 3, 'from' => 250, 'to' => 255], $preview['sales']);
+        $preview = $this->previewRanges();
+        $this->assertSame(['count' => 3, 'from' => 250, 'to' => 256], $preview['sales']);
         $this->assertSame(['count' => 2, 'from' => 50, 'to' => 51], $preview['purchases']);
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
-        $this->assertNumbers([$early, $sent, $late], [250, 255, 251]);
+        $this->assertNumbers([$early, $sent, $late], [250, 255, 256]);
+        $this->assertNull(app(InvoiceNumberService::class)->orderConflict(
+            InvoiceType::SELL, $late->number, $late->date->toDateString(), exceptInvoiceId: $late->id,
+        ));
         $this->assertNumbers([$sentReturn, $buy], [50, 51]);
     }
 
@@ -436,14 +531,24 @@ class InvoiceNumberSortingTest extends TestCase
         $firstBuy = $this->invoice(InvoiceType::BUY, 0, '2026-06-01');
         $secondBuy = $this->invoice(InvoiceType::BUY, 10, '2026-06-05');
 
-        $preview = app(InvoiceNumberService::class)->preview();
+        $preview = $this->previewRanges();
         $this->assertSame(['count' => 2, 'from' => '250.50', 'to' => 251], $preview['sales']);
         $this->assertSame(['count' => 2, 'from' => 1, 'to' => 2], $preview['purchases']);
 
-        app(InvoiceNumberService::class)->sort();
+        $this->sortAll();
 
         $this->assertNumbers([$firstSale, $secondSale], [250.50, 251]);
         $this->assertNumbers([$firstBuy, $secondBuy], [1, 2]);
+    }
+
+    public function test_positive_first_number_below_one_is_kept_and_the_next_number_is_one(): void
+    {
+        $first = $this->invoice(InvoiceType::SELL, '0.50', '2026-06-01');
+        $later = $this->invoice(InvoiceType::SELL, 100, '2026-06-05');
+
+        $this->assertSame(['count' => 2, 'from' => '0.50', 'to' => 1], $this->previewRanges()['sales']);
+        $this->sortAll();
+        $this->assertNumbers([$first, $later], [0.50, 1]);
     }
 
     public function test_void_form_rejects_a_number_that_breaks_the_date_order(): void
@@ -695,13 +800,33 @@ class InvoiceNumberSortingTest extends TestCase
         });
 
         try {
-            app(InvoiceNumberService::class)->sort();
+            $this->sortAll();
             $this->fail('The simulated write failure should propagate.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Simulated write failure', $exception->getMessage());
         }
 
         $this->assertNumbers([$first, $second], [20, 30]);
+    }
+
+    private function previewTokens(): array
+    {
+        $response = $this->actingAs($this->user)->getJson(route('invoices.sort-numbers.preview'))->assertOk();
+
+        return array_column($response->json('groups'), 'token', 'key');
+    }
+
+    private function previewRanges(): array
+    {
+        return array_map(fn (array $range) => array_diff_key($range, ['token' => true]), app(InvoiceNumberService::class)->preview());
+    }
+
+    private function sortAll(): array
+    {
+        $service = app(InvoiceNumberService::class);
+        $tokens = array_map(fn (array $range) => $range['token'], $service->preview());
+
+        return $service->sort(InvoiceNumberService::GROUPS, $tokens);
     }
 
     private function invoice(InvoiceType $type, int|float|string $number, string $date, ?Invoice $reference = null): Invoice

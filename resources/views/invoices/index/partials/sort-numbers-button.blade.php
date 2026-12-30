@@ -85,6 +85,7 @@
                                     <template x-for="group in groups" :key="group.key">
                                         <tr>
                                             <td>
+                                                <input type="hidden" :name="'preview_tokens[' + group.key + ']'" :value="group.token" :disabled="!selectedGroups.includes(group.key)">
                                                 <label class="flex items-center gap-2">
                                                     <input type="checkbox" name="groups[]" class="checkbox checkbox-sm shrink-0" :value="group.key" x-model="selectedGroups" :disabled="group.count === 0">
                                                     <span x-text="group.label"></span>
