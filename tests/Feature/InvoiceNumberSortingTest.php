@@ -575,7 +575,7 @@ class InvoiceNumberSortingTest extends TestCase
         $tokens = $this->previewTokens();
         MoadianHistory::create(['invoice_id' => $sent->id, 'data' => ['status' => 'SUCCESS']]);
 
-        $message = __('This group cannot be sorted without breaking the date order of invoices sent to Moadian.');
+        $message = __('This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.');
         $this->getJson($this->previewUrl())->assertOk()
             ->assertJsonPath('groups.0.error', $message)
             ->assertJsonPath('groups.0.token', null)
@@ -615,6 +615,60 @@ class InvoiceNumberSortingTest extends TestCase
 
         $this->sortAll();
         $this->assertNumbers([$first, $sent, $void], [250, 260, 261]);
+    }
+
+    public function test_a_same_day_return_follows_its_fixed_earlier_sibling(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $firstReturn = $this->invoice(InvoiceType::RETURN_SELL, 260, '2026-06-03', $sale);
+        $secondReturn = $this->invoice(InvoiceType::RETURN_SELL, 270, '2026-06-03', $sale);
+        foreach ([$sale, $firstReturn] as $fixed) {
+            MoadianHistory::create(['invoice_id' => $fixed->id, 'data' => ['status' => 'SUCCESS']]);
+        }
+
+        $response = $this->actingAs($this->user)->getJson($this->previewUrl())->assertOk()
+            ->assertJsonPath('groups.0.from', 250)->assertJsonPath('groups.0.to', 261);
+        $this->post(route('invoices.sort-numbers'), [
+            'groups' => ['sales'], 'preview_tokens' => ['sales' => $response->json('groups.0.token')],
+        ])->assertSessionHas('success');
+
+        $this->assertNumbers([$sale, $firstReturn, $secondReturn], [250, 260, 261]);
+    }
+
+    public function test_an_unrelated_same_day_sale_can_fill_a_gap_below_ordered_returns(): void
+    {
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $firstReturn = $this->invoice(InvoiceType::RETURN_SELL, 260, '2026-06-03', $sale);
+        $secondReturn = $this->invoice(InvoiceType::RETURN_SELL, 270, '2026-06-03', $sale);
+        $sameDay = $this->invoice(InvoiceType::SELL, 255, '2026-06-03');
+        $nextDay = $this->invoice(InvoiceType::SELL, 262, '2026-06-04');
+        foreach ([$sale, $firstReturn, $nextDay] as $fixed) {
+            MoadianHistory::create(['invoice_id' => $fixed->id, 'data' => ['status' => 'SUCCESS']]);
+        }
+
+        $this->assertSame(['count' => 5, 'from' => 250, 'to' => 262], $this->previewRanges()['sales']);
+        $this->sortAll();
+        $this->assertNumbers([$sale, $firstReturn, $secondReturn, $sameDay, $nextDay], [250, 260, 261, 251, 262]);
+    }
+
+    public function test_a_group_without_space_before_a_fixed_sibling_return_cannot_be_confirmed(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate('invoices.sort-numbers'));
+        $sale = $this->invoice(InvoiceType::SELL, 250, '2026-06-01');
+        $firstReturn = $this->invoice(InvoiceType::RETURN_SELL, 270, '2026-06-03', $sale);
+        $secondReturn = $this->invoice(InvoiceType::RETURN_SELL, 251, '2026-06-03', $sale);
+        $tokens = $this->previewTokens();
+        foreach ([$sale, $secondReturn] as $fixed) {
+            MoadianHistory::create(['invoice_id' => $fixed->id, 'data' => ['status' => 'SUCCESS']]);
+        }
+
+        $this->getJson($this->previewUrl())->assertOk()
+            ->assertJsonPath('groups.0.token', null)
+            ->assertJsonPath('groups.0.error', __('This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.'));
+        $this->postJson(route('invoices.sort-numbers'), ['groups' => ['sales'], 'preview_tokens' => $tokens])
+            ->assertUnprocessable()->assertJsonValidationErrors('groups');
+        $this->assertNumbers([$sale, $firstReturn, $secondReturn], [250, 270, 251]);
     }
 
     public function test_sort_and_preview_preserve_moadian_number_when_it_exceeds_the_start(): void
