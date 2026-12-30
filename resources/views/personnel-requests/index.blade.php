@@ -1,4 +1,6 @@
 <x-app-layout :title="__('Personnel Requests')">
+    <x-show-message-bags />
+
     <div class="card bg-base-100 shadow-xl">
         <div class="card-body p-4 sm:p-6">
             <div class="flex items-center gap-2">
@@ -135,10 +137,15 @@
                                     <div class="flex flex-nowrap items-center gap-2">
                                     @can('hr.personnel-requests.approve')
                                         @if ($personnelRequest->status?->isPending() || $personnelRequest->status?->isRejected())
-                                            <form action="{{ route('hr.personnel-requests.approve', $personnelRequest) }}" method="POST" class="inline-block mb-0">
+                                            @php($approvalBlockingReason = $fiscalYearClosed ? __('This fiscal year is already closed.') : ($approvalBlockingReasons[$personnelRequest->id] ?? null))
+                                            <form action="{{ route('hr.personnel-requests.approve', $personnelRequest) }}" method="POST"
+                                                class="inline-block mb-0 {{ $approvalBlockingReason ? 'cursor-not-allowed' : '' }}"
+                                                @if ($approvalBlockingReason)
+                                                    title="{{ $approvalBlockingReason }}" tabindex="0" aria-label="{{ __('Approve') }} - {{ $approvalBlockingReason }}"
+                                                @endif>
                                                 @csrf
                                                 @method('PATCH')
-                                                <button type="submit" @disabled($fiscalYearClosed) class="text-lg h-8 p-1 {{ $fiscalYearClosed ? 'opacity-60' : '' }}" title="{{ $fiscalYearClosed ? __('This fiscal year is already closed.') : __('Approve') }}">
+                                                <button type="submit" @disabled($approvalBlockingReason !== null) class="text-lg h-8 p-1 {{ $approvalBlockingReason ? 'opacity-60 pointer-events-none' : '' }}" title="{{ $approvalBlockingReason ?? __('Approve') }}" aria-label="{{ __('Approve') }}">
                                                     👍
                                                 </button>
                                             </form>
