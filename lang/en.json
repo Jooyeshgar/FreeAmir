@@ -1882,7 +1882,7 @@
     "Invoice Number is invalid.": "Invoice Number is invalid.",
     "Invoice numbers sorted successfully.": "Invoice numbers sorted successfully.",
     "The active fiscal year has changed. Reload the page before sorting invoice numbers.": "The active fiscal year has changed. Reload the page before sorting invoice numbers.",
-    "This group cannot be sorted without breaking the date order of invoices sent to Moadian.": "This group cannot be sorted without breaking the date order of invoices sent to Moadian.",
+    "This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.": "This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.",
     "The invoice numbering preview is out of date. Preview the numbers again before confirming.": "The invoice numbering preview is out of date. Preview the numbers again before confirming.",
     "Invoice or document": "Invoice or document",
     "Invoice payment": "Invoice payment",

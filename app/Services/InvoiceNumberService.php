@@ -262,7 +262,7 @@ class InvoiceNumberService
                     'from' => null,
                     'to' => null,
                     'token' => null,
-                    'error' => __('This group cannot be sorted without breaking the date order of invoices sent to Moadian.'),
+                    'error' => __('This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.'),
                 ];
 
                 continue;
@@ -296,23 +296,26 @@ class InvoiceNumberService
     private function groupAssignments(Collection $chronological, Collection $ordered): ?array
     {
         $fixed = $chronological->filter(fn (Invoice $invoice) => $invoice->isSentToMoadian())->keyBy('id');
-        $kept = $fixed->keyBy(fn (Invoice $invoice) => self::decimalNumber($invoice->number));
+        $reserved = $fixed->keyBy(fn (Invoice $invoice) => self::decimalNumber($invoice->number));
         $first = $chronological->first();
         $firstNumber = (float) $first->number;
         $next = max(1, (int) floor($firstNumber));
         $assignments = [];
+        $lastReturnNumbers = [];
         $maximum = null;
 
         foreach ($this->numberingIntervals($chronological, $ordered, $fixed) as $interval) {
             $earlierMaximum = $maximum;
             foreach ($interval as $invoice) {
                 $sent = $fixed->has($invoice->id);
+                $linkedReturn = $invoice->invoice_type->isReturn() && $invoice->returned_invoice_id !== null;
+                $previousReturnNumber = $linkedReturn ? ($lastReturnNumbers[$invoice->returned_invoice_id] ?? null) : null;
                 if ($sent) {
                     $number = $invoice->number;
                     if ($earlierMaximum !== null && $earlierMaximum > (float) $number) {
                         return null;
                     }
-                } elseif ($invoice->id === $first->id && $firstNumber > 0 && ! $kept->has(self::decimalNumber($first->number))) {
+                } elseif ($invoice->id === $first->id && $firstNumber > 0 && ! $reserved->has(self::decimalNumber($first->number))) {
                     $number = $first->number;
                     $next = (int) floor($firstNumber) + 1;
                 } else {
@@ -321,12 +324,28 @@ class InvoiceNumberService
                     if ($reference) {
                         $next = max($next, (int) floor((float) $reference->number) + 1);
                     }
-                    while ($kept->has(self::decimalNumber($next))) {
+                    while ($reserved->has(self::decimalNumber($next))) {
                         $next++;
                     }
-                    $number = $next++;
+                    $number = $next;
+
+                    // A fixed earlier sibling constrains this return, while unrelated same-day invoices can still fill lower gaps.
+                    if ($previousReturnNumber !== null && $previousReturnNumber >= $number) {
+                        $number = (int) floor($previousReturnNumber) + 1;
+                        while ($reserved->has(self::decimalNumber($number))) {
+                            $number++;
+                        }
+                    }
                 }
 
+                if ($linkedReturn) {
+                    if ($previousReturnNumber !== null && (float) $number <= $previousReturnNumber) {
+                        return null;
+                    }
+                    $lastReturnNumbers[$invoice->returned_invoice_id] = (float) $number;
+                }
+
+                $reserved->put(self::decimalNumber($number), $invoice);
                 $maximum = max($maximum, (float) $number);
                 $assignments[$invoice->id] = [$invoice->number, $number, $sent];
             }
