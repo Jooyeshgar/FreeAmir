@@ -13,19 +13,7 @@
             <div class="flex flex-wrap gap-2">
                 <x-closed-year-action-link :fiscal-year-closed="$fiscalYearClosed" class="btn btn-primary"
                     :href="route('inventory_adjustment.create')">{{ __('New inventory adjustment') }}</x-closed-year-action-link>
-                @canany(['invoices.sort-numbers', 'invoices.*'])
-                    @if ($fiscalYearClosed)
-                        <span class="tooltip" data-tip="{{ $fiscalYearClosedMessage }}" tabindex="0" aria-label="{{ $fiscalYearClosedMessage }}">
-                            <button type="button" class="btn btn-secondary btn-disabled cursor-not-allowed" disabled>{{ __('Sort invoice numbers') }}</button>
-                        </span>
-                    @else
-                        <form method="post" action="{{ route('invoices.sort-numbers') }}"
-                            onsubmit="return confirm(@js(__('Sort all invoice numbers in the active fiscal year? Existing printed invoice numbers will change.')))">
-                            @csrf
-                            <button class="btn btn-secondary" type="submit">{{ __('Sort invoice numbers') }}</button>
-                        </form>
-                    @endif
-                @endcanany
+                @include('invoices.index.partials.sort-numbers-button', ['fiscalYearClosed' => $fiscalYearClosed])
             </div>
         </div>
         <div class="card-actions flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">

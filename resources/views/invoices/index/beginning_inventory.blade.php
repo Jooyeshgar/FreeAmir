@@ -10,15 +10,7 @@
             </button>
         @endif
     @endcan
-    @can('invoices.sort-numbers')
-        <form method="POST" action="{{ route('invoices.sort-numbers') }}"
-            onsubmit="return confirm(@js(__('Sort all invoice numbers in the active fiscal year? Existing printed invoice numbers will change.')))">
-            @csrf
-            <button class="btn btn-secondary" type="submit" @disabled(\App\Models\FiscalYear::find(getActiveFiscalYear())?->isClosed())>
-                {{ __('Sort invoice numbers') }}
-            </button>
-        </form>
-    @endcan
+    @include('invoices.index.partials.sort-numbers-button')
 </div>
 
 @include('invoices.index.partials.search-form', [

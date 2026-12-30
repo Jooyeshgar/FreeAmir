@@ -9,9 +9,12 @@ use App\Models\Invoice;
 use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class InvoiceNumberService
 {
+    public const GROUPS = ['sales', 'purchases', 'beginning_inventory', 'inventory_adjustments'];
+
     public static function decimalNumber(int|float|string $number): string
     {
         if (is_float($number)) {
@@ -161,70 +164,238 @@ class InvoiceNumberService
         };
     }
 
-    /** Reassign invoice numbers in the active fiscal year by date and reference relationships. Numbering is intentionally explicit and never automatic. */
-    public function sort(): array
+    /** Preview the new invoice number ranges per group in the active fiscal year without modifying any records. */
+    public function preview(): array
     {
-        return DB::transaction(function (): array {
+        $invoices = Invoice::query()->with('moadianHistories')->orderBy('date')->orderBy('id')->get();
+
+        return $this->plan($invoices)['ranges'];
+    }
+
+    /** Reassign invoice numbers in the active fiscal year by date and reference relationships. Numbering is intentionally explicit and never automatic. */
+    public function sort(array $groups, array $previewTokens): array
+    {
+        return DB::transaction(function () use ($groups, $previewTokens): array {
             $fiscalYear = FiscalYear::query()->whereKey(getActiveFiscalYear())->lockForUpdate()->firstOrFail();
             app(FiscalYearMutationGuard::class)->ensureOpen($fiscalYear);
             $invoices = Invoice::query()->with('moadianHistories')->lockForUpdate()->orderBy('date')->orderBy('id')->get();
+            $plan = $this->plan($invoices, $groups);
 
-            $byId = $invoices->keyBy('id');
-            $groups = ['sales' => collect(), 'purchases' => collect(), 'beginning_inventory' => collect(), 'inventory_adjustments' => collect()];
-            foreach ($invoices as $invoice) {
-                $type = $invoice->invoice_type;
-                $referenceType = $type === InvoiceType::VOID ? $byId->get($invoice->returned_invoice_id)?->invoice_type : $type;
-
-                if (in_array($referenceType, [InvoiceType::SELL, InvoiceType::RETURN_SELL], true)) {
-                    $groups['sales']->push($invoice);
-                } elseif (in_array($referenceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true)) {
-                    $groups['purchases']->push($invoice);
-                } elseif ($type === InvoiceType::BEGINNING_INVENTORY) {
-                    $groups['beginning_inventory']->push($invoice);
-                } elseif ($type === InvoiceType::INVENTORY_ADJUSTMENT) {
-                    $groups['inventory_adjustments']->push($invoice);
+            // Validate every selected group under lock before changing even temporary numbers.
+            foreach ($plan['ranges'] as $key => $range) {
+                if (isset($range['error'])) {
+                    throw ValidationException::withMessages(['groups' => $range['error']]);
                 }
-            }
 
-            // A void belongs to the same sequence as its referenced invoice. It is assigned by the traversal and must not also be treated as a root.
-            $orderedGroups = [
-                'sales' => $this->orderedSequence($groups['sales'], [InvoiceType::SELL, InvoiceType::RETURN_SELL]),
-                'purchases' => $this->orderedSequence($groups['purchases'], [InvoiceType::BUY, InvoiceType::RETURN_BUY]),
-                'beginning_inventory' => $groups['beginning_inventory']->values(),
-                'inventory_adjustments' => $groups['inventory_adjustments']->values(),
-            ];
-
-            $targets = [];
-            foreach ($orderedGroups as $key => $ordered) {
-                // Invoices sent to Moadian keep their numbers; everything else fills the remaining numbers in order.
-                $kept = $ordered->filter(fn (Invoice $invoice) => $invoice->isSentToMoadian())->map(fn (Invoice $invoice) => (float) $invoice->number)->all();
-                $next = 1;
-                foreach ($ordered as $invoice) {
-                    if ($invoice->isSentToMoadian()) {
-                        continue;
-                    }
-                    while (in_array((float) $next, $kept, true)) {
-                        $next++;
-                    }
-                    if ((float) $invoice->number !== (float) $next) {
-                        $targets[] = [$invoice, $next];
-                    }
-                    $next++;
+                if (! hash_equals($range['token'], $previewTokens[$key] ?? '')) {
+                    throw ValidationException::withMessages([
+                        'preview_tokens' => __('The invoice numbering preview is out of date. Preview the numbers again before confirming.'),
+                    ]);
                 }
             }
 
             $temporaryNumber = (int) ceil($invoices->max(fn (Invoice $invoice) => abs((float) $invoice->number)) ?? 0) + $invoices->count() + 1;
             // Invoice numbers are unique within a type. Clear the old values first so a reorder can never collide with an existing number.
-            foreach ($targets as [$invoice]) {
+            foreach ($plan['targets'] as [$invoice]) {
                 Invoice::whereKey($invoice->id)->toBase()->update(['number' => $temporaryNumber++]);
             }
 
-            foreach ($targets as [$invoice, $number]) {
+            foreach ($plan['targets'] as [$invoice, $number]) {
                 $invoice->update(['number' => $number]);
             }
 
-            return array_map(static fn (Collection $group): int => $group->count(), $orderedGroups);
+            return $plan['counts'];
         });
+    }
+
+    /**
+     * Build target assignments, group counts, and resulting min/max number ranges for the given invoices.
+     *
+     * @return array{targets: list<array{0: Invoice, 1: int}>, counts: array<string, int>, ranges: array<string, array{count: int, from: int|string|null, to: int|string|null, token: string|null, error?: string}>}
+     */
+    private function plan(Collection $invoices, array $selectedGroups = self::GROUPS): array
+    {
+        $byId = $invoices->keyBy('id');
+        $groups = ['sales' => collect(), 'purchases' => collect(), 'beginning_inventory' => collect(), 'inventory_adjustments' => collect()];
+        foreach ($invoices as $invoice) {
+            $type = $invoice->invoice_type;
+            $referenceType = $type === InvoiceType::VOID ? $byId->get($invoice->returned_invoice_id)?->invoice_type : $type;
+
+            if (in_array($referenceType, [InvoiceType::SELL, InvoiceType::RETURN_SELL], true)) {
+                $groups['sales']->push($invoice);
+            } elseif (in_array($referenceType, [InvoiceType::BUY, InvoiceType::RETURN_BUY], true)) {
+                $groups['purchases']->push($invoice);
+            } elseif ($type === InvoiceType::BEGINNING_INVENTORY) {
+                $groups['beginning_inventory']->push($invoice);
+            } elseif ($type === InvoiceType::INVENTORY_ADJUSTMENT) {
+                $groups['inventory_adjustments']->push($invoice);
+            }
+        }
+
+        // A void belongs to the same sequence as its referenced invoice. It is assigned by the traversal and must not also be treated as a root.
+        $orderedGroups = [
+            'sales' => $this->orderedSequence($groups['sales'], [InvoiceType::SELL, InvoiceType::RETURN_SELL]),
+            'purchases' => $this->orderedSequence($groups['purchases'], [InvoiceType::BUY, InvoiceType::RETURN_BUY]),
+            'beginning_inventory' => $groups['beginning_inventory']->values(),
+            'inventory_adjustments' => $groups['inventory_adjustments']->values(),
+        ];
+
+        $targets = [];
+        $counts = [];
+        $ranges = [];
+        foreach ($orderedGroups as $key => $ordered) {
+            if (! in_array($key, $selectedGroups, true)) {
+                continue;
+            }
+
+            $counts[$key] = $ordered->count();
+            if ($ordered->isEmpty()) {
+                $ranges[$key] = ['count' => 0, 'from' => null, 'to' => null, 'token' => $this->previewToken($key, [])];
+
+                continue;
+            }
+
+            $assignments = $this->groupAssignments($groups[$key], $ordered);
+            if ($assignments === null) {
+                $ranges[$key] = [
+                    'count' => $counts[$key],
+                    'from' => null,
+                    'to' => null,
+                    'token' => null,
+                    'error' => __('This group cannot be sorted while preserving the date order, return order, and fixed numbers of invoices sent to Moadian.'),
+                ];
+
+                continue;
+            }
+
+            foreach ($assignments as $id => [$current, $number, $sent]) {
+                if (! $sent && (float) $current !== (float) $number) {
+                    $targets[] = [$byId[$id], $number];
+                }
+            }
+
+            $resultingNumbers = array_column($assignments, 1);
+
+            $ranges[$key] = [
+                'count' => $counts[$key],
+                'from' => $this->normalizeRangeNumber(min($resultingNumbers)),
+                'to' => $this->normalizeRangeNumber(max($resultingNumbers)),
+                'token' => $this->previewToken($key, $assignments),
+            ];
+        }
+
+        return ['targets' => $targets, 'counts' => $counts, 'ranges' => $ranges];
+    }
+
+    /**
+     * Preserve reference order between fixed dates. A sent return or void may be
+     * visited before an earlier sale, so it must only advance numbers for later dates.
+     *
+     * @return array<int, array{int|float|string, int|float|string, bool}>|null
+     */
+    private function groupAssignments(Collection $chronological, Collection $ordered): ?array
+    {
+        $fixed = $chronological->filter(fn (Invoice $invoice) => $invoice->isSentToMoadian())->keyBy('id');
+        $reserved = $fixed->keyBy(fn (Invoice $invoice) => self::decimalNumber($invoice->number));
+        $first = $chronological->first();
+        $firstNumber = (float) $first->number;
+        $next = max(1, (int) floor($firstNumber));
+        $assignments = [];
+        $lastReturnNumbers = [];
+        $maximum = null;
+
+        foreach ($this->numberingIntervals($chronological, $ordered, $fixed) as $interval) {
+            $earlierMaximum = $maximum;
+            foreach ($interval as $invoice) {
+                $sent = $fixed->has($invoice->id);
+                $linkedReturn = $invoice->invoice_type->isReturn() && $invoice->returned_invoice_id !== null;
+                $previousReturnNumber = $linkedReturn ? ($lastReturnNumbers[$invoice->returned_invoice_id] ?? null) : null;
+                if ($sent) {
+                    $number = $invoice->number;
+                    if ($earlierMaximum !== null && $earlierMaximum > (float) $number) {
+                        return null;
+                    }
+                } elseif ($invoice->id === $first->id && $firstNumber > 0 && ! $reserved->has(self::decimalNumber($first->number))) {
+                    $number = $first->number;
+                    $next = (int) floor($firstNumber) + 1;
+                } else {
+                    // A same-day return or void must still follow its own fixed reference.
+                    $reference = $fixed->get($invoice->returned_invoice_id);
+                    if ($reference) {
+                        $next = max($next, (int) floor((float) $reference->number) + 1);
+                    }
+                    while ($reserved->has(self::decimalNumber($next))) {
+                        $next++;
+                    }
+                    $number = $next;
+
+                    // A fixed earlier sibling constrains this return, while unrelated same-day invoices can still fill lower gaps.
+                    if ($previousReturnNumber !== null && $previousReturnNumber >= $number) {
+                        $number = (int) floor($previousReturnNumber) + 1;
+                        while ($reserved->has(self::decimalNumber($number))) {
+                            $number++;
+                        }
+                    }
+                }
+
+                if ($linkedReturn) {
+                    if ($previousReturnNumber !== null && (float) $number <= $previousReturnNumber) {
+                        return null;
+                    }
+                    $lastReturnNumbers[$invoice->returned_invoice_id] = (float) $number;
+                }
+
+                $reserved->put(self::decimalNumber($number), $invoice);
+                $maximum = max($maximum, (float) $number);
+                $assignments[$invoice->id] = [$invoice->number, $number, $sent];
+            }
+
+            // Same-day invoices may still use gaps below that day's fixed numbers.
+            $next = max($next, (int) floor($maximum) + 1);
+        }
+
+        return $assignments;
+    }
+
+    /** Each day containing a fixed number has its own interval, since date order allows ties. */
+    private function numberingIntervals(Collection $chronological, Collection $ordered, Collection $fixed): array
+    {
+        if ($fixed->isEmpty()) {
+            return [$ordered];
+        }
+
+        $fixedDates = $fixed->keyBy(fn (Invoice $invoice) => $invoice->date->toDateString());
+        $interval = 0;
+        $intervalByDate = [];
+        foreach ($chronological as $invoice) {
+            $date = $invoice->date->toDateString();
+            if (isset($intervalByDate[$date])) {
+                continue;
+            }
+
+            if ($fixedDates->has($date)) {
+                $intervalByDate[$date] = $interval + 1;
+                $interval += 2;
+            } else {
+                $intervalByDate[$date] = $interval;
+            }
+        }
+
+        return $ordered->groupBy(fn (Invoice $invoice) => $intervalByDate[$invoice->date->toDateString()])->sortKeys()->all();
+    }
+
+    private function previewToken(string $group, array $assignments): string
+    {
+        $payload = json_encode([getActiveFiscalYear(), $group, $assignments], JSON_THROW_ON_ERROR);
+
+        return hash_hmac('sha256', $payload, (string) config('app.key'));
+    }
+
+    private function normalizeRangeNumber(int|float|string $number): int|string
+    {
+        $float = (float) $number;
+
+        return floor($float) === $float ? (int) $float : self::decimalNumber($number);
     }
 
     /** Order roots by date, then place each void immediately after its reference and all returns immediately after the root in return-date order. */
