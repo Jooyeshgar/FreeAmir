@@ -18,6 +18,8 @@ Use an inventory adjustment to record damaged, broken, or missing goods, or a sh
 
 Enter an **Invoice Number** manually when creating or editing a draft, or leave it blank on creation to generate a number automatically. This is the number shown in the adjustment list and conflict list. The accounting document has its own number. An adjustment number must be unique within the fiscal year for adjustments. Explicitly sorting invoice numbers previews the new ranges for each group before confirmation. Select Inventory Adjustment to renumber adjustments, including manual numbers, in date and ID order starting from the first invoice's number. You can also select other groups to sort at the same time.
 
+Check the company and fiscal year in the preview before confirming. Reload the page if the active year has changed. Invoices sent to Moadian keep their numbers. If a group cannot be sorted in date order with those numbers fixed, you can still select other groups.
+
 ## Approve the adjustment
 
 In the list and details, hover over a disabled operation or focus it with the keyboard to see why approval, unapproval, editing, deletion, or activation is blocked. Warnings that require confirmation allow the operation to continue after confirmation.

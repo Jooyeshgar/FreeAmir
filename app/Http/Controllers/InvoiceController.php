@@ -1190,8 +1190,14 @@ class InvoiceController extends Controller
         return redirect()->route('invoices.show', $invoice)->with($msgType, $msg);
     }
 
-    public function previewSortNumbers(InvoiceNumberService $invoiceNumberService): JsonResponse
+    public function previewSortNumbers(Request $request, InvoiceNumberService $invoiceNumberService): JsonResponse
     {
+        if ($request->query('fiscal_year_id') !== (string) getActiveFiscalYear()) {
+            throw ValidationException::withMessages([
+                'fiscal_year' => __('The active fiscal year has changed. Reload the page before sorting invoice numbers.'),
+            ]);
+        }
+
         app(FiscalYearMutationGuard::class)->ensureOpen();
         $labels = [
             'sales' => __('Sell, Return sell and void'),
@@ -1208,10 +1214,7 @@ class InvoiceController extends Controller
                 return [
                     'key' => $key,
                     'label' => $label,
-                    'token' => $range['token'],
-                    'count' => $range['count'],
-                    'from' => $range['from'],
-                    'to' => $range['to'],
+                    ...$range,
                     'from_formatted' => $range['from'] !== null ? formatDocumentNumber($range['from']) : '-',
                     'to_formatted' => $range['to'] !== null ? formatDocumentNumber($range['to']) : '-',
                 ];

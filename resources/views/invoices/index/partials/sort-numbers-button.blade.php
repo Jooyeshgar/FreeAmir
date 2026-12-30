@@ -9,7 +9,7 @@
         </span>
     @else
         <div class="inline-block"
-            data-preview-url="{{ route('invoices.sort-numbers.preview') }}"
+            data-preview-url="{{ route('invoices.sort-numbers.preview', ['fiscal_year_id' => getActiveFiscalYear()]) }}"
             data-request-failed-message="{{ __('Request failed.') }}"
             x-data="{
             loading: false,
@@ -56,6 +56,9 @@
             <dialog x-ref="sortNumbersModal" class="modal" aria-labelledby="sort-numbers-modal-title" @close="requestId++">
                 <div class="modal-box max-w-2xl text-start">
                     <h3 id="sort-numbers-modal-title" class="text-lg font-bold">{{ __('Sort invoice numbers') }}</h3>
+                    <p class="mt-1 text-sm font-medium">
+                        {{ config('active-company-name') }} · {{ __('Fiscal Year') }} {{ localizeNumber(config('active-company-fiscal-year')) }}
+                    </p>
                     <p class="mt-3 text-sm text-base-content/80">
                         {{ __('Select the invoice groups to sort in the active fiscal year. Existing printed invoice numbers in the selected groups may change.') }}
                     </p>
@@ -87,9 +90,10 @@
                                             <td>
                                                 <input type="hidden" :name="'preview_tokens[' + group.key + ']'" :value="group.token" :disabled="!selectedGroups.includes(group.key)">
                                                 <label class="flex items-center gap-2">
-                                                    <input type="checkbox" name="groups[]" class="checkbox checkbox-sm shrink-0" :value="group.key" x-model="selectedGroups" :disabled="group.count === 0">
+                                                    <input type="checkbox" name="groups[]" class="checkbox checkbox-sm shrink-0" :value="group.key" x-model="selectedGroups" :disabled="group.count === 0 || !group.token">
                                                     <span x-text="group.label"></span>
                                                 </label>
+                                                <p x-show="group.error" x-text="group.error" class="mt-1 whitespace-normal text-error"></p>
                                             </td>
                                             <td x-text="group.from_formatted"></td>
                                             <td x-text="group.to_formatted"></td>
