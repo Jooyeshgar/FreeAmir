@@ -12,6 +12,11 @@ class ServiceFactory extends Factory
 {
     private static array $generatedCodesByFiscalYear = [];
 
+    public static function resetGeneratedCodes(): void
+    {
+        self::$generatedCodesByFiscalYear = [];
+    }
+
     public function definition(): array
     {
         $fiscalYearId = (int) getActiveFiscalYear();
@@ -45,7 +50,7 @@ class ServiceFactory extends Factory
     public function withGroup(?ServiceGroup $group = null): static
     {
         return $this->state(function (array $attributes) use ($group) {
-            $fiscalYearId = $attributes['fiscal_year_id'] ?? FiscalYear::inRandomOrder()->value('id') ?? FiscalYear::factory()->create()->id;
+            $fiscalYearId = $attributes['fiscal_year_id'] ?? $this->faker->randomElement(FiscalYear::orderBy('id')->pluck('id')->all()) ?? FiscalYear::factory()->create()->id;
 
             $groupToUse = $group;
 
@@ -54,8 +59,9 @@ class ServiceFactory extends Factory
                     ->whereNotNull('subject_id')
                     ->whereNotNull('cogs_subject_id')
                     ->whereNotNull('sales_returns_subject_id')
-                    ->inRandomOrder()
-                    ->first();
+                    ->orderBy('id')
+                    ->get()
+                    ->pipe(fn ($groups) => $this->faker->randomElement($groups->all()));
             }
 
             if (! $groupToUse) {

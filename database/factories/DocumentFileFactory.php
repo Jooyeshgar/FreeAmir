@@ -25,7 +25,7 @@ class DocumentFileFactory extends Factory
     public function definition()
     {
         return [
-            'user_id' => User::withoutGlobalScopes()->inRandomOrder()->first()->id,
+            'user_id' => $this->faker->randomElement(User::withoutGlobalScopes()->orderBy('id')->pluck('id')->all()),
             'title' => $this->faker->randomElement(self::PERSIAN_FILE_TITLES),
             'name' => $this->faker->randomElement(self::PERSIAN_FILE_TITLES).'-'.$this->faker->randomNumber(4),
             'path' => '/document-'.$this->faker->randomDigit.'/file-'.$this->faker->randomNumber,

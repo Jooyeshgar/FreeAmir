@@ -13,6 +13,8 @@ use App\Models\ServiceGroup;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\InvoiceService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
 
@@ -26,8 +28,8 @@ class InvoiceFactory extends Factory
 
     public function definition(): array
     {
-        $customer = Customer::inRandomOrder()->first() ?? Customer::factory()->withGroup()->withSubject()->create();
-        $creator = User::inRandomOrder()->first() ?? User::factory()->create();
+        $customer = $this->pick(Customer::query(), 1)->first() ?? Customer::factory()->withGroup()->withSubject()->create();
+        $creator = $this->pick(User::query(), 1)->first() ?? User::factory()->create();
         $invoiceType = $this->faker->randomElement([InvoiceType::BUY, InvoiceType::SELL]);
 
         return [
@@ -35,7 +37,8 @@ class InvoiceFactory extends Factory
             'date' => $this->faker->dateTimeBetween(now()->startOfYear(), now()->endOfYear()),
             'invoice_type' => $invoiceType,
             'customer_id' => $customer->id,
-            'warehouse_id' => Warehouse::withoutGlobalScopes()->where('fiscal_year_id', getActiveFiscalYear())->where('code', '!=', 'DAMAGED')->inRandomOrder()->value('id'),
+            'warehouse_id' => Warehouse::withoutGlobalScopes()->where('fiscal_year_id', getActiveFiscalYear())->where('code', '!=', 'DAMAGED')->orderBy('id')->pluck('id')
+                ->pipe(fn ($ids) => $this->faker->randomElement($ids->all())),
             'creator_id' => $creator->id,
             'subtraction' => 0,
             'status' => $this->faker->randomElement([InvoiceStatus::APPROVED, InvoiceStatus::UNAPPROVED]),
@@ -44,6 +47,14 @@ class InvoiceFactory extends Factory
             'description' => $this->faker->persianSentence(8),
             'amount' => 0,
         ];
+    }
+
+    /** Random rows chosen by Faker, so that a seeded generator reproduces them. */
+    private function pick(Builder $query, int $count): Collection
+    {
+        $models = $query->orderBy('id')->get();
+
+        return $models->make($this->faker->randomElements($models->all(), min($count, $models->count())));
     }
 
     private function productInvoiceTitle(InvoiceType $type): string
@@ -91,7 +102,7 @@ class InvoiceFactory extends Factory
 
             if (! $isServicesOnly) {
                 $products = Product::withoutGlobalScopes()->where('fiscal_year_id', $invoice->fiscal_year_id)
-                    ->inRandomOrder()->take(random_int(1, 4))->get();
+                    ->pipe(fn ($query) => $this->pick($query, mt_rand(1, 4)));
 
                 if ($products->isEmpty()) {
                     $products = collect([
@@ -102,7 +113,7 @@ class InvoiceFactory extends Factory
                 }
 
                 $items = $products->map(function (Product $product) {
-                    $quantity = random_int(3, 10);
+                    $quantity = mt_rand(3, 10);
                     $unit = (float) $this->faker->numberBetween(1_000_000, 4_000_000);
 
                     return [
@@ -122,14 +133,14 @@ class InvoiceFactory extends Factory
                     ->whereNotNull('subject_id')
                     ->whereNotNull('cogs_subject_id')
                     ->whereNotNull('sales_returns_subject_id')
-                    ->inRandomOrder()->take($isServicesOnly ? random_int(2, 6) : random_int(0, 2))->get();
+                    ->pipe(fn ($query) => $this->pick($query, $isServicesOnly ? mt_rand(2, 6) : mt_rand(0, 2)));
 
                 if ($services->isEmpty()) {
                     $serviceGroup = ServiceGroup::withoutGlobalScopes()->where('fiscal_year_id', $invoice->fiscal_year_id)
                         ->whereNotNull('subject_id')
                         ->whereNotNull('cogs_subject_id')
                         ->whereNotNull('sales_returns_subject_id')
-                        ->inRandomOrder()
+                        ->pipe(fn ($query) => $this->pick($query, 1))
                         ->first();
 
                     $services = collect([Service::factory()->withGroup($serviceGroup)->withSubject()->create(['fiscal_year_id' => $invoice->fiscal_year_id])]);

@@ -37,9 +37,9 @@ class AttendanceLogSeeder extends Seeder
         $entry = $isFriday ? null : '08:00:00';
         $exit = $isFriday ? null : '16:00:00';
 
-        $delay = (! $isFriday && random_int(1, 5) === 1) ? random_int(5, 30) : 0;
-        $overtime = (! $isFriday && random_int(1, 4) === 1) ? random_int(30, 120) : 0;
-        $paidLeave = (! $isFriday && random_int(1, 30) === 1) ? 480 : 0;
+        $delay = (! $isFriday && mt_rand(1, 5) === 1) ? mt_rand(5, 30) : 0;
+        $overtime = (! $isFriday && mt_rand(1, 4) === 1) ? mt_rand(30, 120) : 0;
+        $paidLeave = (! $isFriday && mt_rand(1, 30) === 1) ? 480 : 0;
 
         if ($paidLeave > 0) {
             $worked = 0;

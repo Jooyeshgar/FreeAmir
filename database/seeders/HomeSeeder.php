@@ -54,7 +54,7 @@ class HomeSeeder extends Seeder
 
         foreach ($subjects as $subject) {
             foreach (range(0, 11) as $monthOffset) {
-                $date = (clone $startDate)->addMonths($monthOffset)->addDays(random_int(0, 20));
+                $date = (clone $startDate)->addMonths($monthOffset)->addDays(mt_rand(0, 20));
                 $documentNumber++;
 
                 $document = Document::create([
@@ -62,12 +62,12 @@ class HomeSeeder extends Seeder
                     'date' => $date,
                     'title' => __('Cash and bank fund flow'),
                     'creator_id' => $userId,
-                    'approved_at' => $date->addDays(random_int(0, 5)),
+                    'approved_at' => $date->addDays(mt_rand(0, 5)),
                     'approver_id' => $userId,
                     'fiscal_year_id' => $fiscalYearId,
                 ]);
 
-                $value = random_int(0, 35000000);
+                $value = mt_rand(0, 35000000);
 
                 Transaction::create([
                     'subject_id' => $subject->id,
@@ -81,13 +81,14 @@ class HomeSeeder extends Seeder
                     ->where('fiscal_year_id', $fiscalYearId)
                     ->whereNot('id', $subject->id)
                     ->whereNot('parent_id', $subject->id)
-                    ->inRandomOrder()
-                    ->first();
+                    ->orderBy('id')
+                    ->pluck('id')
+                    ->pipe(fn ($ids) => fake()->randomElement($ids->all()));
                 if (! $randomSubject) {
                     continue;
                 }
                 Transaction::create([
-                    'subject_id' => $randomSubject->id,
+                    'subject_id' => $randomSubject,
                     'document_id' => $document->id,
                     'user_id' => $userId,
                     'value' => $value,

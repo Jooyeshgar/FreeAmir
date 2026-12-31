@@ -32,7 +32,7 @@ class CommentFactory extends Factory
     public function definition()
     {
         return [
-            'user_id' => User::withoutGlobalScopes()->inRandomOrder()->first()->id,
+            'user_id' => $this->faker->randomElement(User::withoutGlobalScopes()->orderBy('id')->pluck('id')->all()),
             'content' => $this->faker->randomElement(self::PERSIAN_COMMENTS),
             'rating' => $this->faker->randomFloat(2, 0, 5),
         ];

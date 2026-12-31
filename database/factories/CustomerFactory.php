@@ -23,7 +23,8 @@ class CustomerFactory extends Factory
 
         $bankIds = Bank::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->pluck('id')->toArray();
 
-        $group = CustomerGroup::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->whereNotNull('subject_id')->inRandomOrder()->first();
+        $group = CustomerGroup::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->whereNotNull('subject_id')->orderBy('id')->get()
+            ->pipe(fn ($groups) => $this->faker->randomElement($groups->all()));
 
         $customerIds = Customer::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->pluck('id')->toArray();
 

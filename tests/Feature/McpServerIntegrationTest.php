@@ -108,7 +108,7 @@ class McpServerIntegrationTest extends TestCase
         $listed = $this->withToken($this->token)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
         ])->assertOk()->json('result.tools');
-        self::assertSame(['list_guides', 'read_guide'], array_column($listed, 'name'));
+        self::assertSame(['list_guides', 'read_guide', 'find_menu'], array_column($listed, 'name'));
 
         $catalog = $this->callTool('list_guides', ['language' => 'en', 'section' => 'accounting']);
         $entry = collect($catalog['guides'])->firstWhere('path', 'accounting/create-document/documents.create.en.md');
@@ -562,13 +562,13 @@ class McpServerIntegrationTest extends TestCase
         $response = $this->withToken($limited)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
         ])->assertOk();
-        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'get_invoices_summary', 'list_invoices'], array_column($response->json('result.tools'), 'name'));
+        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'find_menu', 'get_invoices_summary', 'list_invoices'], array_column($response->json('result.tools'), 'name'));
         $this->user->revokePermissionTo('invoices.index');
         app('auth')->forgetGuards();
         $response = $this->withToken($limited)->postJson('/api/mcp', [
             'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list',
         ])->assertOk();
-        self::assertSame(['list_guides', 'read_guide'], array_column($response->json('result.tools'), 'name'));
+        self::assertSame(['list_guides', 'read_guide', 'find_menu'], array_column($response->json('result.tools'), 'name'));
     }
 
     public function test_company_overview_requires_documents_permission_in_both_layers(): void
@@ -707,7 +707,7 @@ class McpServerIntegrationTest extends TestCase
         self::assertCount(2, $lines);
         self::assertSame(1, json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR)['id']);
         $tools = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'get_invoices_summary', 'list_invoices'], array_column($tools['result']['tools'], 'name'));
+        self::assertSame(['get_current_context', 'list_guides', 'read_guide', 'find_menu', 'get_invoices_summary', 'list_invoices'], array_column($tools['result']['tools'], 'name'));
 
         $invalid = new Process([PHP_BINARY, base_path('tests/Fixtures/mcp-stdio.php'), 'invalid'], base_path());
         $invalid->setInput('');

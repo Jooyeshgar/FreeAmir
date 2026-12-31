@@ -13,6 +13,15 @@ Open **Invoices → Payments** to see invoice payments and independent cheques f
 2. Enter a positive amount and choose a settlement account. Leave the date blank to use today's date. To record a bank service fee, first configure the fee expense account for the active fiscal year.
 3. Save the payment and check its status on the invoice or the Payments page.
 
+## Where the payment Approve button is
+
+The **Approve** button is in the **Action** column, on the row of that payment. You find it in two places:
+
+- **Invoices → Payments**, on the payment row;
+- the detail page of the invoice, in its **Payments** section.
+
+It is not a menu item. It appears only with the permission to change payment status and is disabled in a closed fiscal year. A cheque payment shows **Manage in Cheques** instead.
+
 | Status | Effect on the invoice and accounts |
 |---|---|
 | Pending | The payment awaits review. It has no accounting document and does not count toward the paid amount. |

@@ -51,7 +51,7 @@ class ProductSeeder extends Seeder
             );
         }
 
-        $user = User::query()->inRandomOrder()->first() ?? User::factory()->create();
+        $user = User::query()->orderBy('id')->first() ?? User::factory()->create();
         $date = $fiscalYear->range()[0]->toDateString();
         $type = InvoiceType::BEGINNING_INVENTORY;
         $customer = null;
@@ -99,7 +99,7 @@ class ProductSeeder extends Seeder
         $transferredToDamaged = false;
         foreach ($products as $product) {
             if ($damagedWarehouse && $warehouses->isNotEmpty() && (! $transferredToDamaged || fake()->boolean(35))) {
-                $sourceWarehouse = $warehouses->random();
+                $sourceWarehouse = fake()->randomElement($warehouses->all());
                 app(WarehouseService::class)->transfer($product, $sourceWarehouse, $damagedWarehouse, fake()->numberBetween(1, 20), 'خراب شده');
                 $transferredToDamaged = true;
             }

@@ -100,7 +100,7 @@ class EmployeeAiToolsTest extends TestCase
 
         $noRecord = User::factory()->create();
         $noRecord->givePermissionTo(Permission::firstOrCreate(['name' => 'employee-portal.payrolls']));
-        $this->assertSame(['list_guides', 'read_guide'], (new AccountingAssistantAgent($noRecord, $this->fiscalYear))->authorizedToolNames());
+        $this->assertSame(['list_guides', 'read_guide', 'find_menu'], (new AccountingAssistantAgent($noRecord, $this->fiscalYear))->authorizedToolNames());
     }
 
     public function test_profile_returns_remaining_leave(): void

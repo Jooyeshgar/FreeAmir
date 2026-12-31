@@ -4356,5 +4356,11 @@
     "Measurement unit": "Measurement unit",
     "For example: piece, kilogram, hour": "For example: piece, kilogram, hour",
     "From number": "From number",
-    "To number": "To number"
+    "To number": "To number",
+    "Access to :page": "Access to :page",
+    "Change payment status": "Change payment status",
+    "An employee record linked to your account": "An employee record linked to your account",
+    "Add the permission to one of your roles on the Roles page: :url": "Add the permission to one of your roles on the Roles page: :url",
+    "Grant a role with this permission to the user from :menu: :url": "Grant a role with this permission to the user from :menu: :url",
+    "Ask your company manager to grant it from :menu.": "Ask your company manager to grant it from :menu."
 }

@@ -14,6 +14,7 @@ use App\Mcp\Tools\CreateInvoicePaymentTool;
 use App\Mcp\Tools\CreateInvoiceTool;
 use App\Mcp\Tools\CreateProductTool;
 use App\Mcp\Tools\CreateSubjectTool;
+use App\Mcp\Tools\FindMenuTool;
 use App\Mcp\Tools\GetBankAccountTool;
 use App\Mcp\Tools\GetChequeTool;
 use App\Mcp\Tools\GetCurrentContextTool;
@@ -61,6 +62,7 @@ class AccountingServer extends Server
         GetCurrentContextTool::class,
         ListGuidesTool::class,
         ReadGuideTool::class,
+        FindMenuTool::class,
         GetProfitLossTool::class,
         GetMonthlyForecastsTool::class,
         ListForecastSubjectsTool::class,

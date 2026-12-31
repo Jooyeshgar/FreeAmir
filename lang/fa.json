@@ -4349,5 +4349,11 @@
     "Measurement unit": "واحد اندازه‌گیری",
     "For example: piece, kilogram, hour": "مثلاً عدد، کیلوگرم، ساعت",
     "From number": "از شماره",
-    "To number": "تا شماره"
+    "To number": "تا شماره",
+    "Access to :page": "دسترسی به «:page»",
+    "Change payment status": "تغییر وضعیت پرداخت",
+    "An employee record linked to your account": "پروندهٔ کارمندی متصل به حساب کاربری شما",
+    "Add the permission to one of your roles on the Roles page: :url": "این دسترسی را در صفحهٔ نقش‌ها به یکی از نقش‌های خود اضافه کنید: :url",
+    "Grant a role with this permission to the user from :menu: :url": "از «:menu» نقشی که این دسترسی را دارد به کاربر بدهید: :url",
+    "Ask your company manager to grant it from :menu.": "از مدیر شرکت بخواهید آن را از «:menu» به شما بدهد."
 }
