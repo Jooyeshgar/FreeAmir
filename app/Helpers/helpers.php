@@ -90,8 +90,13 @@ function formatCompactCurrency(int|float|string $amount, ?string $currency = nul
     return formatCompactCurrencyParts($amount, $currency)['formatted'];
 }
 
-function formatDocumentNumber(int|float|string $number)
+function formatDocumentNumber(int|float|string|null $number)
 {
+    // old() yields null when a form is redisplayed with an empty number field.
+    if ($number === null || $number === '') {
+        return '';
+    }
+
     if (is_string($number) && preg_match('/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/D', $number)) {
         [$whole, $fraction] = explode('.', $number, 2) + [1 => ''];
         $formatted = (int) $fraction === 0 ? (string) (int) $whole : $whole.'/'.str_pad($fraction, 2, '0');

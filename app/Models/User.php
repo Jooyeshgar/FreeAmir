@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Hash;
 use Lab404\Impersonate\Models\Impersonate;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Throwable;
 
 class User extends Authenticatable implements MustVerifyEmail
 {
@@ -78,7 +80,13 @@ class User extends Authenticatable implements MustVerifyEmail
             'email_verification_otp_expires_at' => now()->addMinutes(config('app.verification_expire', 1)),
         ])->save();
 
-        $this->notify(new UserVerificationNotification($otp));
+        // Temporary (4xx) SMTP failures are retried; anything else is left to the caller.
+        retry(
+            [1000, 3000],
+            fn () => $this->notify(new UserVerificationNotification($otp)),
+            when: fn (Throwable $exception) => $exception instanceof TransportExceptionInterface
+                && $exception->getCode() >= 400 && $exception->getCode() < 500,
+        );
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Service;
 use App\Models\ServiceGroup;
 use App\Models\Subject;
+use App\Rules\FitsPriceColumn;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
@@ -161,6 +162,13 @@ class ServiceImportService
                     }
                 }
 
+                if (FitsPriceColumn::exceeds($data['selling_price'] ?? 0, FitsPriceColumn::SERVICE_MAX)) {
+                    $this->fail(__('Line :line: :message', [
+                        'line' => $line,
+                        'message' => __('validation.max.numeric', ['attribute' => __('Sell price'), 'max' => number_format(FitsPriceColumn::SERVICE_MAX, 2)]),
+                    ]));
+                }
+
                 // 3. Match the service and restore any explicitly exported subject relations.
                 $existing = $code !== null
                     ? Service::where('code', $code)->first()
@@ -176,7 +184,7 @@ class ServiceImportService
                         // The services table requires selling_price; default it
                         // when the CSV left it blank for a new service.
                         $data['selling_price'] ??= 0;
-                        $data['code'] = $code ?? (Service::max('code') + 1);
+                        $data['code'] = $code;
                         $this->serviceService->create($data);
                         $imported++;
                     }

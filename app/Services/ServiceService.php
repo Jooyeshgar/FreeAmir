@@ -3,11 +3,14 @@
 namespace App\Services;
 
 use App\Models\Service;
+use App\Services\Concerns\CreatesWithUniqueCode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class ServiceService
 {
+    use CreatesWithUniqueCode;
+
     public function __construct(private readonly SubjectService $subjectService) {}
 
     /**
@@ -122,11 +125,13 @@ class ServiceService
 
         $data['fiscal_year_id'] ??= getActiveFiscalYear();
 
-        $service = Service::create($data);
+        return $this->createWithUniqueCode(Service::class, $data, function (array $data): Service {
+            $service = Service::create($data);
 
-        $this->syncSubjects($service);
+            $this->syncSubjects($service);
 
-        return $service;
+            return $service;
+        }, __('The service code has already been taken.'));
     }
 
     public function update(Service $service, array $data): Service

@@ -8,6 +8,7 @@ use App\Models\FiscalYear;
 use App\Models\User;
 use App\Models\WorkShift;
 use App\Models\WorkSite;
+use App\Notifications\UserVerificationNotification;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -108,7 +109,10 @@ class UserController extends Controller
         } catch (\Throwable $exception) {
             Log::error('Management user verification notification could not be sent.', ['user_id' => $user->id, 'exception' => $exception]);
 
-            return redirect()->route('users.index')->with('error', __('The verification notification could not be sent. Please try again later.'));
+            return redirect()->route('users.index')->with('error', UserVerificationNotification::failureMessage(
+                $exception,
+                __('The verification notification could not be sent. Please try again later.'),
+            ));
         }
 
         return redirect()->route('users.index')->with('success', __('User created successfully!'));
@@ -171,6 +175,7 @@ class UserController extends Controller
         ]);
 
         $this->validateAssignments($request);
+        $this->ensureOwnAdminRoleIsKept($request, $user);
 
         DB::transaction(function () use ($request, $user) {
             if ($request->filled('employee_id')) {
@@ -379,6 +384,24 @@ class UserController extends Controller
         $hasInaccessibleFiscalYear = $user->fiscalYears()->whereNotIn('fiscal_years.id', $fiscalYearIds)->exists();
 
         abort_unless($hasActiveFiscalYear && ! $hasInaccessibleFiscalYear, 403);
+    }
+
+    /**
+     * An administrator who drops their own admin role locks themselves out of user management.
+     */
+    private function ensureOwnAdminRoleIsKept(Request $request, User $user): void
+    {
+        if (! $user->is(auth()->user())) {
+            return;
+        }
+
+        // The role is stored in the seeding locale, which can differ from the current session's locale.
+        $adminRoles = collect([__('Admin', [], 'fa'), __('Admin', [], 'en')]);
+        $newRoles = $this->rolesWithInheritance(array_values($request->input('role', [])));
+
+        if ($user->roles()->pluck('name')->intersect($adminRoles)->diff($newRoles)->isNotEmpty()) {
+            throw ValidationException::withMessages(['role' => __('You cannot remove your own admin role.')]);
+        }
     }
 
     private function ensureUserRoleManagementAccess(User $user): void

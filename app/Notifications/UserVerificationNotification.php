@@ -5,10 +5,24 @@ namespace App\Notifications;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\URL;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Throwable;
 
 class UserVerificationNotification extends Notification
 {
     public function __construct(private readonly string $otp) {}
+
+    /**
+     * Tell the user to check the address when the mail server permanently rejected it.
+     */
+    public static function failureMessage(Throwable $exception, string $fallback): string
+    {
+        if ($exception instanceof TransportExceptionInterface && in_array($exception->getCode(), [501, 550, 551, 553], true)) {
+            return __('The mail server rejected the email address. Please check it and correct it if it is wrong.');
+        }
+
+        return $fallback;
+    }
 
     public function via(object $notifiable): array
     {

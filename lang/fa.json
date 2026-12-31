@@ -1,4 +1,11 @@
 {
+    "Access denied. The employee portal is only available to registered employees. Please ask your company administrator or support to set it up for your account.": "دسترسی رد شد. پورتال کارکنان فقط برای کارمندان ثبت‌شده در دسترس است. از مدیر شرکت یا پشتیبانی بخواهید آن را برای حساب شما فعال کند.",
+    "The mail server rejected the email address. Please check it and correct it if it is wrong.": "سرور ایمیل این نشانی را نپذیرفت. لطفاً آن را بررسی کنید و اگر اشتباه است اصلاحش کنید.",
+    "Wrong email address? Change it": "نشانی ایمیل اشتباه است؟ تغییرش دهید",
+    "Change email and resend": "تغییر ایمیل و ارسال دوباره",
+    "The record could not be saved because of a concurrent change. Please try again.": "به دلیل یک تغییر هم‌زمان ذخیره انجام نشد. لطفاً دوباره تلاش کنید.",
+    "You cannot remove your own admin role.": "نمی‌توانید نقش مدیر را از حساب خودتان حذف کنید.",
+    "The file must be a text file exported from the attendance device.": "فایل باید خروجی متنی دستگاه حضور و غیاب باشد.",
     " with number ": "شماره",
     "(From amount) - (To amount) : Discount amount": "(از مقدار) - (به مبلغ) : مبلغ تخفیف",
     "-- Select fiscal year --": "-- انتخاب سال مالی --",

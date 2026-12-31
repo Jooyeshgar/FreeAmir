@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Rules\FitsPriceColumn;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -24,7 +25,7 @@ class StoreServiceRequest extends FormRequest
                 'min:1',
                 Rule::exists('service_groups', 'id')->where('fiscal_year_id', getActiveFiscalYear()),
             ],
-            'selling_price' => ['nullable', 'numeric', 'min:0'],
+            'selling_price' => ['nullable', 'numeric', 'min:0', new FitsPriceColumn(FitsPriceColumn::SERVICE_MAX)],
             'description' => ['nullable', 'string', 'max:150'],
             'vat' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ];

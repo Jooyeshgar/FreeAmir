@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\FitsPriceColumn;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -31,6 +32,7 @@ class UpdateServiceRequest extends FormRequest
                 'nullable',
                 'string',
                 'regex:/^(\d{1,3}(,\d{3})*|\d+)(\\.\\d+)?$/',
+                new FitsPriceColumn(FitsPriceColumn::SERVICE_MAX),
             ],
             'description' => 'nullable|max:150|string|regex:/^[\w\d\s]*$/u',
             'vat' => 'nullable|numeric|min:0|max:100',

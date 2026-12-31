@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\FitsPriceColumn;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -43,6 +44,7 @@ class UpdateProductRequest extends FormRequest
                 'nullable',
                 'string',
                 'regex:/^(\d{1,3}(,\d{3})*|\d+)(\\.\\d+)?$/',
+                new FitsPriceColumn(FitsPriceColumn::PRODUCT_MAX),
             ],
             'discount_formula' => 'nullable|max:100|string|regex:/^[\w\d\s\-\:\.]*$/u',
             'description' => 'nullable|max:150|string|regex:/^[\w\d\s]*$/u',

@@ -7,6 +7,7 @@ use App\Models\ProductGroup;
 use App\Models\Subject;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
+use App\Rules\FitsPriceColumn;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -188,6 +189,13 @@ class ProductImportService
                     }
                 }
 
+                if (FitsPriceColumn::exceeds($data['selling_price'] ?? 0, FitsPriceColumn::PRODUCT_MAX)) {
+                    $this->fail(__('Line :line: :message', [
+                        'line' => $line,
+                        'message' => __('validation.max.numeric', ['attribute' => __('Sale price'), 'max' => number_format(FitsPriceColumn::PRODUCT_MAX, 2)]),
+                    ]));
+                }
+
                 if (isset($row['weight']) && trim((string) $row['weight']) !== '') {
                     $weight = str_replace(',', '', toEnglish(trim((string) $row['weight'])));
                     if (! is_numeric($weight) || (float) $weight < 0 || (float) $weight > 999999999999999.999 || ! preg_match('/^\d+(\.\d{1,3})?$/', $weight)) {
@@ -219,7 +227,7 @@ class ProductImportService
                         // when the CSV left them blank for a new product.
                         $data['quantity'] ??= 0;
                         $data['selling_price'] ??= 0;
-                        $data['code'] = $code ?? (Product::max('code') + 1);
+                        $data['code'] = $code;
                         $product = $this->productService->create($data);
                         $imported++;
                     }

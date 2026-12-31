@@ -24,6 +24,7 @@ Route::middleware('ensure-feature-enabled:registration')->group(function () {
 Route::get('/verify', [Controllers\Auth\RegisterController::class, 'showVerificationNotice'])->middleware('auth')->name('verification.notice');
 Route::post('/verify-otp', [Controllers\Auth\RegisterController::class, 'verifyOtp'])->middleware(['auth', 'throttle:6,1'])->name('verification.otp');
 Route::post('/verification-notification', [Controllers\Auth\RegisterController::class, 'resendVerificationNotification'])->middleware(['auth', 'throttle:6,1'])->name('verification.send');
+Route::post('/verification-email', [Controllers\Auth\RegisterController::class, 'updateVerificationEmail'])->middleware(['auth', 'throttle:6,1'])->name('verification.email');
 Route::get('/verify/{id}/{hash}', [Controllers\Auth\RegisterController::class, 'verify'])->middleware(['auth', 'signed', 'throttle:6,1'])->name('verification.verify');
 
 Route::middleware(['auth', 'ensure-feature-enabled:email_verification'])->group(function () {

@@ -1,4 +1,11 @@
 {
+    "Access denied. The employee portal is only available to registered employees. Please ask your company administrator or support to set it up for your account.": "Access denied. The employee portal is only available to registered employees. Please ask your company administrator or support to set it up for your account.",
+    "The mail server rejected the email address. Please check it and correct it if it is wrong.": "The mail server rejected the email address. Please check it and correct it if it is wrong.",
+    "Wrong email address? Change it": "Wrong email address? Change it",
+    "Change email and resend": "Change email and resend",
+    "The record could not be saved because of a concurrent change. Please try again.": "The record could not be saved because of a concurrent change. Please try again.",
+    "You cannot remove your own admin role.": "You cannot remove your own admin role.",
+    "The file must be a text file exported from the attendance device.": "The file must be a text file exported from the attendance device.",
     " with number ": " with number ",
     "(From amount) - (To amount) : Discount amount": "(From amount) - (To amount) : Discount amount",
     "-- Select fiscal year --": "-- Select fiscal year --",

@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class AttendanceLogImportService
 {
@@ -55,11 +56,13 @@ class AttendanceLogImportService
      */
     private function readContents(UploadedFile|string $file): string
     {
-        if ($file instanceof UploadedFile) {
-            return $file->get();
+        $contents = $file instanceof UploadedFile ? $file->get() : (Storage::get($file) ?? '');
+
+        if (str_contains($contents, "\0")) {
+            throw ValidationException::withMessages(['file' => __('The file must be a text file exported from the attendance device.')]);
         }
 
-        return Storage::get($file) ?? '';
+        return $contents;
     }
 
     // -----------------------------------------------------------------------

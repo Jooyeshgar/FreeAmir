@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Notifications\UserVerificationNotification;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -11,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 class RegisterController extends Controller
@@ -40,7 +42,10 @@ class RegisterController extends Controller
 
             $response = config('app.email_verification') ? redirect()->route('verification.notice') : $this->verifiedRedirect($user);
 
-            return $response->with('error', __('Your account was created, but the verification notification could not be sent. Please try again.'));
+            return $response->with('error', UserVerificationNotification::failureMessage(
+                $exception,
+                __('Your account was created, but the verification notification could not be sent. Please try again.'),
+            ));
         }
 
         if (! config('app.email_verification')) {
@@ -74,10 +79,34 @@ class RegisterController extends Controller
         } catch (\Throwable $exception) {
             Log::error('Verification notification could not be resent.', ['user_id' => $user->id, 'exception' => $exception]);
 
-            return back()->with('error', __('The verification notification could not be sent. Please try again later.'));
+            return back()->with('error', UserVerificationNotification::failureMessage(
+                $exception,
+                __('The verification notification could not be sent. Please try again later.'),
+            ));
         }
 
         return back()->with('success', __('A new verification notification has been sent.'));
+    }
+
+    /**
+     * Let an unverified user correct a mistyped address and send the verification to it.
+     */
+    public function updateVerificationEmail(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+
+        if ($user->hasVerifiedEmail()) {
+            return $this->verifiedRedirect($user);
+        }
+
+        $this->normalizeEmail($request);
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user)],
+        ]);
+
+        $user->update($validated);
+
+        return $this->resendVerificationNotification($request);
     }
 
     public function verify(Request $request): RedirectResponse

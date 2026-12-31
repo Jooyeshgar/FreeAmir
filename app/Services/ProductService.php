@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\Warehouse;
 use App\Models\WarehouseProductStock;
 use App\Models\WarehouseTransfer;
+use App\Services\Concerns\CreatesWithUniqueCode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,8 @@ use Illuminate\Validation\ValidationException;
 
 class ProductService
 {
+    use CreatesWithUniqueCode;
+
     public function __construct(private readonly SubjectService $subjectService) {}
 
     /**
@@ -133,14 +136,16 @@ class ProductService
         $data['fiscal_year_id'] ??= getActiveFiscalYear();
         $data['average_cost'] ??= 0;
 
-        return DB::transaction(function () use ($data, $websites): Product {
+        return $this->createWithUniqueCode(Product::class, $data, function (array $data) use ($websites): Product {
             $product = Product::create($data);
 
             $this->syncSubjects($product);
             $this->syncWebsites($product, $websites);
 
             return $product;
-        });
+        }, __('The product code has already been taken.'), [
+            'external_sku' => __('A product with this external SKU already exists in the selected fiscal year.'),
+        ]);
     }
 
     /**

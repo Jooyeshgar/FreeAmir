@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Rules\FitsPriceColumn;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -28,7 +29,7 @@ class StoreProductRequest extends FormRequest
             'quantity' => ['nullable', 'numeric', 'min:0'],
             'quantity_warning' => ['nullable', 'numeric', 'min:0'],
             'oversell' => ['nullable', 'boolean'],
-            'selling_price' => ['nullable', 'numeric', 'min:0'],
+            'selling_price' => ['nullable', 'numeric', 'min:0', new FitsPriceColumn(FitsPriceColumn::PRODUCT_MAX)],
             'discount_formula' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:500'],
             'vat' => ['nullable', 'numeric', 'min:0', 'max:100'],

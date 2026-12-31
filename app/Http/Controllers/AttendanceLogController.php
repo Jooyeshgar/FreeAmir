@@ -500,9 +500,6 @@ class AttendanceLogController extends Controller
             $dateTo = Carbon::createFromFormat('Y/m/d', jalali_to_gregorian_date($request->input('date_to')))->format('Y-m-d');
         }
 
-        // Store the uploaded file temporarily for the confirm step
-        $path = $request->file('file')->store('attendance-import-tmp');
-
         $duplicateMode = $request->input('duplicate_mode', 'ignore');
 
         $preview = $importService->preview(
@@ -512,6 +509,9 @@ class AttendanceLogController extends Controller
             $dateFrom,
             $dateTo
         );
+
+        // Store the uploaded file temporarily for the confirm step
+        $path = $request->file('file')->store('attendance-import-tmp');
 
         return view('attendance-logs.import-preview', compact('preview', 'type', 'dateFrom', 'dateTo', 'path', 'duplicateMode'));
     }
