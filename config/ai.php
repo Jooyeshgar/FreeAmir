@@ -13,6 +13,23 @@ return [
     |
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | OpenRouter Routing
+    |--------------------------------------------------------------------------
+    |
+    | Limits for requests sent through OpenRouter. "zdr" allows only providers
+    | with zero data retention; a model without such a provider is refused.
+    | Maximum prices are US dollars per million tokens; empty means no limit.
+    |
+    */
+
+    'openrouter_routing' => [
+        'zdr' => (bool) env('AI_OPENROUTER_ZDR', false),
+        'max_prompt_price' => env('AI_OPENROUTER_MAX_PROMPT_PRICE'),
+        'max_completion_price' => env('AI_OPENROUTER_MAX_COMPLETION_PRICE'),
+    ],
+
     'default' => 'openai',
     'default_for_images' => 'gemini',
     'default_for_audio' => 'openai',

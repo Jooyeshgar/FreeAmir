@@ -2,6 +2,7 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Support\RoutesOpenRouterRequests;
 use App\Ai\Support\SetupWriteProposal;
 use App\Ai\Tools\CompanySetupTool;
 use App\Ai\Tools\Employee\CancelPersonnelRequestTool;
@@ -25,6 +26,7 @@ use App\Services\OnboardingWizardService;
 use Laravel\Ai\Attributes\MaxSteps;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Messages\Message;
@@ -32,9 +34,10 @@ use Laravel\Ai\Promptable;
 use Laravel\Ai\Tools\McpServerTool;
 
 #[MaxSteps(10)]
-class AccountingAssistantAgent implements Agent, Conversational, HasTools
+class AccountingAssistantAgent implements Agent, Conversational, HasProviderOptions, HasTools
 {
     use Promptable;
+    use RoutesOpenRouterRequests;
 
     /**
      * @param  array<int, array{role: string, content: string}>  $history
