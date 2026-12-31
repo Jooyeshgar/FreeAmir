@@ -32,6 +32,10 @@ class DemoSeederTest extends TestCase
         config(['active-fiscal-year-id' => 1]);
         Carbon::setTestNow();
 
+        // A real employee, not one of the demo accounts.
+        $real = Employee::withoutGlobalScopes()->orderBy('id')->firstOrFail()->replicate();
+        $real->fill(['user_id' => User::factory()->create(['email' => 'real@company.test'])->id, 'code' => 'REAL-1', 'leave_remain' => 9999])->save();
+
         DB::beginTransaction();
         $this->seed(DemoSeeder::class);
         $first = $this->snapshot();
@@ -50,6 +54,7 @@ class DemoSeederTest extends TestCase
         }
 
         $this->assertDemoRecords();
+        $this->assertSame(9999, Employee::withoutGlobalScopes()->findOrFail($real->id)->leave_remain);
     }
 
     private function assertDemoRecords(): void

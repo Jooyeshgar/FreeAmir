@@ -20,7 +20,7 @@ The **Approve** button is in the **Action** column, on the row of that payment. 
 - **Invoices → Payments**, on the payment row;
 - the detail page of the invoice, in its **Payments** section.
 
-It is not a menu item. It appears only with the permission to change payment status and is disabled in a closed fiscal year. A cheque payment shows **Manage in Cheques** instead.
+It is not a menu item. It appears only with the permission to change payment status and is disabled in a closed fiscal year. A cheque payment does not have this button: the **Payments** page shows **Manage in Cheques** instead, and on the invoice page you select the cheque title.
 
 | Status | Effect on the invoice and accounts |
 |---|---|

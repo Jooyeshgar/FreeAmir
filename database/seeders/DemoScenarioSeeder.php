@@ -84,8 +84,12 @@ class DemoScenarioSeeder extends Seeder
             ['name' => 'کارگاه ۱', 'address' => 'اصفهان، شهرک علمی و تحقیقاتی', 'is_active' => true],
         );
 
-        // 20 hours and 30 minutes of remaining paid leave.
-        Employee::withoutGlobalScopes()->where('fiscal_year_id', $fiscalYearId)->update(['leave_remain' => 1230]);
+        // 20 hours and 30 minutes of remaining paid leave, for the demo accounts only:
+        // real employees' balances must not be overwritten.
+        Employee::withoutGlobalScopes()
+            ->where('fiscal_year_id', $fiscalYearId)
+            ->whereIn('user_id', User::query()->where('email', 'like', '%@example.com')->select('id'))
+            ->update(['leave_remain' => 1230]);
     }
 
     private function seedCheques(User $user, Customer $payer, Customer $payee): void
