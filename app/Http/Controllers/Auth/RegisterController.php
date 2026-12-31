@@ -93,6 +93,9 @@ class RegisterController extends Controller
      */
     public function updateVerificationEmail(Request $request): RedirectResponse
     {
+        // Without verification an unverified account has full access, so its email must not change without a password.
+        abort_unless(config('app.email_verification'), 403);
+
         $user = $request->user();
 
         if ($user->hasVerifiedEmail()) {

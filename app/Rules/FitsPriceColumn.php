@@ -25,6 +25,11 @@ class FitsPriceColumn implements ValidationRule
 
     public static function exceeds(mixed $value, float $max): bool
     {
+        // Arrays and other non-scalars are left to the type rules.
+        if (! is_scalar($value)) {
+            return false;
+        }
+
         // The column rounds to two decimals, so compare the value as it would be stored.
         return round((float) str_replace(',', '', toEnglish((string) $value)), 2) > $max;
     }

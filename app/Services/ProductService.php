@@ -213,7 +213,8 @@ class ProductService
             ]);
 
             return ['product' => $product, 'reused' => false];
-        });
+            // Concurrent creates of one code can deadlock; a new attempt sees the committed row.
+        }, attempts: 5);
     }
 
     public function update(Product $product, array $data): Product

@@ -83,6 +83,18 @@ class ProductionErrorRegressionTest extends TestCase
             ->assertSessionHasNoErrors();
     }
 
+    public function test_super_admin_cannot_remove_their_own_super_admin_role(): void
+    {
+        $this->grant('users.*');
+        $this->user->assignRole(Role::firstOrCreate(['name' => 'Super-Admin']), Role::firstOrCreate(['name' => 'Admin']));
+        $payload = ['name' => $this->user->name, 'email' => $this->user->email, 'fiscal_year' => [$this->year->id]];
+
+        $this->actingAs($this->user)->put(route('users.update', $this->user), $payload + ['role' => ['Admin']])
+            ->assertSessionHasErrors('role');
+
+        $this->assertTrue($this->user->fresh()->hasRole('Super-Admin'));
+    }
+
     public function test_employee_portal_denial_only_suggests_what_the_user_can_do(): void
     {
         $this->grant('employee-portal.dashboard');
@@ -170,6 +182,42 @@ class ProductionErrorRegressionTest extends TestCase
 
         $response->assertOk()->assertJsonPath('result.isError', true)->assertSee('Selling price');
         $this->assertDatabaseCount('products', 0);
+    }
+
+    #[TestWith(['products'])]
+    #[TestWith(['services'])]
+    public function test_array_selling_price_is_a_validation_error(string $resource): void
+    {
+        $this->grant('api.access', "$resource.store", "$resource.update");
+        $group = $resource === 'products'
+            ? ProductGroup::factory()->withSubjects()->create(['fiscal_year_id' => $this->year->id])
+            : ServiceGroup::factory()->withSubject()->create(['fiscal_year_id' => $this->year->id]);
+        $record = ($resource === 'products' ? Product::class : Service::class)::create([
+            'name' => 'Widget', 'code' => '1', 'group' => $group->id, 'selling_price' => 1, 'quantity' => 0, 'fiscal_year_id' => $this->year->id,
+        ]);
+        $this->actingAs($this->user);
+
+        $this->post(route("$resource.store"), ['selling_price' => [1]])->assertSessionHasErrors('selling_price');
+        $this->put(route("$resource.update", $record), ['selling_price' => [1]])->assertSessionHasErrors('selling_price');
+
+        if ($resource === 'services') {
+            $token = $this->user->createToken('test', ['services.store'])->plainTextToken;
+            app('auth')->forgetGuards();
+            $this->withToken($token)->postJson(route('api.services.store', $this->year->id), ['selling_price' => [1]])
+                ->assertJsonValidationErrors('selling_price');
+        }
+    }
+
+    public function test_email_cannot_be_changed_while_verification_is_disabled(): void
+    {
+        config(['app.email_verification' => false]);
+        $user = User::factory()->unverified()->create();
+        $email = $user->email;
+
+        $this->actingAs($user)->get(route('verification.notice'))->assertDontSee(route('verification.email'));
+        $this->post(route('verification.email'), ['email' => 'other@example.com'])->assertForbidden();
+
+        $this->assertSame($email, $user->fresh()->email);
     }
 
     public function test_binary_attendance_file_is_reported_as_a_validation_error(): void

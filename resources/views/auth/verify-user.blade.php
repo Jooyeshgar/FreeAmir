@@ -34,18 +34,20 @@
 
                 <p class="text-sm text-slate-600 p-2">{{ __('To verify your account without entering a code, use the verification link in the email.') }}</p>
 
-                <details class="mx-auto mb-3 w-full max-w-xs text-sm" @if ($errors->has('email')) open @endif>
-                    <summary class="cursor-pointer text-blue-600">{{ __('Wrong email address? Change it') }}</summary>
-                    <form method="POST" action="{{ route('verification.email') }}" class="mt-2 flex flex-col gap-2">
-                        @csrf
-                        <input type="email" name="email" value="{{ old('email', auth()->user()->email) }}" required maxlength="255" dir="ltr"
-                            class="input input-bordered input-sm w-full" aria-label="{{ __('Email') }}">
-                        @error('email')
-                            <p class="text-xs text-red-600">{{ $message }}</p>
-                        @enderror
-                        <button type="submit" class="btn btn-outline btn-sm w-full text-blue-600">{{ __('Change email and resend') }}</button>
-                    </form>
-                </details>
+                @if (config('app.email_verification'))
+                    <details class="mx-auto mb-3 w-full max-w-xs text-sm" @if ($errors->has('email')) open @endif>
+                        <summary class="cursor-pointer text-blue-600">{{ __('Wrong email address? Change it') }}</summary>
+                        <form method="POST" action="{{ route('verification.email') }}" class="mt-2 flex flex-col gap-2">
+                            @csrf
+                            <input type="email" name="email" value="{{ old('email', auth()->user()->email) }}" required maxlength="255" dir="ltr"
+                                class="input input-bordered input-sm w-full" aria-label="{{ __('Email') }}">
+                            @error('email')
+                                <p class="text-xs text-red-600">{{ $message }}</p>
+                            @enderror
+                            <button type="submit" class="btn btn-outline btn-sm w-full text-blue-600">{{ __('Change email and resend') }}</button>
+                        </form>
+                    </details>
+                @endif
 
                 <div class="mx-auto flex w-full max-w-xs flex-col gap-2 min-[375px]:flex-row min-[375px]:items-center min-[375px]:gap-1">
                     <form method="POST" action="{{ route('verification.send') }}" class="min-[375px]:w-[70%] min-[375px]:shrink-0">

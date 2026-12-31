@@ -396,7 +396,7 @@ class UserController extends Controller
         }
 
         // The role is stored in the seeding locale, which can differ from the current session's locale.
-        $adminRoles = collect([__('Admin', [], 'fa'), __('Admin', [], 'en')]);
+        $adminRoles = collect(['Super-Admin', __('Admin', [], 'fa'), __('Admin', [], 'en')]);
         $newRoles = $this->rolesWithInheritance(array_values($request->input('role', [])));
 
         if ($user->roles()->pluck('name')->intersect($adminRoles)->diff($newRoles)->isNotEmpty()) {
